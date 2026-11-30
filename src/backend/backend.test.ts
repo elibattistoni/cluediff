@@ -14,6 +14,10 @@ describe("selectBackendKind", () => {
     expect(selectBackendKind("demo", true)).toBe("demo");
   });
 
+  it("can't force Tauri in a plain browser", () => {
+    expect(selectBackendKind("tauri", false)).toBe("demo");
+  });
+
   it("ignores unknown VITE_BACKEND values", () => {
     expect(selectBackendKind("nope", false)).toBe("demo");
   });
