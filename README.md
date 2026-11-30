@@ -12,9 +12,19 @@ Status: early development (R0.1). macOS only, run from source.
 Requirements:
 
 - Xcode or the Xcode Command Line Tools.
-- Node.js 22.12 or later (Vite 8's minimum), with npm.
-- Rust (stable). With Homebrew: `brew install rustup`, then `rustup default stable`.
-  Homebrew's rustup is keg-only: add `/opt/homebrew/opt/rustup/bin` to your `PATH`.
+- Node.js 24 LTS (recommended), 22.12+ or 26+, with npm. Node 23 and 25 are not
+  supported by the locked Vitest.
+- Rust (stable), with Homebrew. Homebrew's rustup is keg-only, so put it on your `PATH`
+  before using it:
+
+  ```sh
+  brew install rustup
+  echo 'export PATH="'"$(brew --prefix rustup)"'/bin:$PATH"' >> ~/.zshrc
+  source ~/.zshrc
+  rustup default stable
+  cargo --version
+  ```
+
 - `git` on the `PATH`.
 
 Then:
@@ -23,8 +33,9 @@ Then:
 npm ci
 ```
 
-npm may report that the `fsevents` install script was blocked. That is fine: Vite works
-without it.
+npm may warn that it blocked an install script for `fsevents`, an optional macOS-only dev
+dependency of Vite. The lockfile marks it with `hasInstallScript`, but the package ships
+a prebuilt binary and has no explicit install hook, so nothing is missing.
 
 ## Run
 
@@ -41,6 +52,8 @@ without it.
 | `npm test` | Frontend tests (Vitest). |
 | `npm run test:rust` | Rust tests (`cargo test`). They need `git` installed. |
 | `npm run build` | Type check and frontend build. |
+| `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
+| `npm audit` | npm advisory scan. |
 
 ## Architecture
 
@@ -65,7 +78,13 @@ Decisions:
 - **Git through the `git` command**, not a library: it matches what users see in their
   terminal, including worktrees.
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main
-  window may call only what `capabilities/default.json` grants (`core:default` plus the
-  app's own commands). No shell, filesystem or opener plugin. To add a command: register it
-  in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the capability.
-- **Strict CSP**, set in `tauri.conf.json`.
+  window may call only what `capabilities/default.json` grants: the app's own commands,
+  no core permissions. No shell, filesystem or opener plugin. To add a command: register
+  it in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the
+  capability. Add individual core permissions (e.g. `core:event:allow-listen`) only when
+  the UI needs them, never `core:default`.
+- **Commands don't block the main thread.** Tauri runs a command without `async` on the
+  main thread, so commands are `async` and run git in `spawn_blocking`.
+- **Strict CSP**, set in `tauri.conf.json`: the built app allows only its own files and
+  Tauri's IPC origin. `devCsp` adds inline styles and the Vite websocket for
+  `tauri dev` only.
