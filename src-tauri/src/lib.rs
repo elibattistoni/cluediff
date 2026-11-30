@@ -1,14 +1,16 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod git;
+
+/// Version of the `git` command the app uses. First narrow command; the
+/// comparison commands come with the git core (R0.1).
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn git_version() -> Result<String, String> {
+    git::version()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .invoke_handler(tauri::generate_handler![git_version])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
