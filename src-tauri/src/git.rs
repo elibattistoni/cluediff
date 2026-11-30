@@ -1,7 +1,12 @@
 //! Read-only access to git through the `git` command.
 //!
-//! Whylens never writes to a repository: functions here may only run git
-//! commands that read (e.g. `--version`, `show`, `diff`, `rev-parse`).
+//! Whylens never writes to a repository. Careful: some git commands that
+//! look read-only are not. Plain `git diff` and `git status` can rewrite
+//! `.git/index`, and a repo's own config (e.g. `core.fsmonitor`, external
+//! diff, textconv) can make git run programs. Any command that touches a
+//! repository must go through a hardened runner that disables these, with
+//! a timeout (to be added with the git comparison core, before the first
+//! repository command). `--version` touches no repository.
 
 use std::process::Command;
 
