@@ -89,9 +89,10 @@ async fn changed_files(
     b: Side,
 ) -> Result<ChangedFiles, String> {
     let repo = repos.path(&repo)?;
+    let ticket = comparisons.start();
     let comparison = blocking(move || git::compare(&repo, &a, &b)).await?;
     let files = comparison.files().to_vec();
-    let (id, dropped) = comparisons.add(comparison);
+    let (id, dropped) = comparisons.add(ticket, comparison);
     // Dropping a comparison deletes its snapshot folder: off the async workers.
     if let Some(dropped) = dropped {
         tauri::async_runtime::spawn_blocking(move || drop(dropped));
