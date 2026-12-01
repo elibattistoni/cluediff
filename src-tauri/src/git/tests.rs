@@ -64,6 +64,28 @@ fn write(path: &Path, content: impl AsRef<[u8]>) {
     fs::write(path, content).unwrap();
 }
 
+/// `path` as git reads it in a file or URL. On Windows, `fs::canonicalize`
+/// returns `\\?\C:\…` paths, which git doesn't understand: drop the prefix
+/// and use forward slashes.
+fn git_path(path: &Path) -> String {
+    let p = path.to_string_lossy();
+    if cfg!(windows) {
+        p.strip_prefix(r"\\?\").unwrap_or(&p).replace('\\', "/")
+    } else {
+        p.into_owned()
+    }
+}
+
+/// A `file://` URL for the repository at `path` (`file:///C:/…` on Windows).
+fn file_url(path: &Path) -> String {
+    let p = git_path(path);
+    if p.starts_with('/') {
+        format!("file://{p}")
+    } else {
+        format!("file:///{p}")
+    }
+}
+
 fn sample() -> Sample {
     let tmp = TempDir::new("whylens-test").unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
@@ -662,6 +684,7 @@ fn never_writes_to_the_repository() {
 }
 
 /// Hooks git can run; all of them get planted.
+#[cfg(unix)]
 const HOOKS: &[&str] = &[
     "post-index-change",
     "pre-commit",
@@ -805,6 +828,7 @@ fn the_repository_cannot_run_programs() {
 // --- Review round 1: more untrusted-repository cases ----------------------
 
 /// The content the snapshot of `worktree` records for `path`.
+#[cfg(unix)]
 fn snapshot_blob(worktree: &Path, path: &str) -> Vec<u8> {
     let snap = snapshot(&fs::canonicalize(worktree).unwrap()).unwrap();
     let alt = snap.objects_dir().unwrap();
@@ -854,7 +878,7 @@ fn rejects_a_listed_worktree_of_another_repository() {
     let fake = s.repo.join(".git/worktrees/fake");
     write(
         &fake.join("gitdir"),
-        format!("{}\n", other.join(".git").display()),
+        format!("{}\n", git_path(&other.join(".git"))),
     );
     write(&fake.join("HEAD"), "ref: refs/heads/main\n");
     write(&fake.join("commondir"), "../..\n");
@@ -862,7 +886,9 @@ fn rejects_a_listed_worktree_of_another_repository() {
     let later = Instant::now() + Duration::from_secs(30);
     let listed = listed_worktrees(&s.repo, later).unwrap();
     assert!(
-        listed.iter().any(|w| Path::new(&w.path) == other),
+        listed
+            .iter()
+            .any(|w| fs::canonicalize(&w.path).is_ok_and(|p| p == other)),
         "setup: git lists the fake worktree"
     );
     assert_eq!(list_worktrees(&s.repo).unwrap().len(), 2);
@@ -893,7 +919,7 @@ fn never_fetches_missing_objects() {
     let s = sample();
     setup_git(&s.repo, &["config", "uploadpack.allowFilter", "true"]);
     let root = s.repo.parent().unwrap();
-    let url = format!("file://{}", s.repo.display());
+    let url = file_url(&s.repo);
     setup_git(
         root,
         &[
@@ -1096,10 +1122,11 @@ fn the_protocol_allowlist_is_unguessable_and_never_empty() {
 }
 
 /// A partial clone whose missing object makes git look for its remote.
+#[cfg(unix)]
 fn partial_clone(s: &Sample) -> (PathBuf, String) {
     setup_git(&s.repo, &["config", "uploadpack.allowFilter", "true"]);
     let root = s.repo.parent().unwrap();
-    let url = format!("file://{}", s.repo.display());
+    let url = file_url(&s.repo);
     setup_git(
         root,
         &[
