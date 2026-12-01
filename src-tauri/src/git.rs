@@ -1404,13 +1404,48 @@ fn disk_path(path: &[u8]) -> Option<PathBuf> {
 
 /// On Windows a `\` in a git path would also separate folders (`dir\file`
 /// would read `dir/file`) and a `:` would name an NTFS stream or a drive;
-/// Git for Windows doesn't check such names out either: `None` too.
+/// a part ending in a dot or space, or naming a device, is opened as
+/// another file or the device (see [`opens_as_another_name`]). Git for
+/// Windows doesn't check such names out either: `None` too.
 #[cfg(not(unix))]
 fn disk_path(path: &[u8]) -> Option<PathBuf> {
     std::str::from_utf8(path)
         .ok()
-        .filter(|p| !p.contains(['\\', ':']))
+        .filter(|p| !p.contains(['\\', ':']) && !p.split('/').any(opens_as_another_name))
         .map(PathBuf::from)
+}
+
+/// True for a path part that Windows doesn't open under its own name: one
+/// ending in a dot or space (trimmed, so `report.txt.` opens `report.txt`)
+/// or a DOS device name, with or without an extension (`CON`, `nul.txt`,
+/// `COM1`, `LPT²`).
+#[cfg(any(windows, test))]
+fn opens_as_another_name(part: &str) -> bool {
+    if part.ends_with(['.', ' ']) {
+        return true;
+    }
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(' ')
+        .to_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let numbered = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    numbered.is_some_and(|n| {
+        let mut chars = n.chars();
+        matches!(
+            (chars.next(), chars.next()),
+            (Some('0'..='9' | '¹' | '²' | '³'), None)
+        )
+    })
 }
 
 /// The file on disk for a snapshot entry that [`add_from_disk`] found there.

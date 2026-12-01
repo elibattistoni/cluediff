@@ -212,7 +212,9 @@ Decisions:
   also matches the one entry whose composed form (NFC) it is, because the disk may keep
   the decomposed form; otherwise names must match byte for byte. Symlinked folders are
   checked before any folder is listed, so no folder outside the worktree is listed, and
-  a folder that can't be listed is an error, not a folder of deleted files. On Unix, when Whylens reads a file itself, it also checks that the file
+  a folder that can't be listed is an error, not a folder of deleted files. On Windows a
+  name ending in a dot or space, or naming a device (`CON`, `nul.txt`, `COM1`), is never
+  opened: Windows would open another file or the device. On Unix, when Whylens reads a file itself, it also checks that the file
   it opened is the one it checked before (an agent may be changing files while Whylens
   reads). In a preview, files over 5 MiB come back as "too large", binary files as
   "binary".
@@ -258,8 +260,9 @@ The git core is a prototype:
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,
   and a worktree folder or branch whose name isn't is left out of the A/B lists. File
   names inside a worktree can be any bytes (see "File names are bytes").
-- On Windows, a file committed on Linux with a name that isn't UTF-8, or with `\` or
-  `:` in its name, can't exist on disk, so a worktree side shows it as deleted.
+- On Windows, a file committed on Linux with a name that isn't UTF-8, with `\` or `:`
+  in its name, ending in a dot or space, or named like a device (`CON`, `nul.txt`),
+  can't exist on disk under that name, so a worktree side shows it as deleted.
 - A worktree folder that holds listed files but can't be listed (e.g. execute-only
   permissions) makes the comparison fail with an error.
 - A submodule moved to another commit without staging it shows as unchanged.

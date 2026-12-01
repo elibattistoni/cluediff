@@ -2736,3 +2736,35 @@ fn keeps_unicode_spellings_apart_when_git_does() {
         assert_ne!(contents.new, text("ignored accent\n"), "{}", label(&f.path));
     }
 }
+
+/// Windows doesn't open these path parts under their own name.
+#[test]
+fn windows_names_that_open_another_file_or_a_device() {
+    for part in [
+        "report.txt.",
+        "report.txt ",
+        "CON",
+        "con.txt",
+        "Nul",
+        "aux.tar.gz",
+        "COM1",
+        "lpt9.log",
+        "COM\u{b9}",
+        "LPT\u{b2}.txt",
+        "CONIN$",
+        "NUL .txt",
+    ] {
+        assert!(opens_as_another_name(part), "{part:?}");
+    }
+    for part in [
+        "report.txt",
+        "console",
+        "COM10",
+        "LPT",
+        "nullable.rs",
+        ".gitignore",
+        "a.b.c",
+    ] {
+        assert!(!opens_as_another_name(part), "{part:?}");
+    }
+}
