@@ -39,17 +39,23 @@ fn private_dir_name() -> String {
     "whylens".to_string()
 }
 
-/// Creates `path` (mode 0700 on Unix) if needed, and checks it is a real
-/// folder, not a symlink, owned by the current user and closed to others.
-pub(crate) fn ensure_private_dir(path: &Path) -> Result<PathBuf, String> {
-    let fail = |why: &str| format!("temporary folder {}: {why}", path.display());
+/// A folder builder that creates folders with mode 0700 on Unix.
+fn private_dir_builder() -> fs::DirBuilder {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    match builder.create(path) {
+    builder
+}
+
+/// Creates `path` (mode 0700 on Unix) if needed, and checks it is a real
+/// folder, not a symlink, owned by the current user and closed to others.
+pub(crate) fn ensure_private_dir(path: &Path) -> Result<PathBuf, String> {
+    let fail = |why: &str| format!("temporary folder {}: {why}", path.display());
+    match private_dir_builder().create(path) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(fail(&e.to_string())),
@@ -92,13 +98,7 @@ impl TempDir {
         for _ in 0..100 {
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = base.join(format!("{prefix}-{}-{nanos}-{n}", std::process::id()));
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            match builder.create(&path) {
+            match private_dir_builder().create(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
