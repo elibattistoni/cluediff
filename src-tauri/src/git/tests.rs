@@ -928,7 +928,14 @@ fn rejects_a_listed_worktree_of_another_repository() {
             .any(|w| fs::canonicalize(&w.path).is_ok_and(|p| p == other)),
         "setup: git lists the fake worktree"
     );
-    assert_eq!(list_worktrees(&s.repo).unwrap().len(), 2);
+    // Exactly the two real worktrees: counting alone would miss a regression
+    // that keeps the fake one and drops a real one.
+    let kept: Vec<PathBuf> = list_worktrees(&s.repo)
+        .unwrap()
+        .iter()
+        .map(|w| fs::canonicalize(&w.path).unwrap())
+        .collect();
+    assert_eq!(kept, [s.repo.clone(), s.agent.clone()]);
     let err = changed_files(&s.repo, &rev("main"), &wt(&other)).unwrap_err();
     assert!(err.contains("not a worktree"), "{err}");
     assert!(file_contents(&s.repo, &rev("main"), &wt(&other), "private.txt", None).is_err());
