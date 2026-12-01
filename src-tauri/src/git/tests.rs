@@ -2531,12 +2531,20 @@ fn the_ids_sent_to_the_page_read_their_own_file() {
     let files = files.as_array().unwrap();
     assert_eq!(files.len(), 2);
     assert_eq!(files[0]["path"], files[1]["path"], "sanity: same label");
-    let mut contents: Vec<FileContent> = files
+    let mut by_id: Vec<(String, FileContent)> = files
         .iter()
-        .map(|f| c.file_contents(&id(f)).unwrap().new)
+        .map(|f| (id(f), c.file_contents(&id(f)).unwrap().new))
         .collect();
-    contents.sort_by_key(|c| format!("{c:?}"));
-    assert_eq!(contents, [text("invalid byte\n"), text("literal escape\n")]);
+    by_id.sort_by(|a, b| a.0.cmp(&b.0));
+    // The literal text doubles its `\`; the invalid byte is escaped once
+    // (sorted by id: `\` before `x`).
+    assert_eq!(
+        by_id,
+        [
+            (r"same-\\xFF.txt".to_owned(), text("literal escape\n")),
+            (r"same-\xFF.txt".to_owned(), text("invalid byte\n")),
+        ]
+    );
 
     let c = compare(&s.repo, &rev("look-alike"), &rev("look-alike-moved")).unwrap();
     let files = for_page(&c);
