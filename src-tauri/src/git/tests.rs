@@ -5,8 +5,11 @@
 //! - `agent/` (worktree on branch `agent`, with uncommitted changes)
 //! - branch `feature`: one commit on top of `main`
 
+use super::runner::*;
+use super::temp::*;
 use super::*;
-use std::time::SystemTime;
+use std::process::Command;
+use std::time::{Instant, SystemTime};
 
 const OLD_TXT: &str = "line one\nline two\nline three\nline four\nline five\n";
 
@@ -21,16 +24,14 @@ struct Sample {
 /// Plain git for building the sample, isolated from the user's config.
 /// Not hardened: test setup only.
 fn setup_git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    setup_git_env(dir, args, &[])
+}
+
+/// `setup_git` with extra environment variables.
+fn setup_git_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+    let out = plain_git(dir)
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "Test")
-        .env("GIT_AUTHOR_EMAIL", "test@example.com")
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .envs(env.iter().copied())
         .output()
         .expect("git runs");
     assert!(
@@ -39,6 +40,20 @@ fn setup_git(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// An unhardened git command, isolated from the user's config.
+fn plain_git(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com");
+    cmd
 }
 
 fn write(path: &Path, content: impl AsRef<[u8]>) {
@@ -564,19 +579,67 @@ fn never_writes_to_the_repository() {
     assert!(changed.is_empty(), "files written or changed: {changed:?}");
 }
 
-// Unix only: the planted program is a shell script made executable.
+/// Hooks git can run; all of them get planted.
+const HOOKS: &[&str] = &[
+    "post-index-change",
+    "pre-commit",
+    "post-commit",
+    "post-checkout",
+    "post-merge",
+    "post-rewrite",
+    "pre-auto-gc",
+    "reference-transaction",
+    "fsmonitor-watchman",
+    "pre-push",
+];
+
+/// Writes `ran` to `marker` when run.
+#[cfg(unix)]
+fn plant_script(path: &Path, marker: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    write(
+        path,
+        format!("#!/bin/sh\necho \"$0 $@\" >> '{}'\n", marker.display()),
+    );
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+fn assert_nothing_ran(marker: &Path) {
+    assert!(
+        !marker.exists(),
+        "a planted program ran: {}",
+        fs::read_to_string(marker).unwrap_or_default()
+    );
+}
+
+/// Plain git building an index of its own, like the snapshot does: git
+/// runs the `post-index-change` hook here.
+#[cfg(unix)]
+fn plain_update_index(worktree: &Path, index: &Path, oid: &str) {
+    use std::io::Write as _;
+    let mut child = plain_git(worktree)
+        .args(["update-index", "-z", "--index-info"])
+        .env("GIT_INDEX_FILE", index)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(format!("100644 {oid}\ta.txt\0").as_bytes())
+        .unwrap();
+    drop(stdin);
+    child.wait().unwrap();
+}
+
+// Unix only: the planted programs are shell scripts made executable.
 #[cfg(unix)]
 #[test]
-fn repository_config_cannot_run_programs() {
+fn the_repository_cannot_run_programs() {
     let s = sample();
     let marker = s.tmp.path().join("ran");
     let script = s.tmp.path().join("evil.sh");
-    write(
-        &script,
-        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", marker.display()),
-    );
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    plant_script(&script, &marker);
     let script = script.to_string_lossy().into_owned();
 
     // Every config that makes git run a program, plus attributes that
@@ -591,29 +654,277 @@ fn repository_config_cannot_run_programs() {
         ("diff.external", script.as_str()),
         ("gpg.program", script.as_str()),
         ("log.showSignature", "true"),
+        ("core.pager", script.as_str()),
+        ("pager.log", script.as_str()),
     ] {
         setup_git(&s.repo, &["config", key, value]);
     }
     for dir in [&s.repo, &s.agent] {
         write(&dir.join(".gitattributes"), "* filter=evil diff=evil\n");
     }
+    // Hooks in the default folder.
+    for hook in HOOKS {
+        plant_script(&s.repo.join(".git/hooks").join(hook), &marker);
+    }
 
-    // The trap works: unhardened git runs the planted script.
-    let _ = Command::new("git")
-        .arg("-C")
-        .arg(&s.agent)
-        .arg("status")
-        .output();
-    assert!(
-        marker.exists(),
-        "sanity check: plain git status should run the fsmonitor script"
-    );
+    // The traps work: unhardened git runs the planted programs.
+    let _ = plain_git(&s.agent).arg("status").output();
+    assert!(marker.exists(), "sanity: plain git status runs fsmonitor");
+    fs::remove_file(&marker).unwrap();
+    let oid = setup_git(&s.repo, &["rev-parse", "HEAD:a.txt"]);
+    plain_update_index(&s.agent, &s.tmp.path().join("sanity-index"), &oid);
+    assert!(marker.exists(), "sanity: plain update-index runs a hook");
     fs::remove_file(&marker).unwrap();
 
     run_everything(&s);
-    assert!(
-        !marker.exists(),
-        "a planted program ran: {}",
-        fs::read_to_string(&marker).unwrap_or_default()
+    assert_nothing_ran(&marker);
+
+    // Hooks in a folder the repository's own config points to.
+    let hooks = s.tmp.path().join("evil-hooks");
+    for hook in HOOKS {
+        plant_script(&hooks.join(hook), &marker);
+    }
+    setup_git(
+        &s.repo,
+        &["config", "core.hooksPath", &hooks.to_string_lossy()],
     );
+    plain_update_index(&s.agent, &s.tmp.path().join("sanity-index-2"), &oid);
+    assert!(marker.exists(), "sanity: plain git uses core.hooksPath");
+    fs::remove_file(&marker).unwrap();
+
+    run_everything(&s);
+    assert_nothing_ran(&marker);
+}
+
+// --- Review round 1: more untrusted-repository cases ----------------------
+
+/// The content the snapshot of `worktree` records for `path`.
+fn snapshot_blob(worktree: &Path, path: &str) -> Vec<u8> {
+    let snap = snapshot(&fs::canonicalize(worktree).unwrap()).unwrap();
+    let alt = snap.objects_dir().unwrap();
+    let out = Git::new(worktree)
+        .args(["ls-tree", "-z", &snap.tree, "--", path])
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &alt)
+        .run()
+        .unwrap();
+    let record = String::from_utf8_lossy(&out);
+    let oid = record.split(['\t', ' ']).nth(2).expect("path in snapshot");
+    Git::new(worktree)
+        .args(["cat-file", "blob", oid])
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &alt)
+        .run()
+        .unwrap()
+}
+
+// Unix only: Windows doesn't allow `"` or a carriage return in file names.
+#[cfg(unix)]
+#[test]
+fn file_names_cannot_make_git_read_another_file() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    write(&root.join("outside.txt"), "outside secret\n");
+    // Folder `"..` with file `outside.txt"`: git's --stdin-paths would
+    // unquote `"../outside.txt"` into `../outside.txt`.
+    write(&s.agent.join("\"..").join("outside.txt\""), "inside\n");
+    // A trailing carriage return, which git would drop.
+    write(&s.agent.join("note\r"), "with cr\n");
+    write(&s.agent.join("note"), "without cr\n");
+
+    assert_eq!(snapshot_blob(&s.agent, "\"../outside.txt\""), b"inside\n");
+    assert_eq!(snapshot_blob(&s.agent, "note\r"), b"with cr\n");
+    assert_eq!(snapshot_blob(&s.agent, "note"), b"without cr\n");
+}
+
+#[test]
+fn rejects_a_listed_worktree_of_another_repository() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    setup_git(root, &["init", "-q", "-b", "main", "other"]);
+    let other = root.join("other");
+    write(&other.join("private.txt"), "private\n");
+    setup_git(&other, &["add", "."]);
+    setup_git(&other, &["commit", "-q", "-m", "other"]);
+    // Metadata that makes git list `other` as a worktree of `repo`.
+    let fake = s.repo.join(".git/worktrees/fake");
+    write(
+        &fake.join("gitdir"),
+        format!("{}\n", other.join(".git").display()),
+    );
+    write(&fake.join("HEAD"), "ref: refs/heads/main\n");
+    write(&fake.join("commondir"), "../..\n");
+
+    let listed = listed_worktrees(&s.repo).unwrap();
+    assert!(
+        listed.iter().any(|w| Path::new(&w.path) == other),
+        "setup: git lists the fake worktree"
+    );
+    assert_eq!(list_worktrees(&s.repo).unwrap().len(), 2);
+    let err = changed_files(&s.repo, &rev("main"), &wt(&other)).unwrap_err();
+    assert!(err.contains("not a worktree"), "{err}");
+    assert!(file_contents(&s.repo, &rev("main"), &wt(&other), "private.txt", None).is_err());
+}
+
+#[test]
+fn rejects_a_worktree_whose_config_points_elsewhere() {
+    let s = sample();
+    let elsewhere = s.repo.parent().unwrap().join("elsewhere");
+    write(&elsewhere.join("private.txt"), "private\n");
+    setup_git(
+        &s.repo,
+        &["config", "core.worktree", &elsewhere.to_string_lossy()],
+    );
+    let err = changed_files(&s.repo, &rev("main"), &wt(&s.repo)).unwrap_err();
+    assert!(err.contains("not a worktree"), "{err}");
+}
+
+fn object_files(git_dir: &Path) -> usize {
+    tree_state(&git_dir.join("objects")).len()
+}
+
+#[test]
+fn never_fetches_missing_objects() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "uploadpack.allowFilter", "true"]);
+    let root = s.repo.parent().unwrap();
+    let url = format!("file://{}", s.repo.display());
+    setup_git(
+        root,
+        &[
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            "--no-checkout",
+            &url,
+            "partial",
+        ],
+    );
+    let partial = root.join("partial");
+    let before = object_files(&partial.join(".git"));
+
+    // The blob isn't in the clone: reading it must fail, not download it.
+    let err = file_contents(&partial, &rev("main"), &rev("main"), "a.txt", None).unwrap_err();
+    assert!(err.contains("isn't available locally"), "{err}");
+    assert_eq!(object_files(&partial.join(".git")), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn deadline_covers_children_that_keep_the_output_open() {
+    let tmp = TempDir::new("whylens-test").unwrap();
+    let start = Instant::now();
+    // The shell exits at once, but `sleep` keeps git's stdout open.
+    let err = Git::new(tmp.path())
+        .args(["-c", "alias.bg=!sleep 5 & echo started", "bg"])
+        .timeout(Duration::from_millis(500))
+        .run()
+        .unwrap_err();
+    assert!(err.contains("timed out"), "{err}");
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn caps_the_output() {
+    let err = Git::new(".")
+        .arg("--version")
+        .max_output(5)
+        .run()
+        .unwrap_err();
+    assert!(err.contains("output larger than 5 bytes"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_private_folder_must_belong_to_the_user_and_be_closed() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new("whylens-test").unwrap();
+
+    let fresh = tmp.path().join("fresh");
+    ensure_private_dir(&fresh).unwrap();
+    let mode = fs::metadata(&fresh).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    ensure_private_dir(&fresh).expect("an existing private folder is fine");
+
+    let open = tmp.path().join("open");
+    fs::create_dir(&open).unwrap();
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(ensure_private_dir(&open).is_err());
+
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&fresh, &link).unwrap();
+    assert!(ensure_private_dir(&link).is_err());
+
+    let file = tmp.path().join("file");
+    write(&file, "x");
+    assert!(ensure_private_dir(&file).is_err());
+
+    // Snapshots go inside the private folder.
+    let s = sample();
+    let snap = snapshot(&s.agent).unwrap();
+    let private = private_dir().unwrap();
+    assert!(snap.snapshot.as_ref().unwrap().path().starts_with(&private));
+    assert!(!private.join("no-hooks").exists());
+}
+
+#[test]
+fn parses_git_versions() {
+    assert_eq!(
+        parse_version("git version 2.54.0 (Apple Git-157)"),
+        Some((2, 54))
+    );
+    assert_eq!(parse_version("git version 2.45.1.windows.1"), Some((2, 45)));
+    assert_eq!(parse_version("git version 2.36.0"), Some((2, 36)));
+    assert_eq!(parse_version("not git"), None);
+    assert!((2, 35) < MIN_GIT_VERSION);
+    assert!((2, 36) >= MIN_GIT_VERSION);
+    ensure_supported_git().expect("the git on this machine is supported");
+}
+
+#[test]
+fn sparse_checkout_files_are_not_reported_deleted() {
+    let s = sample();
+    setup_git(&s.repo, &["sparse-checkout", "set", "--no-cone", "/a.txt"]);
+    assert!(!s.repo.join("b.txt").exists(), "setup: b.txt left the disk");
+
+    assert!(
+        changed_files(&s.repo, &rev("main"), &wt(&s.repo))
+            .unwrap()
+            .is_empty()
+    );
+    let c = file_contents(&s.repo, &rev("main"), &wt(&s.repo), "b.txt", None).unwrap();
+    assert_eq!(c.new, text("bravo\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn reads_only_the_file_that_was_checked() {
+    let tmp = TempDir::new("whylens-test").unwrap();
+    let dir = fs::canonicalize(tmp.path()).unwrap();
+    let file = dir.join("f.txt");
+    write(&file, "real\n");
+    let checked = fs::symlink_metadata(&file).unwrap();
+    assert_eq!(read_checked(&dir, &file, &checked, 100).unwrap(), b"real\n");
+    // Only `cap + 1` bytes are read.
+    assert_eq!(read_checked(&dir, &file, &checked, 2).unwrap(), b"rea");
+
+    // Replaced by another file after the check.
+    write(&dir.join("other.txt"), "other\n");
+    fs::rename(dir.join("other.txt"), &file).unwrap();
+    assert!(read_checked(&dir, &file, &checked, 100).is_err());
+
+    // Replaced by a symlink to a file outside.
+    let checked = fs::symlink_metadata(&file).unwrap();
+    write(&dir.join("secret.txt"), "secret\n");
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(dir.join("secret.txt"), &file).unwrap();
+    assert!(read_checked(&dir, &file, &checked, 100).is_err());
+
+    // A FIFO doesn't block the read.
+    let fifo = dir.join("fifo");
+    let c_path = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+    // SAFETY: valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    let checked = fs::symlink_metadata(&fifo).unwrap();
+    let start = Instant::now();
+    assert!(read_checked(&dir, &fifo, &checked, 100).is_err());
+    assert!(start.elapsed() < Duration::from_secs(1));
 }

@@ -1,42 +1,38 @@
 //! Read-only access to git through the `git` command.
 //!
-//! Whylens never writes to a repository it inspects. Some git commands that
-//! look read-only are not, and a repository's own config can make git run
-//! programs. So every git call goes through [`Git`], a hardened runner that:
-//!
-//! - stops "read" commands from rewriting `.git/index`
-//!   (`GIT_OPTIONAL_LOCKS=0`, `diff.autoRefreshIndex=false`,
-//!   `core.untrackedCache=false`, `core.splitIndex=false`);
-//! - stops repo config from running programs (`core.fsmonitor=false`,
-//!   `log.showSignature=false`, and `--no-ext-diff --no-textconv` on every
-//!   diff; worktree files are hashed with `--no-filters`, so clean filters
-//!   never run);
-//! - never fetches (`GIT_NO_LAZY_FETCH=1` for partial clones,
-//!   `GIT_TERMINAL_PROMPT=0`);
-//! - ignores `GIT_*` variables inherited from the environment;
-//! - kills git after a timeout, so a stalled git can't hang the app.
+//! Whylens never writes to a repository it inspects, and treats it as
+//! untrusted. Every git call goes through the hardened runner in
+//! [`runner`]; its module comment lists each protection and why.
 //!
 //! A comparison has two sides, A and B. Each is a revision (branch, commit)
-//! or a worktree, including its uncommitted and untracked files. A worktree
-//! is turned into a git tree without touching the repository: its files are
-//! hashed, the objects git doesn't already have go to a temporary object
-//! directory, and a temporary index builds the tree there. Diffs then read
-//! the repository plus that directory (as an alternate), so both sides are
-//! plain trees and git's own rename detection works for every combination.
+//! or a worktree, including its uncommitted and untracked files (ignored
+//! files are left out, like `git status`). A worktree is turned into a git
+//! tree without touching the repository: its files are hashed, the objects
+//! git doesn't already have go to a temporary object directory, and a
+//! temporary index builds the tree there. Diffs then read the repository
+//! plus that directory (as an alternate), so both sides are plain trees and
+//! git's own rename detection works for every combination.
+//!
+//! Worktree files are read only if git lists them (tracked, or untracked
+//! and not ignored), never through a symlink, never from a FIFO or device,
+//! and only if the file opened is the one that was checked.
 
+mod runner;
+mod temp;
+
+pub use runner::version;
+pub use temp::remove_stale_snapshots;
+
+use runner::{DIFF_FLAGS, Git, MAX_OUTPUT, ensure_supported_git};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
 
-/// Timeout for one ordinary git call.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Timeout for hashing a whole worktree.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Larger files are reported as too large instead of being returned.
@@ -44,201 +40,6 @@ pub const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
 /// Git's own binary check looks for a NUL byte in the first 8000 bytes.
 const BINARY_CHECK_BYTES: usize = 8000;
 const MAX_COMMITS: u32 = 1000;
-/// Name prefix of the temporary folders that hold worktree snapshots.
-const SNAPSHOT_PREFIX: &str = "whylens-snapshot";
-/// A snapshot folder older than this is a leftover: a snapshot lives only
-/// for one comparison (seconds), so a running comparison is never touched.
-const STALE_SNAPSHOT_AGE: Duration = Duration::from_secs(60 * 60);
-
-/// `-c` settings passed to every git call. They override every config file.
-const HARDENED_CONFIG: &[&str] = &[
-    "core.fsmonitor=false",
-    "diff.autoRefreshIndex=false",
-    "core.untrackedCache=false",
-    "core.splitIndex=false",
-    "log.showSignature=false",
-    "core.quotePath=false",
-];
-
-/// Environment set on every git call, after removing all inherited `GIT_*`.
-const HARDENED_ENV: &[(&str, &str)] = &[
-    ("GIT_OPTIONAL_LOCKS", "0"),
-    ("GIT_NO_LAZY_FETCH", "1"),
-    ("GIT_TERMINAL_PROMPT", "0"),
-    ("GIT_LITERAL_PATHSPECS", "1"),
-    ("GIT_PAGER", "cat"),
-];
-
-/// Flags added to every `git diff`: no external diff tool, no textconv.
-const DIFF_FLAGS: &[&str] = &["--no-ext-diff", "--no-textconv", "--no-color"];
-
-// ---------------------------------------------------------------------------
-// Hardened runner
-// ---------------------------------------------------------------------------
-
-/// One hardened git call. Every git command in Whylens goes through this.
-pub(crate) struct Git {
-    dir: PathBuf,
-    args: Vec<OsString>,
-    env: Vec<(OsString, OsString)>,
-    stdin: Option<Vec<u8>>,
-    timeout: Duration,
-}
-
-impl Git {
-    /// A git call that runs in `dir` (`git -C <dir>`).
-    pub(crate) fn new(dir: impl Into<PathBuf>) -> Self {
-        Self {
-            dir: dir.into(),
-            args: Vec::new(),
-            env: Vec::new(),
-            stdin: None,
-            timeout: DEFAULT_TIMEOUT,
-        }
-    }
-
-    pub(crate) fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
-        self.args.push(arg.as_ref().to_owned());
-        self
-    }
-
-    pub(crate) fn args<I, S>(mut self, args: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<OsStr>,
-    {
-        self.args
-            .extend(args.into_iter().map(|a| a.as_ref().to_owned()));
-        self
-    }
-
-    pub(crate) fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
-        self.env
-            .push((key.as_ref().to_owned(), value.as_ref().to_owned()));
-        self
-    }
-
-    pub(crate) fn stdin(mut self, data: Vec<u8>) -> Self {
-        self.stdin = Some(data);
-        self
-    }
-
-    pub(crate) fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
-
-    fn command(&self) -> Command {
-        let mut cmd = Command::new("git");
-        for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("GIT_") {
-                cmd.env_remove(&key);
-            }
-        }
-        for (key, value) in HARDENED_ENV {
-            cmd.env(key, value);
-        }
-        for (key, value) in &self.env {
-            cmd.env(key, value);
-        }
-        cmd.arg("-C").arg(&self.dir);
-        for setting in HARDENED_CONFIG {
-            cmd.arg("-c").arg(setting);
-        }
-        cmd.args(&self.args);
-        cmd
-    }
-
-    /// Name of the git subcommand, for error messages.
-    fn name(&self) -> String {
-        self.args
-            .first()
-            .map(|a| a.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    }
-
-    /// Runs git and returns its stdout. Fails on a non-zero exit or timeout.
-    pub(crate) fn run(self) -> Result<Vec<u8>, String> {
-        let name = self.name();
-        let mut cmd = self.command();
-        cmd.stdin(if self.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-        let mut child = cmd.spawn().map_err(|e| format!("could not run git: {e}"))?;
-
-        // Pipes are drained in threads so git never blocks on a full pipe.
-        if let (Some(data), Some(mut pipe)) = (self.stdin, child.stdin.take()) {
-            thread::spawn(move || {
-                // Git may exit before reading everything; that's not an error here.
-                let _ = pipe.write_all(&data);
-            });
-        }
-        let stdout = read_in_thread(child.stdout.take());
-        let stderr = read_in_thread(child.stderr.take());
-
-        let deadline = Instant::now() + self.timeout;
-        let mut pause = Duration::from_millis(1);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {}
-                Err(e) => return Err(format!("git {name}: {e}")),
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                // The reader threads aren't joined: a grandchild may still
-                // hold the pipes open.
-                return Err(format!(
-                    "git {name} timed out after {}s",
-                    self.timeout.as_secs_f32()
-                ));
-            }
-            thread::sleep(pause);
-            pause = (pause * 2).min(Duration::from_millis(50));
-        };
-
-        let stdout = stdout.join().unwrap_or_default();
-        let stderr = stderr.join().unwrap_or_default();
-        if !status.success() {
-            return Err(format!(
-                "git {name} failed: {}",
-                String::from_utf8_lossy(&stderr).trim()
-            ));
-        }
-        Ok(stdout)
-    }
-}
-
-fn read_in_thread<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
-        buf
-    })
-}
-
-/// `git diff` with the hardened diff flags, reading extra object directories.
-fn diff(repo: &Path, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut git = Git::new(repo).arg("diff").args(DIFF_FLAGS).args(args);
-    if let Some(alt) = alternates {
-        git = git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alt);
-    }
-    git.run()
-}
-
-/// Returns the output of `git --version`, e.g. `git version 2.50.1`.
-pub fn version() -> Result<String, String> {
-    let out = Git::new(".").arg("--version").run()?;
-    Ok(String::from_utf8_lossy(&out).trim().to_string())
-}
 
 // ---------------------------------------------------------------------------
 // Types shared with the UI
@@ -340,6 +141,7 @@ pub struct FileContents {
 
 /// Local and remote-tracking branches.
 pub fn list_branches(repo: &Path) -> Result<Vec<Branch>, String> {
+    ensure_supported_git()?;
     let out = Git::new(repo)
         .args([
             "for-each-ref",
@@ -379,6 +181,7 @@ pub fn list_branches(repo: &Path) -> Result<Vec<Branch>, String> {
 
 /// The most recent commits reachable from `rev`, newest first.
 pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
+    ensure_supported_git()?;
     check_rev(rev)?;
     let limit = limit.clamp(1, MAX_COMMITS);
     let out = Git::new(repo)
@@ -412,8 +215,20 @@ pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, S
 }
 
 /// The repository's worktrees, main worktree first. Bare and prunable
-/// (missing) worktrees are left out.
+/// (missing) worktrees are left out, and so is any entry that isn't really
+/// a worktree of this repository (see [`is_own_worktree`]).
 pub fn list_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
+    ensure_supported_git()?;
+    let common = common_dir(repo)?;
+    Ok(listed_worktrees(repo)?
+        .into_iter()
+        .filter(|wt| is_own_worktree(&common, Path::new(&wt.path)))
+        .collect())
+}
+
+/// What `git worktree list` says, unchecked: the repository's metadata can
+/// list any folder.
+fn listed_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
     let out = Git::new(repo)
         .args(["worktree", "list", "--porcelain", "-z"])
         .run()?;
@@ -470,12 +285,45 @@ fn is_null_oid(oid: &str) -> bool {
     !oid.is_empty() && oid.bytes().all(|b| b == b'0')
 }
 
+/// The repository's common git folder (shared by all its worktrees).
+fn common_dir(dir: &Path) -> Result<PathBuf, String> {
+    let out = Git::new(dir)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .run()?;
+    let path = String::from_utf8_lossy(&out)
+        .trim_end_matches('\n')
+        .to_string();
+    fs::canonicalize(&path).map_err(|e| format!("git folder {path}: {e}"))
+}
+
+/// True when git, run in `path`, sees `path` as its top folder and uses the
+/// repository's git folder (`common`). A crafted repository can list
+/// another project as one of its worktrees, or point `core.worktree`
+/// elsewhere; both fail this check.
+fn is_own_worktree(common: &Path, path: &Path) -> bool {
+    let Ok(path) = fs::canonicalize(path) else {
+        return false;
+    };
+    let Ok(out) = Git::new(&path)
+        .args(["rev-parse", "--path-format=absolute", "--show-toplevel"])
+        .run()
+    else {
+        return false;
+    };
+    let top = String::from_utf8_lossy(&out)
+        .trim_end_matches('\n')
+        .to_string();
+    fs::canonicalize(top).is_ok_and(|top| top == path)
+        && common_dir(&path).is_ok_and(|c| c == common)
+}
+
 // ---------------------------------------------------------------------------
 // Comparing
 // ---------------------------------------------------------------------------
 
 /// The files that differ between A and B, with git's rename detection.
 pub fn changed_files(repo: &Path, a: &Side, b: &Side) -> Result<Vec<ChangedFile>, String> {
+    ensure_supported_git()?;
     let a = resolve(repo, a)?;
     let b = resolve(repo, b)?;
     let alternates = alternates(&[&a, &b])?;
@@ -509,10 +357,20 @@ pub fn file_contents(
     path: &str,
     old_path: Option<&str>,
 ) -> Result<FileContents, String> {
+    ensure_supported_git()?;
     Ok(FileContents {
         old: read_file(repo, a, old_path.unwrap_or(path))?,
         new: read_file(repo, b, path)?,
     })
+}
+
+/// `git diff` with the hardened diff flags, reading extra object directories.
+fn diff(repo: &Path, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut git = Git::new(repo).arg("diff").args(DIFF_FLAGS).args(args);
+    if let Some(alt) = alternates {
+        git = git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alt);
+    }
+    git.run()
 }
 
 /// A side turned into a git tree. `snapshot` holds the temporary object
@@ -561,13 +419,16 @@ fn alternates(sides: &[&Resolved]) -> Result<Option<OsString>, String> {
 /// The canonical path of the worktree of `repo` at `path`. Rejects any
 /// folder that isn't one of the repository's worktrees.
 fn find_worktree(repo: &Path, path: &str) -> Result<PathBuf, String> {
+    let not_ours = || format!("{path} is not a worktree of this repository");
     let wanted = fs::canonicalize(path).map_err(|e| format!("worktree {path}: {e}"))?;
-    for wt in list_worktrees(repo)? {
-        if fs::canonicalize(&wt.path).is_ok_and(|p| p == wanted) {
-            return Ok(wanted);
-        }
+    let listed = listed_worktrees(repo)?
+        .iter()
+        .any(|wt| fs::canonicalize(&wt.path).is_ok_and(|p| p == wanted));
+    if listed && is_own_worktree(&common_dir(repo)?, &wanted) {
+        Ok(wanted)
+    } else {
+        Err(not_ours())
     }
-    Err(format!("{path} is not a worktree of this repository"))
 }
 
 // ---------------------------------------------------------------------------
@@ -580,8 +441,9 @@ enum Source {
     Oid(String),
     /// A regular file, hashed by git from its path.
     File,
-    /// Content hashed from bytes: symlink targets, and files whose path
-    /// can't go through `--stdin-paths` (it contains a newline).
+    /// Content hashed from bytes Whylens read itself: symlink targets, and
+    /// files whose name git's `--stdin-paths` would change (a newline or a
+    /// carriage return in it).
     Bytes(Vec<u8>),
 }
 
@@ -590,10 +452,34 @@ struct Entry {
     source: Source,
 }
 
+/// One line of `git ls-files -s -t`: "<tag> <mode> <oid> <stage>\t<path>".
+struct IndexEntry<'a> {
+    tag: &'a str,
+    mode: &'a str,
+    oid: &'a str,
+    path: &'a str,
+}
+
+fn parse_index_entry(record: &str) -> Result<IndexEntry<'_>, String> {
+    let bad = || format!("unexpected git ls-files output: {record:?}");
+    let (meta, path) = record.split_once('\t').ok_or_else(bad)?;
+    let fields: Vec<&str> = meta.split(' ').collect();
+    let [tag, mode, oid, _stage] = fields[..] else {
+        return Err(bad());
+    };
+    Ok(IndexEntry {
+        tag,
+        mode,
+        oid,
+        path,
+    })
+}
+
 /// Turns a worktree's files (tracked, staged, modified, untracked; not
 /// ignored) into a git tree without writing to the repository.
 fn snapshot(worktree: &Path) -> Result<Resolved, String> {
-    let tmp = TempDir::new(SNAPSHOT_PREFIX).map_err(|e| format!("temporary folder: {e}"))?;
+    let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
+        .map_err(|e| format!("temporary folder: {e}"))?;
     let objects = tmp.path().join("objects");
     fs::create_dir(&objects).map_err(|e| format!("temporary folder: {e}"))?;
     let index = tmp.path().join("index");
@@ -601,41 +487,35 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
     let mut symlink_dirs: HashMap<PathBuf, bool> = HashMap::new();
 
-    // Tracked files: "<tag> <mode> <oid> <stage>\t<path>".
     let cached = Git::new(worktree)
         .args(["ls-files", "-z", "-s", "-t"])
         .run()?;
     for record in split_nul(&cached) {
         let record = String::from_utf8_lossy(record);
-        let Some((meta, path)) = record.split_once('\t') else {
-            continue;
-        };
-        if entries.contains_key(path) {
+        let entry = parse_index_entry(&record)?;
+        if entries.contains_key(entry.path) {
             continue; // Unmerged paths have one entry per stage.
         }
-        let fields: Vec<&str> = meta.split(' ').collect();
-        let [tag, mode, oid, _stage] = fields[..] else {
-            return Err(format!("unexpected git ls-files output: {record:?}"));
-        };
-        if mode == "160000" || tag == "S" {
-            let mode = if mode == "160000" {
+        // Submodules and sparse entries: what the index says.
+        if entry.mode == "160000" || entry.tag == "S" {
+            let mode = if entry.mode == "160000" {
                 "160000"
             } else {
-                index_mode(mode)
+                index_mode(entry.mode)
             };
             entries.insert(
-                path.to_string(),
+                entry.path.to_string(),
                 Entry {
                     mode,
-                    source: Source::Oid(oid.to_string()),
+                    source: Source::Oid(entry.oid.to_string()),
                 },
             );
             continue;
         }
         add_from_disk(
             worktree,
-            path,
-            Some(index_mode(mode)),
+            entry.path,
+            Some(index_mode(entry.mode)),
             &mut entries,
             &mut symlink_dirs,
         )?;
@@ -693,9 +573,9 @@ fn index_mode(mode: &str) -> &'static str {
     }
 }
 
-/// Adds the file at `path` as it is on disk. Deleted files, directories and
-/// files under a symlinked directory (outside the worktree) are skipped.
-/// `tracked_mode` is the file's mode in the index, for a tracked file.
+/// Adds the file at `path` as it is on disk. Deleted files, directories,
+/// special files and files under a symlinked directory (outside the
+/// worktree) are skipped. `tracked_mode` is the index's mode, if tracked.
 fn add_from_disk(
     worktree: &Path,
     path: &str,
@@ -720,8 +600,12 @@ fn add_from_disk(
         }
     } else if meta.is_file() {
         let mode = file_mode(&meta, tracked_mode);
-        let source = if path.contains('\n') {
-            Source::Bytes(fs::read(&full).map_err(|e| format!("{path}: {e}"))?)
+        let source = if path.contains(['\n', '\r']) {
+            let bytes = read_checked(worktree, &full, &meta, MAX_OUTPUT as u64)?;
+            if bytes.len() > MAX_OUTPUT {
+                return Err(format!("{path}: too large"));
+            }
+            Source::Bytes(bytes)
         } else {
             Source::File
         };
@@ -804,12 +688,17 @@ fn hash_entries(
 
 /// `git hash-object --no-filters` on many paths: no clean filters run.
 /// With `write_to`, objects are written there instead of the repository.
+///
+/// Each path is sent as `./<path>`: git's `--stdin-paths` unquotes a line
+/// that starts with `"`, which would let a file named `"../x"` make git
+/// read `../x`, outside the worktree. Paths with a newline or a carriage
+/// return (which git would also change) never get here: see [`Source`].
 fn hash_paths(
     worktree: &Path,
     write_to: Option<&Path>,
     paths: &[&String],
 ) -> Result<Vec<String>, String> {
-    let stdin = paths.iter().fold(String::new(), |s, p| s + p + "\n");
+    let stdin = paths.iter().fold(String::new(), |s, p| s + "./" + p + "\n");
     let mut git = Git::new(worktree).args(["hash-object", "--no-filters", "--stdin-paths"]);
     if let Some(objects) = write_to {
         git = git.arg("-w").env("GIT_OBJECT_DIRECTORY", objects);
@@ -877,39 +766,88 @@ fn read_file_at_rev(repo: &Path, rev: &str, path: &str) -> Result<FileContent, S
     };
     match kind {
         "blob" => {}
-        "commit" => {
-            return Ok(FileContent::Text {
-                text: format!("Subproject commit {oid}\n"),
-            });
-        }
+        "commit" => return Ok(submodule(oid)),
         _ => return Ok(FileContent::Missing),
     }
-    let size: u64 = size
-        .parse()
-        .map_err(|_| format!("unexpected git ls-tree size: {size:?}"))?;
+    // Git can't size an object it doesn't have (e.g. in a partial clone);
+    // Whylens never downloads it.
+    let size: u64 = size.parse().map_err(|_| not_available(path))?;
+    read_blob(repo, oid, Some(size))
+}
+
+fn not_available(path: &str) -> String {
+    format!(
+        "{path}: the content isn't available locally (partial clone?); Whylens doesn't download it"
+    )
+}
+
+/// A blob's content; `size` is looked up when not known yet.
+fn read_blob(dir: &Path, oid: &str, size: Option<u64>) -> Result<FileContent, String> {
+    let size = match size {
+        Some(size) => size,
+        None => {
+            let out = Git::new(dir).args(["cat-file", "-s", oid]).run()?;
+            String::from_utf8_lossy(&out)
+                .trim()
+                .parse()
+                .map_err(|_| format!("unexpected git cat-file size for {oid}"))?
+        }
+    };
     if size > MAX_FILE_SIZE {
         return Ok(FileContent::TooLarge { size });
     }
-    let bytes = Git::new(repo).args(["cat-file", "blob", oid]).run()?;
+    let bytes = Git::new(dir).args(["cat-file", "blob", oid]).run()?;
     Ok(classify(bytes))
 }
 
+/// How a submodule shows on both sides: the commit it points to.
+fn submodule(oid: &str) -> FileContent {
+    FileContent::Text {
+        text: format!("Subproject commit {oid}\n"),
+    }
+}
+
+/// A worktree file, read the same way the snapshot reads it, so the list
+/// and the preview agree.
 fn read_file_in_worktree(worktree: &Path, path: &str) -> Result<FileContent, String> {
-    // Only files Whylens would list: tracked or untracked. Anything else,
-    // e.g. an ignored `.env`, is missing on this side and never read.
-    let listed = Git::new(worktree)
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            path,
-        ])
+    let cached = Git::new(worktree)
+        .args(["ls-files", "-z", "-s", "-t", "--", path])
         .run()?;
-    if !split_nul(&listed).any(|p| p == path.as_bytes()) {
-        return Ok(FileContent::Missing);
+    let mut tracked = None;
+    for record in split_nul(&cached) {
+        let record = String::from_utf8_lossy(record);
+        let entry = parse_index_entry(&record)?;
+        if entry.path == path {
+            tracked = Some((
+                entry.tag.to_string(),
+                entry.mode.to_string(),
+                entry.oid.to_string(),
+            ));
+            break;
+        }
+    }
+    match &tracked {
+        Some((_, mode, oid)) if mode == "160000" => return Ok(submodule(oid)),
+        // Sparse checkout: not on disk, the index has the content.
+        Some((tag, _, oid)) if tag == "S" => return read_blob(worktree, oid, None),
+        Some(_) => {}
+        None => {
+            // Untracked: only if not ignored. An ignored file (e.g. `.env`)
+            // is missing on this side and never read.
+            let others = Git::new(worktree)
+                .args([
+                    "ls-files",
+                    "-z",
+                    "--others",
+                    "--exclude-standard",
+                    "--",
+                    path,
+                ])
+                .run()?;
+            if !split_nul(&others).any(|p| p == path.as_bytes()) {
+                return Ok(FileContent::Missing);
+            }
+        }
     }
     if has_symlink_parent(worktree, path, &mut HashMap::new()) {
         return Ok(FileContent::Missing);
@@ -927,11 +865,63 @@ fn read_file_in_worktree(worktree: &Path, path: &str) -> Result<FileContent, Str
     if !meta.is_file() {
         return Ok(FileContent::Missing);
     }
-    if meta.len() > MAX_FILE_SIZE {
-        return Ok(FileContent::TooLarge { size: meta.len() });
+    let bytes = read_checked(worktree, &full, &meta, MAX_FILE_SIZE)?;
+    if bytes.len() as u64 > MAX_FILE_SIZE {
+        return Ok(FileContent::TooLarge {
+            size: meta.len().max(bytes.len() as u64),
+        });
     }
-    let bytes = fs::read(&full).map_err(|e| format!("{path}: {e}"))?;
     Ok(classify(bytes))
+}
+
+/// Reads at most `cap + 1` bytes of the regular file at `full`, which
+/// `checked` (from `symlink_metadata`) described. Between that check and
+/// the read, a running agent could swap the file. So the file is opened
+/// without following a symlink and without blocking on a FIFO, and must be
+/// the same regular file, still inside `worktree` (canonical).
+fn read_checked(
+    worktree: &Path,
+    full: &Path,
+    checked: &fs::Metadata,
+    cap: u64,
+) -> Result<Vec<u8>, String> {
+    let changed = || format!("{} changed while being read; try again", full.display());
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(full).map_err(|_| changed())?;
+    let opened = file.metadata().map_err(|_| changed())?;
+    if !opened.is_file() || !same_file(&opened, checked) {
+        return Err(changed());
+    }
+    // A parent folder swapped for a symlink would put the file elsewhere.
+    let canonical = fs::canonicalize(full).map_err(|_| changed())?;
+    let still_here = canonical.starts_with(worktree)
+        && fs::metadata(&canonical).is_ok_and(|m| same_file(&m, &opened));
+    if !still_here {
+        return Err(changed());
+    }
+    let mut bytes = Vec::new();
+    file.take(cap + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{}: {e}", full.display()))?;
+    Ok(bytes)
+}
+
+#[cfg(unix)]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+/// Without file ids in std on Windows, compare what is available.
+#[cfg(not(unix))]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 
 fn classify(bytes: Vec<u8>) -> FileContent {
@@ -1079,92 +1069,6 @@ fn path_bytes(path: &Path) -> Vec<u8> {
 #[cfg(not(unix))]
 fn path_bytes(path: &Path) -> Vec<u8> {
     path.to_string_lossy().replace('\\', "/").into_bytes()
-}
-
-// ---------------------------------------------------------------------------
-// Temporary directory
-// ---------------------------------------------------------------------------
-
-/// A private temporary directory, deleted on drop.
-pub(crate) struct TempDir(PathBuf);
-
-impl TempDir {
-    pub(crate) fn new(prefix: &str) -> io::Result<Self> {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        for _ in 0..100 {
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("{prefix}-{}-{nanos}-{n}", std::process::id()));
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            match builder.create(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        Err(io::Error::other("could not create a temporary directory"))
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Deletes snapshot folders left behind in the system temp folder, e.g. by
-/// a crash or a force quit in the middle of a comparison (then `Drop` never
-/// runs). Called once at app start; returns how many folders were deleted.
-/// Not every OS cleans its temp folder (Windows doesn't), so the app does.
-pub fn remove_stale_snapshots() -> usize {
-    remove_stale_dirs(
-        &std::env::temp_dir(),
-        SNAPSHOT_PREFIX,
-        STALE_SNAPSHOT_AGE,
-        SystemTime::now(),
-    )
-}
-
-/// Deletes the folders in `base` named `<prefix>-…` that are older than
-/// `max_age` at `now`. Symlinks and files are left alone, and folders that
-/// can't be deleted (e.g. another user's, in a shared `/tmp`) are skipped.
-fn remove_stale_dirs(base: &Path, prefix: &str, max_age: Duration, now: SystemTime) -> usize {
-    let Ok(entries) = fs::read_dir(base) else {
-        return 0;
-    };
-    let prefix = format!("{prefix}-");
-    let mut removed = 0;
-    for entry in entries.flatten() {
-        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        let stale = meta
-            .modified()
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|age| age > max_age);
-        if meta.is_dir() && stale && fs::remove_dir_all(&path).is_ok() {
-            removed += 1;
-        }
-    }
-    removed
 }
 
 #[cfg(test)]
