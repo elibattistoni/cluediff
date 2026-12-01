@@ -26,8 +26,10 @@ Requirements:
   cargo --version
   ```
 
-- `git` 2.36 or newer on the `PATH` (`git --version`). Whylens refuses older versions with
-  a clear error.
+- `git` 2.45 or newer on the `PATH` (`git --version`): Whylens needs its
+  `--no-lazy-fetch` switch and refuses older versions with a clear error. Recent macOS
+  (Xcode Command Line Tools) has a new enough git; some Linux distributions ship an older
+  one (e.g. Ubuntu 24.04 has 2.43) and need a newer git first.
 
 Then:
 
@@ -88,10 +90,10 @@ Decisions:
 - **One hardened git runner.** Every git call goes through `Git` in `git/runner.rs`;
   never call `Command::new("git")` anywhere else. Each call: avoids index writes on
   reads; turns off the fsmonitor, pager, filters, external diff, textconv and hook
-  folders the repository configures; blocks every network transport and remote helper
-  with a protocol allowlist (`GIT_ALLOW_PROTOCOL`) holding one random name, new for each
-  run, that no transport or helper can have and the repository's config can't override;
-  ignores inherited `GIT_*` variables; caps output at 64 MiB; and has
+  folders the repository configures; never fetches (`--no-lazy-fetch`: a partial clone's
+  missing objects stay missing), and as a second line blocks every network transport and
+  remote helper with a protocol allowlist (`GIT_ALLOW_PROTOCOL`) holding one random,
+  unguessable name per run, which the repository's config can't override; ignores inherited `GIT_*` variables; caps output at 64 MiB; and has
   one deadline for the whole call, after which git (on Unix its whole process group) is
   killed. The module comment lists each setting and why.
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
