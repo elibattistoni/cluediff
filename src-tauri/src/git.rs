@@ -113,14 +113,99 @@ pub enum ChangeKind {
     TypeChanged,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// A file that differs between A and B.
+///
+/// Paths are kept as git stores them: bytes, which need not be UTF-8 (Linux
+/// allows any bytes but `/` and NUL in a file name). Turning them into text
+/// would give two names the same text, or a name no file has. The page gets
+/// a display label for each path and an [`id`](Self::id) that names this
+/// file exactly (see the `Serialize` impl).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedFile {
     pub kind: ChangeKind,
     /// Path in B (in A for a deleted file).
-    pub path: String,
+    pub path: Vec<u8>,
     /// Path in A, for renamed and copied files.
-    pub old_path: Option<String>,
+    pub old_path: Option<Vec<u8>>,
+    /// The file in A and in B, as the comparison saw them.
+    old: Blob,
+    new: Blob,
+}
+
+/// One side of a changed file, from `git diff --raw`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Blob {
+    /// Git mode; [`NO_MODE`] when the file doesn't exist on this side.
+    mode: String,
+    oid: String,
+}
+
+/// `git diff --raw`'s mode for "no file on this side".
+const NO_MODE: &str = "000000";
+
+impl ChangedFile {
+    /// Names this file exactly, among the files of any comparison: two
+    /// different paths (or old paths) never share an id. It depends only on
+    /// the paths, so the page keeps its selection after a Refresh. A UTF-8
+    /// path without `\` is its own id.
+    pub fn id(&self) -> String {
+        file_id(self.old_path.as_deref(), &self.path)
+    }
+}
+
+/// What the page gets for a changed file: its id, and labels to display.
+impl Serialize for ChangedFile {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ForPage {
+            kind: ChangeKind,
+            id: String,
+            path: String,
+            old_path: Option<String>,
+        }
+        ForPage {
+            kind: self.kind,
+            id: self.id(),
+            path: label(&self.path),
+            old_path: self.old_path.as_deref().map(label),
+        }
+        .serialize(serializer)
+    }
+}
+
+/// A git path as text for display: valid UTF-8 as it is, every other byte
+/// as `\xFF`. Two paths can share a label (a file may really be named
+/// `a\xFF`): use [`file_id`] to tell them apart.
+pub fn label(path: &[u8]) -> String {
+    escape(path, false)
+}
+
+/// [`ChangedFile::id`]: each path escaped like [`label`], with `\` also
+/// escaped (as `\\`) so that no two paths share an escape; a rename or copy
+/// joins its old path and path with a NUL, which no git path contains.
+fn file_id(old_path: Option<&[u8]>, path: &[u8]) -> String {
+    match old_path {
+        Some(old) => format!("{}\0{}", escape(old, true), escape(path, true)),
+        None => escape(path, true),
+    }
+}
+
+fn escape(path: &[u8], backslash: bool) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(path.len());
+    for chunk in path.utf8_chunks() {
+        if backslash {
+            out.push_str(&chunk.valid().replace('\\', "\\\\"));
+        } else {
+            out.push_str(chunk.valid());
+        }
+        for byte in chunk.invalid() {
+            // Writing to a String never fails.
+            let _ = write!(out, "\\x{byte:02X}");
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -590,12 +675,14 @@ pub fn compare(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
     let alternates = alternates(&[&a, &b])?;
     let trees = [a.tree.as_str(), b.tree.as_str()];
 
-    let name_status = diff(
+    // `--raw` gives each file's mode and object id on both sides: previews
+    // read those objects, and never hand a path back to git.
+    let raw = diff(
         repo,
         &alternates,
-        &[&["--name-status", "-z", "-M"][..], &trees].concat(),
+        &[&["--raw", "-z", "--no-abbrev", "-M"][..], &trees].concat(),
     )?;
-    let files = parse_name_status(&name_status)?;
+    let files = parse_raw(&raw)?;
     Ok(Comparison {
         repo: repo.to_path_buf(),
         a,
@@ -611,29 +698,22 @@ impl Comparison {
         &self.files
     }
 
-    /// The old content (in A) and the new content (in B) of one file of
-    /// [`files`](Self::files), as the comparison saw them. `old_path` is the
-    /// path in A of a renamed or copied file. Any other file is refused: the
-    /// page reads only what the list shows.
-    pub fn file_contents(
-        &self,
-        path: &str,
-        old_path: Option<&str>,
-    ) -> Result<FileContents, String> {
-        let listed = self
-            .files
-            .iter()
-            .any(|f| f.path == path && f.old_path.as_deref() == old_path);
-        if !listed {
-            return Err(format!("{path:?} is not a changed file of this comparison"));
-        }
+    /// The old content (in A) and the new content (in B) of the file of
+    /// [`files`](Self::files) with this [`id`](ChangedFile::id), as the
+    /// comparison saw them. Any other id is refused: the page reads only
+    /// what the list shows.
+    pub fn file_contents(&self, id: &str) -> Result<FileContents, String> {
+        let Some(file) = self.files.iter().find(|f| f.id() == id) else {
+            return Err(format!("{id:?} is not a changed file of this comparison"));
+        };
         for side in [&self.a, &self.b] {
             side.keep_snapshot()?;
         }
+        let old_path = file.old_path.as_deref().unwrap_or(&file.path);
         let contents = (|| {
             Ok(FileContents {
-                old: self.read(&self.a, old_path.unwrap_or(path))?,
-                new: self.read(&self.b, path)?,
+                old: self.read(&self.a, &file.old, old_path)?,
+                new: self.read(&self.b, &file.new, &file.path)?,
             })
         })();
         // A snapshot folder removed while reading (e.g. by another window's
@@ -652,45 +732,39 @@ impl Comparison {
         })
     }
 
-    /// The content of `path` in one side's tree.
-    fn read(&self, side: &Resolved, path: &str) -> Result<FileContent, String> {
-        // "<mode> <type> <oid> <size>\t<path>"
+    /// The content of one side of a changed file: `blob` is that side as the
+    /// diff listed it, at `path` in that side's tree.
+    fn read(&self, side: &Resolved, blob: &Blob, path: &[u8]) -> Result<FileContent, String> {
+        match blob.mode.as_str() {
+            NO_MODE => return Ok(FileContent::Missing),
+            "160000" => return Ok(submodule(&blob.oid)),
+            _ => {}
+        }
+        // "<oid> blob <size>", or "<oid> missing" for an object git doesn't
+        // have (e.g. in a partial clone): Whylens never downloads it.
         let out = self
             .git()
-            .args(["ls-tree", "-l", "-z", "--full-tree", "--end-of-options"])
-            .arg(&side.tree)
-            .args(["--", path])
+            .args(["cat-file", "--batch-check"])
+            .stdin(format!("{}\n", blob.oid).into_bytes())
             .run()?;
-        let Some(record) = split_nul(&out).next() else {
-            return Ok(FileContent::Missing);
+        let line = output_line(&out);
+        let unexpected = || format!("unexpected git cat-file output: {line:?}");
+        let size: u64 = match line.split(' ').collect::<Vec<_>>()[..] {
+            [_, "blob", size] => size.parse().map_err(|_| unexpected())?,
+            [_, "missing"] => return Err(not_available(path)),
+            _ => return Err(unexpected()),
         };
-        let record = String::from_utf8_lossy(record);
-        let Some((meta, found)) = record.split_once('\t') else {
-            return Err(format!("unexpected git ls-tree output: {record:?}"));
-        };
-        if found != path {
-            return Ok(FileContent::Missing);
-        }
-        let fields: Vec<&str> = meta.split_whitespace().collect();
-        let [_mode, kind, oid, size] = fields[..] else {
-            return Err(format!("unexpected git ls-tree output: {record:?}"));
-        };
-        match kind {
-            "blob" => {}
-            "commit" => return Ok(submodule(oid)),
-            _ => return Ok(FileContent::Missing),
-        }
-        // Git can't size an object it doesn't have (e.g. in a partial
-        // clone); Whylens never downloads it.
-        let size: u64 = size.parse().map_err(|_| not_available(path))?;
         if size > MAX_FILE_SIZE {
             return Ok(FileContent::TooLarge { size });
         }
         if side.unchecked.contains(path) {
             // Listed as too large, now small: it changed while being hashed.
-            return Err(format!("{path} changed while being read; press Refresh"));
+            return Err(format!(
+                "{} changed while being read; press Refresh",
+                label(path)
+            ));
         }
-        let bytes = self.git().args(["cat-file", "blob", oid]).run()?;
+        let bytes = self.git().args(["cat-file", "blob", &blob.oid]).run()?;
         Ok(classify(bytes))
     }
 
@@ -720,7 +794,7 @@ struct Resolved {
     snapshot: Option<TempDir>,
     /// Worktree files written without Whylens' checks because they were too
     /// large to preview (see [`hash_entries`]): previews never show them.
-    unchecked: HashSet<String>,
+    unchecked: HashSet<Vec<u8>>,
 }
 
 impl Resolved {
@@ -836,17 +910,25 @@ struct Entry {
     source: Source,
 }
 
+/// Snapshot entries by path, as git stores it (bytes: see [`ChangedFile`]).
+type Entries = BTreeMap<Vec<u8>, Entry>;
+
+/// Object ids of snapshot entries, by path.
+type Oids = HashMap<Vec<u8>, String>;
+
 /// One line of `git ls-files -s -t`: "<tag> <mode> <oid> <stage>\t<path>".
 struct IndexEntry<'a> {
     tag: &'a str,
     mode: &'a str,
     oid: &'a str,
-    path: &'a str,
+    path: &'a [u8],
 }
 
-fn parse_index_entry(record: &str) -> Result<IndexEntry<'_>, String> {
-    let bad = || format!("unexpected git ls-files output: {record:?}");
-    let (meta, path) = record.split_once('\t').ok_or_else(bad)?;
+fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
+    let bad = || format!("unexpected git ls-files output: {:?}", label(record));
+    let tab = record.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
+    let (meta, path) = (&record[..tab], &record[tab + 1..]);
+    let meta = std::str::from_utf8(meta).map_err(|_| bad())?;
     let fields: Vec<&str> = meta.split(' ').collect();
     let [tag, mode, oid, _stage] = fields[..] else {
         return Err(bad());
@@ -883,15 +965,14 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     let index = tmp.path().join("index");
 
     let checkout = Checkout::of(worktree)?;
-    let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
+    let mut entries = Entries::new();
     let mut symlink_dirs: HashMap<PathBuf, bool> = HashMap::new();
 
     let cached = Git::new(worktree)
         .args(["ls-files", "-z", "-s", "-t"])
         .run()?;
     for record in split_nul(&cached) {
-        let record = String::from_utf8_lossy(record);
-        let entry = parse_index_entry(&record)?;
+        let entry = parse_index_entry(record)?;
         if entries.contains_key(entry.path) {
             continue; // Unmerged paths have one entry per stage.
         }
@@ -903,7 +984,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
                 index_mode(entry.mode)
             };
             entries.insert(
-                entry.path.to_string(),
+                entry.path.to_vec(),
                 Entry {
                     mode,
                     source: Source::Oid(entry.oid.to_string()),
@@ -927,13 +1008,12 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         .args(["ls-files", "-z", "--others", "--exclude-standard"])
         .run()?;
     for path in split_nul(&others) {
-        let path = String::from_utf8_lossy(path);
-        if path.ends_with('/') || entries.contains_key(path.as_ref()) {
+        if path.ends_with(b"/") || entries.contains_key(path) {
             continue;
         }
         add_from_disk(
             worktree,
-            &path,
+            path,
             None,
             checkout,
             &mut entries,
@@ -943,11 +1023,13 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
 
     let (oids, unchecked) = hash_entries(worktree, &objects, &entries)?;
 
-    // Build the tree in a temporary index and object directory.
+    // Build the tree in a temporary index and object directory. Paths go in
+    // as the exact bytes git listed.
     let mut info = Vec::new();
     for (path, entry) in &entries {
         let oid = &oids[path];
-        info.extend_from_slice(format!("{} {oid}\t{path}", entry.mode).as_bytes());
+        info.extend_from_slice(format!("{} {oid}\t", entry.mode).as_bytes());
+        info.extend_from_slice(path);
         info.push(0);
     }
     // In the private git folder only: the repository's config is not read.
@@ -1023,30 +1105,35 @@ fn index_mode(mode: &str) -> &'static str {
 /// worktree) are skipped. `tracked_mode` is the index's mode, if tracked.
 fn add_from_disk(
     worktree: &Path,
-    path: &str,
+    path: &[u8],
     tracked_mode: Option<&'static str>,
     checkout: Checkout,
-    entries: &mut BTreeMap<String, Entry>,
+    entries: &mut Entries,
     symlink_dirs: &mut HashMap<PathBuf, bool>,
 ) -> Result<(), String> {
-    if !is_safe_relative(path) || has_symlink_parent(worktree, path, symlink_dirs) {
+    // A name this system can't have on disk isn't there, like a deleted file.
+    let Some(relative) = disk_path(path) else {
+        return Ok(());
+    };
+    if !is_safe_relative(&relative) || has_symlink_parent(worktree, &relative, symlink_dirs) {
         return Ok(());
     }
-    let full = worktree.join(path);
+    let full = worktree.join(&relative);
+    let shown = || label(path);
     let meta = match fs::symlink_metadata(&full) {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("{path}: {e}")),
+        Err(e) => return Err(format!("{}: {e}", shown())),
     };
     let entry = if meta.file_type().is_symlink() {
-        let target = fs::read_link(&full).map_err(|e| format!("{path}: {e}"))?;
+        let target = fs::read_link(&full).map_err(|e| format!("{}: {e}", shown()))?;
         Entry {
             mode: "120000",
             source: Source::Bytes(path_bytes(&target)),
         }
     } else if meta.is_file() {
         let mode = file_mode(&meta, tracked_mode, checkout);
-        let source = if path.contains(['\n', '\r']) {
+        let source = if path.contains(&b'\n') || path.contains(&b'\r') {
             Source::Checked(meta)
         } else {
             Source::File(meta)
@@ -1055,8 +1142,30 @@ fn add_from_disk(
     } else {
         return Ok(());
     };
-    entries.insert(path.to_string(), entry);
+    entries.insert(path.to_vec(), entry);
     Ok(())
+}
+
+/// A git path as a path relative to the worktree. On Unix a file name is
+/// bytes, so every git path maps exactly. On Windows a file name is UTF-16
+/// text and Git for Windows writes paths as UTF-8, so a path that isn't
+/// UTF-8 (committed on Linux) can't exist on disk: `None`.
+#[cfg(unix)]
+fn disk_path(path: &[u8]) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+}
+
+#[cfg(not(unix))]
+fn disk_path(path: &[u8]) -> Option<PathBuf> {
+    std::str::from_utf8(path).ok().map(PathBuf::from)
+}
+
+/// The file on disk for a snapshot entry that [`add_from_disk`] found there.
+fn full_path(worktree: &Path, path: &[u8]) -> Result<PathBuf, String> {
+    disk_path(path)
+        .map(|relative| worktree.join(relative))
+        .ok_or_else(|| format!("{}: not a valid file name here", label(path)))
 }
 
 /// Object ids for every entry, and the paths whose content could not be
@@ -1075,15 +1184,15 @@ fn add_from_disk(
 fn hash_entries(
     worktree: &Path,
     objects: &Path,
-    entries: &BTreeMap<String, Entry>,
-) -> Result<(HashMap<String, String>, HashSet<String>), String> {
+    entries: &Entries,
+) -> Result<(Oids, HashSet<Vec<u8>>), String> {
     let mut oids = HashMap::new();
     let mut unchecked = HashSet::new();
     let mut staging = Staging::new(objects)?;
     // Paths whose content goes through `staging`, in staging order.
-    let mut staged: Vec<&String> = Vec::new();
+    let mut staged: Vec<&Vec<u8>> = Vec::new();
 
-    let files: Vec<(&String, &fs::Metadata)> = entries
+    let files: Vec<(&Vec<u8>, &fs::Metadata)> = entries
         .iter()
         .filter_map(|(p, e)| match &e.source {
             Source::File(meta) => Some((p, meta)),
@@ -1091,7 +1200,7 @@ fn hash_entries(
         })
         .collect();
     if !files.is_empty() {
-        let paths: Vec<&String> = files.iter().map(|(p, _)| *p).collect();
+        let paths: Vec<&Vec<u8>> = files.iter().map(|(p, _)| *p).collect();
         let hashed = hash_paths(worktree, None, &paths)?;
         let stdin = hashed.iter().fold(String::new(), |s, oid| s + oid + "\n");
         let check = Git::new(worktree)
@@ -1114,7 +1223,8 @@ fn hash_entries(
                 large.push(*path);
                 continue;
             }
-            let bytes = read_checked(worktree, &worktree.join(path), meta, MAX_FILE_SIZE)?;
+            let full = full_path(worktree, path)?;
+            let bytes = read_checked(worktree, &full, meta, MAX_FILE_SIZE)?;
             if bytes.len() as u64 > MAX_FILE_SIZE {
                 // It grew since it was listed.
                 large.push(*path);
@@ -1142,9 +1252,10 @@ fn hash_entries(
             }
             Source::Bytes(bytes) => bytes.clone(),
             Source::Checked(meta) => {
-                let bytes = read_checked(worktree, &worktree.join(path), meta, MAX_OUTPUT as u64)?;
+                let full = full_path(worktree, path)?;
+                let bytes = read_checked(worktree, &full, meta, MAX_OUTPUT as u64)?;
                 if bytes.len() > MAX_OUTPUT {
-                    return Err(format!("{path}: larger than {MAX_OUTPUT} bytes"));
+                    return Err(format!("{}: larger than {MAX_OUTPUT} bytes", label(path)));
                 }
                 bytes
             }
@@ -1234,17 +1345,20 @@ impl Drop for Staging {
 fn hash_paths(
     worktree: &Path,
     write_to: Option<&Path>,
-    paths: &[&String],
+    paths: &[&Vec<u8>],
 ) -> Result<Vec<String>, String> {
-    let stdin = paths.iter().fold(String::new(), |s, p| s + "./" + p + "\n");
+    // The exact bytes git listed: git reads them as the file's name.
+    let mut stdin = Vec::new();
+    for path in paths {
+        stdin.extend_from_slice(b"./");
+        stdin.extend_from_slice(path);
+        stdin.push(b'\n');
+    }
     let mut git = Git::new(worktree).args(["hash-object", "--no-filters", "--stdin-paths"]);
     if let Some(objects) = write_to {
         git = git.arg("-w").env("GIT_OBJECT_DIRECTORY", objects);
     }
-    let out = git
-        .stdin(stdin.into_bytes())
-        .timeout(SNAPSHOT_TIMEOUT)
-        .run()?;
+    let out = git.stdin(stdin).timeout(SNAPSHOT_TIMEOUT).run()?;
     let oids: Vec<String> = String::from_utf8_lossy(&out)
         .lines()
         .map(str::to_string)
@@ -1263,9 +1377,10 @@ fn hash_paths(
 // Reading files
 // ---------------------------------------------------------------------------
 
-fn not_available(path: &str) -> String {
+fn not_available(path: &[u8]) -> String {
     format!(
-        "{path}: the content isn't available locally (partial clone?); Whylens doesn't download it"
+        "{}: the content isn't available locally (partial clone?); Whylens doesn't download it",
+        label(path)
     )
 }
 
@@ -1349,13 +1464,30 @@ fn split_nul(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     bytes.split(|b| *b == 0).filter(|s| !s.is_empty())
 }
 
-fn parse_name_status(out: &[u8]) -> Result<Vec<ChangedFile>, String> {
-    let mut tokens = split_nul(out).map(|t| String::from_utf8_lossy(t).into_owned());
+/// Parses `git diff --raw -z --no-abbrev`: for each file a record
+/// ":<old mode> <new mode> <old oid> <new oid> <status>", then its path (two
+/// paths, old first, for a rename or copy), each ended by a NUL. Paths stay
+/// the bytes git wrote.
+fn parse_raw(out: &[u8]) -> Result<Vec<ChangedFile>, String> {
+    let mut tokens = split_nul(out);
     let mut files = Vec::new();
-    while let Some(status) = tokens.next() {
+    while let Some(record) = tokens.next() {
+        let bad = || format!("unexpected git diff output: {:?}", label(record));
+        let meta = std::str::from_utf8(record)
+            .ok()
+            .and_then(|r| r.strip_prefix(':'))
+            .ok_or_else(bad)?;
+        let fields: Vec<&str> = meta.split(' ').collect();
+        let [old_mode, new_mode, old_oid, new_oid, status] = fields[..] else {
+            return Err(bad());
+        };
+        if ![old_oid, new_oid].iter().all(|oid| is_oid(oid)) {
+            return Err(bad());
+        }
         let mut path = || {
             tokens
                 .next()
+                .map(<[u8]>::to_vec)
                 .ok_or_else(|| format!("git diff: missing path after {status}"))
         };
         let (kind, old_path, path) = match status.chars().next() {
@@ -1373,13 +1505,24 @@ fn parse_name_status(out: &[u8]) -> Result<Vec<ChangedFile>, String> {
             }
             _ => return Err(format!("unexpected git diff status: {status:?}")),
         };
+        let blob = |mode: &str, oid: &str| Blob {
+            mode: mode.to_owned(),
+            oid: oid.to_owned(),
+        };
         files.push(ChangedFile {
             kind,
             path,
             old_path,
+            old: blob(old_mode, old_oid),
+            new: blob(new_mode, new_oid),
         });
     }
     Ok(files)
+}
+
+/// A full object id as git writes it: lowercase hex, SHA-1 or SHA-256.
+fn is_oid(oid: &str) -> bool {
+    matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// A revision from the UI: never empty or option-like.
@@ -1390,20 +1533,17 @@ fn check_rev(rev: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A relative path inside the repository: no `..`, no absolute path.
-fn is_safe_relative(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains('\0')
-        && Path::new(path)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
+/// A relative path inside the repository: no `..`, no absolute path. (Git
+/// paths never hold a NUL: git's output is split on it.)
+fn is_safe_relative(path: &Path) -> bool {
+    !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
 /// True when a directory on the way to `path` is a symlink, i.e. the file
 /// would be read from outside the worktree.
-fn has_symlink_parent(worktree: &Path, path: &str, cache: &mut HashMap<PathBuf, bool>) -> bool {
+fn has_symlink_parent(worktree: &Path, path: &Path, cache: &mut HashMap<PathBuf, bool>) -> bool {
     let mut dir = worktree.to_path_buf();
-    let parents: Vec<_> = Path::new(path).components().collect();
+    let parents: Vec<_> = path.components().collect();
     for component in &parents[..parents.len().saturating_sub(1)] {
         dir.push(component);
         let is_link = *cache.entry(dir.clone()).or_insert_with(|| {

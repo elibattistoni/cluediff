@@ -24,7 +24,7 @@ export function createTauriBackend(): Backend {
     listWorktrees: (repo) => invoke<Worktree[]>("list_worktrees", { repo }),
     changedFiles: (repo, a, b) =>
       invoke<ChangedFiles>("changed_files", { repo, a, b }),
-    fileContents: (comparison, path, oldPath) =>
-      invoke<FileContents>("file_contents", { comparison, path, oldPath }),
+    fileContents: (comparison, file) =>
+      invoke<FileContents>("file_contents", { comparison, file }),
   };
 }

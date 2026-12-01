@@ -6,7 +6,6 @@ import {
   changedWordRanges,
   defaultSides,
   errorMessage,
-  fileKey,
   formatSize,
   lineEndingNote,
   lineEndings,
@@ -114,12 +113,6 @@ describe("splitPath", () => {
 });
 
 describe("file helpers", () => {
-  it("keys a rename by both paths", () => {
-    const renamed = { kind: "renamed" as const, path: "b", oldPath: "a", binary: false };
-    const added = { kind: "added" as const, path: "b", oldPath: null, binary: false };
-    expect(fileKey(renamed)).not.toBe(fileKey(added));
-  });
-
   it("formats sizes", () => {
     expect(formatSize(512)).toBe("512 B");
     expect(formatSize(2048)).toBe("2.0 KiB");

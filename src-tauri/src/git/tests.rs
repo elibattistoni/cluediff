@@ -8,6 +8,7 @@
 use super::runner::*;
 use super::temp::*;
 use super::*;
+use std::ffi::OsStr;
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Instant, SystemTime};
@@ -153,16 +154,16 @@ fn wt(path: &Path) -> Side {
     }
 }
 
-/// Changed files as sorted "<kind> <old> -> <path>" lines.
+/// Changed files as sorted "<kind> <old> -> <path>" lines (display labels).
 fn summary(files: &[ChangedFile]) -> Vec<String> {
     let mut lines: Vec<String> = files
         .iter()
         .map(|f| {
             let mut s = format!("{:?} ", f.kind);
             if let Some(old) = &f.old_path {
-                s += &format!("{old} -> ");
+                s += &format!("{} -> ", label(old));
             }
-            s += &f.path;
+            s += &label(&f.path);
             s
         })
         .collect();
@@ -189,7 +190,15 @@ fn file_contents(
     path: &str,
     old_path: Option<&str>,
 ) -> Result<FileContents, String> {
-    compare(repo, a, b)?.file_contents(path, old_path)
+    compare(repo, a, b)?.file_contents_at(path, old_path)
+}
+
+impl Comparison {
+    /// Test shorthand: the contents of the listed file with these (UTF-8)
+    /// paths, by its id.
+    fn file_contents_at(&self, path: &str, old_path: Option<&str>) -> Result<FileContents, String> {
+        self.file_contents(&file_id(old_path.map(str::as_bytes), path.as_bytes()))
+    }
 }
 
 // --- Runner ---------------------------------------------------------------
@@ -620,16 +629,16 @@ fn binary_follows_the_content_not_the_attributes() {
     }
     write(&s.agent.join("img.bin"), [0u8, 7, 7, 0, 255]);
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
-    let a = c.file_contents("a.txt", None).unwrap();
+    let a = c.file_contents_at("a.txt", None).unwrap();
     assert_eq!(a.new, text("alpha from agent\n"));
-    let img = c.file_contents("img.bin", None).unwrap();
+    let img = c.file_contents_at("img.bin", None).unwrap();
     assert_eq!(img.new, FileContent::Binary { size: 5 });
     // The list carries no flag of its own that could disagree.
     let listed = serde_json::to_value(c.files()).unwrap();
     for file in listed.as_array().unwrap() {
         assert_eq!(
             file.as_object().unwrap().keys().collect::<Vec<_>>(),
-            ["kind", "oldPath", "path"]
+            ["id", "kind", "oldPath", "path"]
         );
     }
 }
@@ -679,14 +688,14 @@ fn never_reads_ignored_files() {
 fn reads_only_files_the_comparison_listed() {
     let s = sample();
     let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
-    assert!(c.file_contents("new.txt", Some("old.txt")).is_ok());
+    assert!(c.file_contents_at("new.txt", Some("old.txt")).is_ok());
     for (path, old_path) in [
         ("old.txt", None),          // unchanged on one side, not listed
         ("new.txt", None),          // listed only with its old path
         ("new.txt", Some("a.txt")), // another old path
         ("img.bin", Some("old.txt")),
     ] {
-        let err = c.file_contents(path, old_path).unwrap_err();
+        let err = c.file_contents_at(path, old_path).unwrap_err();
         assert!(
             err.contains("not a changed file"),
             "{path} {old_path:?}: {err}"
@@ -702,9 +711,9 @@ fn previews_show_the_listed_state_of_a_worktree() {
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     write(&s.agent.join("a.txt"), "changed after the list\n");
     fs::remove_file(s.agent.join("untracked.txt")).unwrap();
-    let a = c.file_contents("a.txt", None).unwrap();
+    let a = c.file_contents_at("a.txt", None).unwrap();
     assert_eq!(a.new, text("alpha from agent\n"));
-    let untracked = c.file_contents("untracked.txt", None).unwrap();
+    let untracked = c.file_contents_at("untracked.txt", None).unwrap();
     assert_eq!(untracked.new, text("untracked\n"));
 }
 
@@ -716,7 +725,7 @@ fn a_kept_snapshot_is_marked_in_use_and_its_loss_is_reported() {
     let s = sample();
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     let dir = c.b.snapshot.as_ref().unwrap().path().to_path_buf();
-    c.file_contents("a.txt", None).unwrap();
+    c.file_contents_at("a.txt", None).unwrap();
     let mark = dir.join("in-use");
     // An hour-old mark (no need for fine timestamps): a preview renews it.
     let hour_ago = SystemTime::now() - Duration::from_secs(3600);
@@ -726,7 +735,7 @@ fn a_kept_snapshot_is_marked_in_use_and_its_loss_is_reported() {
         .unwrap()
         .set_modified(hour_ago)
         .unwrap();
-    c.file_contents("a.txt", None).unwrap();
+    c.file_contents_at("a.txt", None).unwrap();
     let renewed = fs::metadata(&mark).unwrap().modified().unwrap();
     assert!(
         renewed > hour_ago + Duration::from_secs(1800),
@@ -735,11 +744,11 @@ fn a_kept_snapshot_is_marked_in_use_and_its_loss_is_reported() {
 
     // Objects gone while the folder is still there: git fails mid-read.
     fs::remove_dir_all(dir.join("git").join("objects")).unwrap();
-    let err = c.file_contents("a.txt", None).unwrap_err();
+    let err = c.file_contents_at("a.txt", None).unwrap_err();
     assert!(err.contains("press Refresh"), "{err}");
     // The whole folder gone.
     fs::remove_dir_all(&dir).unwrap();
-    let err = c.file_contents("a.txt", None).unwrap_err();
+    let err = c.file_contents_at("a.txt", None).unwrap_err();
     assert!(err.contains("press Refresh"), "{err}");
 }
 
@@ -902,9 +911,9 @@ fn run_everything(s: &Sample) {
     list_worktrees(&s.repo).unwrap();
     for a in &sides {
         for b in &sides {
-            let files = changed_files(&s.repo, a, b).unwrap();
-            for f in files {
-                file_contents(&s.repo, a, b, &f.path, f.old_path.as_deref()).unwrap();
+            let c = compare(&s.repo, a, b).unwrap();
+            for f in c.files() {
+                c.file_contents(&f.id()).unwrap();
             }
         }
     }
@@ -1223,6 +1232,11 @@ fn never_fetches_missing_objects() {
         snapshot: None,
         unchecked: HashSet::new(),
     };
+    let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+    let blob = || Blob {
+        mode: "100644".into(),
+        oid: oid.clone(),
+    };
     let comparison = Comparison {
         repo: partial.clone(),
         a: side(),
@@ -1230,17 +1244,18 @@ fn never_fetches_missing_objects() {
         alternates: None,
         files: vec![ChangedFile {
             kind: ChangeKind::Modified,
-            path: "a.txt".into(),
+            path: b"a.txt".to_vec(),
             old_path: None,
+            old: blob(),
+            new: blob(),
         }],
     };
-    let err = comparison.file_contents("a.txt", None).unwrap_err();
+    let err = comparison.file_contents_at("a.txt", None).unwrap_err();
     assert!(err.contains("isn't available locally"), "{err}");
     assert_eq!(object_files(&partial.join(".git")), before);
 
     // Still nothing with the lazy-fetch variable off: the runner's
     // `--no-lazy-fetch` flag and the protocol allowlist both stand.
-    let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
     let err = Git::new(&partial)
         .args(["cat-file", "blob", &oid])
         .env("GIT_NO_LAZY_FETCH", "0")
@@ -1697,7 +1712,10 @@ fn replacement_objects_are_ignored() {
         "sanity: plain git shows the replacement"
     );
     let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
-    assert_eq!(c.file_contents("a.txt", None).unwrap().old, text("alpha\n"));
+    assert_eq!(
+        c.file_contents_at("a.txt", None).unwrap().old,
+        text("alpha\n")
+    );
 
     // A whole commit replaced: `feature` would look the same as `main`.
     let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
@@ -1735,7 +1753,7 @@ fn lists_paths_from_the_top_even_with_diff_relative() {
         summary(c.files()),
         ["Modified a.txt", "Modified sub/notes.txt"]
     );
-    let notes = c.file_contents("sub/notes.txt", None).unwrap();
+    let notes = c.file_contents_at("sub/notes.txt", None).unwrap();
     assert_eq!(notes.new, text("sub notes v2\n"));
 }
 
@@ -1788,7 +1806,7 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
         fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink(&outside, &file).unwrap();
         BTreeMap::from([(
-            name.to_string(),
+            name.as_bytes().to_vec(),
             Entry {
                 mode: "100644",
                 source: Source::File(meta),
@@ -1805,7 +1823,7 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
     let big = vec![b'x'; MAX_FILE_SIZE as usize + 1];
     let entries = checked_then_swapped("big.bin", big);
     let (_, unchecked) = hash_entries(&s.agent, &objects, &entries).unwrap();
-    assert!(unchecked.contains("big.bin"));
+    assert!(unchecked.contains(b"big.bin".as_slice()));
 }
 
 /// A preview never shows the content of an unchecked file.
@@ -1823,14 +1841,14 @@ fn previews_refuse_unchecked_content() {
         b: Resolved {
             tree: tree("feature"),
             snapshot: None,
-            unchecked: HashSet::from(["a.txt".to_string()]),
+            unchecked: HashSet::from([b"a.txt".to_vec()]),
         },
         alternates: None,
         files: compare(&s.repo, &rev("main"), &rev("feature"))
             .unwrap()
             .files,
     };
-    let err = comparison.file_contents("a.txt", None).unwrap_err();
+    let err = comparison.file_contents_at("a.txt", None).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
 }
 
@@ -1946,7 +1964,7 @@ fn the_repository_cannot_reorder_or_break_the_list() {
     let order = s.tmp.path().join("order");
     write(&order, "new.txt\n");
     setup_git(&s.repo, &["config", "diff.orderFile", &git_path(&order)]);
-    let first = |files: &[ChangedFile]| files[0].path.clone();
+    let first = |files: &[ChangedFile]| label(&files[0].path);
     assert_eq!(
         setup_git(&s.repo, &["diff", "--name-only", "main", "feature"])
             .lines()
@@ -1987,12 +2005,12 @@ fn many_new_files_keep_their_own_content() {
     let added = c
         .files()
         .iter()
-        .filter(|f| f.path.starts_with("new/"))
+        .filter(|f| f.path.starts_with(b"new/"))
         .count();
     assert_eq!(added, 300);
     for n in [0, 137, 299] {
         let path = format!("new/{n:03}.txt");
-        let new = c.file_contents(&path, None).unwrap().new;
+        let new = c.file_contents_at(&path, None).unwrap().new;
         assert_eq!(new, text(&format!("file {n}\n")));
     }
 }
@@ -2003,12 +2021,12 @@ fn a_partly_removed_snapshot_says_to_refresh() {
     let s = sample();
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     let objects = c.b.objects_dir().unwrap();
-    let untracked = c.file_contents("untracked.txt", None).unwrap();
+    let untracked = c.file_contents_at("untracked.txt", None).unwrap();
     assert_eq!(untracked.new, text("untracked\n"));
     for file in tree_state(&objects).keys() {
         fs::remove_file(file).unwrap();
     }
-    let err = c.file_contents("untracked.txt", None).unwrap_err();
+    let err = c.file_contents_at("untracked.txt", None).unwrap_err();
     assert!(err.contains("press Refresh"), "{err}");
 }
 
@@ -2041,4 +2059,246 @@ fn windows_keeps_the_index_executable_bit() {
         snapshot_modes(&s.agent, &["img.bin", "new.sh"]),
         ["100755 img.bin", "100644 new.sh"]
     );
+}
+
+// --- File names that aren't UTF-8 ---------------------------------------------
+//
+// Linux allows any bytes but `/` and NUL in a file name; git stores them as
+// they are. macOS refuses such names on disk (APFS: "Illegal byte
+// sequence"), so the tests that need them on disk run on Linux only; the
+// others build git trees directly, which works everywhere.
+
+/// Runs plain git with `stdin`; its trimmed output.
+fn setup_git_stdin(dir: &Path, args: &[&str], env: &[(&str, &OsStr)], stdin: &[u8]) -> String {
+    use std::io::Write;
+    let mut child = plain_git(dir)
+        .args(args)
+        .envs(env.iter().copied())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("git runs");
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Commits on top of `parent` a tree where `remove` is gone and `add` is
+/// added (path bytes, content), without touching any worktree or index, and
+/// points branch `branch` at it.
+fn commit_names(repo: &Path, parent: &str, branch: &str, remove: &[&[u8]], add: &[(&[u8], &str)]) {
+    let index = repo.parent().unwrap().join(format!("{branch}.index"));
+    let env = [("GIT_INDEX_FILE", index.as_os_str())];
+    setup_git_stdin(repo, &["read-tree", parent], &env, b"");
+    let mut info = Vec::new();
+    for path in remove {
+        // Mode 0 removes the entry.
+        info.extend_from_slice(b"0 0000000000000000000000000000000000000000\t");
+        info.extend_from_slice(path);
+        info.push(0);
+    }
+    for (path, content) in add {
+        let oid = setup_git_stdin(
+            repo,
+            &["hash-object", "-w", "--stdin"],
+            &[],
+            content.as_bytes(),
+        );
+        info.extend_from_slice(format!("100644 {oid}\t").as_bytes());
+        info.extend_from_slice(path);
+        info.push(0);
+    }
+    setup_git_stdin(repo, &["update-index", "-z", "--index-info"], &env, &info);
+    let tree = setup_git_stdin(repo, &["write-tree"], &env, b"");
+    let commit = setup_git(repo, &["commit-tree", &tree, "-p", parent, "-m", branch]);
+    setup_git(
+        repo,
+        &["update-ref", &format!("refs/heads/{branch}"), &commit],
+    );
+    fs::remove_file(&index).unwrap();
+}
+
+#[test]
+fn labels_show_bytes_that_are_not_utf8() {
+    assert_eq!(label(b"src/main.rs"), "src/main.rs");
+    assert_eq!(label(b"a\xffb\xfe/c"), r"a\xFFb\xFE/c");
+    assert_eq!(label("caf\u{e9}".as_bytes()), "caf\u{e9}");
+    // A cut UTF-8 sequence: its bytes, not a replacement character.
+    assert_eq!(label(b"caf\xc3"), r"caf\xC3");
+    assert_eq!(label(br"team\agent"), r"team\agent");
+}
+
+/// Every pair of different paths gets a different id, including paths
+/// whose labels are the same.
+#[test]
+fn file_ids_never_collide() {
+    let paths: [&[u8]; 7] = [
+        b"a\xff",
+        br"a\xFF",
+        br"a\\xFF",
+        "a\u{fffd}".as_bytes(),
+        b"a",
+        b"b",
+        br"a\",
+    ];
+    let mut ids = HashSet::new();
+    for path in paths {
+        assert!(ids.insert(file_id(None, path)), "{:?}", label(path));
+        for old in paths {
+            assert!(
+                ids.insert(file_id(Some(old), path)),
+                "{:?} -> {:?}",
+                label(old),
+                label(path)
+            );
+        }
+    }
+    // A plain path is its own id, so it stays readable.
+    assert_eq!(file_id(None, b"src/main.rs"), "src/main.rs");
+}
+
+/// Two names that differ only in bytes that aren't UTF-8 (one of them in
+/// the replacement character's place) are two files, each with its own
+/// content, also when renamed.
+#[test]
+fn tells_apart_file_names_that_are_not_utf8() {
+    let s = sample();
+    commit_names(
+        &s.repo,
+        "main",
+        "names",
+        &[],
+        &[
+            (b"name-\xff.txt", "invalid byte\n"),
+            ("name-\u{fffd}.txt".as_bytes(), "replacement character\n"),
+            (b"dir-\xfe/inner.txt", "in a folder\n"),
+        ],
+    );
+    let c = compare(&s.repo, &rev("main"), &rev("names")).unwrap();
+    assert_eq!(
+        summary(c.files()),
+        [
+            r"Added dir-\xFE/inner.txt",
+            r"Added name-\xFF.txt",
+            "Added name-\u{fffd}.txt",
+        ]
+    );
+    let new = |path: &[u8]| c.file_contents(&file_id(None, path)).unwrap().new;
+    assert_eq!(new(b"name-\xff.txt"), text("invalid byte\n"));
+    assert_eq!(
+        new("name-\u{fffd}.txt".as_bytes()),
+        text("replacement character\n")
+    );
+    assert_eq!(new(b"dir-\xfe/inner.txt"), text("in a folder\n"));
+
+    commit_names(
+        &s.repo,
+        "names",
+        "renamed",
+        &[b"name-\xff.txt"],
+        &[(b"moved-\xfd.txt", "invalid byte\n")],
+    );
+    let c = compare(&s.repo, &rev("names"), &rev("renamed")).unwrap();
+    assert_eq!(
+        summary(c.files()),
+        [r"Renamed name-\xFF.txt -> moved-\xFD.txt"]
+    );
+    let contents = c.file_contents(&c.files()[0].id()).unwrap();
+    assert_eq!(contents.old, text("invalid byte\n"));
+    assert_eq!(contents.new, text("invalid byte\n"));
+}
+
+/// A worktree snapshot keeps the exact name of an entry taken from the
+/// index (here a sparse one, not on disk): comparing it with its own commit
+/// shows nothing.
+#[test]
+fn a_worktree_snapshot_keeps_names_that_are_not_utf8() {
+    let s = sample();
+    let name: &[u8] = b"sparse-\xff.txt";
+    commit_names(&s.repo, "main", "with-name", &[], &[(name, "sparse\n")]);
+    // A worktree at that commit, without the file on disk (macOS couldn't
+    // write it): the entry is marked skip-worktree, like a sparse checkout.
+    let root = s.repo.parent().unwrap();
+    setup_git(
+        &s.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--no-checkout",
+            "../sparse",
+            "with-name",
+        ],
+    );
+    let sparse = root.join("sparse");
+    setup_git(&sparse, &["read-tree", "HEAD"]);
+    let mut stdin = name.to_vec();
+    stdin.push(0);
+    setup_git_stdin(
+        &sparse,
+        &["update-index", "-z", "--skip-worktree", "--stdin"],
+        &[],
+        &stdin,
+    );
+    setup_git(&sparse, &["checkout-index", "-a"]);
+
+    let files = changed_files(&s.repo, &rev("with-name"), &wt(&sparse)).unwrap();
+    assert_eq!(summary(&files), Vec::<String>::new());
+}
+
+/// Real files with such names, tracked and untracked, next to files whose
+/// names would decode to the same text.
+#[cfg(target_os = "linux")]
+#[test]
+fn worktree_files_with_names_that_are_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = sample();
+    let on_disk = |path: &[u8]| s.agent.join(OsStr::from_bytes(path));
+    commit_names(
+        &s.repo,
+        "main",
+        "tracked-name",
+        &[],
+        &[(b"tracked-\xff.txt", "committed\n")],
+    );
+    setup_git(&s.agent, &["reset", "-q", "--keep", "tracked-name"]);
+    write(&on_disk(b"tracked-\xff.txt"), "edited\n");
+    write(&on_disk(b"new-\xff.txt"), "invalid byte\n");
+    write(
+        &on_disk("new-\u{fffd}.txt".as_bytes()),
+        "replacement character\n",
+    );
+    write(&on_disk(b"dir-\xfe/inner.txt"), "in a folder\n");
+
+    let c = compare(&s.repo, &rev("tracked-name"), &wt(&s.agent)).unwrap();
+    let listed = summary(c.files());
+    for expected in [
+        r"Modified tracked-\xFF.txt",
+        r"Added new-\xFF.txt",
+        "Added new-\u{fffd}.txt",
+        r"Added dir-\xFE/inner.txt",
+    ] {
+        assert!(
+            listed.iter().any(|l| l == expected),
+            "{expected} in {listed:?}"
+        );
+    }
+    let contents = |path: &[u8]| c.file_contents(&file_id(None, path)).unwrap();
+    let tracked = contents(b"tracked-\xff.txt");
+    assert_eq!(
+        (tracked.old, tracked.new),
+        (text("committed\n"), text("edited\n"))
+    );
+    assert_eq!(contents(b"new-\xff.txt").new, text("invalid byte\n"));
+    assert_eq!(
+        contents("new-\u{fffd}.txt".as_bytes()).new,
+        text("replacement character\n")
+    );
+    assert_eq!(contents(b"dir-\xfe/inner.txt").new, text("in a folder\n"));
 }

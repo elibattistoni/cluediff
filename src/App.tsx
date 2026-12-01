@@ -6,7 +6,6 @@ import {
   type SideOption,
   defaultSides,
   errorMessage,
-  fileKey,
   sideOptions,
   splitPath,
   visibleText,
@@ -78,13 +77,11 @@ function App() {
   // Previews read from this comparison, so they match the list.
   const comparison = files.status === "ok" ? files.data.comparison : null;
   // The chosen file, else the first one (also after a refresh removed it).
-  const selected = fileList.find((f) => fileKey(f) === chosenFile) ?? fileList[0];
+  const selected = fileList.find((f) => f.id === chosenFile) ?? fileList[0];
 
   const contents = useAsync(
-    comparison && selected
-      ? () => backend.fileContents(comparison, selected.path, selected.oldPath ?? undefined)
-      : null,
-    [backend, comparison, selected && fileKey(selected)],
+    comparison && selected ? () => backend.fileContents(comparison, selected.id) : null,
+    [backend, comparison, selected?.id],
   );
 
   return (
@@ -152,7 +149,7 @@ function App() {
               selected={selected}
               sides={a && b ? [a, b] : null}
               repoStatus={repoInfo.status}
-              onSelect={(f) => setChosenFile(fileKey(f))}
+              onSelect={(f) => setChosenFile(f.id)}
             />
           </aside>
           <section className="viewer" aria-label="Diff">
@@ -262,7 +259,7 @@ function FileList({
       </p>
       <ul>
         {state.data.files.map((file) => (
-          <li key={fileKey(file)}>
+          <li key={file.id}>
             <button
               type="button"
               className={file === selected ? "file selected" : "file"}

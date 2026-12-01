@@ -106,16 +106,15 @@ async fn changed_files(
 }
 
 /// Old (A) and new (B) content of one file that `changed_files` listed for
-/// `comparison`.
+/// `comparison`, named by its `id` from that list.
 #[tauri::command]
 async fn file_contents(
     comparisons: tauri::State<'_, Comparisons<Comparison>>,
     comparison: ComparisonId,
-    path: String,
-    old_path: Option<String>,
+    file: String,
 ) -> Result<FileContents, String> {
     let comparison = comparisons.get(&comparison)?;
-    blocking(move || comparison.file_contents(&path, old_path.as_deref())).await
+    blocking(move || comparison.file_contents(&file)).await
 }
 
 /// The folder picker's result, once the user closes it.
