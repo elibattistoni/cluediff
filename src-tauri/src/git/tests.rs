@@ -2334,3 +2334,55 @@ fn leaves_out_branch_names_that_are_not_utf8() {
         .collect();
     assert_eq!(names, [format!("br-\u{fffd} {feature}")]);
 }
+
+// --- Review round 1 of PR #8 ----------------------------------------------------
+
+/// A blob with `content` in `repo`; its id.
+fn blob(repo: &Path, content: &str) -> String {
+    setup_git_stdin(
+        repo,
+        &["hash-object", "-w", "--stdin"],
+        &[],
+        content.as_bytes(),
+    )
+}
+
+/// A tree object written exactly as given, regular files only. Git never
+/// writes a malformed tree; `--literally` lets a test do it.
+fn literal_tree(repo: &Path, entries: &[(&[u8], &str)]) -> String {
+    let mut bytes = Vec::new();
+    for (name, oid) in entries {
+        bytes.extend_from_slice(b"100644 ");
+        bytes.extend_from_slice(name);
+        bytes.push(0);
+        bytes.extend(
+            (0..oid.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&oid[i..i + 2], 16).unwrap()),
+        );
+    }
+    setup_git_stdin(
+        repo,
+        &["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],
+        &[],
+        &bytes,
+    )
+}
+
+/// A tree that lists one path twice, with different content: git lists the
+/// file twice, and a preview couldn't tell the two rows apart.
+#[test]
+fn refuses_a_tree_that_lists_a_path_twice() {
+    let s = sample();
+    let (first, second) = (blob(&s.repo, "first\n"), blob(&s.repo, "second\n"));
+    let tree = literal_tree(&s.repo, &[(b"x.txt", &first), (b"x.txt", &second)]);
+    let main = setup_git(&s.repo, &["rev-parse", "main^{tree}"]);
+    let raw = setup_git(&s.repo, &["diff", "--raw", "--no-abbrev", &main, &tree]);
+    assert_eq!(
+        raw.lines().filter(|l| l.ends_with("\tx.txt")).count(),
+        2,
+        "sanity: git lists the path twice"
+    );
+    let err = changed_files(&s.repo, &rev("main"), &rev(&tree)).unwrap_err();
+    assert!(err.contains("listed twice"), "{err}");
+}

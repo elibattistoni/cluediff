@@ -176,6 +176,7 @@ Decisions:
   escaping, plus `\` written as `\\`, and a rename's two paths joined by a NUL. Two
   files can share a label, never an id. `file_contents` takes the id and reads the
   object ids that `git diff --raw` listed for that file, so no path goes back to git.
+  A malformed tree that lists one path twice is an error (both rows would share an id).
   macOS refuses such names on disk, so the tests with real files run on Linux (CI).
 - **One rule for "binary"**: a NUL byte in the first 8000 bytes, the check git itself
   makes, without the repository's attributes (`binary`, `-diff`): those are the

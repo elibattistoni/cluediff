@@ -1474,6 +1474,11 @@ fn split_nul(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// ":<old mode> <new mode> <old oid> <new oid> <status>", then its path (two
 /// paths, old first, for a rename or copy), each ended by a NUL. Paths stay
 /// the bytes git wrote.
+///
+/// A malformed tree (git never writes one, but a repository can hold one)
+/// can list one path twice with different content: git then lists the file
+/// twice, and the two rows would share an id, so a preview couldn't tell
+/// which one it shows. That is an error.
 fn parse_raw(out: &[u8]) -> Result<Vec<ChangedFile>, String> {
     let mut tokens = split_nul(out);
     let mut files = Vec::new();
@@ -1522,6 +1527,13 @@ fn parse_raw(out: &[u8]) -> Result<Vec<ChangedFile>, String> {
             old: blob(old_mode, old_oid),
             new: blob(new_mode, new_oid),
         });
+    }
+    let mut ids = HashSet::new();
+    if let Some(twice) = files.iter().find(|f| !ids.insert(f.id())) {
+        return Err(format!(
+            "{} is listed twice: the repository has duplicate tree entries (`git fsck` reports them)",
+            label(&twice.path)
+        ));
     }
     Ok(files)
 }
