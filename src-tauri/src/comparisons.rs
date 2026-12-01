@@ -53,11 +53,12 @@ impl<T> Comparisons<T> {
         Ticket(inner.next)
     }
 
-    /// Keeps the comparison started with `ticket` and returns its id, plus
+    /// Keeps the comparison started with `ticket` and returns its id (`None`
+    /// if it is already out of date: newer ones filled every place), plus
     /// the comparison that started first if room was needed (possibly this
-    /// one, when newer ones already finished). The caller drops it where
-    /// deleting its snapshot folder can't block anything.
-    pub fn add(&self, ticket: Ticket, comparison: T) -> (ComparisonId, Option<Arc<T>>) {
+    /// one). The caller drops it where deleting its snapshot folder can't
+    /// block anything.
+    pub fn add(&self, ticket: Ticket, comparison: T) -> (Option<ComparisonId>, Option<Arc<T>>) {
         let mut inner = self.lock();
         let id = ComparisonId(format!("comparison-{}", ticket.0));
         let at = inner.kept.partition_point(|(t, _, _)| *t < ticket);
@@ -66,9 +67,13 @@ impl<T> Comparisons<T> {
             .insert(at, (ticket, id.clone(), Arc::new(comparison)));
         let dropped = (inner.kept.len() > KEPT)
             .then(|| inner.kept.pop_front())
-            .flatten()
-            .map(|(_, _, oldest)| oldest);
-        (id, dropped)
+            .flatten();
+        match dropped {
+            Some((oldest, _, comparison)) => {
+                ((oldest != ticket).then_some(id), Some(comparison))
+            }
+            None => (Some(id), None),
+        }
     }
 
     /// The comparison behind `id`; an error once it is no longer kept, or
@@ -99,7 +104,8 @@ mod tests {
     /// Starts and keeps a comparison at once.
     fn add<T>(kept: &Comparisons<T>, comparison: T) -> (ComparisonId, Option<Arc<T>>) {
         let ticket = kept.start();
-        kept.add(ticket, comparison)
+        let (id, dropped) = kept.add(ticket, comparison);
+        (id.expect("the newest comparison is kept"), dropped)
     }
 
     #[test]
@@ -136,11 +142,15 @@ mod tests {
         let kept = Comparisons::default();
         let tickets: Vec<Ticket> = (0..=KEPT).map(|_| kept.start()).collect();
         let (newest, _) = kept.add(tickets[KEPT], "newest");
-        for (n, ticket) in tickets[..KEPT].iter().enumerate() {
-            kept.add(*ticket, if n == 0 { "oldest" } else { "older" });
+        let newest = newest.unwrap();
+        for ticket in &tickets[1..KEPT] {
+            assert!(kept.add(*ticket, "older").0.is_some());
         }
+        // The oldest finishes last: out of date at once, and said so.
+        let (id, dropped) = kept.add(tickets[0], "oldest");
+        assert_eq!(id, None);
+        assert_eq!(dropped.as_deref(), Some(&"oldest"));
         assert_eq!(*kept.get(&newest).unwrap(), "newest");
-        assert!(kept.get(&ComparisonId("comparison-1".into())).is_err());
     }
 
     #[test]

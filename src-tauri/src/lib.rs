@@ -97,6 +97,8 @@ async fn changed_files(
     if let Some(dropped) = dropped {
         tauri::async_runtime::spawn_blocking(move || drop(dropped));
     }
+    // Newer comparisons already took every place: the page has moved on.
+    let id = id.ok_or("this comparison is out of date; press Refresh")?;
     Ok(ChangedFiles {
         comparison: id,
         files,
