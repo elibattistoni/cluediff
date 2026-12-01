@@ -2386,3 +2386,53 @@ fn refuses_a_tree_that_lists_a_path_twice() {
     let err = changed_files(&s.repo, &rev("main"), &rev(&tree)).unwrap_err();
     assert!(err.contains("listed twice"), "{err}");
 }
+
+/// The repository can put other bytes under a listed object id (git doesn't
+/// check content against ids when reading): the preview refuses them.
+#[test]
+fn previews_refuse_content_that_does_not_match_its_object_id() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    let object = |oid: &str| s.repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+    let listed = setup_git(&s.repo, &["rev-parse", "feature:a.txt"]);
+    let forged = blob(&s.repo, "forged\n");
+    // Loose objects are read-only; Windows won't remove a read-only file.
+    let mut writable = fs::metadata(object(&listed)).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    writable.set_readonly(false);
+    fs::set_permissions(object(&listed), writable).unwrap();
+    fs::remove_file(object(&listed)).unwrap();
+    fs::copy(object(&forged), object(&listed)).unwrap();
+    assert_eq!(
+        setup_git(&s.repo, &["cat-file", "blob", &listed]),
+        "forged",
+        "sanity: git returns the forged content"
+    );
+
+    let err = c.file_contents_at("a.txt", None).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+}
+
+/// Only a complete answer for a blob of the expected id and an allowed size.
+#[test]
+fn reads_only_a_complete_blob_answer() {
+    let oid = "1".repeat(40);
+    let answer = |header: &str, content: &[u8]| {
+        let mut out = format!("{header}\n").into_bytes();
+        out.extend_from_slice(content);
+        out
+    };
+    let ok = answer(&format!("{oid} blob 3"), b"abc\n");
+    assert_eq!(blob_content(&ok, &oid), Some(&b"abc"[..]));
+    for wrong in [
+        answer(&format!("{oid} tag 3"), b"abc\n"),
+        answer(&format!("{oid} blob 4"), b"abc\n"),
+        answer(&format!("{oid} blob 3"), b"abcd\n"),
+        answer(&format!("{oid} blob 3"), b"abc"),
+        answer(&format!("{} blob 3", "2".repeat(40)), b"abc\n"),
+        answer(&format!("{oid} missing"), b""),
+        answer(&format!("{oid} blob {}", MAX_FILE_SIZE + 1), b""),
+    ] {
+        assert_eq!(blob_content(&wrong, &oid), None, "{:?}", label(&wrong));
+    }
+}

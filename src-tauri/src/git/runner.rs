@@ -182,7 +182,7 @@ impl Git {
         self
     }
 
-    #[cfg(test)]
+    /// A lower output cap than [`MAX_OUTPUT`] for this call.
     pub(crate) fn max_output(mut self, bytes: usize) -> Self {
         self.max_output = bytes;
         self

@@ -178,6 +178,12 @@ Decisions:
   object ids that `git diff --raw` listed for that file, so no path goes back to git.
   A malformed tree that lists one path twice is an error (both rows would share an id).
   macOS refuses such names on disk, so the tests with real files run on Linux (CI).
+- **A preview shows only the object the comparison listed.** Git doesn't check that an
+  object's content matches its id when it reads it, and it looks in the repository's
+  object store before the snapshot's, so a repository could put other bytes under a
+  listed id. A preview reads type, size and content in one `cat-file --batch` answer
+  (never following a tag), at most 5 MiB, and hashes the content again: if it isn't
+  the listed object, the preview says the file changed and asks for a Refresh.
 - **One rule for "binary"**: a NUL byte in the first 8000 bytes, the check git itself
   makes, without the repository's attributes (`binary`, `-diff`): those are the
   repository's to set, and an agent could use them to keep a text change out of the diff.

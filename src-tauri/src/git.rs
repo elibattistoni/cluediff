@@ -763,15 +763,43 @@ impl Comparison {
         if size > MAX_FILE_SIZE {
             return Ok(FileContent::TooLarge { size });
         }
+        let changed = || format!("{} changed while being read; press Refresh", label(path));
         if side.unchecked.contains(path) {
             // Listed as too large, now small: it changed while being hashed.
-            return Err(format!(
-                "{} changed while being read; press Refresh",
-                label(path)
-            ));
+            return Err(changed());
         }
-        let bytes = self.git().args(["cat-file", "blob", &blob.oid]).run()?;
+        let bytes = self.read_blob(&blob.oid)?.ok_or_else(changed)?;
         Ok(classify(bytes))
+    }
+
+    /// The content of blob `oid`, only if it really is that blob: `None`
+    /// when git returns another type, more than [`MAX_FILE_SIZE`] bytes, or
+    /// bytes that don't hash to `oid`; an error when git fails.
+    ///
+    /// Git doesn't check that an object's content matches its id when it
+    /// reads it, and it looks in the repository's own object store before
+    /// the snapshot's: the repository (an agent) can put other bytes under
+    /// the same id, also after the size was checked. `cat-file --batch`
+    /// returns type, size and content in one answer and never follows a tag
+    /// (`cat-file blob` would); hashing the content again proves it is the
+    /// object the comparison listed.
+    fn read_blob(&self, oid: &str) -> Result<Option<Vec<u8>>, String> {
+        // "<oid> <type> <size>\n<content>\n"; the header is under 100 bytes.
+        let out = self
+            .git()
+            .args(["cat-file", "--batch"])
+            .stdin(format!("{oid}\n").into_bytes())
+            .max_output(MAX_FILE_SIZE as usize + 256)
+            .run()?;
+        let Some(content) = blob_content(&out, oid) else {
+            return Ok(None);
+        };
+        let hashed = self
+            .git()
+            .args(["hash-object", "--no-filters", "--stdin"])
+            .stdin(content.to_vec())
+            .run()?;
+        Ok((output_line(&hashed) == oid).then(|| content.to_vec()))
     }
 
     /// Git in the repository, also reading the snapshots' objects.
@@ -782,6 +810,20 @@ impl Comparison {
             None => git,
         }
     }
+}
+
+/// The content in a `cat-file --batch` answer for `oid`, if it is a blob of
+/// at most [`MAX_FILE_SIZE`] bytes and the answer is complete.
+fn blob_content<'a>(out: &'a [u8], oid: &str) -> Option<&'a [u8]> {
+    let newline = out.iter().position(|b| *b == b'\n')?;
+    let header = std::str::from_utf8(&out[..newline]).ok()?;
+    let [found, "blob", size] = header.split(' ').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let size: usize = size.parse().ok()?;
+    let content = &out[newline + 1..];
+    let complete = content.len() == size + 1 && content.last() == Some(&b'\n');
+    (found == oid && size as u64 <= MAX_FILE_SIZE && complete).then(|| &content[..size])
 }
 
 /// `git diff` with the hardened diff flags, reading extra object directories.
