@@ -187,3 +187,27 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+
+#[cfg(test)]
+mod tests {
+    /// The window may call exactly these commands. Granting one more (e.g.
+    /// `list_commits`, which the UI doesn't use yet) must be a deliberate
+    /// change to this list.
+    #[test]
+    fn grants_only_the_commands_the_ui_uses() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        assert_eq!(
+            capability["permissions"],
+            serde_json::json!([
+                "allow-git-version",
+                "allow-list-branches",
+                "allow-list-worktrees",
+                "allow-changed-files",
+                "allow-file-contents",
+                "allow-pick-repo",
+            ])
+        );
+        assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    }
+}
