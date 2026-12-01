@@ -19,6 +19,8 @@ function App() {
   const backend = useMemo(() => createBackend(), []);
   const [repo, setRepo] = useState<string | null>(null);
   const [pickError, setPickError] = useState<string | null>(null);
+  /** A folder picker is open: "Open repository…" waits for it. */
+  const [picking, setPicking] = useState(false);
   /** Bumped by "Refresh": every list and the open diff load again. */
   const [refresh, setRefresh] = useState(0);
   /** The user's A/B choice; `null` means the default. */
@@ -35,6 +37,7 @@ function App() {
 
   const openRepo = async () => {
     setPickError(null);
+    setPicking(true);
     try {
       const picked = await backend.pickRepo();
       if (picked === null) return;
@@ -44,6 +47,8 @@ function App() {
       setChosenFile(null);
     } catch (error) {
       setPickError(errorMessage(error));
+    } finally {
+      setPicking(false);
     }
   };
 
@@ -81,7 +86,7 @@ function App() {
   return (
     <div className="app">
       <header className="toolbar">
-        <button type="button" onClick={openRepo}>
+        <button type="button" onClick={openRepo} disabled={picking}>
           Open repository…
         </button>
         {repo && (

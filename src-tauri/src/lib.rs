@@ -4,6 +4,7 @@ use git::{Branch, ChangedFile, Commit, FileContents, Side, Worktree};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Default number of commits returned by `list_commits`.
 const DEFAULT_COMMIT_LIMIT: u32 = 100;
@@ -73,12 +74,19 @@ async fn file_contents(
 type FolderPicker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
 
 /// Asks the user to pick a repository folder with the system's folder
-/// picker. `None` when the user cancels or the window is gone.
+/// picker. `None` when the user cancels, the window is gone or a picker is
+/// already open.
 ///
 /// The page can't choose the dialog's options or starting folder: it only
 /// gets back the path the user picked.
 #[tauri::command]
 async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    // One picker at a time: a second click before the first picker appears
+    // would otherwise open another one, and the last answer would win.
+    if PICKER_OPEN.swap(true, Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let _open = PickerOpen;
     let Some(picker) = start_folder_picker(window).await? else {
         return Ok(None);
     };
@@ -90,6 +98,18 @@ async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<String>, Strin
         .to_str()
         .map(|path| Some(path.to_owned()))
         .ok_or_else(|| "the folder's path is not valid UTF-8".to_owned())
+}
+
+/// Set while a folder picker is open (from the click until it closes).
+static PICKER_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Clears [`PICKER_OPEN`] however `pick_repo` ends.
+struct PickerOpen;
+
+impl Drop for PickerOpen {
+    fn drop(&mut self) {
+        PICKER_OPEN.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Creates the folder picker on the main thread and returns it, to be awaited
