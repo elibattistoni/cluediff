@@ -37,8 +37,13 @@ export interface Backend {
 export type BackendKind = "tauri" | "demo";
 
 export interface Branch {
-  /** Short name, e.g. "main" or "origin/main". */
+  /** Short name for display, e.g. "main" or "origin/main". */
   name: string;
+  /**
+   * Full ref, e.g. "refs/remotes/origin/main". Use it as the revision of a
+   * side: a local and a remote branch can share a short name.
+   */
+  refname: string;
   commit: string;
   remote: boolean;
   /** Checked out in the worktree `repo` points to. */

@@ -57,9 +57,24 @@ const COMMITS: Record<string, Commit> = {
 };
 
 const BRANCHES: Branch[] = [
-  { name: "agent/fix-login", commit: COMMITS.agent.id, remote: false, current: false },
-  { name: "main", commit: COMMITS.base.id, remote: false, current: true },
+  {
+    name: "agent/fix-login",
+    refname: "refs/heads/agent/fix-login",
+    commit: COMMITS.agent.id,
+    remote: false,
+    current: false,
+  },
+  {
+    name: "main",
+    refname: "refs/heads/main",
+    commit: COMMITS.base.id,
+    remote: false,
+    current: true,
+  },
 ];
+
+/** Shortest commit id prefix accepted, like git's default abbreviation. */
+const MIN_ID_PREFIX = 4;
 
 const WORKTREES: Worktree[] = [
   { path: DEMO_REPO, head: COMMITS.base.id, branch: "main", main: true },
@@ -77,9 +92,18 @@ function snapshotOf(side: Side): Snapshot {
     throw new Error(`${side.path} is not a worktree of this repository`);
   }
   const { rev } = side;
-  if (rev === "main" || COMMITS.base.id.startsWith(rev)) return MAIN;
-  if (rev === "agent/fix-login" || COMMITS.agent.id.startsWith(rev)) return AGENT_COMMIT;
+  // Same rule as the desktop app: never empty or option-like.
+  if (rev === "" || rev.startsWith("-")) throw new Error(`invalid revision: ${rev}`);
+  const isCommit = (id: string) => rev.length >= MIN_ID_PREFIX && id.startsWith(rev);
+  const isBranch = (name: string) => rev === name || rev === `refs/heads/${name}`;
+  if (isBranch("main") || isCommit(COMMITS.base.id)) return MAIN;
+  if (isBranch("agent/fix-login") || isCommit(COMMITS.agent.id)) return AGENT_COMMIT;
   throw new Error(`unknown revision: ${rev}`);
+}
+
+/** The snapshot's own entry: never an inherited property like `toString`. */
+function entry(snapshot: Snapshot, path: string): Snapshot[string] | undefined {
+  return Object.prototype.hasOwnProperty.call(snapshot, path) ? snapshot[path] : undefined;
 }
 
 function same(a: Snapshot[string], b: Snapshot[string]): boolean {
@@ -113,7 +137,7 @@ function diffSnapshots(a: Snapshot, b: Snapshot): ChangedFile[] {
 }
 
 function contentOf(snapshot: Snapshot, path: string): FileContent {
-  const value = snapshot[path];
+  const value = entry(snapshot, path);
   if (value === undefined) return { kind: "missing" };
   if (typeof value === "string") return { kind: "text", text: value };
   return { kind: "binary", size: value.binary };

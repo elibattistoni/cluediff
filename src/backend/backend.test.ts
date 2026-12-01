@@ -81,5 +81,17 @@ describe("demo backend", () => {
     await expect(
       backend.changedFiles(DEMO_REPO, main, { kind: "rev", rev: "nope" }),
     ).rejects.toThrow(/unknown revision/);
+    for (const rev of ["", "-p", "1f3"]) {
+      await expect(backend.changedFiles(DEMO_REPO, main, { kind: "rev", rev })).rejects.toThrow();
+    }
+  });
+
+  it("accepts full refs and commit prefixes, and never reads inherited properties", async () => {
+    const byRef: Side = { kind: "rev", rev: "refs/heads/main" };
+    expect(await backend.changedFiles(DEMO_REPO, main, byRef)).toEqual([]);
+    const byPrefix: Side = { kind: "rev", rev: "1f3a" };
+    expect(await backend.changedFiles(DEMO_REPO, main, byPrefix)).toEqual([]);
+    const c = await backend.fileContents(DEMO_REPO, main, main, "toString");
+    expect(c).toEqual({ old: { kind: "missing" }, new: { kind: "missing" } });
   });
 });
