@@ -2602,6 +2602,16 @@ fn reads_a_file_whose_name_the_disk_keeps_decomposed() {
         .find(|f| label(&f.path).starts_with("caf"))
         .unwrap_or_else(|| panic!("listed: {:?}", summary(c.files())));
     assert_eq!(c.file_contents(&file.id()).unwrap().new, text("accent\n"));
+    if cfg!(target_os = "macos") {
+        // What this test is about: git's spelling differs from the disk's.
+        let on_disk: Vec<Vec<u8>> = fs::read_dir(&s.agent)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_encoded_bytes())
+            .filter(|n| n.starts_with(b"caf"))
+            .collect();
+        assert_eq!(on_disk, ["cafe\u{301}.txt".as_bytes()]);
+        assert_eq!(file.path, "caf\u{e9}.txt".as_bytes());
+    }
 }
 
 /// Windows opens a file by its 8.3 short name too: a tracked name that is
