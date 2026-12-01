@@ -437,6 +437,99 @@ fn worktree_symlinks_and_executable_bits_are_kept() {
     assert_eq!(contents.new, text("a.txt"));
 }
 
+/// With `core.fileMode=false`, an executable bit changed on disk is not a
+/// change, as in `git status`.
+#[cfg(unix)]
+#[test]
+fn ignores_the_executable_bit_when_file_mode_is_off() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sample();
+    let exec = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(s.agent.join("img.bin"), exec.clone()).unwrap();
+    write(&s.agent.join("new-script.sh"), "echo hi\n");
+    fs::set_permissions(s.agent.join("new-script.sh"), exec).unwrap();
+    let modes = |s: &Sample| {
+        let snap = snapshot(&s.agent).unwrap();
+        let out = Git::new(&s.agent)
+            .args([
+                "ls-tree",
+                "-z",
+                &snap.tree,
+                "--",
+                "img.bin",
+                "new-script.sh",
+            ])
+            .env(
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                snap.objects_dir().unwrap(),
+            )
+            .run()
+            .unwrap();
+        String::from_utf8_lossy(&out)
+            .split('\0')
+            .filter(|r| !r.is_empty())
+            .map(|r| {
+                let (meta, path) = r.split_once('\t').unwrap();
+                format!("{} {path}", meta.split(' ').next().unwrap())
+            })
+            .collect::<Vec<_>>()
+    };
+    // Sanity: by default the bit counts.
+    assert!(
+        summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap())
+            .iter()
+            .any(|f| f.starts_with("Modified img.bin"))
+    );
+    assert_eq!(modes(&s), ["100755 img.bin", "100755 new-script.sh"]);
+
+    setup_git(&s.repo, &["config", "core.fileMode", "false"]);
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        !summary(&files).iter().any(|f| f.contains("img.bin")),
+        "{files:?}"
+    );
+    // Like `git add` with the setting off: a new file is not executable.
+    assert_eq!(modes(&s), ["100644 img.bin", "100644 new-script.sh"]);
+}
+
+/// With `core.symlinks=false`, git checks a symlink out as a plain file
+/// holding its target and still counts it as a symlink: not a type change.
+#[test]
+fn a_symlink_checked_out_as_a_file_stays_a_symlink() {
+    let s = sample();
+    // Commit a symlink `link` -> `a.txt` on `agent` without needing the file
+    // system to support symlinks.
+    let target = s.tmp.path().join("target");
+    write(&target, "a.txt");
+    let oid = setup_git(&s.agent, &["hash-object", "-w", &git_path(&target)]);
+    setup_git(
+        &s.agent,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("120000,{oid},link"),
+        ],
+    );
+    setup_git(&s.agent, &["commit", "-q", "-m", "add link"]);
+    // The checkout as git does it with the setting off: a file holding the target.
+    write(&s.agent.join("link"), "a.txt");
+
+    setup_git(&s.repo, &["config", "core.symlinks", "true"]);
+    let files = changed_files(&s.repo, &rev("agent"), &wt(&s.agent)).unwrap();
+    assert!(
+        summary(&files).contains(&"TypeChanged link".to_string()),
+        "sanity: {files:?}"
+    );
+
+    setup_git(&s.repo, &["config", "core.symlinks", "false"]);
+    let files = changed_files(&s.repo, &rev("agent"), &wt(&s.agent)).unwrap();
+    assert!(
+        !summary(&files).iter().any(|f| f.contains("link")),
+        "{files:?}"
+    );
+}
+
 // --- File contents --------------------------------------------------------
 
 #[test]

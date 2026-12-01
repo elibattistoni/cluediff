@@ -630,6 +630,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     let objects = git_dir.join("objects");
     let index = tmp.path().join("index");
 
+    let checkout = Checkout::of(worktree)?;
     let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
     let mut symlink_dirs: HashMap<PathBuf, bool> = HashMap::new();
 
@@ -662,6 +663,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
             worktree,
             entry.path,
             Some(index_mode(entry.mode)),
+            checkout,
             &mut entries,
             &mut symlink_dirs,
         )?;
@@ -677,7 +679,14 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         if path.ends_with('/') || entries.contains_key(path.as_ref()) {
             continue;
         }
-        add_from_disk(worktree, &path, None, &mut entries, &mut symlink_dirs)?;
+        add_from_disk(
+            worktree,
+            &path,
+            None,
+            checkout,
+            &mut entries,
+            &mut symlink_dirs,
+        )?;
     }
 
     let oids = hash_entries(worktree, &objects, &entries)?;
@@ -712,6 +721,42 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     })
 }
 
+/// How the worktree's checkout stores what the file system may not support,
+/// from the repository's config. `git status` reads the same settings.
+#[derive(Clone, Copy)]
+struct Checkout {
+    /// `core.fileMode`: the executable bit on disk counts. When false, a
+    /// tracked file keeps the index's mode and a new one is not executable.
+    file_mode: bool,
+    /// `core.symlinks`: when false, git checks a symlink out as a plain file
+    /// holding its target, and still counts it as a symlink.
+    symlinks: bool,
+}
+
+impl Checkout {
+    fn of(worktree: &Path) -> Result<Self, String> {
+        Ok(Self {
+            // No executable bit to trust on Windows.
+            file_mode: cfg!(unix) && config_bool(worktree, "core.fileMode", true)?,
+            symlinks: config_bool(worktree, "core.symlinks", true)?,
+        })
+    }
+}
+
+/// A boolean setting of the repository's config, as git reads it.
+fn config_bool(dir: &Path, key: &str, default: bool) -> Result<bool, String> {
+    let out = Git::new(dir)
+        .args(["config", "--type=bool", "--default"])
+        .arg(default.to_string())
+        .args(["--get", key])
+        .run()?;
+    match output_line(&out).as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(format!("unexpected git config value for {key}: {other:?}")),
+    }
+}
+
 fn index_mode(mode: &str) -> &'static str {
     match mode {
         "100755" => "100755",
@@ -727,6 +772,7 @@ fn add_from_disk(
     worktree: &Path,
     path: &str,
     tracked_mode: Option<&'static str>,
+    checkout: Checkout,
     entries: &mut BTreeMap<String, Entry>,
     symlink_dirs: &mut HashMap<PathBuf, bool>,
 ) -> Result<(), String> {
@@ -746,7 +792,7 @@ fn add_from_disk(
             source: Source::Bytes(path_bytes(&target)),
         }
     } else if meta.is_file() {
-        let mode = file_mode(&meta, tracked_mode);
+        let mode = file_mode(&meta, tracked_mode, checkout);
         let source = if path.contains(['\n', '\r']) {
             Source::Checked(meta)
         } else {
@@ -1186,26 +1232,41 @@ fn has_symlink_parent(worktree: &Path, path: &str, cache: &mut HashMap<PathBuf, 
     false
 }
 
-/// Git mode of a regular file on disk: executable or not.
-#[cfg(unix)]
-fn file_mode(meta: &fs::Metadata, _tracked_mode: Option<&'static str>) -> &'static str {
-    use std::os::unix::fs::PermissionsExt;
-    if meta.permissions().mode() & 0o111 != 0 {
-        "100755"
-    } else {
-        "100644"
+/// Git mode of a regular file on disk, as `git status` sees it.
+fn file_mode(
+    meta: &fs::Metadata,
+    tracked_mode: Option<&'static str>,
+    checkout: Checkout,
+) -> &'static str {
+    // A symlink checked out as a plain file (`core.symlinks=false`).
+    if !checkout.symlinks && tracked_mode == Some("120000") {
+        return "120000";
     }
-}
-
-/// Without an executable bit on disk (Windows), keep the index's mode, as
-/// git does with `core.fileMode=false`; otherwise every committed script
-/// would look modified.
-#[cfg(not(unix))]
-fn file_mode(_meta: &fs::Metadata, tracked_mode: Option<&'static str>) -> &'static str {
+    if checkout.file_mode {
+        return if is_executable(meta) {
+            "100755"
+        } else {
+            "100644"
+        };
+    }
+    // Without a trusted executable bit (Windows, `core.fileMode=false`), git
+    // keeps the index's mode; otherwise every committed script would look
+    // modified.
     match tracked_mode {
         Some("100755") => "100755",
         _ => "100644",
     }
+}
+
+#[cfg(unix)]
+fn is_executable(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_meta: &fs::Metadata) -> bool {
+    false
 }
 
 #[cfg(unix)]
