@@ -3,6 +3,7 @@ import type {
   Branch,
   ChangedFile,
   Commit,
+  ComparisonId,
   FileContent,
   PickedRepo,
   RepoId,
@@ -137,20 +138,19 @@ function diffSnapshots(a: Snapshot, b: Snapshot): ChangedFile[] {
   const files: ChangedFile[] = [];
   for (const path of added) {
     const from = deleted.find((old) => same(a[old], b[path]));
-    const binary = typeof b[path] !== "string";
     if (from) {
       deleted.splice(deleted.indexOf(from), 1);
-      files.push({ kind: "renamed", path, oldPath: from, binary });
+      files.push({ kind: "renamed", path, oldPath: from });
     } else {
-      files.push({ kind: "added", path, oldPath: null, binary });
+      files.push({ kind: "added", path, oldPath: null });
     }
   }
   for (const path of deleted) {
-    files.push({ kind: "deleted", path, oldPath: null, binary: typeof a[path] !== "string" });
+    files.push({ kind: "deleted", path, oldPath: null });
   }
   for (const path of Object.keys(b)) {
     if (path in a && !same(a[path], b[path])) {
-      files.push({ kind: "modified", path, oldPath: null, binary: typeof b[path] !== "string" });
+      files.push({ kind: "modified", path, oldPath: null });
     }
   }
   return files.sort((x, y) => x.path.localeCompare(y.path));
@@ -163,8 +163,21 @@ function contentOf(snapshot: Snapshot, path: string): FileContent {
   return { kind: "binary", size: value.binary };
 }
 
+/** A comparison the demo keeps, like the desktop app's. */
+interface Kept {
+  id: ComparisonId;
+  a: Snapshot;
+  b: Snapshot;
+  files: ChangedFile[];
+}
+
+/** How many comparisons are kept, as in the desktop app. */
+const KEPT = 4;
+
 /** Backend with fake data, for the browser-only demo. No git, no network. */
 export function createDemoBackend(): Backend {
+  const kept: Kept[] = [];
+  let next = 0;
   return {
     kind: "demo",
     pickRepo: async (): Promise<PickedRepo> => ({ id: AGENT_REPO_ID, path: AGENT_WORKTREE }),
@@ -186,13 +199,26 @@ export function createDemoBackend(): Backend {
     },
     changedFiles: async (repo, a, b) => {
       pickedPath(repo);
-      return diffSnapshots(snapshotOf(a), snapshotOf(b));
+      const [before, after] = [snapshotOf(a), snapshotOf(b)];
+      const files = diffSnapshots(before, after);
+      next += 1;
+      const id = `comparison-${next}` as ComparisonId;
+      // The kept list is the allowlist for previews: the caller gets copies,
+      // so changing them can't unlock another file.
+      kept.push({ id, a: before, b: after, files: files.map((f) => ({ ...f })) });
+      if (kept.length > KEPT) kept.shift();
+      return { comparison: id, files };
     },
-    fileContents: async (repo, a, b, path, oldPath) => {
-      pickedPath(repo);
+    fileContents: async (comparison, path, oldPath) => {
+      const found = kept.find((k) => k.id === comparison);
+      if (!found) throw new Error("this comparison is out of date; press Refresh");
+      const listed = found.files.some(
+        (f) => f.path === path && (f.oldPath ?? undefined) === oldPath,
+      );
+      if (!listed) throw new Error(`"${path}" is not a changed file of this comparison`);
       return {
-        old: contentOf(snapshotOf(a), oldPath ?? path),
-        new: contentOf(snapshotOf(b), path),
+        old: contentOf(found.a, oldPath ?? path),
+        new: contentOf(found.b, path),
       };
     },
   };

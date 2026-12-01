@@ -1,0 +1,177 @@
+//! The latest comparisons, behind opaque ids.
+//!
+//! `changed_files` keeps the comparison it computed and hands the page an
+//! id; `file_contents` takes that id and reads from the same comparison. The
+//! list and the diff then show the same state of the files, even if an agent
+//! changes the worktree in between: what changed since shows after Refresh.
+//!
+//! Only the latest few comparisons are kept: each may hold a snapshot folder
+//! on disk. "Latest" means latest *started*: switching A and B quickly
+//! starts several comparisons, and a slow one that finishes last must not
+//! push out the newest one, which the page shows. Like repository ids,
+//! these ids only index what Rust already holds, so a counter is enough.
+
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+/// How many comparisons are kept. More than one, so a preview still loads
+/// while a Refresh computes the next comparison.
+const KEPT: usize = 4;
+
+/// Opaque handle for a kept comparison, e.g. `"comparison-1"`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ComparisonId(String);
+
+/// The kept comparisons, ordered by when they started.
+pub struct Comparisons<T>(Mutex<Inner<T>>);
+
+struct Inner<T> {
+    kept: VecDeque<(Ticket, ComparisonId, Arc<T>)>,
+    next: u64,
+}
+
+/// When a comparison started: later tickets are newer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Ticket(u64);
+
+impl<T> Default for Comparisons<T> {
+    fn default() -> Self {
+        Self(Mutex::new(Inner {
+            kept: VecDeque::new(),
+            next: 0,
+        }))
+    }
+}
+
+impl<T> Comparisons<T> {
+    /// Call when a comparison starts, before computing it.
+    pub fn start(&self) -> Ticket {
+        let mut inner = self.lock();
+        inner.next += 1;
+        Ticket(inner.next)
+    }
+
+    /// Keeps the comparison started with `ticket` and returns its id (`None`
+    /// if it is already out of date: newer ones filled every place), plus
+    /// the comparison that started first if room was needed (possibly this
+    /// one). The caller drops it where deleting its snapshot folder can't
+    /// block anything.
+    pub fn add(&self, ticket: Ticket, comparison: T) -> (Option<ComparisonId>, Option<Arc<T>>) {
+        let mut inner = self.lock();
+        let id = ComparisonId(format!("comparison-{}", ticket.0));
+        let at = inner.kept.partition_point(|(t, _, _)| *t < ticket);
+        inner
+            .kept
+            .insert(at, (ticket, id.clone(), Arc::new(comparison)));
+        let dropped = (inner.kept.len() > KEPT)
+            .then(|| inner.kept.pop_front())
+            .flatten();
+        match dropped {
+            Some((oldest, _, comparison)) => {
+                ((oldest != ticket).then_some(id), Some(comparison))
+            }
+            None => (Some(id), None),
+        }
+    }
+
+    /// The comparison behind `id`; an error once it is no longer kept, or
+    /// for an id never issued.
+    pub fn get(&self, id: &ComparisonId) -> Result<Arc<T>, String> {
+        self.lock()
+            .kept
+            .iter()
+            .find(|(_, kept, _)| kept == id)
+            .map(|(_, _, comparison)| Arc::clone(comparison))
+            .ok_or_else(|| "this comparison is out of date; press Refresh".to_owned())
+    }
+
+    /// A panic while the lock was held can't leave the list half-written
+    /// (every change is one insert or pop), so a poisoned lock is still
+    /// usable.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner<T>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Starts and keeps a comparison at once.
+    fn add<T>(kept: &Comparisons<T>, comparison: T) -> (ComparisonId, Option<Arc<T>>) {
+        let ticket = kept.start();
+        let (id, dropped) = kept.add(ticket, comparison);
+        (id.expect("the newest comparison is kept"), dropped)
+    }
+
+    #[test]
+    fn returns_each_kept_comparison_for_its_id() {
+        let kept = Comparisons::default();
+        let (a, _) = add(&kept, "a");
+        let (b, _) = add(&kept, "b");
+        assert_ne!(a, b);
+        assert_eq!(*kept.get(&a).unwrap(), "a");
+        assert_eq!(*kept.get(&b).unwrap(), "b");
+    }
+
+    #[test]
+    fn keeps_only_the_latest_comparisons() {
+        let kept = Comparisons::default();
+        let ids: Vec<ComparisonId> = (0..KEPT)
+            .map(|n| {
+                let (id, dropped) = add(&kept, n);
+                assert!(dropped.is_none());
+                id
+            })
+            .collect();
+        let (newest, dropped) = add(&kept, KEPT);
+        assert_eq!(dropped.as_deref(), Some(&0));
+        assert!(kept.get(&ids[0]).unwrap_err().contains("out of date"));
+        assert_eq!(*kept.get(&ids[1]).unwrap(), 1);
+        assert_eq!(*kept.get(&newest).unwrap(), KEPT);
+    }
+
+    /// The page shows the comparison it started last. Older comparisons
+    /// that finish after it (slow snapshots) must not push it out.
+    #[test]
+    fn comparisons_finishing_late_never_push_out_a_newer_one() {
+        let kept = Comparisons::default();
+        let tickets: Vec<Ticket> = (0..=KEPT).map(|_| kept.start()).collect();
+        let (newest, _) = kept.add(tickets[KEPT], "newest");
+        let newest = newest.unwrap();
+        for ticket in &tickets[1..KEPT] {
+            assert!(kept.add(*ticket, "older").0.is_some());
+        }
+        // The oldest finishes last: out of date at once, and said so.
+        let (id, dropped) = kept.add(tickets[0], "oldest");
+        assert_eq!(id, None);
+        assert_eq!(dropped.as_deref(), Some(&"oldest"));
+        assert_eq!(*kept.get(&newest).unwrap(), "newest");
+    }
+
+    #[test]
+    fn rejects_ids_it_never_issued() {
+        let kept = Comparisons::default();
+        add(&kept, ());
+        for forged in ["comparison-2", "comparison-0", "", "repo-1"] {
+            let err = kept.get(&ComparisonId(forged.to_owned())).unwrap_err();
+            assert!(err.contains("out of date"), "{forged}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_comparison_in_use_outlives_its_removal() {
+        let kept = Comparisons::default();
+        let (id, _) = add(&kept, String::from("first"));
+        let in_use = kept.get(&id).unwrap();
+        for n in 0..KEPT {
+            add(&kept, n.to_string());
+        }
+        assert!(kept.get(&id).is_err());
+        assert_eq!(*in_use, "first");
+    }
+}

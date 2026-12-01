@@ -89,6 +89,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/git/temp.rs     Private temporary folders and their cleanup
   src/git/tests.rs    Tests on a sample repo with two worktrees
   src/repos.rs        Picked repositories behind opaque ids
+  src/comparisons.rs  The latest comparisons behind opaque ids, for the previews
   src/lib.rs          Tauri commands, including the folder picker
   build.rs            Allow-list of app commands
   capabilities/       What the window may call
@@ -110,9 +111,15 @@ Decisions:
   folders the repository configures; never fetches (`--no-lazy-fetch`: a partial clone's
   missing objects stay missing), and as a second line blocks every network transport and
   remote helper with a protocol allowlist (`GIT_ALLOW_PROTOCOL`) holding one random,
-  unguessable name per run, which the repository's config can't override; ignores inherited `GIT_*` variables; caps output at 64 MiB; and has
-  one deadline for the whole call, after which git (on Unix its whole process group) is
-  killed. The module comment lists each setting and why.
+  unguessable name per run, which the repository's config can't override; shows the
+  repository's real objects, never replacements (`git replace` could make a commit or a
+  file show other content); ignores inherited `GIT_*` variables; caps output at 64 MiB;
+  and has one deadline for the whole call, after which git (on Unix its whole process
+  group) is killed. Diffs also override the repository's config: paths always from the
+  top (`diff.relative` could make the list and the preview name different files),
+  submodule changes always listed, git's default rename limit, git's own order
+  (`diff.orderFile` could reorder the list, and a missing order file would break every
+  comparison). The module comment lists each setting and why.
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
@@ -130,29 +137,55 @@ Decisions:
   as one of its worktrees, or point `core.worktree` elsewhere. A worktree is accepted only
   if git, run there, uses the repository's own git folder and sees that folder as its top.
   Checking all listed worktrees has one 30-second budget: running out is an error, never a
-  shorter list.
+  shorter list. The budget also covers resolving each listed path (`canonicalize`, which
+  runs outside git): it runs in a helper thread, so a folder on a network drive that
+  doesn't answer can't stall the app. Each helper thread holds a permit until it ends, at
+  most 32 at once, so repeated Refreshes against a hung drive can't pile up threads; when
+  none is free, the check is an error, never a shorter list.
 - **Comparison: A and B are both git trees.** A side is a revision (branch, tag, commit;
   use a branch's full ref, e.g. `refs/heads/main`) or a worktree, with its uncommitted
   and untracked files (ignored files are left out, like `git status`). A worktree
-  becomes a tree without touching the repository: its files are hashed with
-  `--no-filters` (paths sent as `./<path>`, since git unquotes a line starting with `"`;
-  names with a newline or a carriage return are read by Whylens itself), objects git
-  doesn't have yet go to a temporary object directory, and a temporary index builds the
-  tree there. Diffs read the repository plus that directory as an alternate, so every
+  becomes a tree without touching the repository: git hashes its files by path with
+  `--no-filters` (paths sent as `./<path>`, since git unquotes a line starting with `"`),
+  but only to learn which content the repository already has. New content, the only
+  content that goes into the snapshot, is read by Whylens itself with the checks below
+  and handed to git as bytes: an agent swapping a file for a symlink mid-way can't get a
+  file from outside the worktree in. The checked bytes go to private staging files that
+  one git call hashes, so many new files cost one git process. Files too large to preview
+  (over 5 MiB) are still hashed by path, and previews never show their content. New objects go to a temporary
+  object directory, and a temporary index builds the tree there. Diffs read the repository plus that directory as an alternate, so every
   A/B combination gets git's own rename detection. Sparse-checkout and submodule entries
-  come from the index, in the list and in the preview alike.
+  come from the index. The snapshot follows the repository's `core.fileMode` and
+  `core.symlinks`, like `git status`: with `core.fileMode=false` a changed executable bit
+  is not a change, and with `core.symlinks=false` a symlink checked out as a plain file
+  stays a symlink. As in git, only the owner's execute bit counts.
+- **Previews come from the comparison that listed the files.** `changed_files` keeps the
+  comparison (both trees and their snapshot folders) in Rust and returns an id with the
+  list (`comparisons.rs`); `file_contents` takes that id and reads both sides from those
+  trees. The list and the diff then always show the same state, even if an agent edits a
+  file in between: newer changes show after **Refresh**. `file_contents` reads only a file
+  of that comparison's list, with its listed old path. The app keeps the 4 comparisons
+  started last (not finished last: a slow, outdated comparison can't push out the one on
+  screen); an older id gets "out of date; press Refresh", and so does a comparison that
+  newer ones already pushed out by the time it finishes.
+- **One rule for "binary"**: a NUL byte in the first 8000 bytes, the check git itself
+  makes, without the repository's attributes (`binary`, `-diff`): those are the
+  repository's to set, and an agent could use them to keep a text change out of the diff.
+  The file list has no binary flag of its own.
 - **Temporary folders** live in one private folder per user in the system temp folder
   (`whylens-<uid>` on Unix, where Whylens uses it only if it belongs to the user and is
-  closed to others). A snapshot folder lives for one comparison and is deleted when it
-  ends, also on errors. After a crash or force quit it can stay behind, so at start the
-  app deletes snapshot folders older than one hour (not every OS cleans its temp folder;
-  Windows doesn't).
-- **A worktree file is shown only if git lists it** (tracked or untracked, not ignored),
+  closed to others). A snapshot folder lives as long as its comparison is kept (see the
+  previews above) and is deleted when it is dropped, also on errors. Each preview marks
+  it as used (an `in-use` file's time). After a crash or force quit it can stay behind, so
+  at start the app deletes snapshot folders unused for over an hour (not every OS cleans
+  its temp folder; Windows doesn't). If that removes the folder of a comparison another
+  window still shows, its previews ask for a Refresh.
+- **A worktree file is read only if git lists it** (tracked or untracked, not ignored),
   never through a symlink (at the end of the path or in a parent folder), and never from
-  a FIFO or device. On Unix, Whylens also checks that the file it opened is the one it
-  checked before (an agent may be changing files while Whylens reads). Files over 5 MiB
-  come back as "too large", binary files (a NUL byte in the first 8000 bytes, as git
-  checks) as "binary".
+  a FIFO or device. On Unix, when Whylens reads a file itself, it also checks that the file
+  it opened is the one it checked before (an agent may be changing files while Whylens
+  reads). In a preview, files over 5 MiB come back as "too large", binary files as
+  "binary".
 
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main
   window may call only what `capabilities/default.json` grants: the app's own commands,
@@ -194,8 +227,6 @@ The git core is a prototype:
   content, not the pointer.
 - Non-UTF-8 file names are shown lossily.
 - A submodule moved to another commit without staging it shows as unchanged.
-- The "binary" flag in the list follows git's attributes; the preview looks only at the
-  content.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
@@ -204,5 +235,5 @@ The diff viewer is a first version:
 - Refresh rebuilds the open diff, so its scroll position resets.
 - A defaults to the local `main` branch, which may be behind `origin/main` if it was
   never pulled; pick `origin/main` in A to compare with the remote.
-- The file list and the open diff come from two separate git calls. If an agent changes
-  a file in between, the list's change type and the diff can disagree until **Refresh**.
+- The list and the diff show the worktree as it was when the list was made: press
+  **Refresh** to see newer changes.

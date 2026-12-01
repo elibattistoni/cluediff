@@ -153,7 +153,7 @@ fn wt(path: &Path) -> Side {
     }
 }
 
-/// Changed files as sorted "<kind> <old> -> <path> [binary]" lines.
+/// Changed files as sorted "<kind> <old> -> <path>" lines.
 fn summary(files: &[ChangedFile]) -> Vec<String> {
     let mut lines: Vec<String> = files
         .iter()
@@ -163,9 +163,6 @@ fn summary(files: &[ChangedFile]) -> Vec<String> {
                 s += &format!("{old} -> ");
             }
             s += &f.path;
-            if f.binary {
-                s += " [binary]";
-            }
             s
         })
         .collect();
@@ -177,6 +174,22 @@ fn text(t: &str) -> FileContent {
     FileContent::Text {
         text: t.to_string(),
     }
+}
+
+/// The files of a comparison of A and B.
+fn changed_files(repo: &Path, a: &Side, b: &Side) -> Result<Vec<ChangedFile>, String> {
+    compare(repo, a, b).map(|c| c.files)
+}
+
+/// One file's contents, read from a fresh comparison of A and B.
+fn file_contents(
+    repo: &Path,
+    a: &Side,
+    b: &Side,
+    path: &str,
+    old_path: Option<&str>,
+) -> Result<FileContents, String> {
+    compare(repo, a, b)?.file_contents(path, old_path)
 }
 
 // --- Runner ---------------------------------------------------------------
@@ -330,7 +343,7 @@ const MAIN_TO_FEATURE: &[&str] = &[
     "Added c.txt",
     "Deleted b.txt",
     "Modified a.txt",
-    "Modified img.bin [binary]",
+    "Modified img.bin",
     "Renamed old.txt -> new.txt",
 ];
 
@@ -362,7 +375,7 @@ fn commit_vs_branch_and_back() {
             "Added b.txt",
             "Deleted c.txt",
             "Modified a.txt",
-            "Modified img.bin [binary]",
+            "Modified img.bin",
             "Renamed new.txt -> old.txt",
         ]
     );
@@ -388,7 +401,7 @@ fn worktree_vs_branch() {
             "Deleted staged.txt",
             "Deleted untracked.txt",
             "Modified a.txt",
-            "Modified img.bin [binary]",
+            "Modified img.bin",
             "Renamed moved.txt -> new.txt",
         ]
     );
@@ -435,6 +448,99 @@ fn worktree_symlinks_and_executable_bits_are_kept() {
     assert!(summary(&files).contains(&"Added link".to_string()));
     let contents = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "link", None).unwrap();
     assert_eq!(contents.new, text("a.txt"));
+}
+
+/// With `core.fileMode=false`, an executable bit changed on disk is not a
+/// change, as in `git status`.
+#[cfg(unix)]
+#[test]
+fn ignores_the_executable_bit_when_file_mode_is_off() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sample();
+    let exec = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(s.agent.join("img.bin"), exec.clone()).unwrap();
+    write(&s.agent.join("new-script.sh"), "echo hi\n");
+    fs::set_permissions(s.agent.join("new-script.sh"), exec).unwrap();
+    let modes = |s: &Sample| {
+        let snap = snapshot(&s.agent).unwrap();
+        let out = Git::new(&s.agent)
+            .args([
+                "ls-tree",
+                "-z",
+                &snap.tree,
+                "--",
+                "img.bin",
+                "new-script.sh",
+            ])
+            .env(
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                snap.objects_dir().unwrap(),
+            )
+            .run()
+            .unwrap();
+        String::from_utf8_lossy(&out)
+            .split('\0')
+            .filter(|r| !r.is_empty())
+            .map(|r| {
+                let (meta, path) = r.split_once('\t').unwrap();
+                format!("{} {path}", meta.split(' ').next().unwrap())
+            })
+            .collect::<Vec<_>>()
+    };
+    // Sanity: by default the bit counts.
+    assert!(
+        summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap())
+            .iter()
+            .any(|f| f.starts_with("Modified img.bin"))
+    );
+    assert_eq!(modes(&s), ["100755 img.bin", "100755 new-script.sh"]);
+
+    setup_git(&s.repo, &["config", "core.fileMode", "false"]);
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        !summary(&files).iter().any(|f| f.contains("img.bin")),
+        "{files:?}"
+    );
+    // Like `git add` with the setting off: a new file is not executable.
+    assert_eq!(modes(&s), ["100644 img.bin", "100644 new-script.sh"]);
+}
+
+/// With `core.symlinks=false`, git checks a symlink out as a plain file
+/// holding its target and still counts it as a symlink: not a type change.
+#[test]
+fn a_symlink_checked_out_as_a_file_stays_a_symlink() {
+    let s = sample();
+    // Commit a symlink `link` -> `a.txt` on `agent` without needing the file
+    // system to support symlinks.
+    let target = s.tmp.path().join("target");
+    write(&target, "a.txt");
+    let oid = setup_git(&s.agent, &["hash-object", "-w", &git_path(&target)]);
+    setup_git(
+        &s.agent,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("120000,{oid},link"),
+        ],
+    );
+    setup_git(&s.agent, &["commit", "-q", "-m", "add link"]);
+    // The checkout as git does it with the setting off: a file holding the target.
+    write(&s.agent.join("link"), "a.txt");
+
+    setup_git(&s.repo, &["config", "core.symlinks", "true"]);
+    let files = changed_files(&s.repo, &rev("agent"), &wt(&s.agent)).unwrap();
+    assert!(
+        summary(&files).contains(&"TypeChanged link".to_string()),
+        "sanity: {files:?}"
+    );
+
+    setup_git(&s.repo, &["config", "core.symlinks", "false"]);
+    let files = changed_files(&s.repo, &rev("agent"), &wt(&s.agent)).unwrap();
+    assert!(
+        !summary(&files).iter().any(|f| f.contains("link")),
+        "{files:?}"
+    );
 }
 
 // --- File contents --------------------------------------------------------
@@ -502,6 +608,42 @@ fn large_files_are_not_returned() {
     );
 }
 
+/// One rule for "binary", from the content only: the repository's
+/// attributes can neither hide a text change as binary nor show binary
+/// content as text.
+#[test]
+fn binary_follows_the_content_not_the_attributes() {
+    let s = sample();
+    // Where the diff (run from `repo`) and the agent's worktree read them.
+    for dir in [&s.repo, &s.agent] {
+        write(&dir.join(".gitattributes"), "a.txt binary\nimg.bin diff\n");
+    }
+    write(&s.agent.join("img.bin"), [0u8, 7, 7, 0, 255]);
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let a = c.file_contents("a.txt", None).unwrap();
+    assert_eq!(a.new, text("alpha from agent\n"));
+    let img = c.file_contents("img.bin", None).unwrap();
+    assert_eq!(img.new, FileContent::Binary { size: 5 });
+    // The list carries no flag of its own that could disagree.
+    let listed = serde_json::to_value(c.files()).unwrap();
+    for file in listed.as_array().unwrap() {
+        assert_eq!(
+            file.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["kind", "oldPath", "path"]
+        );
+    }
+}
+
+#[test]
+fn binary_means_a_nul_in_the_first_8000_bytes() {
+    let mut early = vec![b'a'; 9000];
+    early[7999] = 0;
+    assert_eq!(classify(early), FileContent::Binary { size: 9000 });
+    let mut late = vec![b'a'; 9000];
+    late[8000] = 0;
+    assert!(matches!(classify(late), FileContent::Text { .. }));
+}
+
 // --- Rejected input -------------------------------------------------------
 
 #[test]
@@ -526,8 +668,79 @@ fn rejects_paths_outside_the_repository() {
 #[test]
 fn never_reads_ignored_files() {
     let s = sample();
-    let c = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "secret.log", None).unwrap();
-    assert_eq!(c.new, FileContent::Missing);
+    // Not in the snapshot, so not in the list, so not readable.
+    let err = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "secret.log", None).unwrap_err();
+    assert!(err.contains("not a changed file"), "{err}");
+}
+
+/// A preview reads only a file the comparison listed, with its listed old
+/// path: never another file of either tree.
+#[test]
+fn reads_only_files_the_comparison_listed() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert!(c.file_contents("new.txt", Some("old.txt")).is_ok());
+    for (path, old_path) in [
+        ("old.txt", None),          // unchanged on one side, not listed
+        ("new.txt", None),          // listed only with its old path
+        ("new.txt", Some("a.txt")), // another old path
+        ("img.bin", Some("old.txt")),
+    ] {
+        let err = c.file_contents(path, old_path).unwrap_err();
+        assert!(
+            err.contains("not a changed file"),
+            "{path} {old_path:?}: {err}"
+        );
+    }
+}
+
+/// The list and the preview come from the same snapshot: a file an agent
+/// changes after the list was made shows as it was when listed.
+#[test]
+fn previews_show_the_listed_state_of_a_worktree() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    write(&s.agent.join("a.txt"), "changed after the list\n");
+    fs::remove_file(s.agent.join("untracked.txt")).unwrap();
+    let a = c.file_contents("a.txt", None).unwrap();
+    assert_eq!(a.new, text("alpha from agent\n"));
+    let untracked = c.file_contents("untracked.txt", None).unwrap();
+    assert_eq!(untracked.new, text("untracked\n"));
+}
+
+/// A kept comparison marks its snapshot folder as in use on every preview,
+/// and says so plainly when the folder was removed (e.g. by another
+/// window's cleanup).
+#[test]
+fn a_kept_snapshot_is_marked_in_use_and_its_loss_is_reported() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let dir = c.b.snapshot.as_ref().unwrap().path().to_path_buf();
+    c.file_contents("a.txt", None).unwrap();
+    let mark = dir.join("in-use");
+    // An hour-old mark (no need for fine timestamps): a preview renews it.
+    let hour_ago = SystemTime::now() - Duration::from_secs(3600);
+    fs::File::options()
+        .write(true)
+        .open(&mark)
+        .unwrap()
+        .set_modified(hour_ago)
+        .unwrap();
+    c.file_contents("a.txt", None).unwrap();
+    let renewed = fs::metadata(&mark).unwrap().modified().unwrap();
+    assert!(
+        renewed > hour_ago + Duration::from_secs(1800),
+        "{renewed:?}"
+    );
+
+    // Objects gone while the folder is still there: git fails mid-read.
+    fs::remove_dir_all(dir.join("git").join("objects")).unwrap();
+    let err = c.file_contents("a.txt", None).unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
+    // The whole folder gone.
+    fs::remove_dir_all(&dir).unwrap();
+    let err = c.file_contents("a.txt", None).unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
 }
 
 #[cfg(unix)]
@@ -538,8 +751,15 @@ fn never_reads_files_behind_a_symlinked_directory() {
     write(&outside.join("x.txt"), "outside\n");
     std::os::unix::fs::symlink(&outside, s.agent.join("dir")).unwrap();
     // Git lists `dir` as a symlink, never `dir/x.txt`.
-    let c = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "dir/x.txt", None).unwrap();
-    assert_eq!(c.new, FileContent::Missing);
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        summary(&files).contains(&"Added dir".to_string()),
+        "{files:?}"
+    );
+    let err = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "dir/x.txt", None).unwrap_err();
+    assert!(err.contains("not a changed file"), "{err}");
+    let c = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "dir", None).unwrap();
+    assert_eq!(c.new, text(&outside.to_string_lossy()));
 }
 
 #[test]
@@ -613,10 +833,23 @@ fn removes_only_stale_snapshot_folders() {
     );
     assert!(base.join("whylens-snapshot-1-2-3").exists());
 
-    // Two hours later the folder is a leftover; nothing else is touched.
+    // A folder made long ago but marked as used recently is kept: its
+    // comparison is still open in a window.
+    let used = base.join("whylens-snapshot-4-5-6");
+    fs::create_dir(&used).unwrap();
     let later = SystemTime::now() + Duration::from_secs(2 * 3600);
+    write(&used.join("in-use"), "");
+    fs::File::options()
+        .write(true)
+        .open(used.join("in-use"))
+        .unwrap()
+        .set_modified(later - Duration::from_secs(60))
+        .unwrap();
+
+    // Two hours later the unused folder is a leftover; nothing else is touched.
     assert_eq!(remove_stale_dirs(base, "whylens-snapshot", age, later), 1);
     assert!(!base.join("whylens-snapshot-1-2-3").exists());
+    assert!(used.exists());
     assert!(base.join("whylens-snapshot-file").exists());
     assert!(base.join("other-folder").exists());
     assert!(outside.join("keep.txt").exists());
@@ -928,7 +1161,14 @@ fn rejects_a_listed_worktree_of_another_repository() {
             .any(|w| fs::canonicalize(&w.path).is_ok_and(|p| p == other)),
         "setup: git lists the fake worktree"
     );
-    assert_eq!(list_worktrees(&s.repo).unwrap().len(), 2);
+    // Exactly the two real worktrees: counting alone would miss a regression
+    // that keeps the fake one and drops a real one.
+    let kept: Vec<PathBuf> = list_worktrees(&s.repo)
+        .unwrap()
+        .iter()
+        .map(|w| fs::canonicalize(&w.path).unwrap())
+        .collect();
+    assert_eq!(kept, [s.repo.clone(), s.agent.clone()]);
     let err = changed_files(&s.repo, &rev("main"), &wt(&other)).unwrap_err();
     assert!(err.contains("not a worktree"), "{err}");
     assert!(file_contents(&s.repo, &rev("main"), &wt(&other), "private.txt", None).is_err());
@@ -975,7 +1215,26 @@ fn never_fetches_missing_objects() {
     let before = object_files(&partial.join(".git"));
 
     // The blob isn't in the clone: reading it must fail, not download it.
-    let err = file_contents(&partial, &rev("main"), &rev("main"), "a.txt", None).unwrap_err();
+    // (Comparing in a partial clone needs blobs it lacks, so this
+    // comparison is built by hand.)
+    let tree = setup_git(&partial, &["rev-parse", "main^{tree}"]);
+    let side = || Resolved {
+        tree: tree.clone(),
+        snapshot: None,
+        unchecked: HashSet::new(),
+    };
+    let comparison = Comparison {
+        repo: partial.clone(),
+        a: side(),
+        b: side(),
+        alternates: None,
+        files: vec![ChangedFile {
+            kind: ChangeKind::Modified,
+            path: "a.txt".into(),
+            old_path: None,
+        }],
+    };
+    let err = comparison.file_contents("a.txt", None).unwrap_err();
     assert!(err.contains("isn't available locally"), "{err}");
     assert_eq!(object_files(&partial.join(".git")), before);
 
@@ -1221,6 +1480,31 @@ fn remote_helpers_cannot_run_repository_aliases() {
     assert_nothing_ran(&marker);
 }
 
+/// A listed worktree whose path takes long to resolve (e.g. on a network
+/// drive that doesn't answer) ends at the deadline, like a slow git call.
+#[test]
+fn a_hung_folder_cannot_stall_the_worktree_check() {
+    let s = sample();
+    // Both spellings: git lists `C:/…` on Windows, where canonical paths
+    // are `\\?\C:\…`.
+    let slow = [s.agent.clone(), PathBuf::from(git_path(&s.agent))];
+    SLOW_PATHS.lock().unwrap().extend(slow.clone());
+    let started = Instant::now();
+    let err = own_worktrees(&s.repo, Duration::from_secs(2)).unwrap_err();
+    let elapsed = started.elapsed();
+    SLOW_PATHS.lock().unwrap().retain(|p| !slow.contains(p));
+    assert!(err.contains("took longer than"), "{err}");
+    assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
+
+    let started = Instant::now();
+    SLOW_PATHS.lock().unwrap().push(s.agent.clone());
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let resolved = canonicalize_by(&s.agent, deadline);
+    SLOW_PATHS.lock().unwrap().retain(|p| *p != s.agent);
+    assert!(resolved.unwrap_err().to_string().contains("took too long"));
+    assert!(started.elapsed() < Duration::from_secs(4));
+}
+
 #[test]
 fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
     let s = sample();
@@ -1234,10 +1518,13 @@ fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
     assert!(err.contains("took longer than"), "{err}");
 
     // One check cut short by the deadline is "unknown", not "not ours".
-    let common = common_dir(&s.repo, None).unwrap();
     let later = Instant::now() + Duration::from_secs(30);
-    assert_eq!(is_own_worktree(&common, &s.agent, later), Some(true));
-    assert_eq!(is_own_worktree(&common, &s.agent, Instant::now()), None);
+    let common = common_dir(&s.repo, later).unwrap();
+    assert_eq!(
+        own_worktree(&common, &s.agent, later),
+        Ok(Some(s.agent.clone()))
+    );
+    assert!(own_worktree(&common, &s.agent, Instant::now()).is_err());
 }
 
 #[test]
@@ -1251,7 +1538,8 @@ fn sparse_checkout_files_are_not_reported_deleted() {
             .unwrap()
             .is_empty()
     );
-    let c = file_contents(&s.repo, &rev("main"), &wt(&s.repo), "b.txt", None).unwrap();
+    // `feature` deleted b.txt; the worktree still has it, in the index.
+    let c = file_contents(&s.repo, &rev("feature"), &wt(&s.repo), "b.txt", None).unwrap();
     assert_eq!(c.new, text("bravo\n"));
 }
 
@@ -1353,4 +1641,404 @@ fn reads_only_the_file_that_was_checked() {
     let start = Instant::now();
     assert!(read_checked(&dir, &fifo, &checked, 100).is_err());
     assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+// --- Review round 2 (PR #7) -----------------------------------------------
+
+/// A worktree `name` on a new branch from `main`, for tests that commit.
+fn branch_worktree(s: &Sample, name: &str) -> PathBuf {
+    let dir = s.repo.parent().unwrap().join(name);
+    setup_git(
+        &s.repo,
+        &["worktree", "add", "-q", "-b", name, &git_path(&dir), "main"],
+    );
+    dir
+}
+
+fn commit_all(dir: &Path, message: &str) {
+    setup_git(dir, &["add", "-A"]);
+    setup_git(dir, &["commit", "-q", "-m", message]);
+}
+
+/// Mode and path of `paths` in a fresh snapshot of `worktree`.
+fn snapshot_modes(worktree: &Path, paths: &[&str]) -> Vec<String> {
+    let snap = snapshot(&fs::canonicalize(worktree).unwrap()).unwrap();
+    let out = Git::new(worktree)
+        .args(["ls-tree", "-z", &snap.tree, "--"])
+        .args(paths)
+        .env(
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            snap.objects_dir().unwrap(),
+        )
+        .run()
+        .unwrap();
+    split_nul(&out)
+        .map(|r| {
+            let r = String::from_utf8_lossy(r);
+            let (meta, path) = r.split_once('\t').unwrap();
+            format!("{} {path}", meta.split(' ').next().unwrap())
+        })
+        .collect()
+}
+
+/// `git replace` can make a commit or a file show other content; Whylens
+/// always shows the real objects.
+#[test]
+fn replacement_objects_are_ignored() {
+    let s = sample();
+    let real = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+    let fake_file = s.tmp.path().join("fake");
+    write(&fake_file, "fake alpha\n");
+    let fake = setup_git(&s.repo, &["hash-object", "-w", &git_path(&fake_file)]);
+    setup_git(&s.repo, &["replace", &real, &fake]);
+    assert_eq!(
+        setup_git(&s.repo, &["cat-file", "blob", "main:a.txt"]),
+        "fake alpha",
+        "sanity: plain git shows the replacement"
+    );
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(c.file_contents("a.txt", None).unwrap().old, text("alpha\n"));
+
+    // A whole commit replaced: `feature` would look the same as `main`.
+    let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+    setup_git(&s.repo, &["replace", "-f", &feature, &s.base]);
+    let files = changed_files(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_FEATURE);
+}
+
+/// With `diff.relative` and a subfolder opened, git would list paths
+/// relative to that folder (and only the files in it), while previews read
+/// from the top: the list and the preview would name different files.
+#[test]
+fn lists_paths_from_the_top_even_with_diff_relative() {
+    let s = sample();
+    let dir = branch_worktree(&s, "rel");
+    write(&dir.join("notes.txt"), "root notes\n");
+    write(&dir.join("sub/notes.txt"), "sub notes v1\n");
+    commit_all(&dir, "notes");
+    setup_git(&dir, &["checkout", "-q", "-b", "rel2"]);
+    write(&dir.join("sub/notes.txt"), "sub notes v2\n");
+    write(&dir.join("a.txt"), "alpha rel2\n");
+    commit_all(&dir, "change notes");
+
+    setup_git(&s.repo, &["config", "diff.relative", "true"]);
+    let opened = s.repo.join("sub");
+    fs::create_dir(&opened).unwrap();
+    assert_eq!(
+        setup_git(&opened, &["diff", "--name-only", "rel", "rel2"]),
+        "notes.txt",
+        "sanity: plain git lists the path relative to the folder"
+    );
+
+    let c = compare(&opened, &rev("rel"), &rev("rel2")).unwrap();
+    assert_eq!(
+        summary(c.files()),
+        ["Modified a.txt", "Modified sub/notes.txt"]
+    );
+    let notes = c.file_contents("sub/notes.txt", None).unwrap();
+    assert_eq!(notes.new, text("sub notes v2\n"));
+}
+
+/// The repository's config can't hide a submodule moved to another commit.
+#[test]
+fn changed_submodules_are_never_hidden() {
+    let s = sample();
+    let dir = branch_worktree(&s, "mod1");
+    let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+    for (branch, commit) in [("mod1", s.base.as_str()), ("mod2", feature.as_str())] {
+        if branch == "mod2" {
+            setup_git(&dir, &["checkout", "-q", "-b", branch]);
+        }
+        setup_git(
+            &dir,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{commit},lib"),
+            ],
+        );
+        setup_git(&dir, &["commit", "-q", "-m", branch]);
+    }
+    setup_git(&s.repo, &["config", "diff.ignoreSubmodules", "all"]);
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-only", "mod1", "mod2"]),
+        "",
+        "sanity: plain git hides the change"
+    );
+    let files = changed_files(&s.repo, &rev("mod1"), &rev("mod2")).unwrap();
+    assert_eq!(summary(&files), ["Modified lib"]);
+}
+
+/// New content swapped for a symlink after the file was checked never
+/// enters the snapshot: Whylens reads it itself, with its checks.
+#[cfg(unix)]
+#[test]
+fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
+    let s = sample();
+    let outside = s.tmp.path().join("outside.txt");
+    write(&outside, "outside secret\n");
+    let objects = s.tmp.path().join("objects");
+    fs::create_dir(&objects).unwrap();
+
+    let checked_then_swapped = |name: &str, content: Vec<u8>| {
+        let file = s.agent.join(name);
+        write(&file, content);
+        let meta = fs::symlink_metadata(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&outside, &file).unwrap();
+        BTreeMap::from([(
+            name.to_string(),
+            Entry {
+                mode: "100644",
+                source: Source::File(meta),
+            },
+        )])
+    };
+
+    let entries = checked_then_swapped("swap.txt", b"inside\n".to_vec());
+    let err = hash_entries(&s.agent, &objects, &entries).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+    assert!(tree_state(&objects).is_empty(), "nothing was written");
+
+    // Too large to preview: hashed by path, but marked as unchecked.
+    let big = vec![b'x'; MAX_FILE_SIZE as usize + 1];
+    let entries = checked_then_swapped("big.bin", big);
+    let (_, unchecked) = hash_entries(&s.agent, &objects, &entries).unwrap();
+    assert!(unchecked.contains("big.bin"));
+}
+
+/// A preview never shows the content of an unchecked file.
+#[test]
+fn previews_refuse_unchecked_content() {
+    let s = sample();
+    let tree = |r: &str| setup_git(&s.repo, &["rev-parse", &format!("{r}^{{tree}}")]);
+    let comparison = Comparison {
+        repo: s.repo.clone(),
+        a: Resolved {
+            tree: tree("main"),
+            snapshot: None,
+            unchecked: HashSet::new(),
+        },
+        b: Resolved {
+            tree: tree("feature"),
+            snapshot: None,
+            unchecked: HashSet::from(["a.txt".to_string()]),
+        },
+        alternates: None,
+        files: compare(&s.repo, &rev("main"), &rev("feature"))
+            .unwrap()
+            .files,
+    };
+    let err = comparison.file_contents("a.txt", None).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+}
+
+/// Runs `f` with path resolutions on this thread counted in `own`, not in
+/// the app-wide counter the other tests share.
+fn with_resolvers<T>(own: &'static Resolvers, f: impl FnOnce() -> T) -> T {
+    TEST_RESOLVERS.set(Some(own));
+    let result = f();
+    TEST_RESOLVERS.set(None);
+    result
+}
+
+/// Every helper holds a permit from start to end, so even a burst of calls
+/// starts at most `MAX_RESOLVERS` threads; helpers that answer free their
+/// permit at once. An expired deadline starts no thread.
+#[test]
+fn path_resolution_threads_are_capped_even_in_a_burst() {
+    static OWN: Resolvers = Resolvers::new();
+    use std::sync::atomic::Ordering;
+    let s = sample();
+    let running = || OWN.running.load(Ordering::SeqCst);
+    let later = || Instant::now() + Duration::from_secs(5);
+    for _ in 0..MAX_RESOLVERS * 2 {
+        canonicalize_with(&OWN, &s.repo, later()).unwrap();
+    }
+    let until = Instant::now() + Duration::from_secs(5);
+    while running() > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(running(), 0, "answered helpers free their permit");
+
+    // A burst against a hung folder, all calls at once.
+    let slow = s.tmp.path().join("hung");
+    SLOW_PATHS.lock().unwrap().push(slow.clone());
+    let calls = MAX_RESOLVERS * 2;
+    let barrier = std::sync::Barrier::new(calls);
+    let errors: Vec<String> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..calls)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    let soon = Instant::now() + Duration::from_millis(200);
+                    canonicalize_with(&OWN, &slow, soon)
+                        .unwrap_err()
+                        .to_string()
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let timed_out = errors
+        .iter()
+        .filter(|e| e.contains("took too long"))
+        .count();
+    let refused = errors
+        .iter()
+        .filter(|e| e.contains("too many folders"))
+        .count();
+    assert_eq!((timed_out, refused), (MAX_RESOLVERS, calls - MAX_RESOLVERS));
+    assert_eq!(running(), MAX_RESOLVERS);
+
+    // An expired deadline starts nothing, even for the hung folder.
+    SLOW_PATHS.lock().unwrap().push(s.repo.clone());
+    OWN.running.store(0, Ordering::SeqCst);
+    let err = canonicalize_with(&OWN, &s.repo, Instant::now()).unwrap_err();
+    assert!(err.to_string().contains("took too long"), "{err}");
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(running(), 0, "no helper was started");
+    OWN.running.store(MAX_RESOLVERS, Ordering::SeqCst);
+
+    // The drive answers again: the helpers end and free their permits.
+    SLOW_PATHS
+        .lock()
+        .unwrap()
+        .retain(|p| *p != slow && *p != s.repo);
+    let until = Instant::now() + Duration::from_secs(5);
+    while running() > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(running(), 0);
+    assert!(canonicalize_with(&OWN, &s.repo, later()).is_ok());
+}
+
+/// When no helper can start, the worktree check fails: it never answers
+/// with a shorter list.
+#[test]
+fn a_full_resolver_cap_is_an_error_not_a_shorter_list() {
+    static OWN: Resolvers = Resolvers::new();
+    let s = sample();
+    let later = Instant::now() + Duration::from_secs(30);
+    let common = common_dir(&s.repo, later).unwrap();
+    OWN.running
+        .store(MAX_RESOLVERS, std::sync::atomic::Ordering::SeqCst);
+    // Each worktree's check: "couldn't tell" is an error, never "not ours".
+    let checked = with_resolvers(&OWN, || own_worktree(&common, &s.agent, later));
+    assert!(checked.unwrap_err().contains("too many folders"));
+    let listed = with_resolvers(&OWN, || own_worktrees(&s.repo, Duration::from_secs(30)));
+    let err = listed.unwrap_err();
+    assert!(err.contains("too many folders"), "{err}");
+    let side = with_resolvers(&OWN, || compare(&s.repo, &rev("main"), &wt(&s.agent)));
+    let err = side.err().unwrap();
+    assert!(
+        err.contains("too many folders") && !err.contains("not a worktree"),
+        "{err}"
+    );
+}
+
+/// A repository's `diff.orderFile` can't reorder the list, and a missing
+/// order file doesn't break every comparison.
+#[test]
+fn the_repository_cannot_reorder_or_break_the_list() {
+    let s = sample();
+    let order = s.tmp.path().join("order");
+    write(&order, "new.txt\n");
+    setup_git(&s.repo, &["config", "diff.orderFile", &git_path(&order)]);
+    let first = |files: &[ChangedFile]| files[0].path.clone();
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-only", "main", "feature"])
+            .lines()
+            .next(),
+        Some("new.txt"),
+        "sanity: plain git follows the order file"
+    );
+    let files = changed_files(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(first(&files), "a.txt");
+
+    let missing = s.tmp.path().join("no-such-order-file");
+    setup_git(&s.repo, &["config", "diff.orderFile", &git_path(&missing)]);
+    assert!(
+        !plain_git(&s.repo)
+            .args(["diff", "--name-only", "main", "feature"])
+            .output()
+            .unwrap()
+            .status
+            .success(),
+        "sanity: plain git fails"
+    );
+    let files = changed_files(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_FEATURE);
+}
+
+/// Many new files: all of them in the snapshot, each with its own content
+/// (they are hashed in one git call, in order).
+#[test]
+fn many_new_files_keep_their_own_content() {
+    let s = sample();
+    for n in 0..300 {
+        write(
+            &s.agent.join(format!("new/{n:03}.txt")),
+            format!("file {n}\n"),
+        );
+    }
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let added = c
+        .files()
+        .iter()
+        .filter(|f| f.path.starts_with("new/"))
+        .count();
+    assert_eq!(added, 300);
+    for n in [0, 137, 299] {
+        let path = format!("new/{n:03}.txt");
+        let new = c.file_contents(&path, None).unwrap().new;
+        assert_eq!(new, text(&format!("file {n}\n")));
+    }
+}
+
+/// Part of a snapshot gone (one object file): git's error, plus what to do.
+#[test]
+fn a_partly_removed_snapshot_says_to_refresh() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let objects = c.b.objects_dir().unwrap();
+    let untracked = c.file_contents("untracked.txt", None).unwrap();
+    assert_eq!(untracked.new, text("untracked\n"));
+    for file in tree_state(&objects).keys() {
+        fs::remove_file(file).unwrap();
+    }
+    let err = c.file_contents("untracked.txt", None).unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
+}
+
+/// Like git, only the owner's execute bit makes a file executable.
+#[cfg(unix)]
+#[test]
+fn only_the_owner_execute_bit_counts() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sample();
+    // Explicit: git turns mode tracking off on file systems without it.
+    setup_git(&s.repo, &["config", "core.fileMode", "true"]);
+    fs::set_permissions(s.agent.join("img.bin"), fs::Permissions::from_mode(0o654)).unwrap();
+    assert_eq!(
+        setup_git(&s.agent, &["status", "--porcelain", "--", "img.bin"]),
+        "",
+        "sanity: git doesn't count the group bit"
+    );
+    assert_eq!(snapshot_modes(&s.agent, &["img.bin"]), ["100644 img.bin"]);
+}
+
+/// Windows has no execute bit: a tracked file keeps the index's mode, a new
+/// file is not executable.
+#[cfg(windows)]
+#[test]
+fn windows_keeps_the_index_executable_bit() {
+    let s = sample();
+    setup_git(&s.agent, &["update-index", "--chmod=+x", "img.bin"]);
+    write(&s.agent.join("new.sh"), "echo hi\n");
+    assert_eq!(
+        snapshot_modes(&s.agent, &["img.bin", "new.sh"]),
+        ["100755 img.bin", "100644 new.sh"]
+    );
 }

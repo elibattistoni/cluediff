@@ -27,16 +27,19 @@ export interface Backend {
   listCommits(repo: RepoId, rev: string, limit?: number): Promise<Commit[]>;
   /** Worktrees of the repository, main worktree first. */
   listWorktrees(repo: RepoId): Promise<Worktree[]>;
-  /** Files that differ between A and B. */
-  changedFiles(repo: RepoId, a: Side, b: Side): Promise<ChangedFile[]>;
   /**
-   * Old content (in A) and new content (in B) of one file. Pass `oldPath`
-   * for a renamed or copied file.
+   * Files that differ between A and B, and the id of this comparison: the
+   * backend keeps it, so previews show the same state as the list.
+   */
+  changedFiles(repo: RepoId, a: Side, b: Side): Promise<ChangedFiles>;
+  /**
+   * Old content (in A) and new content (in B) of one file of the
+   * comparison's list, with its `oldPath` for a renamed or copied file.
+   * Any other file is refused, and so is a comparison no longer kept
+   * (only the latest few are).
    */
   fileContents(
-    repo: RepoId,
-    a: Side,
-    b: Side,
+    comparison: ComparisonId,
     path: string,
     oldPath?: string,
   ): Promise<FileContents>;
@@ -46,6 +49,9 @@ export type BackendKind = "tauri" | "demo";
 
 /** Opaque handle for a picked repository, e.g. "repo-1". */
 export type RepoId = string & { readonly __brand: "RepoId" };
+
+/** Opaque handle for a comparison the backend keeps, e.g. "comparison-1". */
+export type ComparisonId = string & { readonly __brand: "ComparisonId" };
 
 export interface PickedRepo {
   /** Pass it as `repo` to the other methods. */
@@ -109,7 +115,12 @@ export interface ChangedFile {
   path: string;
   /** Path in A, for renamed and copied files. */
   oldPath: string | null;
-  binary: boolean;
+}
+
+export interface ChangedFiles {
+  /** Pass it to `fileContents` for the files below. */
+  comparison: ComparisonId;
+  files: ChangedFile[];
 }
 
 export type FileContent =

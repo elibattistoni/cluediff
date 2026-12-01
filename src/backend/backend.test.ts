@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_REPO_ID, AGENT_WORKTREE, DEMO_REPO_ID } from "./demo";
-import { createBackend, type RepoId, selectBackendKind, type Side } from "./index";
+import {
+  type ComparisonId,
+  createBackend,
+  type RepoId,
+  selectBackendKind,
+  type Side,
+} from "./index";
 
 describe("selectBackendKind", () => {
   it("uses Tauri inside the desktop app", () => {
@@ -46,7 +52,7 @@ describe("demo backend", () => {
   });
 
   it("compares two branches, with a rename", async () => {
-    const files = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    const { files } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
     expect(
       files.map((f) => `${f.kind} ${f.oldPath ? `${f.oldPath} -> ` : ""}${f.path}`),
     ).toEqual(["modified src/login.ts", "renamed src/utils.ts -> src/math.ts"]);
@@ -55,26 +61,62 @@ describe("demo backend", () => {
   it("compares a branch with a worktree, uncommitted files included", async () => {
     const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
     const agent: Side = { kind: "worktree", path: worktrees[1].path };
-    const files = await backend.changedFiles(DEMO_REPO_ID, agentBranch, agent);
+    const { files } = await backend.changedFiles(DEMO_REPO_ID, agentBranch, agent);
     expect(files).toEqual([
-      { kind: "modified", path: "logo.png", oldPath: null, binary: true },
-      { kind: "added", path: "src/login.test.ts", oldPath: null, binary: false },
+      { kind: "modified", path: "logo.png", oldPath: null },
+      { kind: "added", path: "src/login.test.ts", oldPath: null },
     ]);
   });
 
-  it("returns old and new file contents", async () => {
-    const renamed = await backend.fileContents(
-      DEMO_REPO_ID,
-      main,
-      agentBranch,
-      "src/math.ts",
-      "src/utils.ts",
-    );
+  it("returns old and new file contents from the comparison", async () => {
+    const { comparison } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    const renamed = await backend.fileContents(comparison, "src/math.ts", "src/utils.ts");
     expect(renamed.old).toEqual(renamed.new);
     expect(renamed.new.kind).toBe("text");
 
-    const deleted = await backend.fileContents(DEMO_REPO_ID, main, agentBranch, "src/utils.ts");
+    const back = await backend.changedFiles(DEMO_REPO_ID, agentBranch, main);
+    const reverse = back.files.find((f) => f.kind === "renamed");
+    expect(reverse).toEqual({ kind: "renamed", path: "src/utils.ts", oldPath: "src/math.ts" });
+    const undone = await backend.fileContents(back.comparison, "src/utils.ts", "src/math.ts");
+    expect(undone).toEqual(renamed);
+
+    // `src/login.test.ts` exists only in the agent's worktree.
+    const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
+    const agent: Side = { kind: "worktree", path: worktrees[1].path };
+    const gone = await backend.changedFiles(DEMO_REPO_ID, agent, agentBranch);
+    expect(gone.files).toContainEqual({ kind: "deleted", path: "src/login.test.ts", oldPath: null });
+    const deleted = await backend.fileContents(gone.comparison, "src/login.test.ts");
+    expect(deleted.old.kind).toBe("text");
     expect(deleted.new).toEqual({ kind: "missing" });
+  });
+
+  it("can't be tricked into reading another file by changing the returned list", async () => {
+    const { comparison, files } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    files[0].path = "README.md";
+    await expect(backend.fileContents(comparison, "README.md")).rejects.toThrow(
+      /not a changed file/,
+    );
+  });
+
+  it("reads only files the comparison listed, like the real backend", async () => {
+    const { comparison } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    for (const [path, oldPath] of [
+      ["README.md", undefined],
+      ["src/math.ts", undefined],
+      ["toString", undefined],
+    ] as const) {
+      await expect(backend.fileContents(comparison, path, oldPath)).rejects.toThrow(
+        /not a changed file/,
+      );
+    }
+  });
+
+  it("keeps only the latest comparisons, and rejects ids it never issued", async () => {
+    const { comparison: oldest } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    for (let i = 0; i < 4; i++) await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    for (const id of [oldest, "comparison-999" as ComparisonId, "" as ComparisonId]) {
+      await expect(backend.fileContents(id, "src/login.ts")).rejects.toThrow(/out of date/);
+    }
   });
 
   it("picks the agent's worktree and returns an id, not just a path", async () => {
@@ -92,9 +134,6 @@ describe("demo backend", () => {
       await expect(backend.changedFiles(forged, main, main)).rejects.toThrow(
         /unknown repository/,
       );
-      await expect(backend.fileContents(forged, main, main, "README.md")).rejects.toThrow(
-        /unknown repository/,
-      );
     }
   });
 
@@ -109,10 +148,8 @@ describe("demo backend", () => {
 
   it("accepts full refs and commit prefixes, and never reads inherited properties", async () => {
     const byRef: Side = { kind: "rev", rev: "refs/heads/main" };
-    expect(await backend.changedFiles(DEMO_REPO_ID, main, byRef)).toEqual([]);
+    expect((await backend.changedFiles(DEMO_REPO_ID, main, byRef)).files).toEqual([]);
     const byPrefix: Side = { kind: "rev", rev: "1f3a" };
-    expect(await backend.changedFiles(DEMO_REPO_ID, main, byPrefix)).toEqual([]);
-    const c = await backend.fileContents(DEMO_REPO_ID, main, main, "toString");
-    expect(c).toEqual({ old: { kind: "missing" }, new: { kind: "missing" } });
+    expect((await backend.changedFiles(DEMO_REPO_ID, main, byPrefix)).files).toEqual([]);
   });
 });
