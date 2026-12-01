@@ -616,9 +616,10 @@ fn assert_nothing_ran(marker: &Path) {
 /// Plain git building an index of its own, like the snapshot does: git
 /// runs the `post-index-change` hook here.
 #[cfg(unix)]
-fn plain_update_index(worktree: &Path, index: &Path, oid: &str) {
+fn plain_update_index(worktree: &Path, index: &Path, oid: &str, extra: &[&str]) {
     use std::io::Write as _;
     let mut child = plain_git(worktree)
+        .args(extra)
         .args(["update-index", "-z", "--index-info"])
         .env("GIT_INDEX_FILE", index)
         .stdin(std::process::Stdio::piped())
@@ -672,7 +673,7 @@ fn the_repository_cannot_run_programs() {
     assert!(marker.exists(), "sanity: plain git status runs fsmonitor");
     fs::remove_file(&marker).unwrap();
     let oid = setup_git(&s.repo, &["rev-parse", "HEAD:a.txt"]);
-    plain_update_index(&s.agent, &s.tmp.path().join("sanity-index"), &oid);
+    plain_update_index(&s.agent, &s.tmp.path().join("sanity-index"), &oid, &[]);
     assert!(marker.exists(), "sanity: plain update-index runs a hook");
     fs::remove_file(&marker).unwrap();
 
@@ -688,7 +689,7 @@ fn the_repository_cannot_run_programs() {
         &s.repo,
         &["config", "core.hooksPath", &hooks.to_string_lossy()],
     );
-    plain_update_index(&s.agent, &s.tmp.path().join("sanity-index-2"), &oid);
+    plain_update_index(&s.agent, &s.tmp.path().join("sanity-index-2"), &oid, &[]);
     assert!(marker.exists(), "sanity: plain git uses core.hooksPath");
     fs::remove_file(&marker).unwrap();
 
@@ -799,11 +800,25 @@ fn never_fetches_missing_objects() {
         ],
     );
     let partial = root.join("partial");
+    // The clone's own config re-enables the `file` transport; per-protocol
+    // settings beat `protocol.allow=never`.
+    setup_git(&partial, &["config", "protocol.file.allow", "always"]);
     let before = object_files(&partial.join(".git"));
 
     // The blob isn't in the clone: reading it must fail, not download it.
     let err = file_contents(&partial, &rev("main"), &rev("main"), "a.txt", None).unwrap_err();
     assert!(err.contains("isn't available locally"), "{err}");
+    assert_eq!(object_files(&partial.join(".git")), before);
+
+    // Transports stay blocked even where git ignores GIT_NO_LAZY_FETCH
+    // (older versions): only the protocol allowlist is left here.
+    let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+    let err = Git::new(&partial)
+        .args(["cat-file", "blob", &oid])
+        .env("GIT_NO_LAZY_FETCH", "0")
+        .run()
+        .unwrap_err();
+    assert!(err.contains("cat-file failed"), "{err}");
     assert_eq!(object_files(&partial.join(".git")), before);
 }
 
@@ -813,13 +828,32 @@ fn deadline_covers_children_that_keep_the_output_open() {
     let tmp = TempDir::new("whylens-test").unwrap();
     let start = Instant::now();
     // The shell exits at once, but `sleep` keeps git's stdout open.
+    let pid_file = tmp.path().join("pid");
+    let alias = format!(
+        "alias.bg=!sleep 5 & echo $! > '{}'; echo started",
+        pid_file.display()
+    );
     let err = Git::new(tmp.path())
-        .args(["-c", "alias.bg=!sleep 5 & echo started", "bg"])
+        .args(["-c", &alias, "bg"])
         .timeout(Duration::from_millis(500))
         .run()
         .unwrap_err();
     assert!(err.contains("timed out"), "{err}");
     assert!(start.elapsed() < Duration::from_secs(3));
+
+    // The child was killed with git's process group, not left running.
+    let pid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let gone = (0..100).any(|_| {
+        // SAFETY: signal 0 only checks whether the process exists.
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        std::thread::sleep(Duration::from_millis(20));
+        !alive
+    });
+    assert!(gone, "git's child (pid {pid}) is still running");
 }
 
 #[test]

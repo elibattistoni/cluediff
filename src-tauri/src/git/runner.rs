@@ -6,13 +6,19 @@
 //! - **writes nothing to the repository** that a read can avoid:
 //!   `GIT_OPTIONAL_LOCKS=0`, `diff.autoRefreshIndex=false`,
 //!   `core.untrackedCache=false`, `core.splitIndex=false`;
-//! - **runs no program the repository configures**: hooks point to a folder
-//!   that never exists (`core.hooksPath`), `core.fsmonitor=false`,
+//! - **runs no program the repository configures**: hook folders point to
+//!   a folder that never exists (`core.hooksPath`), `core.fsmonitor=false`,
 //!   `log.showSignature=false`, no pager; diffs add `--no-ext-diff
-//!   --no-textconv`, and worktree files are hashed with `--no-filters`;
-//! - **never uses the network**: `protocol.allow=never` blocks every
-//!   transport (also the lazy fetch of a partial clone, on any git version),
-//!   plus `GIT_NO_LAZY_FETCH=1` and `GIT_TERMINAL_PROMPT=0`;
+//!   --no-textconv`, and worktree files are hashed with `--no-filters`.
+//!   Git also runs hooks declared in config (`hook.<name>.command`), which
+//!   no setting turns off; they fire when git writes an index or a ref, so
+//!   Whylens never writes either in the repository's context (the snapshot
+//!   writes its index in a private git folder, see `snapshot` in `git.rs`);
+//! - **never uses the network**: `GIT_ALLOW_PROTOCOL` is an allowlist that
+//!   matches no protocol and overrides the repository's config (which could
+//!   re-enable one with `protocol.<name>.allow`); plus
+//!   `protocol.allow=never`, `GIT_NO_LAZY_FETCH=1` (partial clones) and
+//!   `GIT_TERMINAL_PROMPT=0`;
 //! - ignores `GIT_*` variables inherited from the environment;
 //! - has **one deadline** for the whole call, output collection included;
 //!   on timeout the process (on Unix its whole process group) is killed;
@@ -49,6 +55,9 @@ const HARDENED_CONFIG: &[&str] = &[
 
 /// Environment set on every git call, after removing all inherited `GIT_*`.
 const HARDENED_ENV: &[(&str, &str)] = &[
+    // A list of two empty protocol names: no real protocol is allowed. Not
+    // an empty value, which some platforms drop from the environment.
+    ("GIT_ALLOW_PROTOCOL", ":"),
     ("GIT_OPTIONAL_LOCKS", "0"),
     ("GIT_NO_LAZY_FETCH", "1"),
     ("GIT_TERMINAL_PROMPT", "0"),
@@ -187,11 +196,14 @@ impl Git {
         let stdout = read_capped_in_thread(child.stdout.take(), self.max_output);
         let stderr = read_capped_in_thread(child.stderr.take(), self.max_output);
 
+        // Git is not reaped until the end (see `has_exited`): its pid, which
+        // is also its process group id, can't be reused meanwhile, so a kill
+        // of the group never hits an unrelated process.
         let mut pause = Duration::from_millis(1);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {}
+        loop {
+            match has_exited(&mut child) {
+                Ok(true) => break,
+                Ok(false) => {}
                 Err(e) => {
                     kill(&mut child);
                     return Err(format!("git {name}: {e}"));
@@ -203,7 +215,7 @@ impl Git {
             }
             thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(50));
-        };
+        }
 
         // A child of git could keep the pipes open after git exits: the
         // same deadline applies to collecting the output.
@@ -214,6 +226,8 @@ impl Git {
             kill(&mut child);
             return Err(timed_out());
         };
+        // Git has exited: this only collects its status.
+        let status = child.wait().map_err(|e| format!("git {name}: {e}"))?;
         if stdout.truncated || stderr.truncated {
             return Err(format!(
                 "git {name}: output larger than {} bytes",
@@ -255,12 +269,47 @@ fn read_capped_in_thread<R: Read + Send + 'static>(
     rx
 }
 
-/// Kills git and, on Unix, every process in its group.
+/// True once git has exited. On Unix, git is left unreaped (`WNOWAIT`): a
+/// process that exited but wasn't reaped keeps its pid, so the pid can't
+/// go to another process before `kill` or `wait` runs.
+#[cfg(unix)]
+fn has_exited(child: &mut Child) -> std::io::Result<bool> {
+    let pid = libc::id_t::from(child.id());
+    // SAFETY: an all-zero siginfo_t is valid; waitid only writes into it.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: plain system call on our own child, with a valid pointer.
+    let rc = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // With WNOHANG, si_pid stays 0 while the child is still running.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    // SAFETY: waitid filled in a child-status siginfo_t.
+    let exited_pid = unsafe { info.si_pid() };
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let exited_pid = info.si_pid;
+    Ok(exited_pid != 0)
+}
+
+#[cfg(not(unix))]
+fn has_exited(child: &mut Child) -> std::io::Result<bool> {
+    child.try_wait().map(|status| status.is_some())
+}
+
+/// Kills git and, on Unix, every process in its group, then reaps git.
 fn kill(child: &mut Child) {
     #[cfg(unix)]
     if let Ok(pid) = i32::try_from(child.id()) {
-        // SAFETY: plain system call; the group id is git's own pid (set
-        // with `process_group(0)`), so only git and its children are hit.
+        // SAFETY: plain system call. The group id is git's own pid (set
+        // with `process_group(0)`); git isn't reaped yet, so the id still
+        // belongs to git's group and only git and its children are hit.
         unsafe {
             libc::kill(-pid, libc::SIGKILL);
         }
@@ -276,21 +325,24 @@ pub fn version() -> Result<String, String> {
 }
 
 /// Fails with a clear message when the installed git is older than
-/// [`MIN_GIT_VERSION`]. Checked once per app run.
+/// [`MIN_GIT_VERSION`]. Only a success is remembered: after a failure
+/// (e.g. git not installed yet, or a timeout), the next call checks again.
 pub(crate) fn ensure_supported_git() -> Result<(), String> {
-    static CHECK: OnceLock<Result<(), String>> = OnceLock::new();
-    CHECK
-        .get_or_init(|| {
-            let v = version()?;
-            let (major, minor) = MIN_GIT_VERSION;
-            match parse_version(&v) {
-                Some(found) if found >= MIN_GIT_VERSION => Ok(()),
-                _ => Err(format!(
-                    "Whylens needs git {major}.{minor} or newer; found: {v}"
-                )),
-            }
-        })
-        .clone()
+    static SUPPORTED: OnceLock<()> = OnceLock::new();
+    if SUPPORTED.get().is_some() {
+        return Ok(());
+    }
+    let v = version()?;
+    let (major, minor) = MIN_GIT_VERSION;
+    match parse_version(&v) {
+        Some(found) if found >= MIN_GIT_VERSION => {
+            let _ = SUPPORTED.set(());
+            Ok(())
+        }
+        _ => Err(format!(
+            "Whylens needs git {major}.{minor} or newer; found: {v}"
+        )),
+    }
 }
 
 /// `git version 2.54.0 (Apple Git-157)` or `git version 2.45.1.windows.1`
