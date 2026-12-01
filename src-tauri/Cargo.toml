@@ -32,6 +32,12 @@ rfd = { version = "=0.18.0", default-features = false, features = ["gtk3"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Unicode normalization (NFC) of file names on macOS, where git reports names
+# composed and the disk may keep them decomposed (see `name_key` in git.rs).
+# Already in Cargo.lock through Tauri (url -> idna -> idna_adapter).
+[target.'cfg(target_os = "macos")'.dependencies]
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

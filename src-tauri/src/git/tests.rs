@@ -2509,3 +2509,72 @@ fn the_ids_sent_to_the_page_read_their_own_file() {
     assert_eq!(contents.old, text("invalid byte\n"));
     assert_eq!(contents.new, text("invalid byte\n"));
 }
+
+// --- Review round 2 of PR #8 ----------------------------------------------------
+
+/// Adds a tracked entry `name` with `content` to the index of `worktree`,
+/// without writing the file.
+fn track_without_file(worktree: &Path, name: &str, content: &str) {
+    let oid = blob(worktree, content);
+    let mut info = format!("100644 {oid}\t{name}").into_bytes();
+    info.push(0);
+    setup_git_stdin(
+        worktree,
+        &["update-index", "-z", "--index-info"],
+        &[],
+        &info,
+    );
+}
+
+/// On a case-insensitive file system (macOS, Windows), the tracked name
+/// `SECRET.LOG` would open the ignored `secret.log`: it is not read.
+#[test]
+fn never_reads_a_file_under_another_spelling() {
+    let s = sample();
+    track_without_file(&s.agent, "SECRET.LOG", "tracked\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        !summary(c.files()).iter().any(|f| f.contains("SECRET.LOG")),
+        "{:?}",
+        summary(c.files())
+    );
+    for f in c.files() {
+        let contents = c.file_contents(&f.id()).unwrap();
+        assert_ne!(contents.new, text("ignored secret\n"), "{}", label(&f.path));
+    }
+}
+
+/// macOS may keep a name decomposed (`e` + accent) while git names it
+/// composed: still the file's own name, so it is read.
+#[test]
+fn reads_a_file_whose_name_the_disk_keeps_decomposed() {
+    let s = sample();
+    write(&s.agent.join("cafe\u{301}.txt"), "accent\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let file = c
+        .files()
+        .iter()
+        .find(|f| label(&f.path).starts_with("caf"))
+        .unwrap_or_else(|| panic!("listed: {:?}", summary(c.files())));
+    assert_eq!(c.file_contents(&file.id()).unwrap().new, text("accent\n"));
+}
+
+/// Windows opens a file by its 8.3 short name too: a tracked name that is
+/// another file's short name is not read. (Only where the volume makes
+/// short names.)
+#[cfg(windows)]
+#[test]
+fn never_reads_a_file_by_its_short_name() {
+    let s = sample();
+    write(&s.agent.join("LongFileName.log"), "ignored long\n");
+    if fs::metadata(s.agent.join("LONGFI~1.LOG")).is_err() {
+        eprintln!("no 8.3 short names on this volume: nothing to check");
+        return;
+    }
+    track_without_file(&s.agent, "LONGFI~1.LOG", "tracked\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    for f in c.files() {
+        let contents = c.file_contents(&f.id()).unwrap();
+        assert_ne!(contents.new, text("ignored long\n"), "{}", label(&f.path));
+    }
+}

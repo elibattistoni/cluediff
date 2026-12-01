@@ -3852,6 +3852,7 @@ dependencies = [
 name = "whylens"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
  "libc",
  "rfd",
  "serde",

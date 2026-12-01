@@ -1014,7 +1014,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
 
     let checkout = Checkout::of(worktree)?;
     let mut entries = Entries::new();
-    let mut symlink_dirs: HashMap<PathBuf, bool> = HashMap::new();
+    let mut lookups = Lookups::default();
 
     let cached = Git::new(worktree)
         .args(["ls-files", "-z", "-s", "-t"])
@@ -1046,7 +1046,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
             Some(index_mode(entry.mode)),
             checkout,
             &mut entries,
-            &mut symlink_dirs,
+            &mut lookups,
         )?;
     }
 
@@ -1059,14 +1059,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         if path.ends_with(b"/") || entries.contains_key(path) {
             continue;
         }
-        add_from_disk(
-            worktree,
-            path,
-            None,
-            checkout,
-            &mut entries,
-            &mut symlink_dirs,
-        )?;
+        add_from_disk(worktree, path, None, checkout, &mut entries, &mut lookups)?;
     }
 
     let (oids, unchecked) = hash_entries(worktree, &objects, &entries)?;
@@ -1157,13 +1150,16 @@ fn add_from_disk(
     tracked_mode: Option<&'static str>,
     checkout: Checkout,
     entries: &mut Entries,
-    symlink_dirs: &mut HashMap<PathBuf, bool>,
+    lookups: &mut Lookups,
 ) -> Result<(), String> {
     // A name this system can't have on disk isn't there, like a deleted file.
     let Some(relative) = disk_path(path) else {
         return Ok(());
     };
-    if !is_safe_relative(&relative) || has_symlink_parent(worktree, &relative, symlink_dirs) {
+    if !is_safe_relative(&relative)
+        || !spelled_exactly(worktree, &relative, &mut lookups.listings)
+        || has_symlink_parent(worktree, &relative, &mut lookups.symlink_dirs)
+    {
         return Ok(());
     }
     let full = worktree.join(&relative);
@@ -1192,6 +1188,74 @@ fn add_from_disk(
     };
     entries.insert(path.to_vec(), entry);
     Ok(())
+}
+
+/// What the snapshot learned about the worktree's folders, looked up once.
+#[derive(Default)]
+struct Lookups {
+    /// Whether a folder is a symlink (see [`has_symlink_parent`]).
+    symlink_dirs: HashMap<PathBuf, bool>,
+    /// A folder's entry names (see [`spelled_exactly`]); `None` if it
+    /// can't be listed.
+    listings: HashMap<PathBuf, Option<HashSet<OsString>>>,
+}
+
+/// True when every part of `relative` is the name of an entry of its folder,
+/// spelled exactly as git names it. Opening a path also finds a file by
+/// another name: on a case-insensitive file system (macOS and Windows by
+/// default) `SECRET.LOG` opens the ignored `secret.log`, and Windows also
+/// opens a file by its 8.3 short name (`LONGFI~1.TXT`), without trailing
+/// dots or spaces, or a device (`CON`). None of those is an entry's own
+/// name, so such a path counts as not on disk, like a deleted file.
+fn spelled_exactly(
+    worktree: &Path,
+    relative: &Path,
+    listings: &mut HashMap<PathBuf, Option<HashSet<OsString>>>,
+) -> bool {
+    let mut dir = worktree.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return false;
+        };
+        let names = listings.entry(dir.clone()).or_insert_with(|| {
+            let entries = fs::read_dir(&dir).ok()?;
+            Some(
+                entries
+                    .filter_map(Result::ok)
+                    .map(|e| name_key(&e.file_name()))
+                    .collect(),
+            )
+        });
+        if !names
+            .as_ref()
+            .is_some_and(|names| names.contains(&name_key(name)))
+        {
+            return false;
+        }
+        dir.push(name);
+    }
+    true
+}
+
+/// A file name as compared with its folder's listing: as it is, except on
+/// macOS, where git names files in composed Unicode (NFC, its
+/// `core.precomposeUnicode` default) while the disk may keep the decomposed
+/// form (`e` + accent): both sides are composed. The file system treats the
+/// two forms as one name, so this lets no other file in.
+#[cfg(target_os = "macos")]
+fn name_key(name: &std::ffi::OsStr) -> OsString {
+    match name.to_str() {
+        Some(name) => icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
+            .normalize(name)
+            .into_owned()
+            .into(),
+        None => name.to_owned(),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn name_key(name: &std::ffi::OsStr) -> OsString {
+    name.to_owned()
 }
 
 /// A git path as a path relative to the worktree. On Unix a file name is

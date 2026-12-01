@@ -197,8 +197,14 @@ Decisions:
   its temp folder; Windows doesn't). If that removes the folder of a comparison another
   window still shows, its previews ask for a Refresh.
 - **A worktree file is read only if git lists it** (tracked or untracked, not ignored),
-  never through a symlink (at the end of the path or in a parent folder), and never from
-  a FIFO or device. On Unix, when Whylens reads a file itself, it also checks that the file
+  only under its own name, never through a symlink (at the end of the path or in a
+  parent folder), and never from a FIFO or device. "Its own name": every part of the
+  path must be spelled exactly as in its folder's listing, because opening a path also
+  finds a file by another name: on a case-insensitive file system (macOS and Windows by
+  default) a tracked `SECRET.LOG` opens an ignored `secret.log`, and Windows also opens a
+  file by its 8.3 short name, without trailing dots or spaces, or a device (`CON`). On
+  macOS names are compared in composed Unicode (NFC), as git reports them, because the
+  disk may keep the decomposed form. On Unix, when Whylens reads a file itself, it also checks that the file
   it opened is the one it checked before (an agent may be changing files while Whylens
   reads). In a preview, files over 5 MiB come back as "too large", binary files as
   "binary".
@@ -247,6 +253,8 @@ The git core is a prototype:
 - On Windows, a file committed on Linux with a name that isn't UTF-8, or with `\` or
   `:` in its name, can't exist on disk, so a worktree side shows it as deleted.
 - A submodule moved to another commit without staging it shows as unchanged.
+- A tracked file whose name changed only in letter case on disk (e.g. `README.md` to
+  `Readme.md` on macOS) shows as deleted; `git status` shows it as unchanged.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
