@@ -3,6 +3,7 @@ import type {
   Branch,
   ChangedFile,
   Commit,
+  ComparisonId,
   FileContent,
   PickedRepo,
   RepoId,
@@ -163,8 +164,21 @@ function contentOf(snapshot: Snapshot, path: string): FileContent {
   return { kind: "binary", size: value.binary };
 }
 
+/** A comparison the demo keeps, like the desktop app's. */
+interface Kept {
+  id: ComparisonId;
+  a: Snapshot;
+  b: Snapshot;
+  files: ChangedFile[];
+}
+
+/** How many comparisons are kept, as in the desktop app. */
+const KEPT = 4;
+
 /** Backend with fake data, for the browser-only demo. No git, no network. */
 export function createDemoBackend(): Backend {
+  const kept: Kept[] = [];
+  let next = 0;
   return {
     kind: "demo",
     pickRepo: async (): Promise<PickedRepo> => ({ id: AGENT_REPO_ID, path: AGENT_WORKTREE }),
@@ -186,13 +200,24 @@ export function createDemoBackend(): Backend {
     },
     changedFiles: async (repo, a, b) => {
       pickedPath(repo);
-      return diffSnapshots(snapshotOf(a), snapshotOf(b));
+      const [before, after] = [snapshotOf(a), snapshotOf(b)];
+      const files = diffSnapshots(before, after);
+      next += 1;
+      const id = `comparison-${next}` as ComparisonId;
+      kept.push({ id, a: before, b: after, files });
+      if (kept.length > KEPT) kept.shift();
+      return { comparison: id, files };
     },
-    fileContents: async (repo, a, b, path, oldPath) => {
-      pickedPath(repo);
+    fileContents: async (comparison, path, oldPath) => {
+      const found = kept.find((k) => k.id === comparison);
+      if (!found) throw new Error("this comparison is out of date; press Refresh");
+      const listed = found.files.some(
+        (f) => f.path === path && (f.oldPath ?? undefined) === oldPath,
+      );
+      if (!listed) throw new Error(`"${path}" is not a changed file of this comparison`);
       return {
-        old: contentOf(snapshotOf(a), oldPath ?? path),
-        new: contentOf(snapshotOf(b), path),
+        old: contentOf(found.a, oldPath ?? path),
+        new: contentOf(found.b, path),
       };
     },
   };

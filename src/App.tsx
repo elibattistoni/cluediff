@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { createBackend } from "./backend";
-import type { ChangedFile, PickedRepo, Side } from "./backend";
+import type { ChangedFile, ChangedFiles, PickedRepo, Side } from "./backend";
 import {
   KIND_BADGE,
   type SideOption,
@@ -74,15 +74,17 @@ function App() {
     repo && a && b ? () => backend.changedFiles(repo, a, b) : null,
     [backend, repo, optionA?.key, optionB?.key, refresh],
   );
-  const fileList = files.status === "ok" ? files.data : [];
+  const fileList = files.status === "ok" ? files.data.files : [];
+  // Previews read from this comparison, so they match the list.
+  const comparison = files.status === "ok" ? files.data.comparison : null;
   // The chosen file, else the first one (also after a refresh removed it).
   const selected = fileList.find((f) => fileKey(f) === chosenFile) ?? fileList[0];
 
   const contents = useAsync(
-    repo && a && b && selected
-      ? () => backend.fileContents(repo, a, b, selected.path, selected.oldPath ?? undefined)
+    comparison && selected
+      ? () => backend.fileContents(comparison, selected.path, selected.oldPath ?? undefined)
       : null,
-    [backend, repo, optionA?.key, optionB?.key, selected && fileKey(selected), refresh],
+    [backend, comparison, selected && fileKey(selected)],
   );
 
   return (
@@ -238,7 +240,7 @@ function FileList({
   repoStatus,
   onSelect,
 }: {
-  state: AsyncState<ChangedFile[]>;
+  state: AsyncState<ChangedFiles>;
   selected: ChangedFile | undefined;
   sides: [Side, Side] | null;
   /** Loading the branches and worktrees; an error is shown above. */
@@ -252,14 +254,14 @@ function FileList({
     return <p className="muted pad">Comparing…</p>;
   }
   if (state.status === "error") return <p className="error">Couldn't compare: {state.error}</p>;
-  if (state.data.length === 0) return <p className="muted pad">No differences.</p>;
+  if (state.data.files.length === 0) return <p className="muted pad">No differences.</p>;
   return (
     <>
       <p className="muted pad count">
-        {state.data.length} changed {state.data.length === 1 ? "file" : "files"}
+        {state.data.files.length} changed {state.data.files.length === 1 ? "file" : "files"}
       </p>
       <ul>
-        {state.data.map((file) => (
+        {state.data.files.map((file) => (
           <li key={fileKey(file)}>
             <button
               type="button"

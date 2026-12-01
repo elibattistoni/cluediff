@@ -432,8 +432,20 @@ fn is_own_worktree(common: &Path, path: &Path, deadline: Instant) -> Option<bool
 // Comparing
 // ---------------------------------------------------------------------------
 
-/// The files that differ between A and B, with git's rename detection.
-pub fn changed_files(repo: &Path, a: &Side, b: &Side) -> Result<Vec<ChangedFile>, String> {
+/// A comparison of A and B, kept so that its file previews show exactly
+/// what its file list was computed from: an agent may change the worktree
+/// in between. Holds both sides as git trees, the snapshot folders they
+/// need (deleted when this is dropped) and the files that differ.
+pub struct Comparison {
+    repo: PathBuf,
+    a: Resolved,
+    b: Resolved,
+    alternates: Option<OsString>,
+    files: Vec<ChangedFile>,
+}
+
+/// Compares A and B: the files that differ, with git's rename detection.
+pub fn compare(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
     ensure_supported_git()?;
     let a = resolve(repo, a)?;
     let b = resolve(repo, b)?;
@@ -456,23 +468,92 @@ pub fn changed_files(repo: &Path, a: &Side, b: &Side) -> Result<Vec<ChangedFile>
     for file in &mut files {
         file.binary = binary.contains(&file.path);
     }
-    Ok(files)
+    Ok(Comparison {
+        repo: repo.to_path_buf(),
+        a,
+        b,
+        alternates,
+        files,
+    })
 }
 
-/// The old content (in A) and the new content (in B) of one changed file.
-/// `old_path` is the path in A when the file was renamed or copied.
-pub fn file_contents(
-    repo: &Path,
-    a: &Side,
-    b: &Side,
-    path: &str,
-    old_path: Option<&str>,
-) -> Result<FileContents, String> {
-    ensure_supported_git()?;
-    Ok(FileContents {
-        old: read_file(repo, a, old_path.unwrap_or(path))?,
-        new: read_file(repo, b, path)?,
-    })
+impl Comparison {
+    /// The files that differ between A and B.
+    pub fn files(&self) -> &[ChangedFile] {
+        &self.files
+    }
+
+    /// The old content (in A) and the new content (in B) of one file of
+    /// [`files`](Self::files), as the comparison saw them. `old_path` is the
+    /// path in A of a renamed or copied file. Any other file is refused: the
+    /// page reads only what the list shows.
+    pub fn file_contents(
+        &self,
+        path: &str,
+        old_path: Option<&str>,
+    ) -> Result<FileContents, String> {
+        let listed = self
+            .files
+            .iter()
+            .any(|f| f.path == path && f.old_path.as_deref() == old_path);
+        if !listed {
+            return Err(format!("{path:?} is not a changed file of this comparison"));
+        }
+        for side in [&self.a, &self.b] {
+            side.keep_snapshot()?;
+        }
+        Ok(FileContents {
+            old: self.read(&self.a, old_path.unwrap_or(path))?,
+            new: self.read(&self.b, path)?,
+        })
+    }
+
+    /// The content of `path` in one side's tree.
+    fn read(&self, side: &Resolved, path: &str) -> Result<FileContent, String> {
+        // "<mode> <type> <oid> <size>\t<path>"
+        let out = self
+            .git()
+            .args(["ls-tree", "-l", "-z", "--full-tree", "--end-of-options"])
+            .arg(&side.tree)
+            .args(["--", path])
+            .run()?;
+        let Some(record) = split_nul(&out).next() else {
+            return Ok(FileContent::Missing);
+        };
+        let record = String::from_utf8_lossy(record);
+        let Some((meta, found)) = record.split_once('\t') else {
+            return Err(format!("unexpected git ls-tree output: {record:?}"));
+        };
+        if found != path {
+            return Ok(FileContent::Missing);
+        }
+        let fields: Vec<&str> = meta.split_whitespace().collect();
+        let [_mode, kind, oid, size] = fields[..] else {
+            return Err(format!("unexpected git ls-tree output: {record:?}"));
+        };
+        match kind {
+            "blob" => {}
+            "commit" => return Ok(submodule(oid)),
+            _ => return Ok(FileContent::Missing),
+        }
+        // Git can't size an object it doesn't have (e.g. in a partial
+        // clone); Whylens never downloads it.
+        let size: u64 = size.parse().map_err(|_| not_available(path))?;
+        if size > MAX_FILE_SIZE {
+            return Ok(FileContent::TooLarge { size });
+        }
+        let bytes = self.git().args(["cat-file", "blob", oid]).run()?;
+        Ok(classify(bytes))
+    }
+
+    /// Git in the repository, also reading the snapshots' objects.
+    fn git(&self) -> Git {
+        let git = Git::new(&self.repo);
+        match &self.alternates {
+            Some(alt) => git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alt),
+            None => git,
+        }
+    }
 }
 
 /// `git diff` with the hardened diff flags, reading extra object directories.
@@ -492,6 +573,18 @@ struct Resolved {
 }
 
 impl Resolved {
+    /// Marks the snapshot folder as in use, so that cleanup at the start of
+    /// another Whylens window doesn't take it for a leftover; an error if it
+    /// was already removed.
+    fn keep_snapshot(&self) -> Result<(), String> {
+        match &self.snapshot {
+            Some(dir) => dir.mark_in_use().map_err(|_| {
+                "this comparison's temporary files are gone; press Refresh".to_owned()
+            }),
+            None => Ok(()),
+        }
+    }
+
     fn objects_dir(&self) -> Option<PathBuf> {
         self.snapshot
             .as_ref()
@@ -919,79 +1012,10 @@ fn hash_paths(
 // Reading files
 // ---------------------------------------------------------------------------
 
-fn read_file(repo: &Path, side: &Side, path: &str) -> Result<FileContent, String> {
-    if !is_safe_relative(path) {
-        return Err(format!("invalid path: {path:?}"));
-    }
-    match side {
-        Side::Rev { rev } => read_file_at_rev(repo, rev, path),
-        Side::Worktree { path: wt } => read_file_in_worktree(&find_worktree(repo, wt)?, path),
-    }
-}
-
-fn read_file_at_rev(repo: &Path, rev: &str, path: &str) -> Result<FileContent, String> {
-    check_rev(rev)?;
-    // "<mode> <type> <oid> <size>\t<path>"
-    let out = Git::new(repo)
-        .args([
-            "ls-tree",
-            "-l",
-            "-z",
-            "--full-tree",
-            "--end-of-options",
-            rev,
-            "--",
-            path,
-        ])
-        .run()?;
-    let Some(record) = split_nul(&out).next() else {
-        return Ok(FileContent::Missing);
-    };
-    let record = String::from_utf8_lossy(record);
-    let Some((meta, found)) = record.split_once('\t') else {
-        return Err(format!("unexpected git ls-tree output: {record:?}"));
-    };
-    if found != path {
-        return Ok(FileContent::Missing);
-    }
-    let fields: Vec<&str> = meta.split_whitespace().collect();
-    let [_mode, kind, oid, size] = fields[..] else {
-        return Err(format!("unexpected git ls-tree output: {record:?}"));
-    };
-    match kind {
-        "blob" => {}
-        "commit" => return Ok(submodule(oid)),
-        _ => return Ok(FileContent::Missing),
-    }
-    // Git can't size an object it doesn't have (e.g. in a partial clone);
-    // Whylens never downloads it.
-    let size: u64 = size.parse().map_err(|_| not_available(path))?;
-    read_blob(repo, oid, Some(size))
-}
-
 fn not_available(path: &str) -> String {
     format!(
         "{path}: the content isn't available locally (partial clone?); Whylens doesn't download it"
     )
-}
-
-/// A blob's content; `size` is looked up when not known yet.
-fn read_blob(dir: &Path, oid: &str, size: Option<u64>) -> Result<FileContent, String> {
-    let size = match size {
-        Some(size) => size,
-        None => {
-            let out = Git::new(dir).args(["cat-file", "-s", oid]).run()?;
-            String::from_utf8_lossy(&out)
-                .trim()
-                .parse()
-                .map_err(|_| format!("unexpected git cat-file size for {oid}"))?
-        }
-    };
-    if size > MAX_FILE_SIZE {
-        return Ok(FileContent::TooLarge { size });
-    }
-    let bytes = Git::new(dir).args(["cat-file", "blob", oid]).run()?;
-    Ok(classify(bytes))
 }
 
 /// How a submodule shows on both sides: the commit it points to.
@@ -999,73 +1023,6 @@ fn submodule(oid: &str) -> FileContent {
     FileContent::Text {
         text: format!("Subproject commit {oid}\n"),
     }
-}
-
-/// A worktree file, read the same way the snapshot reads it, so the list
-/// and the preview agree.
-fn read_file_in_worktree(worktree: &Path, path: &str) -> Result<FileContent, String> {
-    let cached = Git::new(worktree)
-        .args(["ls-files", "-z", "-s", "-t", "--", path])
-        .run()?;
-    let mut tracked = None;
-    for record in split_nul(&cached) {
-        let record = String::from_utf8_lossy(record);
-        let entry = parse_index_entry(&record)?;
-        if entry.path == path {
-            tracked = Some((
-                entry.tag.to_string(),
-                entry.mode.to_string(),
-                entry.oid.to_string(),
-            ));
-            break;
-        }
-    }
-    match &tracked {
-        Some((_, mode, oid)) if mode == "160000" => return Ok(submodule(oid)),
-        // Sparse checkout: not on disk, the index has the content.
-        Some((tag, _, oid)) if tag == "S" => return read_blob(worktree, oid, None),
-        Some(_) => {}
-        None => {
-            // Untracked: only if not ignored. An ignored file (e.g. `.env`)
-            // is missing on this side and never read.
-            let others = Git::new(worktree)
-                .args([
-                    "ls-files",
-                    "-z",
-                    "--others",
-                    "--exclude-standard",
-                    "--",
-                    path,
-                ])
-                .run()?;
-            if !split_nul(&others).any(|p| p == path.as_bytes()) {
-                return Ok(FileContent::Missing);
-            }
-        }
-    }
-    if has_symlink_parent(worktree, path, &mut HashMap::new()) {
-        return Ok(FileContent::Missing);
-    }
-    let full = worktree.join(path);
-    let meta = match fs::symlink_metadata(&full) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(FileContent::Missing),
-        Err(e) => return Err(format!("{path}: {e}")),
-    };
-    if meta.file_type().is_symlink() {
-        let target = fs::read_link(&full).map_err(|e| format!("{path}: {e}"))?;
-        return Ok(classify(path_bytes(&target)));
-    }
-    if !meta.is_file() {
-        return Ok(FileContent::Missing);
-    }
-    let bytes = read_checked(worktree, &full, &meta, MAX_FILE_SIZE)?;
-    if bytes.len() as u64 > MAX_FILE_SIZE {
-        return Ok(FileContent::TooLarge {
-            size: meta.len().max(bytes.len() as u64),
-        });
-    }
-    Ok(classify(bytes))
 }
 
 /// Reads at most `cap + 1` bytes of the regular file at `full`, which

@@ -1,8 +1,11 @@
+mod comparisons;
 mod git;
 mod repos;
 
-use git::{Branch, ChangedFile, Commit, FileContents, Side, Worktree};
+use comparisons::{ComparisonId, Comparisons};
+use git::{Branch, ChangedFile, Commit, Comparison, FileContents, Side, Worktree};
 use repos::{PickedRepo, RepoId, Repos};
+use serde::Serialize;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,30 +70,49 @@ async fn list_worktrees(
     blocking(move || git::list_worktrees(&repo)).await
 }
 
-/// Files that differ between A and B.
+/// What `changed_files` returns: the files that differ, and the id of the
+/// comparison to read their contents from.
+#[derive(Serialize)]
+struct ChangedFiles {
+    comparison: ComparisonId,
+    files: Vec<ChangedFile>,
+}
+
+/// Files that differ between A and B. The comparison is kept (see
+/// `comparisons.rs`), so the previews show the same state as the list.
 #[tauri::command]
 async fn changed_files(
     repos: tauri::State<'_, Repos>,
+    comparisons: tauri::State<'_, Comparisons<Comparison>>,
     repo: RepoId,
     a: Side,
     b: Side,
-) -> Result<Vec<ChangedFile>, String> {
+) -> Result<ChangedFiles, String> {
     let repo = repos.path(&repo)?;
-    blocking(move || git::changed_files(&repo, &a, &b)).await
+    let comparison = blocking(move || git::compare(&repo, &a, &b)).await?;
+    let files = comparison.files().to_vec();
+    let (id, dropped) = comparisons.add(comparison);
+    // Dropping a comparison deletes its snapshot folder: off the async workers.
+    if let Some(dropped) = dropped {
+        tauri::async_runtime::spawn_blocking(move || drop(dropped));
+    }
+    Ok(ChangedFiles {
+        comparison: id,
+        files,
+    })
 }
 
-/// Old (A) and new (B) content of one changed file.
+/// Old (A) and new (B) content of one file that `changed_files` listed for
+/// `comparison`.
 #[tauri::command]
 async fn file_contents(
-    repos: tauri::State<'_, Repos>,
-    repo: RepoId,
-    a: Side,
-    b: Side,
+    comparisons: tauri::State<'_, Comparisons<Comparison>>,
+    comparison: ComparisonId,
     path: String,
     old_path: Option<String>,
 ) -> Result<FileContents, String> {
-    let repo = repos.path(&repo)?;
-    blocking(move || git::file_contents(&repo, &a, &b, &path, old_path.as_deref())).await
+    let comparison = comparisons.get(&comparison)?;
+    blocking(move || comparison.file_contents(&path, old_path.as_deref())).await
 }
 
 /// The folder picker's result, once the user closes it.
@@ -175,6 +197,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(Repos::default())
+        .manage(Comparisons::<Comparison>::default())
         .invoke_handler(tauri::generate_handler![
             git_version,
             list_branches,

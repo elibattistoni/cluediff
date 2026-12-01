@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   Backend,
   Branch,
-  ChangedFile,
+  ChangedFiles,
   Commit,
   FileContents,
   PickedRepo,
@@ -23,8 +23,8 @@ export function createTauriBackend(): Backend {
       invoke<Commit[]>("list_commits", { repo, rev, limit }),
     listWorktrees: (repo) => invoke<Worktree[]>("list_worktrees", { repo }),
     changedFiles: (repo, a, b) =>
-      invoke<ChangedFile[]>("changed_files", { repo, a, b }),
-    fileContents: (repo, a, b, path, oldPath) =>
-      invoke<FileContents>("file_contents", { repo, a, b, path, oldPath }),
+      invoke<ChangedFiles>("changed_files", { repo, a, b }),
+    fileContents: (comparison, path, oldPath) =>
+      invoke<FileContents>("file_contents", { comparison, path, oldPath }),
   };
 }

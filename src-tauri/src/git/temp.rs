@@ -16,10 +16,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Name prefix of the folders that hold worktree snapshots.
 pub(crate) const SNAPSHOT_PREFIX: &str = "snapshot";
-/// A snapshot folder older than this is a leftover. A snapshot lives for
-/// one comparison, bounded by the git timeouts (minutes at most), so a
-/// running comparison is never touched.
+/// A snapshot folder unused for longer than this is a leftover. A snapshot
+/// lives as long as the app keeps its comparison (the last few), and each
+/// file preview marks it as used (see [`TempDir::mark_in_use`]). Building
+/// one is bounded by the git timeouts (minutes at most).
 const STALE_SNAPSHOT_AGE: Duration = Duration::from_secs(60 * 60);
+/// File in a temporary folder whose modification time says when the folder
+/// was last used.
+const IN_USE: &str = "in-use";
 
 /// The current user's private Whylens folder, created on first use.
 pub(crate) fn private_dir() -> Result<PathBuf, String> {
@@ -110,6 +114,16 @@ impl TempDir {
     pub(crate) fn path(&self) -> &Path {
         &self.0
     }
+
+    /// Records that the folder is in use now; an error if it is gone.
+    pub(crate) fn mark_in_use(&self) -> io::Result<()> {
+        fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.0.join(IN_USE))?
+            .set_modified(SystemTime::now())
+    }
 }
 
 impl Drop for TempDir {
@@ -129,9 +143,10 @@ pub fn remove_stale_snapshots() -> usize {
     remove_stale_dirs(&dir, SNAPSHOT_PREFIX, STALE_SNAPSHOT_AGE, SystemTime::now())
 }
 
-/// Deletes the folders in `base` named `<prefix>-…` that are older than
-/// `max_age` at `now`. Symlinks and files are left alone, and folders that
-/// can't be deleted are skipped.
+/// Deletes the folders in `base` named `<prefix>-…` not used for longer than
+/// `max_age` at `now`: the later of the folder's time and its in-use mark's.
+/// Symlinks and files are left alone, and folders that can't be deleted are
+/// skipped.
 pub(crate) fn remove_stale_dirs(
     base: &Path,
     prefix: &str,
@@ -151,10 +166,15 @@ pub(crate) fn remove_stale_dirs(
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
-        let stale = meta
-            .modified()
+        let marked = fs::symlink_metadata(path.join(IN_USE))
             .ok()
-            .and_then(|modified| now.duration_since(modified).ok())
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok());
+        let stale = [meta.modified().ok(), marked]
+            .into_iter()
+            .flatten()
+            .max()
+            .and_then(|used| now.duration_since(used).ok())
             .is_some_and(|age| age > max_age);
         if meta.is_dir() && stale && fs::remove_dir_all(&path).is_ok() {
             removed += 1;

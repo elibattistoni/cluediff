@@ -179,6 +179,22 @@ fn text(t: &str) -> FileContent {
     }
 }
 
+/// The files of a comparison of A and B.
+fn changed_files(repo: &Path, a: &Side, b: &Side) -> Result<Vec<ChangedFile>, String> {
+    compare(repo, a, b).map(|c| c.files)
+}
+
+/// One file's contents, read from a fresh comparison of A and B.
+fn file_contents(
+    repo: &Path,
+    a: &Side,
+    b: &Side,
+    path: &str,
+    old_path: Option<&str>,
+) -> Result<FileContents, String> {
+    compare(repo, a, b)?.file_contents(path, old_path)
+}
+
 // --- Runner ---------------------------------------------------------------
 
 #[test]
@@ -619,8 +635,69 @@ fn rejects_paths_outside_the_repository() {
 #[test]
 fn never_reads_ignored_files() {
     let s = sample();
-    let c = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "secret.log", None).unwrap();
-    assert_eq!(c.new, FileContent::Missing);
+    // Not in the snapshot, so not in the list, so not readable.
+    let err = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "secret.log", None).unwrap_err();
+    assert!(err.contains("not a changed file"), "{err}");
+}
+
+/// A preview reads only a file the comparison listed, with its listed old
+/// path: never another file of either tree.
+#[test]
+fn reads_only_files_the_comparison_listed() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert!(c.file_contents("new.txt", Some("old.txt")).is_ok());
+    for (path, old_path) in [
+        ("old.txt", None),          // unchanged on one side, not listed
+        ("new.txt", None),          // listed only with its old path
+        ("new.txt", Some("a.txt")), // another old path
+        ("img.bin", Some("old.txt")),
+    ] {
+        let err = c.file_contents(path, old_path).unwrap_err();
+        assert!(
+            err.contains("not a changed file"),
+            "{path} {old_path:?}: {err}"
+        );
+    }
+}
+
+/// The list and the preview come from the same snapshot: a file an agent
+/// changes after the list was made shows as it was when listed.
+#[test]
+fn previews_show_the_listed_state_of_a_worktree() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    write(&s.agent.join("a.txt"), "changed after the list\n");
+    fs::remove_file(s.agent.join("untracked.txt")).unwrap();
+    let a = c.file_contents("a.txt", None).unwrap();
+    assert_eq!(a.new, text("alpha from agent\n"));
+    let untracked = c.file_contents("untracked.txt", None).unwrap();
+    assert_eq!(untracked.new, text("untracked\n"));
+}
+
+/// A kept comparison marks its snapshot folder as in use on every preview,
+/// and says so plainly when the folder was removed (e.g. by another
+/// window's cleanup).
+#[test]
+fn a_kept_snapshot_is_marked_in_use_and_its_loss_is_reported() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let dir = c.b.snapshot.as_ref().unwrap().path().to_path_buf();
+    c.file_contents("a.txt", None).unwrap();
+    let marked = |dir: &Path| {
+        fs::metadata(dir.join("in-use"))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let first = marked(&dir);
+    std::thread::sleep(Duration::from_millis(50));
+    c.file_contents("a.txt", None).unwrap();
+    assert!(marked(&dir) > first, "each preview renews the mark");
+
+    fs::remove_dir_all(&dir).unwrap();
+    let err = c.file_contents("a.txt", None).unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
 }
 
 #[cfg(unix)]
@@ -631,8 +708,15 @@ fn never_reads_files_behind_a_symlinked_directory() {
     write(&outside.join("x.txt"), "outside\n");
     std::os::unix::fs::symlink(&outside, s.agent.join("dir")).unwrap();
     // Git lists `dir` as a symlink, never `dir/x.txt`.
-    let c = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "dir/x.txt", None).unwrap();
-    assert_eq!(c.new, FileContent::Missing);
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        summary(&files).contains(&"Added dir".to_string()),
+        "{files:?}"
+    );
+    let err = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "dir/x.txt", None).unwrap_err();
+    assert!(err.contains("not a changed file"), "{err}");
+    let c = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "dir", None).unwrap();
+    assert_eq!(c.new, text(&outside.to_string_lossy()));
 }
 
 #[test]
@@ -706,10 +790,23 @@ fn removes_only_stale_snapshot_folders() {
     );
     assert!(base.join("whylens-snapshot-1-2-3").exists());
 
-    // Two hours later the folder is a leftover; nothing else is touched.
+    // A folder made long ago but marked as used recently is kept: its
+    // comparison is still open in a window.
+    let used = base.join("whylens-snapshot-4-5-6");
+    fs::create_dir(&used).unwrap();
     let later = SystemTime::now() + Duration::from_secs(2 * 3600);
+    write(&used.join("in-use"), "");
+    fs::File::options()
+        .write(true)
+        .open(used.join("in-use"))
+        .unwrap()
+        .set_modified(later - Duration::from_secs(60))
+        .unwrap();
+
+    // Two hours later the unused folder is a leftover; nothing else is touched.
     assert_eq!(remove_stale_dirs(base, "whylens-snapshot", age, later), 1);
     assert!(!base.join("whylens-snapshot-1-2-3").exists());
+    assert!(used.exists());
     assert!(base.join("whylens-snapshot-file").exists());
     assert!(base.join("other-folder").exists());
     assert!(outside.join("keep.txt").exists());
@@ -1075,7 +1172,26 @@ fn never_fetches_missing_objects() {
     let before = object_files(&partial.join(".git"));
 
     // The blob isn't in the clone: reading it must fail, not download it.
-    let err = file_contents(&partial, &rev("main"), &rev("main"), "a.txt", None).unwrap_err();
+    // (Comparing in a partial clone needs blobs it lacks, so this
+    // comparison is built by hand.)
+    let tree = setup_git(&partial, &["rev-parse", "main^{tree}"]);
+    let side = || Resolved {
+        tree: tree.clone(),
+        snapshot: None,
+    };
+    let comparison = Comparison {
+        repo: partial.clone(),
+        a: side(),
+        b: side(),
+        alternates: None,
+        files: vec![ChangedFile {
+            kind: ChangeKind::Modified,
+            path: "a.txt".into(),
+            old_path: None,
+            binary: false,
+        }],
+    };
+    let err = comparison.file_contents("a.txt", None).unwrap_err();
     assert!(err.contains("isn't available locally"), "{err}");
     assert_eq!(object_files(&partial.join(".git")), before);
 
@@ -1373,7 +1489,8 @@ fn sparse_checkout_files_are_not_reported_deleted() {
             .unwrap()
             .is_empty()
     );
-    let c = file_contents(&s.repo, &rev("main"), &wt(&s.repo), "b.txt", None).unwrap();
+    // `feature` deleted b.txt; the worktree still has it, in the index.
+    let c = file_contents(&s.repo, &rev("feature"), &wt(&s.repo), "b.txt", None).unwrap();
     assert_eq!(c.new, text("bravo\n"));
 }
 
