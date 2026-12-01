@@ -77,7 +77,7 @@ const BRANCHES: Branch[] = [
 /** Shortest commit id prefix accepted, like git's default abbreviation. */
 const MIN_ID_PREFIX = 4;
 
-const WORKTREES: Worktree[] = [
+const WORKTREES: Omit<Worktree, "opened">[] = [
   { path: DEMO_REPO, head: COMMITS.base.id, branch: "main", main: true },
   { path: AGENT_WORKTREE, head: COMMITS.agent.id, branch: "agent/fix-login", main: false },
 ];
@@ -157,7 +157,7 @@ export function createDemoBackend(): Backend {
         : [COMMITS.agent, COMMITS.base];
       return history.slice(0, Math.max(1, limit));
     },
-    listWorktrees: async () => WORKTREES,
+    listWorktrees: async (repo) => WORKTREES.map((w) => ({ ...w, opened: w.path === repo })),
     changedFiles: async (_repo, a, b) => diffSnapshots(snapshotOf(a), snapshotOf(b)),
     fileContents: async (_repo, a, b, path, oldPath) => ({
       old: contentOf(snapshotOf(a), oldPath ?? path),

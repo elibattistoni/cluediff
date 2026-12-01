@@ -214,6 +214,87 @@ fn lists_branches_commits_and_worktrees() {
     assert_eq!(worktrees[1].head.as_deref(), Some(s.base.as_str()));
 }
 
+/// Paths of the worktrees marked as opened when `folder` is opened.
+fn opened_from(folder: &Path) -> Vec<PathBuf> {
+    list_worktrees(folder)
+        .unwrap()
+        .into_iter()
+        .filter(|w| w.opened)
+        .map(|w| fs::canonicalize(&w.path).unwrap())
+        .collect()
+}
+
+#[test]
+fn marks_the_worktree_that_holds_the_opened_folder() {
+    let s = sample();
+    assert_eq!(opened_from(&s.repo), std::slice::from_ref(&s.repo));
+    assert_eq!(opened_from(&s.agent), std::slice::from_ref(&s.agent));
+    let sub = s.agent.join("opened-sub");
+    fs::create_dir_all(&sub).unwrap();
+    assert_eq!(opened_from(&sub), std::slice::from_ref(&s.agent));
+    // Inside the git folder: no worktree holds it.
+    assert!(opened_from(&s.repo.join(".git")).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn marks_the_opened_worktree_through_a_symlink() {
+    let s = sample();
+    let link = s.repo.parent().unwrap().join("agent-link");
+    std::os::unix::fs::symlink(&s.agent, &link).unwrap();
+    assert_eq!(opened_from(&link), std::slice::from_ref(&s.agent));
+}
+
+// macOS volumes usually ignore letter case: a folder picked as `AGENT`
+// is still the `agent` worktree.
+#[cfg(target_os = "macos")]
+#[test]
+fn marks_the_opened_worktree_picked_with_another_letter_case() {
+    let s = sample();
+    let upper = s.repo.parent().unwrap().join("AGENT");
+    if !upper.exists() {
+        return; // A case-sensitive volume: nothing to check.
+    }
+    assert_eq!(opened_from(&upper), std::slice::from_ref(&s.agent));
+}
+
+// Unix only: there `\` is an ordinary character in a folder name.
+#[cfg(unix)]
+#[test]
+fn tells_apart_worktrees_whose_paths_differ_only_by_a_backslash() {
+    let s = sample();
+    fs::create_dir_all(s.repo.parent().unwrap().join("team")).unwrap();
+    setup_git(
+        &s.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "slash",
+            "../team/agent",
+            "main",
+        ],
+    );
+    setup_git(
+        &s.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "backslash",
+            "../team\\agent",
+            "main",
+        ],
+    );
+    let root = s.repo.parent().unwrap();
+    for name in ["team/agent", "team\\agent"] {
+        let folder = root.join(name);
+        assert_eq!(opened_from(&folder), vec![folder], "{name}");
+    }
+}
+
 // --- Comparing: every A/B combination -------------------------------------
 
 const MAIN_TO_FEATURE: &[&str] = &[

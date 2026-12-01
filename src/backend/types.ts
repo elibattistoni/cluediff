@@ -73,6 +73,8 @@ export interface Worktree {
   branch: string | null;
   /** The main worktree (the one that holds `.git`). */
   main: boolean;
+  /** The worktree that holds the folder passed to `listWorktrees`, as git sees it. */
+  opened: boolean;
 }
 
 /**

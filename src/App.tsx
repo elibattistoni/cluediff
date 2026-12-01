@@ -56,7 +56,7 @@ function App() {
   );
   const options = repoInfo.status === "ok" ? sideOptions(...repoInfo.data) : [];
   const defaults =
-    repo && repoInfo.status === "ok" ? defaultSides(repo, ...repoInfo.data) : { a: null, b: null };
+    repoInfo.status === "ok" ? defaultSides(...repoInfo.data) : { a: null, b: null };
   const findOption = (key: string | null) => options.find((o) => o.key === key);
   const optionA = findOption(chosenA) ?? findOption(defaults.a);
   const optionB = findOption(chosenB) ?? findOption(defaults.b);

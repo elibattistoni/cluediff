@@ -64,41 +64,12 @@ export function sideOptions(worktrees: Worktree[], branches: Branch[]): SideOpti
 }
 
 /**
- * Path for comparisons: `/` as the only separator, none at the end. On
- * Windows the folder picker gives `C:\\src\\app` while git lists `C:/src/app`.
- */
-function comparablePath(path: string): string {
-  return path.replace(/\\/g, "/").replace(/\/+$/, "");
-}
-
-/**
- * The worktree that contains `folder`: the one with the longest path that is
- * `folder` itself or one of its parents. `undefined` when none does.
- *
- * The comparison is by text. `pick_repo` resolves symlinks on macOS and Linux
- * so the picked path matches git's; a folder picked with a different letter
- * case than on disk (case-insensitive volumes) still doesn't match, and B
- * then falls back to the main worktree.
- */
-export function worktreeOf(folder: string, worktrees: Worktree[]): Worktree | undefined {
-  const target = comparablePath(folder);
-  const contains = (w: Worktree) => {
-    const root = comparablePath(w.path);
-    return target === root || target.startsWith(`${root}/`);
-  };
-  return worktrees
-    .filter(contains)
-    .sort((x, y) => y.path.length - x.path.length)[0];
-}
-
-/**
  * Default comparison: A = the `main` branch (else `master`, else the main
- * worktree's branch, else the first local branch); B = the worktree that was
- * opened (else the main worktree). Keys of `options`, or `null` when there
- * is nothing to pick.
+ * worktree's branch, else the first local branch); B = the worktree that
+ * holds the opened folder, as git says (else the main worktree). Keys of
+ * `options`, or `null` when there is nothing to pick.
  */
 export function defaultSides(
-  folder: string,
   worktrees: Worktree[],
   branches: Branch[],
 ): { a: string | null; b: string | null } {
@@ -109,7 +80,7 @@ export function defaultSides(
     local.find((b) => b.name === "master") ??
     local.find((b) => b.name === mainWorktree?.branch) ??
     local[0];
-  const worktreeB = worktreeOf(folder, worktrees) ?? mainWorktree;
+  const worktreeB = worktrees.find((w) => w.opened) ?? mainWorktree;
   return {
     a: branchA ? sideKey({ kind: "rev", rev: branchA.refname }) : null,
     b: worktreeB ? sideKey({ kind: "worktree", path: worktreeB.path }) : null,

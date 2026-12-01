@@ -192,8 +192,5 @@ The diff viewer is a first version:
 - Refresh rebuilds the open diff, so its scroll position resets.
 - A defaults to the local `main` branch, which may be behind `origin/main` if it was
   never pulled; pick `origin/main` in A to compare with the remote.
-- B defaults to the worktree you opened, found by path. A folder picked with a different
-  letter case than on disk (case-insensitive volumes) isn't recognized, and B falls back
-  to the main worktree; pick it in B.
 - The file list and the open diff come from two separate git calls. If an agent changes
   a file in between, the list's change type and the diff can disagree until **Refresh**.

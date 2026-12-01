@@ -12,7 +12,6 @@ import {
   splitPath,
   textOf,
   visibleText,
-  worktreeOf,
 } from "./compare";
 import { sameDeps } from "./useAsync";
 
@@ -25,10 +24,13 @@ const branch = (name: string, remote = false): Branch => ({
 });
 
 const worktrees: Worktree[] = [
-  { path: "/code/app", head: "aaaaaaaa", branch: "main", main: true },
-  { path: "/code/app-agent", head: "bbbbbbbb", branch: "agent/x", main: false },
-  { path: "/code/app/nested", head: "cccccccc", branch: null, main: false },
+  { path: "/code/app", head: "aaaaaaaa", branch: "main", main: true, opened: false },
+  { path: "/code/app-agent", head: "bbbbbbbb", branch: "agent/x", main: false, opened: false },
+  { path: "/code/app/nested", head: "cccccccc", branch: null, main: false, opened: false },
 ];
+
+/** The sample worktrees, as listed when the folder at `path` was opened. */
+const openedAt = (path: string) => worktrees.map((w) => ({ ...w, opened: w.path === path }));
 
 describe("sideOptions", () => {
   it("lists worktrees, then local, then remote branches", () => {
@@ -45,57 +47,26 @@ describe("sideOptions", () => {
   });
 });
 
-describe("worktreeOf", () => {
-  it("finds the worktree that contains the folder, the deepest one first", () => {
-    expect(worktreeOf("/code/app-agent", worktrees)?.path).toBe("/code/app-agent");
-    expect(worktreeOf("/code/app-agent/src/", worktrees)?.path).toBe("/code/app-agent");
-    expect(worktreeOf("/code/app/nested/x", worktrees)?.path).toBe("/code/app/nested");
-    expect(worktreeOf("/code/app/src", worktrees)?.path).toBe("/code/app");
-  });
-
-  it("doesn't match a sibling folder that only shares a prefix", () => {
-    expect(worktreeOf("/code/app-other", worktrees)).toBeUndefined();
-  });
-
-  it("handles Windows separators", () => {
-    const win: Worktree[] = [{ path: "C:\\code\\app", head: null, branch: null, main: true }];
-    expect(worktreeOf("C:\\code\\app\\src", win)?.path).toBe("C:\\code\\app");
-  });
-
-  it("matches a picker path with backslashes to git's forward slashes", () => {
-    const git: Worktree[] = [
-      { path: "C:/src/app", head: null, branch: "main", main: true },
-      { path: "C:/src/app-agent", head: null, branch: "agent", main: false },
-    ];
-    expect(worktreeOf("C:\\src\\app-agent", git)?.path).toBe("C:/src/app-agent");
-    expect(worktreeOf("C:\\src\\app-agent\\", git)?.path).toBe("C:/src/app-agent");
-    expect(worktreeOf("C:\\src\\app-other", git)).toBeUndefined();
-  });
-});
-
 describe("defaultSides", () => {
-  it("compares main with the opened worktree", () => {
-    const sides = defaultSides("/code/app-agent", worktrees, [branch("agent/x"), branch("main")]);
+  it("compares main with the worktree git marked as opened", () => {
+    const sides = defaultSides(openedAt("/code/app-agent"), [branch("agent/x"), branch("main")]);
     expect(sides).toEqual({ a: "rev:refs/heads/main", b: "wt:/code/app-agent" });
+    expect(defaultSides(openedAt("/code/app/nested"), []).b).toBe("wt:/code/app/nested");
   });
 
   it("falls back to master, then the main worktree's branch", () => {
-    expect(defaultSides("/code/app", worktrees, [branch("master")]).a).toBe(
-      "rev:refs/heads/master",
-    );
+    expect(defaultSides(worktrees, [branch("master")]).a).toBe("rev:refs/heads/master");
     const trunk = [{ ...worktrees[0], branch: "trunk" }];
-    expect(defaultSides("/code/app", trunk, [branch("dev"), branch("trunk")]).a).toBe(
-      "rev:refs/heads/trunk",
-    );
+    expect(defaultSides(trunk, [branch("dev"), branch("trunk")]).a).toBe("rev:refs/heads/trunk");
   });
 
   it("never picks a remote branch by name for A", () => {
-    expect(defaultSides("/code/app", worktrees, [branch("origin/main", true)]).a).toBeNull();
+    expect(defaultSides(worktrees, [branch("origin/main", true)]).a).toBeNull();
   });
 
-  it("uses the main worktree for B when the folder is outside every worktree", () => {
-    expect(defaultSides("/elsewhere", worktrees, []).b).toBe("wt:/code/app");
-    expect(defaultSides("/elsewhere", [], [])).toEqual({ a: null, b: null });
+  it("uses the main worktree for B when none is marked as opened", () => {
+    expect(defaultSides(worktrees, []).b).toBe("wt:/code/app");
+    expect(defaultSides([], [])).toEqual({ a: null, b: null });
   });
 });
 
