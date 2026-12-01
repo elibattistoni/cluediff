@@ -1,7 +1,9 @@
 mod git;
 
 use git::{Branch, ChangedFile, Commit, FileContents, Side, Worktree};
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 
 /// Default number of commits returned by `list_commits`.
 const DEFAULT_COMMIT_LIMIT: u32 = 100;
@@ -67,25 +69,58 @@ async fn file_contents(
     blocking(move || git::file_contents(&repo, &a, &b, &path, old_path.as_deref())).await
 }
 
+/// The folder picker's result, once the user closes it.
+type FolderPicker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
+
 /// Asks the user to pick a repository folder with the system's folder
-/// picker. `None` when the user cancels.
+/// picker. `None` when the user cancels or the window is gone.
 ///
 /// The page can't choose the dialog's options or starting folder: it only
 /// gets back the path the user picked.
 #[tauri::command]
 async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
-    let Some(folder) = rfd::AsyncFileDialog::new()
-        .set_title("Open a git repository")
-        .set_parent(&window)
-        .pick_folder()
-        .await
-    else {
+    let Some(picker) = start_folder_picker(window).await? else {
+        return Ok(None);
+    };
+    let Some(folder) = picker.await else {
         return Ok(None);
     };
     let path = real_path(folder.path().to_path_buf());
     path.to_str()
         .map(|path| Some(path.to_owned()))
         .ok_or_else(|| "the folder's path is not valid UTF-8".to_owned())
+}
+
+/// Creates the folder picker on the main thread and returns it, to be awaited
+/// anywhere. `None` when the window is no longer open.
+///
+/// rfd reads the parent window as soon as the picker is created (on macOS it
+/// asks the window's view for its `NSWindow`, and panics if there is none).
+/// AppKit allows that only on the main thread, and commands run on Tauri's
+/// worker threads. On the main thread the window can't close at the same
+/// time, so checking that it is still visible first is reliable.
+async fn start_folder_picker(window: tauri::WebviewWindow) -> Result<Option<FolderPicker>, String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let parent = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let picker = matches!(parent.is_visible(), Ok(true)).then(|| {
+                Box::pin(
+                    rfd::AsyncFileDialog::new()
+                        .set_title("Open a git repository")
+                        .set_parent(&parent)
+                        .pick_folder(),
+                ) as FolderPicker
+            });
+            // The receiver is waiting below; if it's gone, there is no one to tell.
+            let _ = sender.send(picker);
+        })
+        .map_err(|e| format!("couldn't open the folder picker: {e}"))?;
+    // Waiting for the main thread is short, but blocking: off the async workers.
+    tauri::async_runtime::spawn_blocking(move || receiver.recv())
+        .await
+        .map_err(|e| format!("couldn't open the folder picker: {e}"))?
+        .map_err(|_| "the folder picker didn't start".to_owned())
 }
 
 /// The picked folder with symlinks resolved, as git lists worktrees (e.g.
