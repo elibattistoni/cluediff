@@ -1,6 +1,9 @@
+import { Chunk } from "@codemirror/merge";
+import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import type { Branch, Worktree } from "./backend";
 import {
+  changedWordRanges,
   defaultSides,
   errorMessage,
   fileKey,
@@ -187,5 +190,44 @@ describe("sameDeps", () => {
     expect(sameDeps([{}], [{}])).toBe(false);
     expect(sameDeps([NaN], [NaN])).toBe(true);
     expect(sameDeps([], ["repo"])).toBe(false);
+  });
+});
+
+describe("changedWordRanges", () => {
+  const chunks = (a: string, b: string) => Chunk.build(Text.of(a.split("\n")), Text.of(b.split("\n")));
+
+  it("marks the changed words of a modified line on both sides", () => {
+    const c = chunks("one two\n", "one three\n");
+    expect(changedWordRanges(c, true)).toEqual([[4, 7]]);
+    expect(changedWordRanges(c, false)).toEqual([[4, 9]]);
+  });
+
+  it("marks nothing in lines that were only added or only deleted", () => {
+    const added = chunks("x\ny", "x\nnew1\nnew2\ny");
+    expect(changedWordRanges(added, true)).toEqual([]);
+    expect(changedWordRanges(added, false)).toEqual([]);
+    const deleted = chunks("x\nold\ny", "x\ny");
+    expect(changedWordRanges(deleted, true)).toEqual([]);
+    expect(changedWordRanges(deleted, false)).toEqual([]);
+  });
+
+  it("marks nothing in a file that is new or gone", () => {
+    expect(changedWordRanges(chunks("", "a\nb"), false)).toEqual([]);
+    expect(changedWordRanges(chunks("a\nb", ""), true)).toEqual([]);
+  });
+});
+
+describe("changedWordRanges, edge cases", () => {
+  const chunks = (a: string, b: string) => Chunk.build(Text.of(a.split("\n")), Text.of(b.split("\n")));
+
+  it("marks words added inside a line that kept its other words", () => {
+    const c = chunks("one two\n", "one new two\n");
+    expect(changedWordRanges(c, false).length).toBeGreaterThan(0);
+  });
+
+  it("marks a one-character line that changed", () => {
+    const c = chunks("a", "b");
+    expect(changedWordRanges(c, true)).toEqual([[0, 1]]);
+    expect(changedWordRanges(c, false)).toEqual([[0, 1]]);
   });
 });

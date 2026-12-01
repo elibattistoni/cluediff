@@ -1,3 +1,4 @@
+import type { Chunk } from "@codemirror/merge";
 import type { Branch, ChangeKind, ChangedFile, FileContent, Side, Worktree } from "./backend";
 
 /**
@@ -233,4 +234,34 @@ export function errorMessage(error: unknown): string {
   const message =
     typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
   return visibleText(message);
+}
+
+/**
+ * Whether a chunk has text on one side only. An empty side can still span one
+ * character (the line break CodeMirror adds around an empty document), so it
+ * counts as empty when it is at most that long and no change touches it.
+ */
+function oneSided(chunk: Chunk): boolean {
+  const emptyA = chunk.toA - chunk.fromA <= 1 && chunk.changes.every((c) => c.fromA === c.toA);
+  const emptyB = chunk.toB - chunk.fromB <= 1 && chunk.changes.every((c) => c.fromB === c.toB);
+  return emptyA || emptyB;
+}
+
+/**
+ * The changed-word ranges of one side of a diff, as document offsets: the
+ * parts of each chunk that differ. Chunks that are only added or only deleted
+ * have none (every word changed there; the line tint says it).
+ */
+export function changedWordRanges(chunks: readonly Chunk[], isA: boolean): [number, number][] {
+  const ranges: [number, number][] = [];
+  for (const chunk of chunks) {
+    if (oneSided(chunk)) continue;
+    const start = isA ? chunk.fromA : chunk.fromB;
+    for (const change of chunk.changes) {
+      const from = start + (isA ? change.fromA : change.fromB);
+      const to = start + (isA ? change.toA : change.toB);
+      if (from < to) ranges.push([from, to]);
+    }
+  }
+  return ranges;
 }
