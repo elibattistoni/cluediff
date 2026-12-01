@@ -36,10 +36,15 @@ jobs:
       - name: Check git version
         shell: bash
         run: |
-          git --version
-          v=$(git --version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')
-          read -r major minor <<< "$v"
-          if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 45 ]; }; then
+          out=$(git --version)
+          echo "$out"
+          if [[ ! $out =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]]; then
+            echo "::error::can't read the git version from: $out"
+            exit 1
+          fi
+          major=${BASH_REMATCH[1]}
+          minor=${BASH_REMATCH[2]}
+          if (( major < 2 || (major == 2 && minor < 45) )); then
             echo "::error::git $major.$minor is older than 2.45"
             exit 1
           fi
