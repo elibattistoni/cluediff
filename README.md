@@ -87,11 +87,16 @@ Decisions:
   against that.
 - **One hardened git runner.** Every git call goes through `Git` in `git/runner.rs`;
   never call `Command::new("git")` anywhere else. Each call: avoids index writes on
-  reads; runs no hook, fsmonitor, pager, filter, external diff or textconv the
-  repository configures; blocks every network transport (`protocol.allow=never`, which
-  also stops a partial clone's lazy fetch); ignores inherited `GIT_*` variables; caps
-  output at 64 MiB; and has one deadline for the whole call, after which git (on Unix
-  its whole process group) is killed. The module comment lists each setting and why.
+  reads; turns off the fsmonitor, pager, filters, external diff, textconv and hook
+  folders the repository configures; blocks every network transport with a protocol
+  allowlist that matches nothing (`GIT_ALLOW_PROTOCOL`), which the repository's config
+  can't override; ignores inherited `GIT_*` variables; caps output at 64 MiB; and has
+  one deadline for the whole call, after which git (on Unix its whole process group) is
+  killed. The module comment lists each setting and why.
+- **No index or ref is ever written in the repository's context.** Git also runs hooks
+  declared in config (`hook.<name>.command`), which no setting turns off; they fire when
+  git writes an index or a ref. The snapshot writes its index in a private, empty git
+  folder, where the repository's config is never read.
 - **Worktrees are checked, not trusted.** The repository's metadata can list any folder
   as one of its worktrees, or point `core.worktree` elsewhere. A worktree is accepted only
   if git, run there, uses the repository's own git folder and sees that folder as its top.
@@ -106,16 +111,17 @@ Decisions:
   A/B combination gets git's own rename detection. Sparse-checkout and submodule entries
   come from the index, in the list and in the preview alike.
 - **Temporary folders** live in one private folder per user in the system temp folder
-  (`whylens-<uid>` on Unix): Whylens uses it only if it belongs to the user and is
-  closed to others. A snapshot folder lives for one comparison and is deleted when it
+  (`whylens-<uid>` on Unix, where Whylens uses it only if it belongs to the user and is
+  closed to others). A snapshot folder lives for one comparison and is deleted when it
   ends, also on errors. After a crash or force quit it can stay behind, so at start the
   app deletes snapshot folders older than one hour (not every OS cleans its temp folder;
   Windows doesn't).
-- **Worktree files are read only if git lists them** (tracked or untracked, not ignored),
-  never through a symlink (at the end of the path or in a parent folder), never from a
-  FIFO or device, and only if the file opened is the one that was checked (an agent may
-  be changing files while Whylens reads). Files over 5 MiB come back as "too large",
-  binary files (a NUL byte in the first 8000 bytes, as git checks) as "binary".
+- **A worktree file is shown only if git lists it** (tracked or untracked, not ignored),
+  never through a symlink (at the end of the path or in a parent folder), and never from
+  a FIFO or device. On Unix, Whylens also checks that the file it opened is the one it
+  checked before (an agent may be changing files while Whylens reads). Files over 5 MiB
+  come back as "too large", binary files (a NUL byte in the first 8000 bytes, as git
+  checks) as "binary".
 
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main
   window may call only what `capabilities/default.json` grants: the app's own commands,
