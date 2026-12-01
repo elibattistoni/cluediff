@@ -236,7 +236,7 @@ pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, S
 
 /// The repository's worktrees, main worktree first. Bare and prunable
 /// (missing) worktrees are left out, and so is any entry that isn't really
-/// a worktree of this repository (see [`is_own_worktree`]).
+/// a worktree of this repository (see [`own_worktree`]).
 pub fn list_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
     ensure_supported_git()?;
     own_worktrees(repo, WORKTREE_CHECK_BUDGET)
@@ -266,14 +266,12 @@ fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String>
     let opened = top_level(repo, deadline).ok();
     let mut own = Vec::new();
     for wt in &listed {
-        match is_own_worktree(&common, Path::new(&wt.path), deadline) {
-            Some(true) => own.push(Worktree {
-                opened: opened.as_deref().is_some_and(|top| {
-                    canonicalize_by(Path::new(&wt.path), deadline).is_ok_and(|p| p == top)
-                }),
+        match own_worktree(&common, Path::new(&wt.path), deadline) {
+            Some(Some(path)) => own.push(Worktree {
+                opened: opened.as_deref() == Some(path.as_path()),
                 ..wt.clone()
             }),
-            Some(false) => {}
+            Some(None) => {}
             None => return Err(too_slow()),
         }
     }
@@ -373,23 +371,82 @@ fn top_level(dir: &Path, deadline: Instant) -> Result<PathBuf, String> {
 /// Resolving a path touches the disk outside git, so git's deadlines don't
 /// cover it, and the repository's metadata can list any folder, e.g. one on
 /// a network drive that doesn't answer. The work runs in a helper thread and
-/// the caller stops waiting at the deadline. A blocked helper stays blocked
-/// until the system call returns; it holds nothing but its own path.
+/// the caller stops waiting at the deadline. A helper given up on stays
+/// blocked until the system call returns; it holds nothing but its own path,
+/// and once [`MAX_ABANDONED`] are stuck, new resolutions fail at once, so
+/// repeated Refreshes against a hung drive can't pile up threads.
 fn canonicalize_by(path: &Path, deadline: Instant) -> Result<PathBuf, String> {
+    canonicalize_with(&RESOLVERS, path, deadline)
+}
+
+/// Most helper threads given up on and still blocked.
+const MAX_ABANDONED: usize = 8;
+
+/// Counts the helper threads of [`canonicalize_by`] given up on.
+struct Resolvers {
+    abandoned: std::sync::atomic::AtomicUsize,
+}
+
+static RESOLVERS: Resolvers = Resolvers::new();
+
+impl Resolvers {
+    const fn new() -> Self {
+        Self {
+            abandoned: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+/// [`canonicalize_by`] counting stuck helpers in `resolvers`.
+fn canonicalize_with(
+    resolvers: &'static Resolvers,
+    path: &Path,
+    deadline: Instant,
+) -> Result<PathBuf, String> {
+    use std::sync::atomic::Ordering;
     let shown = path.display().to_string();
+    if Instant::now() >= deadline {
+        return Err(format!("{shown}: took too long to resolve"));
+    }
+    if resolvers.abandoned.load(Ordering::SeqCst) >= MAX_ABANDONED {
+        return Err(format!(
+            "{shown}: too many folders are not answering (a hung network drive?)"
+        ));
+    }
+    // Set by the caller when it stops waiting. The helper reads it and
+    // sends its answer under the same lock, so exactly one side counts.
+    let given_up = std::sync::Arc::new(std::sync::Mutex::new(false));
+    let helper_given_up = std::sync::Arc::clone(&given_up);
     let path = path.to_path_buf();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("whylens-canonicalize".into())
         .spawn(move || {
-            // The receiver may have stopped waiting: nothing to tell then.
-            let _ = tx.send(resolve_path(&path));
+            let result = resolve_path(&path);
+            let given_up = helper_given_up.lock().unwrap_or_else(|p| p.into_inner());
+            if *given_up {
+                resolvers.abandoned.fetch_sub(1, Ordering::SeqCst);
+            }
+            // Never blocks (room for one); nobody may be listening any more.
+            let _ = tx.send(result);
         })
         .map_err(|e| format!("{shown}: {e}"))?;
-    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(result) => result.map_err(|e| format!("{shown}: {e}")),
-        Err(_) => Err(format!("{shown}: took too long to resolve")),
-    }
+    let result = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(result) => result,
+        Err(_) => {
+            let mut given_up = given_up.lock().unwrap_or_else(|p| p.into_inner());
+            match rx.try_recv() {
+                // Answered just in time.
+                Ok(result) => result,
+                Err(_) => {
+                    *given_up = true;
+                    resolvers.abandoned.fetch_add(1, Ordering::SeqCst);
+                    return Err(format!("{shown}: took too long to resolve"));
+                }
+            }
+        }
+    };
+    result.map_err(|e| format!("{shown}: {e}"))
 }
 
 /// `fs::canonicalize`; in tests, slow for the paths in [`SLOW_PATHS`].
@@ -401,7 +458,17 @@ fn resolve_path(path: &Path) -> io::Result<PathBuf> {
         .iter()
         .any(|slow| slow == path)
     {
-        std::thread::sleep(Duration::from_secs(10));
+        // Until the test takes the path off the list (10 s at most).
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until
+            && SLOW_PATHS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .any(|slow| slow == path)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
     fs::canonicalize(path)
 }
@@ -415,14 +482,15 @@ static SLOW_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::n
 /// another project as one of its worktrees, or point `core.worktree`
 /// elsewhere; both fail this check.
 ///
-/// `None` when `deadline` passed before the answer was known: a check cut
-/// short must not look like a rejection.
-fn is_own_worktree(common: &Path, path: &Path, deadline: Instant) -> Option<bool> {
-    let own = canonicalize_by(path, deadline).is_ok_and(|path| {
-        top_level(&path, deadline).is_ok_and(|top| top == path)
-            && common_dir(&path, deadline).is_ok_and(|c| c == common)
+/// `Some(Some(canonical path))` for a worktree of the repository,
+/// `Some(None)` for anything else, and `None` when `deadline` passed before
+/// the answer was known: a check cut short must not look like a rejection.
+fn own_worktree(common: &Path, path: &Path, deadline: Instant) -> Option<Option<PathBuf>> {
+    let own = canonicalize_by(path, deadline).ok().filter(|path| {
+        top_level(path, deadline).is_ok_and(|top| top == *path)
+            && common_dir(path, deadline).is_ok_and(|c| c == common)
     });
-    if !own && Instant::now() >= deadline {
+    if own.is_none() && Instant::now() >= deadline {
         return None;
     }
     Some(own)
@@ -492,9 +560,20 @@ impl Comparison {
         for side in [&self.a, &self.b] {
             side.keep_snapshot()?;
         }
-        Ok(FileContents {
-            old: self.read(&self.a, old_path.unwrap_or(path))?,
-            new: self.read(&self.b, path)?,
+        let contents = (|| {
+            Ok(FileContents {
+                old: self.read(&self.a, old_path.unwrap_or(path))?,
+                new: self.read(&self.b, path)?,
+            })
+        })();
+        // A snapshot folder removed while reading (e.g. by another window's
+        // cleanup) makes git fail on a missing object: say what to do.
+        contents.map_err(|e| {
+            if self.a.snapshot_gone() || self.b.snapshot_gone() {
+                snapshot_gone()
+            } else {
+                e
+            }
         })
     }
 
@@ -532,6 +611,10 @@ impl Comparison {
         if size > MAX_FILE_SIZE {
             return Ok(FileContent::TooLarge { size });
         }
+        if side.unchecked.contains(path) {
+            // Listed as too large, now small: it changed while being hashed.
+            return Err(format!("{path} changed while being read; press Refresh"));
+        }
         let bytes = self.git().args(["cat-file", "blob", oid]).run()?;
         Ok(classify(bytes))
     }
@@ -560,6 +643,9 @@ fn diff(repo: &Path, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec
 struct Resolved {
     tree: String,
     snapshot: Option<TempDir>,
+    /// Worktree files written without Whylens' checks because they were too
+    /// large to preview (see [`hash_entries`]): previews never show them.
+    unchecked: HashSet<String>,
 }
 
 impl Resolved {
@@ -568,11 +654,14 @@ impl Resolved {
     /// was already removed.
     fn keep_snapshot(&self) -> Result<(), String> {
         match &self.snapshot {
-            Some(dir) => dir.mark_in_use().map_err(|_| {
-                "this comparison's temporary files are gone; press Refresh".to_owned()
-            }),
+            Some(dir) => dir.mark_in_use().map_err(|_| snapshot_gone()),
             None => Ok(()),
         }
+    }
+
+    /// True when the snapshot objects this side needs no longer exist.
+    fn snapshot_gone(&self) -> bool {
+        self.objects_dir().is_some_and(|dir| !dir.exists())
     }
 
     fn objects_dir(&self) -> Option<PathBuf> {
@@ -580,6 +669,10 @@ impl Resolved {
             .as_ref()
             .map(|dir| dir.path().join("git").join("objects"))
     }
+}
+
+fn snapshot_gone() -> String {
+    "this comparison's temporary files are gone; press Refresh".to_owned()
 }
 
 fn resolve(repo: &Path, side: &Side) -> Result<Resolved, String> {
@@ -593,6 +686,7 @@ fn resolve(repo: &Path, side: &Side) -> Result<Resolved, String> {
             Ok(Resolved {
                 tree: String::from_utf8_lossy(&out).trim().to_string(),
                 snapshot: None,
+                unchecked: HashSet::new(),
             })
         }
         Side::Worktree { path } => {
@@ -629,16 +723,10 @@ fn find_worktree(repo: &Path, path: &str) -> Result<PathBuf, String> {
         return Err(not_ours());
     };
     // From here on, only git's own listing is used, never the page's string.
-    let wanted = match canonicalize_by(Path::new(&listed.path), deadline) {
-        Ok(path) => path,
-        Err(_) if Instant::now() >= deadline => {
-            return Err(format!("checking worktree {path} took too long"));
-        }
-        Err(_) => return Err(not_ours()),
-    };
-    match is_own_worktree(&common_dir(repo, deadline)?, &wanted, deadline) {
-        Some(true) => Ok(wanted),
-        Some(false) => Err(not_ours()),
+    let common = common_dir(repo, deadline)?;
+    match own_worktree(&common, Path::new(&listed.path), deadline) {
+        Some(Some(canonical)) => Ok(canonical),
+        Some(None) => Err(not_ours()),
         None => Err(format!("checking worktree {path} took too long")),
     }
 }
@@ -651,8 +739,11 @@ fn find_worktree(repo: &Path, path: &str) -> Result<PathBuf, String> {
 enum Source {
     /// Already an object id: submodules and sparse (skip-worktree) entries.
     Oid(String),
-    /// A regular file, hashed by git from its path.
-    File,
+    /// A regular file. Git hashes it from its path to learn whether the
+    /// repository already has its content; content it doesn't have yet is
+    /// read by Whylens itself, with the checks of `read_checked` (see
+    /// [`hash_entries`]). Holds the metadata seen when the file was listed.
+    File(fs::Metadata),
     /// A symlink: its target, as git stores it.
     Bytes(Vec<u8>),
     /// A regular file whose name git's `--stdin-paths` would change (a
@@ -772,7 +863,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         )?;
     }
 
-    let oids = hash_entries(worktree, &objects, &entries)?;
+    let (oids, unchecked) = hash_entries(worktree, &objects, &entries)?;
 
     // Build the tree in a temporary index and object directory.
     let mut info = Vec::new();
@@ -801,6 +892,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     Ok(Resolved {
         tree: String::from_utf8_lossy(&tree).trim().to_string(),
         snapshot: Some(tmp),
+        unchecked,
     })
 }
 
@@ -879,7 +971,7 @@ fn add_from_disk(
         let source = if path.contains(['\n', '\r']) {
             Source::Checked(meta)
         } else {
-            Source::File
+            Source::File(meta)
         };
         Entry { mode, source }
     } else {
@@ -889,24 +981,36 @@ fn add_from_disk(
     Ok(())
 }
 
-/// Object ids for every entry. Content the repository doesn't have yet is
-/// written to the temporary object directory, never to the repository.
+/// Object ids for every entry, and the paths whose content could not be
+/// checked (see below). Content the repository doesn't have yet is written
+/// to the temporary object directory, never to the repository.
+///
+/// Git hashes regular files by path, which follows a symlink an agent may
+/// swap in after the file was checked. That first pass only tells which
+/// content the repository already has (its own objects, nothing new). New
+/// content, the only content that goes into the snapshot, is read by
+/// Whylens with the checks of `read_checked` and handed to git as bytes, so
+/// a file from outside the worktree can't get in. Files too large to
+/// preview are still written by path, one pass, and listed as unchecked:
+/// previews never show their content.
 fn hash_entries(
     worktree: &Path,
     objects: &Path,
     entries: &BTreeMap<String, Entry>,
-) -> Result<HashMap<String, String>, String> {
+) -> Result<(HashMap<String, String>, HashSet<String>), String> {
     let mut oids = HashMap::new();
+    let mut unchecked = HashSet::new();
 
-    // Regular files: hash without writing, ask which objects are missing,
-    // then write only those to the temporary directory.
-    let files: Vec<&String> = entries
+    let files: Vec<(&String, &fs::Metadata)> = entries
         .iter()
-        .filter(|(_, e)| matches!(e.source, Source::File))
-        .map(|(p, _)| p)
+        .filter_map(|(p, e)| match &e.source {
+            Source::File(meta) => Some((p, meta)),
+            _ => None,
+        })
         .collect();
     if !files.is_empty() {
-        let hashed = hash_paths(worktree, None, &files)?;
+        let paths: Vec<&String> = files.iter().map(|(p, _)| *p).collect();
+        let hashed = hash_paths(worktree, None, &paths)?;
         let stdin = hashed.iter().fold(String::new(), |s, oid| s + oid + "\n");
         let check = Git::new(worktree)
             .args(["cat-file", "--batch-check"])
@@ -918,20 +1022,29 @@ fn hash_entries(
             .lines()
             .filter_map(|l| l.strip_suffix(" missing"))
             .collect();
-        let to_write: Vec<&String> = files
-            .iter()
-            .zip(&hashed)
-            .filter(|(_, oid)| missing.contains(oid.as_str()))
-            .map(|(p, _)| *p)
-            .collect();
-        for (path, oid) in files.iter().zip(&hashed) {
-            oids.insert((*path).clone(), oid.clone());
+        let mut large = Vec::new();
+        for ((path, meta), oid) in files.iter().zip(&hashed) {
+            if !missing.contains(oid.as_str()) {
+                oids.insert((*path).clone(), oid.clone());
+                continue;
+            }
+            if meta.len() > MAX_FILE_SIZE {
+                large.push(*path);
+                continue;
+            }
+            let bytes = read_checked(worktree, &worktree.join(path), meta, MAX_FILE_SIZE)?;
+            if bytes.len() as u64 > MAX_FILE_SIZE {
+                // It grew since it was listed.
+                large.push(*path);
+                continue;
+            }
+            oids.insert((*path).clone(), write_blob(worktree, objects, bytes)?);
         }
-        if !to_write.is_empty() {
-            // The file may have changed since the first hash; keep what was written.
-            let written = hash_paths(worktree, Some(objects), &to_write)?;
-            for (path, oid) in to_write.iter().zip(written) {
-                oids.insert((*path).clone(), oid);
+        if !large.is_empty() {
+            let written = hash_paths(worktree, Some(objects), &large)?;
+            for (path, oid) in large.into_iter().zip(written) {
+                oids.insert(path.clone(), oid);
+                unchecked.insert(path.clone());
             }
         }
     }
@@ -939,7 +1052,7 @@ fn hash_entries(
     // One at a time: at most one such file is in memory.
     for (path, entry) in entries {
         let bytes = match &entry.source {
-            Source::File => continue,
+            Source::File(_) => continue,
             Source::Oid(oid) => {
                 oids.insert(path.clone(), oid.clone());
                 continue;
@@ -953,14 +1066,19 @@ fn hash_entries(
                 bytes
             }
         };
-        let out = Git::new(worktree)
-            .args(["hash-object", "-w", "--no-filters", "--stdin"])
-            .env("GIT_OBJECT_DIRECTORY", objects)
-            .stdin(bytes)
-            .run()?;
-        oids.insert(path.clone(), output_line(&out));
+        oids.insert(path.clone(), write_blob(worktree, objects, bytes)?);
     }
-    Ok(oids)
+    Ok((oids, unchecked))
+}
+
+/// Writes `bytes` as a blob to the temporary object directory `objects`.
+fn write_blob(worktree: &Path, objects: &Path, bytes: Vec<u8>) -> Result<String, String> {
+    let out = Git::new(worktree)
+        .args(["hash-object", "-w", "--no-filters", "--stdin"])
+        .env("GIT_OBJECT_DIRECTORY", objects)
+        .stdin(bytes)
+        .run()?;
+    Ok(output_line(&out))
 }
 
 /// `git hash-object --no-filters` on many paths: no clean filters run.
@@ -1184,7 +1302,8 @@ fn file_mode(
 #[cfg(unix)]
 fn is_executable(meta: &fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    meta.permissions().mode() & 0o111 != 0
+    // Like git: only the owner's execute bit counts.
+    meta.permissions().mode() & 0o100 != 0
 }
 
 #[cfg(not(unix))]

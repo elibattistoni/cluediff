@@ -614,10 +614,10 @@ fn large_files_are_not_returned() {
 #[test]
 fn binary_follows_the_content_not_the_attributes() {
     let s = sample();
-    write(
-        &s.agent.join(".gitattributes"),
-        "a.txt binary\nimg.bin diff\n",
-    );
+    // Where the diff (run from `repo`) and the agent's worktree read them.
+    for dir in [&s.repo, &s.agent] {
+        write(&dir.join(".gitattributes"), "a.txt binary\nimg.bin diff\n");
+    }
     write(&s.agent.join("img.bin"), [0u8, 7, 7, 0, 255]);
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     let a = c.file_contents("a.txt", None).unwrap();
@@ -632,6 +632,16 @@ fn binary_follows_the_content_not_the_attributes() {
             ["kind", "oldPath", "path"]
         );
     }
+}
+
+#[test]
+fn binary_means_a_nul_in_the_first_8000_bytes() {
+    let mut early = vec![b'a'; 9000];
+    early[7999] = 0;
+    assert_eq!(classify(early), FileContent::Binary { size: 9000 });
+    let mut late = vec![b'a'; 9000];
+    late[8000] = 0;
+    assert!(matches!(classify(late), FileContent::Text { .. }));
 }
 
 // --- Rejected input -------------------------------------------------------
@@ -707,17 +717,27 @@ fn a_kept_snapshot_is_marked_in_use_and_its_loss_is_reported() {
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     let dir = c.b.snapshot.as_ref().unwrap().path().to_path_buf();
     c.file_contents("a.txt", None).unwrap();
-    let marked = |dir: &Path| {
-        fs::metadata(dir.join("in-use"))
-            .unwrap()
-            .modified()
-            .unwrap()
-    };
-    let first = marked(&dir);
-    std::thread::sleep(Duration::from_millis(50));
+    let mark = dir.join("in-use");
+    // An hour-old mark (no need for fine timestamps): a preview renews it.
+    let hour_ago = SystemTime::now() - Duration::from_secs(3600);
+    fs::File::options()
+        .write(true)
+        .open(&mark)
+        .unwrap()
+        .set_modified(hour_ago)
+        .unwrap();
     c.file_contents("a.txt", None).unwrap();
-    assert!(marked(&dir) > first, "each preview renews the mark");
+    let renewed = fs::metadata(&mark).unwrap().modified().unwrap();
+    assert!(
+        renewed > hour_ago + Duration::from_secs(1800),
+        "{renewed:?}"
+    );
 
+    // Objects gone while the folder is still there: git fails mid-read.
+    fs::remove_dir_all(dir.join("git").join("objects")).unwrap();
+    let err = c.file_contents("a.txt", None).unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
+    // The whole folder gone.
     fs::remove_dir_all(&dir).unwrap();
     let err = c.file_contents("a.txt", None).unwrap_err();
     assert!(err.contains("press Refresh"), "{err}");
@@ -1201,6 +1221,7 @@ fn never_fetches_missing_objects() {
     let side = || Resolved {
         tree: tree.clone(),
         snapshot: None,
+        unchecked: HashSet::new(),
     };
     let comparison = Comparison {
         repo: partial.clone(),
@@ -1499,8 +1520,11 @@ fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
     // One check cut short by the deadline is "unknown", not "not ours".
     let later = Instant::now() + Duration::from_secs(30);
     let common = common_dir(&s.repo, later).unwrap();
-    assert_eq!(is_own_worktree(&common, &s.agent, later), Some(true));
-    assert_eq!(is_own_worktree(&common, &s.agent, Instant::now()), None);
+    assert_eq!(
+        own_worktree(&common, &s.agent, later),
+        Some(Some(s.agent.clone()))
+    );
+    assert_eq!(own_worktree(&common, &s.agent, Instant::now()), None);
 }
 
 #[test]
@@ -1636,6 +1660,27 @@ fn commit_all(dir: &Path, message: &str) {
     setup_git(dir, &["commit", "-q", "-m", message]);
 }
 
+/// Mode and path of `paths` in a fresh snapshot of `worktree`.
+fn snapshot_modes(worktree: &Path, paths: &[&str]) -> Vec<String> {
+    let snap = snapshot(&fs::canonicalize(worktree).unwrap()).unwrap();
+    let out = Git::new(worktree)
+        .args(["ls-tree", "-z", &snap.tree, "--"])
+        .args(paths)
+        .env(
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            snap.objects_dir().unwrap(),
+        )
+        .run()
+        .unwrap();
+    split_nul(&out)
+        .map(|r| {
+            let r = String::from_utf8_lossy(r);
+            let (meta, path) = r.split_once('\t').unwrap();
+            format!("{} {path}", meta.split(' ').next().unwrap())
+        })
+        .collect()
+}
+
 /// `git replace` can make a commit or a file show other content; Whylens
 /// always shows the real objects.
 #[test]
@@ -1723,4 +1768,135 @@ fn changed_submodules_are_never_hidden() {
     );
     let files = changed_files(&s.repo, &rev("mod1"), &rev("mod2")).unwrap();
     assert_eq!(summary(&files), ["Modified lib"]);
+}
+
+/// New content swapped for a symlink after the file was checked never
+/// enters the snapshot: Whylens reads it itself, with its checks.
+#[cfg(unix)]
+#[test]
+fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
+    let s = sample();
+    let outside = s.tmp.path().join("outside.txt");
+    write(&outside, "outside secret\n");
+    let objects = s.tmp.path().join("objects");
+    fs::create_dir(&objects).unwrap();
+
+    let checked_then_swapped = |name: &str, content: Vec<u8>| {
+        let file = s.agent.join(name);
+        write(&file, content);
+        let meta = fs::symlink_metadata(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&outside, &file).unwrap();
+        BTreeMap::from([(
+            name.to_string(),
+            Entry {
+                mode: "100644",
+                source: Source::File(meta),
+            },
+        )])
+    };
+
+    let entries = checked_then_swapped("swap.txt", b"inside\n".to_vec());
+    let err = hash_entries(&s.agent, &objects, &entries).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+    assert!(tree_state(&objects).is_empty(), "nothing was written");
+
+    // Too large to preview: hashed by path, but marked as unchecked.
+    let big = vec![b'x'; MAX_FILE_SIZE as usize + 1];
+    let entries = checked_then_swapped("big.bin", big);
+    let (_, unchecked) = hash_entries(&s.agent, &objects, &entries).unwrap();
+    assert!(unchecked.contains("big.bin"));
+}
+
+/// A preview never shows the content of an unchecked file.
+#[test]
+fn previews_refuse_unchecked_content() {
+    let s = sample();
+    let tree = |r: &str| setup_git(&s.repo, &["rev-parse", &format!("{r}^{{tree}}")]);
+    let comparison = Comparison {
+        repo: s.repo.clone(),
+        a: Resolved {
+            tree: tree("main"),
+            snapshot: None,
+            unchecked: HashSet::new(),
+        },
+        b: Resolved {
+            tree: tree("feature"),
+            snapshot: None,
+            unchecked: HashSet::from(["a.txt".to_string()]),
+        },
+        alternates: None,
+        files: compare(&s.repo, &rev("main"), &rev("feature"))
+            .unwrap()
+            .files,
+    };
+    let err = comparison.file_contents("a.txt", None).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+}
+
+/// Helpers given up on count until the file system answers; past the cap,
+/// new resolutions fail at once instead of piling up threads. Helpers that
+/// answer in time don't count. An expired deadline starts no thread.
+#[test]
+fn stuck_path_resolutions_are_capped() {
+    // Its own counter: the app-wide one is shared with the other tests.
+    static OWN: Resolvers = Resolvers::new();
+    use std::sync::atomic::Ordering;
+    let s = sample();
+    let soon = || Instant::now() + Duration::from_millis(50);
+    let later = || Instant::now() + Duration::from_secs(5);
+    for _ in 0..MAX_ABANDONED * 2 {
+        canonicalize_with(&OWN, &s.repo, later()).unwrap();
+    }
+    assert_eq!(OWN.abandoned.load(Ordering::SeqCst), 0);
+
+    let slow = s.tmp.path().join("hung");
+    SLOW_PATHS.lock().unwrap().push(slow.clone());
+    for _ in 0..MAX_ABANDONED {
+        let err = canonicalize_with(&OWN, &slow, soon()).unwrap_err();
+        assert!(err.contains("took too long"), "{err}");
+    }
+    let err = canonicalize_with(&OWN, &s.repo, later()).unwrap_err();
+    assert!(err.contains("too many folders"), "{err}");
+
+    // The drive answers again: the stuck helpers finish and free the cap.
+    SLOW_PATHS.lock().unwrap().retain(|p| *p != slow);
+    let until = Instant::now() + Duration::from_secs(5);
+    while OWN.abandoned.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(OWN.abandoned.load(Ordering::SeqCst), 0);
+    assert!(canonicalize_with(&OWN, &s.repo, later()).is_ok());
+
+    let err = canonicalize_with(&OWN, &s.repo, Instant::now()).unwrap_err();
+    assert!(err.contains("took too long"), "{err}");
+}
+
+/// Like git, only the owner's execute bit makes a file executable.
+#[cfg(unix)]
+#[test]
+fn only_the_owner_execute_bit_counts() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sample();
+    fs::set_permissions(s.agent.join("img.bin"), fs::Permissions::from_mode(0o654)).unwrap();
+    assert_eq!(
+        setup_git(&s.agent, &["status", "--porcelain", "--", "img.bin"]),
+        "",
+        "sanity: git doesn't count the group bit"
+    );
+    assert_eq!(snapshot_modes(&s.agent, &["img.bin"]), ["100644 img.bin"]);
+}
+
+/// Windows has no execute bit: a tracked file keeps the index's mode, a new
+/// file is not executable.
+#[cfg(windows)]
+#[test]
+fn windows_keeps_the_index_executable_bit() {
+    let s = sample();
+    setup_git(&s.agent, &["update-index", "--chmod=+x", "img.bin"]);
+    write(&s.agent.join("new.sh"), "echo hi\n");
+    assert_eq!(
+        snapshot_modes(&s.agent, &["img.bin", "new.sh"]),
+        ["100755 img.bin", "100644 new.sh"]
+    );
 }
