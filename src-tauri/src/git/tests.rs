@@ -1464,11 +1464,14 @@ fn remote_helpers_cannot_run_repository_aliases() {
 #[test]
 fn a_hung_folder_cannot_stall_the_worktree_check() {
     let s = sample();
-    SLOW_PATHS.lock().unwrap().push(s.agent.clone());
+    // Both spellings: git lists `C:/…` on Windows, where canonical paths
+    // are `\\?\C:\…`.
+    let slow = [s.agent.clone(), PathBuf::from(git_path(&s.agent))];
+    SLOW_PATHS.lock().unwrap().extend(slow.clone());
     let started = Instant::now();
     let err = own_worktrees(&s.repo, Duration::from_secs(2)).unwrap_err();
     let elapsed = started.elapsed();
-    SLOW_PATHS.lock().unwrap().retain(|p| *p != s.agent);
+    SLOW_PATHS.lock().unwrap().retain(|p| !slow.contains(p));
     assert!(err.contains("took longer than"), "{err}");
     assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
 
