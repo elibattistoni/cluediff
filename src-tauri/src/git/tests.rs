@@ -1618,3 +1618,109 @@ fn reads_only_the_file_that_was_checked() {
     assert!(read_checked(&dir, &fifo, &checked, 100).is_err());
     assert!(start.elapsed() < Duration::from_secs(1));
 }
+
+// --- Review round 2 (PR #7) -----------------------------------------------
+
+/// A worktree `name` on a new branch from `main`, for tests that commit.
+fn branch_worktree(s: &Sample, name: &str) -> PathBuf {
+    let dir = s.repo.parent().unwrap().join(name);
+    setup_git(
+        &s.repo,
+        &["worktree", "add", "-q", "-b", name, &git_path(&dir), "main"],
+    );
+    dir
+}
+
+fn commit_all(dir: &Path, message: &str) {
+    setup_git(dir, &["add", "-A"]);
+    setup_git(dir, &["commit", "-q", "-m", message]);
+}
+
+/// `git replace` can make a commit or a file show other content; Whylens
+/// always shows the real objects.
+#[test]
+fn replacement_objects_are_ignored() {
+    let s = sample();
+    let real = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+    let fake_file = s.tmp.path().join("fake");
+    write(&fake_file, "fake alpha\n");
+    let fake = setup_git(&s.repo, &["hash-object", "-w", &git_path(&fake_file)]);
+    setup_git(&s.repo, &["replace", &real, &fake]);
+    assert_eq!(
+        setup_git(&s.repo, &["cat-file", "blob", "main:a.txt"]),
+        "fake alpha",
+        "sanity: plain git shows the replacement"
+    );
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(c.file_contents("a.txt", None).unwrap().old, text("alpha\n"));
+
+    // A whole commit replaced: `feature` would look the same as `main`.
+    let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+    setup_git(&s.repo, &["replace", "-f", &feature, &s.base]);
+    let files = changed_files(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_FEATURE);
+}
+
+/// With `diff.relative` and a subfolder opened, git would list paths
+/// relative to that folder (and only the files in it), while previews read
+/// from the top: the list and the preview would name different files.
+#[test]
+fn lists_paths_from_the_top_even_with_diff_relative() {
+    let s = sample();
+    let dir = branch_worktree(&s, "rel");
+    write(&dir.join("notes.txt"), "root notes\n");
+    write(&dir.join("sub/notes.txt"), "sub notes v1\n");
+    commit_all(&dir, "notes");
+    setup_git(&dir, &["checkout", "-q", "-b", "rel2"]);
+    write(&dir.join("sub/notes.txt"), "sub notes v2\n");
+    write(&dir.join("a.txt"), "alpha rel2\n");
+    commit_all(&dir, "change notes");
+
+    setup_git(&s.repo, &["config", "diff.relative", "true"]);
+    let opened = s.repo.join("sub");
+    fs::create_dir(&opened).unwrap();
+    assert_eq!(
+        setup_git(&opened, &["diff", "--name-only", "rel", "rel2"]),
+        "notes.txt",
+        "sanity: plain git lists the path relative to the folder"
+    );
+
+    let c = compare(&opened, &rev("rel"), &rev("rel2")).unwrap();
+    assert_eq!(
+        summary(c.files()),
+        ["Modified a.txt", "Modified sub/notes.txt"]
+    );
+    let notes = c.file_contents("sub/notes.txt", None).unwrap();
+    assert_eq!(notes.new, text("sub notes v2\n"));
+}
+
+/// The repository's config can't hide a submodule moved to another commit.
+#[test]
+fn changed_submodules_are_never_hidden() {
+    let s = sample();
+    let dir = branch_worktree(&s, "mod1");
+    let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+    for (branch, commit) in [("mod1", s.base.as_str()), ("mod2", feature.as_str())] {
+        if branch == "mod2" {
+            setup_git(&dir, &["checkout", "-q", "-b", branch]);
+        }
+        setup_git(
+            &dir,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{commit},lib"),
+            ],
+        );
+        setup_git(&dir, &["commit", "-q", "-m", branch]);
+    }
+    setup_git(&s.repo, &["config", "diff.ignoreSubmodules", "all"]);
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-only", "mod1", "mod2"]),
+        "",
+        "sanity: plain git hides the change"
+    );
+    let files = changed_files(&s.repo, &rev("mod1"), &rev("mod2")).unwrap();
+    assert_eq!(summary(&files), ["Modified lib"]);
+}

@@ -25,6 +25,10 @@
 //!   repository's config (which could re-enable a protocol with
 //!   `protocol.<name>.allow`); plus `protocol.allow=never` and
 //!   `GIT_TERMINAL_PROMPT=0`;
+//! - **shows the repository's real objects**: replacement objects
+//!   (`git replace`, `refs/replace/`) are off (`--no-replace-objects`,
+//!   `GIT_NO_REPLACE_OBJECTS=1`). Otherwise a repository could make a
+//!   commit or a file show content it doesn't have;
 //! - ignores `GIT_*` variables inherited from the environment;
 //! - has **one deadline** for the whole call, output collection included
 //!   (and optionally a shared deadline for a series of calls); on timeout
@@ -68,10 +72,23 @@ const HARDENED_ENV: &[(&str, &str)] = &[
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GIT_LITERAL_PATHSPECS", "1"),
     ("GIT_PAGER", "cat"),
+    ("GIT_NO_REPLACE_OBJECTS", "1"),
 ];
 
-/// Flags for every `git diff`: no external diff tool, no textconv.
-pub(crate) const DIFF_FLAGS: &[&str] = &["--no-ext-diff", "--no-textconv", "--no-color"];
+/// Flags for every `git diff`, overriding what the repository's config
+/// could set: no external diff tool, no textconv; paths from the
+/// repository's top, never relative to the opened folder
+/// (`diff.relative`), which would also leave files out; changed submodules
+/// always listed (`diff.ignoreSubmodules`, `submodule.<name>.ignore` could
+/// hide them); git's default rename limit (`diff.renameLimit`).
+pub(crate) const DIFF_FLAGS: &[&str] = &[
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--no-relative",
+    "--ignore-submodules=none",
+    "-l1000",
+];
 
 /// The only entry of `GIT_ALLOW_PROTOCOL`: `whylens_` plus 128 random bits,
 /// new for each app run. A second line of defence: with lazy fetching off,
@@ -190,6 +207,7 @@ impl Git {
         // option) instead of fetching.
         cmd.arg("--no-pager")
             .arg("--no-lazy-fetch")
+            .arg("--no-replace-objects")
             .arg("-C")
             .arg(&self.dir);
         for setting in HARDENED_CONFIG {
