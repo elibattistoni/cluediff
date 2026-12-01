@@ -168,6 +168,15 @@ Decisions:
   started last (not finished last: a slow, outdated comparison can't push out the one on
   screen); an older id gets "out of date; press Refresh", and so does a comparison that
   newer ones already pushed out by the time it finishes.
+- **File names are bytes, not text.** Linux allows any bytes but `/` and NUL in a file
+  name, and git stores them as they are. Whylens keeps every file path as git's bytes,
+  from `git ls-files` and `git diff` to the disk and back, so two names never merge
+  into one. The page gets, for each changed file, a display label (valid UTF-8 as it
+  is, every other byte as `\xFF`) and an `id` that names exactly that file: the same
+  escaping, plus `\` written as `\\`, and a rename's two paths joined by a NUL. Two
+  files can share a label, never an id. `file_contents` takes the id and reads the
+  object ids that `git diff --raw` listed for that file, so no path goes back to git.
+  macOS refuses such names on disk, so the tests with real files run on Linux (CI).
 - **One rule for "binary"**: a NUL byte in the first 8000 bytes, the check git itself
   makes, without the repository's attributes (`binary`, `-diff`): those are the
   repository's to set, and an agent could use them to keep a text change out of the diff.
@@ -225,7 +234,11 @@ The git core is a prototype:
 - Each comparison hashes the whole worktree, so large worktrees are slow.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
-- Non-UTF-8 file names are shown lossily.
+- Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,
+  and a worktree folder or branch whose name isn't is left out of the A/B lists. File
+  names inside a worktree can be any bytes (see "File names are bytes").
+- On Windows, a file committed on Linux with a name that isn't UTF-8 can't exist on
+  disk, so a worktree side shows it as deleted.
 - A submodule moved to another commit without staging it shows as unchanged.
 - Some further hardening is still open and tracked in the project's task list.
 
