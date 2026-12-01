@@ -1,0 +1,140 @@
+import type { Branch, ChangeKind, ChangedFile, FileContent, Side, Worktree } from "./backend";
+
+/**
+ * Helpers for the comparison screen: the A/B choices, their defaults and
+ * labels. No React and no backend calls, so they are easy to test.
+ */
+
+/** One entry of the A or B dropdown. */
+export interface SideOption {
+  /** Unique key, used as the `<option>` value. */
+  key: string;
+  label: string;
+  group: "Worktrees" | "Local branches" | "Remote branches";
+  side: Side;
+}
+
+/** Key of a side: `wt:<path>` or `rev:<rev>`. */
+export function sideKey(side: Side): string {
+  return side.kind === "worktree" ? `wt:${side.path}` : `rev:${side.rev}`;
+}
+
+/** Worktrees first (main first), then local, then remote branches. */
+export function sideOptions(worktrees: Worktree[], branches: Branch[]): SideOption[] {
+  const fromWorktree = (w: Worktree): SideOption => {
+    const side: Side = { kind: "worktree", path: w.path };
+    const what = w.branch ?? (w.head ? `detached at ${w.head.slice(0, 7)}` : "no commits");
+    return { key: sideKey(side), label: `${what} (${w.path})`, group: "Worktrees", side };
+  };
+  const fromBranch = (b: Branch): SideOption => {
+    const side: Side = { kind: "rev", rev: b.refname };
+    return {
+      key: sideKey(side),
+      label: b.name,
+      group: b.remote ? "Remote branches" : "Local branches",
+      side,
+    };
+  };
+  return [
+    ...worktrees.map(fromWorktree),
+    ...branches.filter((b) => !b.remote).map(fromBranch),
+    ...branches.filter((b) => b.remote).map(fromBranch),
+  ];
+}
+
+/** Path without trailing separators, for comparisons. */
+function trimSeparators(path: string): string {
+  return path.replace(/[\\/]+$/, "");
+}
+
+/**
+ * The worktree that contains `folder`: the one with the longest path that is
+ * `folder` itself or one of its parents. `undefined` when none does.
+ */
+export function worktreeOf(folder: string, worktrees: Worktree[]): Worktree | undefined {
+  const target = trimSeparators(folder);
+  const contains = (w: Worktree) => {
+    const root = trimSeparators(w.path);
+    return target === root || target.startsWith(`${root}/`) || target.startsWith(`${root}\\`);
+  };
+  return worktrees
+    .filter(contains)
+    .sort((x, y) => y.path.length - x.path.length)[0];
+}
+
+/**
+ * Default comparison: A = the `main` branch (else `master`, else the main
+ * worktree's branch, else the first local branch); B = the worktree that was
+ * opened (else the main worktree). Keys of `options`, or `null` when there
+ * is nothing to pick.
+ */
+export function defaultSides(
+  folder: string,
+  worktrees: Worktree[],
+  branches: Branch[],
+): { a: string | null; b: string | null } {
+  const local = branches.filter((b) => !b.remote);
+  const mainWorktree = worktrees.find((w) => w.main);
+  const branchA =
+    local.find((b) => b.name === "main") ??
+    local.find((b) => b.name === "master") ??
+    local.find((b) => b.name === mainWorktree?.branch) ??
+    local[0];
+  const worktreeB = worktreeOf(folder, worktrees) ?? mainWorktree;
+  return {
+    a: branchA ? sideKey({ kind: "rev", rev: branchA.refname }) : null,
+    b: worktreeB ? sideKey({ kind: "worktree", path: worktreeB.path }) : null,
+  };
+}
+
+/** One-letter badge, as in `git status --short`. */
+export const KIND_BADGE: Record<ChangeKind, string> = {
+  added: "A",
+  modified: "M",
+  deleted: "D",
+  renamed: "R",
+  copied: "C",
+  typeChanged: "T",
+};
+
+/** Stable key of a changed file (a rename is keyed by both paths). */
+export function fileKey(file: ChangedFile): string {
+  return `${file.oldPath ?? ""}\u0000${file.path}`;
+}
+
+/** "2.0 KiB", "5.3 MiB". */
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KiB", "MiB", "GiB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
+}
+
+/** Why a side can't be shown as text, or `null` when it can. */
+export function notShownReason(content: FileContent): string | null {
+  switch (content.kind) {
+    case "binary":
+      return `binary file, ${formatSize(content.size)}`;
+    case "tooLarge":
+      return `too large to show, ${formatSize(content.size)}`;
+    default:
+      return null;
+  }
+}
+
+/** Text of a side for the diff: a missing file is empty. */
+export function textOf(content: FileContent): string {
+  return content.kind === "text" ? content.text : "";
+}
+
+/** Error message from a rejected backend call (Tauri rejects with a string). */
+export function errorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
