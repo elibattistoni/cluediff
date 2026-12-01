@@ -48,8 +48,11 @@ const MAX_COMMITS: u32 = 1000;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Branch {
-    /// Short name, e.g. `main` or `origin/main`.
+    /// Short name for display, e.g. `main` or `origin/main`.
     pub name: String,
+    /// Full ref, e.g. `refs/remotes/origin/main`. Use this as the revision:
+    /// a local branch and a remote one can share a short name.
+    pub refname: String,
     pub commit: String,
     pub remote: bool,
     /// Checked out in the worktree the repo path points to.
@@ -139,25 +142,27 @@ pub struct FileContents {
 // Listing
 // ---------------------------------------------------------------------------
 
-/// Local and remote-tracking branches.
+/// Local and remote-tracking branches. Symbolic refs such as `origin/HEAD`
+/// only point at another branch and are left out.
 pub fn list_branches(repo: &Path) -> Result<Vec<Branch>, String> {
     ensure_supported_git()?;
     let out = Git::new(repo)
         .args([
             "for-each-ref",
-            "--format=%(refname)%00%(objectname)%00%(HEAD)",
+            "--format=%(refname)%00%(objectname)%00%(HEAD)%00%(symref)",
             "refs/heads",
             "refs/remotes",
         ])
         .run()?;
     let mut branches = Vec::new();
     for line in String::from_utf8_lossy(&out).lines() {
-        let mut fields = line.split('\0');
-        let (Some(refname), Some(commit), Some(head)) =
-            (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
+        let fields: Vec<&str> = line.split('\0').collect();
+        let [refname, commit, head, symref] = fields[..] else {
+            return Err(format!("unexpected git for-each-ref output: {line:?}"));
         };
+        if !symref.is_empty() {
+            continue;
+        }
         let (name, remote) = if let Some(name) = refname.strip_prefix("refs/heads/") {
             (name, false)
         } else if let Some(name) = refname.strip_prefix("refs/remotes/") {
@@ -165,12 +170,9 @@ pub fn list_branches(repo: &Path) -> Result<Vec<Branch>, String> {
         } else {
             continue;
         };
-        // `origin/HEAD` only points at another remote branch.
-        if remote && name.ends_with("/HEAD") {
-            continue;
-        }
         branches.push(Branch {
             name: name.to_string(),
+            refname: refname.to_string(),
             commit: commit.to_string(),
             remote,
             current: head == "*",
@@ -184,34 +186,44 @@ pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, S
     ensure_supported_git()?;
     check_rev(rev)?;
     let limit = limit.clamp(1, MAX_COMMITS);
+    // NUL between fields and between commits: no field can contain a NUL,
+    // so a control character in a name can't shift the fields.
     let out = Git::new(repo)
         .args([
             "log",
             "--no-show-signature",
             "-z",
             &format!("--max-count={limit}"),
-            "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s",
+            "--format=format:%H%x00%h%x00%an%x00%aI%x00%s",
             "--end-of-options",
             rev,
             "--",
         ])
         .run()?;
-    let mut commits = Vec::new();
-    for record in split_nul(&out) {
-        let record = String::from_utf8_lossy(record);
-        let fields: Vec<&str> = record.splitn(5, '\x1f').collect();
-        let [id, short_id, author, date, summary] = fields[..] else {
-            return Err(format!("unexpected git log output: {record:?}"));
-        };
-        commits.push(Commit {
-            id: id.to_string(),
-            short_id: short_id.to_string(),
-            author: author.to_string(),
-            date: date.to_string(),
-            summary: summary.to_string(),
-        });
+    if out.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(commits)
+    let fields: Vec<String> = out
+        .split(|b| *b == 0)
+        .map(|f| String::from_utf8_lossy(f).into_owned())
+        .collect();
+    let (commits, rest) = fields.as_chunks::<5>();
+    if !rest.is_empty() {
+        return Err(format!(
+            "unexpected git log output: {} fields",
+            fields.len()
+        ));
+    }
+    Ok(commits
+        .iter()
+        .map(|[id, short_id, author, date, summary]| Commit {
+            id: id.clone(),
+            short_id: short_id.clone(),
+            author: author.clone(),
+            date: date.clone(),
+            summary: summary.clone(),
+        })
+        .collect())
 }
 
 /// The repository's worktrees, main worktree first. Bare and prunable

@@ -894,6 +894,71 @@ fn sparse_checkout_files_are_not_reported_deleted() {
     assert_eq!(c.new, text("bravo\n"));
 }
 
+#[test]
+fn branches_keep_their_full_ref() {
+    let s = sample();
+    // A local branch and a remote one with the same short name, a real
+    // branch named HEAD in a folder, and the symbolic origin/HEAD.
+    setup_git(
+        &s.repo,
+        &["update-ref", "refs/remotes/origin/topic", &s.base],
+    );
+    setup_git(&s.repo, &["branch", "origin/topic", "feature"]);
+    setup_git(
+        &s.repo,
+        &["update-ref", "refs/remotes/origin/feature/HEAD", &s.base],
+    );
+    setup_git(
+        &s.repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/topic",
+        ],
+    );
+
+    let branches = list_branches(&s.repo).unwrap();
+    let refs: Vec<&str> = branches.iter().map(|b| b.refname.as_str()).collect();
+    assert!(refs.contains(&"refs/heads/origin/topic"), "{refs:?}");
+    assert!(refs.contains(&"refs/remotes/origin/topic"), "{refs:?}");
+    assert!(
+        refs.contains(&"refs/remotes/origin/feature/HEAD"),
+        "{refs:?}"
+    );
+    assert!(!refs.contains(&"refs/remotes/origin/HEAD"), "{refs:?}");
+
+    let summary = |r: &str| list_commits(&s.repo, r, 1).unwrap()[0].summary.clone();
+    assert_eq!(summary("refs/heads/origin/topic"), "feature work");
+    assert_eq!(summary("refs/remotes/origin/topic"), "first commit");
+}
+
+#[test]
+fn commit_fields_stay_in_place() {
+    let s = sample();
+    setup_git_env(
+        &s.repo,
+        &["commit", "-q", "--allow-empty", "-m", "odd author"],
+        &[("GIT_AUTHOR_NAME", "Evil\u{1f}Name")],
+    );
+    setup_git(
+        &s.repo,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "--allow-empty-message",
+            "-m",
+            "",
+        ],
+    );
+    let commits = list_commits(&s.repo, "main", 3).unwrap();
+    let summaries: Vec<&str> = commits.iter().map(|c| c.summary.as_str()).collect();
+    assert_eq!(summaries, ["", "odd author", "first commit"]);
+    assert_eq!(commits[1].author, "Evil\u{1f}Name");
+    assert!(commits[1].date.starts_with("20"), "{}", commits[1].date);
+    assert_eq!(commits[2].id, s.base);
+}
+
 #[cfg(unix)]
 #[test]
 fn reads_only_the_file_that_was_checked() {
