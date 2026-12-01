@@ -1,21 +1,83 @@
 mod git;
 
-/// Version of the `git` command the app uses. First narrow command; the
-/// comparison commands come with the git core (R0.1).
+use git::{Branch, ChangedFile, Commit, FileContents, Side, Worktree};
+use std::path::PathBuf;
+
+/// Default number of commits returned by `list_commits`.
+const DEFAULT_COMMIT_LIMIT: u32 = 100;
+
+/// Runs git work off the main thread.
 ///
-/// Async, with git in `spawn_blocking`: a command without `async` runs on the
-/// main thread, so a stalled git would freeze the window.
-#[tauri::command]
-async fn git_version() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(git::version)
+/// Every command is async, with git in `spawn_blocking`: a command without
+/// `async` runs on the main thread, so a stalled git would freeze the window.
+async fn blocking<T, F>(work: F) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|e| format!("git task failed: {e}"))?
+}
+
+/// Version of the `git` command the app uses.
+#[tauri::command]
+async fn git_version() -> Result<String, String> {
+    blocking(git::version).await
+}
+
+/// Local and remote-tracking branches of the repository at `repo`.
+#[tauri::command]
+async fn list_branches(repo: PathBuf) -> Result<Vec<Branch>, String> {
+    blocking(move || git::list_branches(&repo)).await
+}
+
+/// Recent commits reachable from `rev`, newest first.
+#[tauri::command]
+async fn list_commits(
+    repo: PathBuf,
+    rev: String,
+    limit: Option<u32>,
+) -> Result<Vec<Commit>, String> {
+    let limit = limit.unwrap_or(DEFAULT_COMMIT_LIMIT);
+    blocking(move || git::list_commits(&repo, &rev, limit)).await
+}
+
+/// Worktrees of the repository, main worktree first.
+#[tauri::command]
+async fn list_worktrees(repo: PathBuf) -> Result<Vec<Worktree>, String> {
+    blocking(move || git::list_worktrees(&repo)).await
+}
+
+/// Files that differ between A and B.
+#[tauri::command]
+async fn changed_files(repo: PathBuf, a: Side, b: Side) -> Result<Vec<ChangedFile>, String> {
+    blocking(move || git::changed_files(&repo, &a, &b)).await
+}
+
+/// Old (A) and new (B) content of one changed file.
+#[tauri::command]
+async fn file_contents(
+    repo: PathBuf,
+    a: Side,
+    b: Side,
+    path: String,
+    old_path: Option<String>,
+) -> Result<FileContents, String> {
+    blocking(move || git::file_contents(&repo, &a, &b, &path, old_path.as_deref())).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![git_version])
+        .invoke_handler(tauri::generate_handler![
+            git_version,
+            list_branches,
+            list_commits,
+            list_worktrees,
+            changed_files,
+            file_contents,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
