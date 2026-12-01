@@ -67,6 +67,28 @@ async fn file_contents(
     blocking(move || git::file_contents(&repo, &a, &b, &path, old_path.as_deref())).await
 }
 
+/// Asks the user to pick a repository folder with the system's folder
+/// picker. `None` when the user cancels.
+///
+/// The page can't choose the dialog's options or starting folder: it only
+/// gets back the path the user picked.
+#[tauri::command]
+async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_title("Open a git repository")
+        .set_parent(&window)
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    folder
+        .path()
+        .to_str()
+        .map(|path| Some(path.to_owned()))
+        .ok_or_else(|| "the folder's path is not valid UTF-8".to_owned())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Leftover snapshot folders from a crash; in the background so the
@@ -81,6 +103,7 @@ pub fn run() {
             list_worktrees,
             changed_files,
             file_contents,
+            pick_repo,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

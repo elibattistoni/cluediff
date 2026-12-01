@@ -21,6 +21,10 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Native folder picker for "Open repository". Used directly instead of
+# tauri-plugin-dialog, which would also pull in tauri-plugin-fs and give the
+# web page a general dialog API. GTK 3 on Linux, as Tauri already uses it.
+rfd = { version = "=0.18.0", default-features = false, features = ["gtk3"] }
 
 # Unix system calls for safe file reads (no-follow, non-blocking opens),
 # killing git's whole process group, and the user id of the private temp

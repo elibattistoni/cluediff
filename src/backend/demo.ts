@@ -10,7 +10,8 @@ import type {
 
 /** Path of the fake repository; the demo accepts any `repo` value. */
 export const DEMO_REPO = "/demo/whylens";
-const AGENT_WORKTREE = "/demo/whylens-agent";
+/** The agent's worktree: what "Open repository" picks in the demo. */
+export const AGENT_WORKTREE = "/demo/whylens-agent";
 
 /** File contents of one side: text, or the size of a binary file. */
 type Snapshot = Record<string, string | { binary: number }>;
@@ -147,6 +148,7 @@ function contentOf(snapshot: Snapshot, path: string): FileContent {
 export function createDemoBackend(): Backend {
   return {
     kind: "demo",
+    pickRepo: async () => AGENT_WORKTREE,
     gitVersion: async () => "git version 2.50.1 (demo)",
     listBranches: async () => BRANCHES,
     listCommits: async (_repo, rev, limit = 100) => {

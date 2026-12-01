@@ -6,11 +6,17 @@
  *   lets the UI run with `npm run dev` without Tauri.
  *
  * Every method is read-only: Whylens never writes to a repository.
+ * `pickRepo` only opens a folder picker.
  * `repo` is the path of the repository (any of its worktrees).
  * The types mirror the Rust ones in `src-tauri/src/git.rs`.
  */
 export interface Backend {
   readonly kind: BackendKind;
+  /**
+   * Asks the user to pick a repository folder. `null` when they cancel.
+   * The desktop app shows the system's folder picker.
+   */
+  pickRepo(): Promise<string | null>;
   /** Output of `git --version`, e.g. "git version 2.50.1". */
   gitVersion(): Promise<string>;
   /** Local and remote-tracking branches. */

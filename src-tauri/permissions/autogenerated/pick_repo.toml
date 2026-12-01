@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pick-repo"
+description = "Enables the pick_repo command without any pre-configured scope."
+commands.allow = ["pick_repo"]
+
+[[permission]]
+identifier = "deny-pick-repo"
+description = "Denies the pick_repo command without any pre-configured scope."
+commands.deny = ["pick_repo"]

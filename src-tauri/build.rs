@@ -10,6 +10,7 @@ fn main() {
             "list_worktrees",
             "changed_files",
             "file_contents",
+            "pick_repo",
         ]),
     ))
     .expect("failed to run tauri-build");
