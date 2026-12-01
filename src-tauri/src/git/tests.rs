@@ -2094,7 +2094,9 @@ fn setup_git_stdin(dir: &Path, args: &[&str], env: &[(&str, &OsStr)], stdin: &[u
 /// points branch `branch` at it.
 fn commit_names(repo: &Path, parent: &str, branch: &str, remove: &[&[u8]], add: &[(&[u8], &str)]) {
     let index = repo.parent().unwrap().join(format!("{branch}.index"));
-    let env = [("GIT_INDEX_FILE", index.as_os_str())];
+    // As git reads it: on Windows, without the `\\?\` prefix.
+    let index_path = git_path(&index);
+    let env = [("GIT_INDEX_FILE", OsStr::new(&index_path))];
     setup_git_stdin(repo, &["read-tree", parent], &env, b"");
     let mut info = Vec::new();
     for path in remove {
