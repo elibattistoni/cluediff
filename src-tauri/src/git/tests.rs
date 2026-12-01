@@ -2447,3 +2447,49 @@ fn windows_disk_paths_never_split_on_a_backslash_or_colon() {
         assert_eq!(disk_path(path), None, "{:?}", label(path));
     }
 }
+
+/// The ids the page gets (the JSON, not `ChangedFile::id`) read their own
+/// file back, also for two files whose labels look the same and a rename.
+#[test]
+fn the_ids_sent_to_the_page_read_their_own_file() {
+    let s = sample();
+    commit_names(
+        &s.repo,
+        "main",
+        "look-alike",
+        &[],
+        &[
+            (b"same-\xff.txt", "invalid byte\n"),
+            (br"same-\xFF.txt", "literal escape\n"),
+        ],
+    );
+    commit_names(
+        &s.repo,
+        "look-alike",
+        "look-alike-moved",
+        &[b"same-\xff.txt"],
+        &[(b"moved-\xff.txt", "invalid byte\n")],
+    );
+    let for_page = |c: &Comparison| serde_json::to_value(c.files()).unwrap();
+    let id = |file: &serde_json::Value| file["id"].as_str().unwrap().to_owned();
+
+    let c = compare(&s.repo, &rev("main"), &rev("look-alike")).unwrap();
+    let files = for_page(&c);
+    let files = files.as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["path"], files[1]["path"], "sanity: same label");
+    let mut contents: Vec<FileContent> = files
+        .iter()
+        .map(|f| c.file_contents(&id(f)).unwrap().new)
+        .collect();
+    contents.sort_by_key(|c| format!("{c:?}"));
+    assert_eq!(contents, [text("invalid byte\n"), text("literal escape\n")]);
+
+    let c = compare(&s.repo, &rev("look-alike"), &rev("look-alike-moved")).unwrap();
+    let files = for_page(&c);
+    let renamed = &files.as_array().unwrap()[0];
+    assert_eq!(renamed["kind"], "renamed");
+    let contents = c.file_contents(&id(renamed)).unwrap();
+    assert_eq!(contents.old, text("invalid byte\n"));
+    assert_eq!(contents.new, text("invalid byte\n"));
+}
