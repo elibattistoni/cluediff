@@ -695,6 +695,29 @@ fn the_repository_cannot_run_programs() {
 
     run_everything(&s);
     assert_nothing_ran(&marker);
+
+    // Hooks declared in config (`hook.<name>.command`, git 2.54+): no hook
+    // folder setting turns them off.
+    setup_git(&s.repo, &["config", "hook.evil.command", &script]);
+    for hook in HOOKS {
+        setup_git(&s.repo, &["config", "--add", "hook.evil.event", hook]);
+    }
+    let no_folder = format!("core.hooksPath={}", s.tmp.path().join("none").display());
+    plain_update_index(
+        &s.agent,
+        &s.tmp.path().join("sanity-index-3"),
+        &oid,
+        &["-c", &no_folder],
+    );
+    if marker.exists() {
+        fs::remove_file(&marker).unwrap();
+    } else {
+        // Older git: no config hooks, nothing to test in this step.
+        eprintln!("this git doesn't run hooks from config; step skipped");
+    }
+
+    run_everything(&s);
+    assert_nothing_ran(&marker);
 }
 
 // --- Review round 1: more untrusted-repository cases ----------------------
@@ -854,6 +877,27 @@ fn deadline_covers_children_that_keep_the_output_open() {
         !alive
     });
     assert!(gone, "git's child (pid {pid}) is still running");
+}
+
+#[test]
+fn lists_a_worktree_whose_path_ends_with_a_newline() {
+    let s = sample();
+    // Git ends its answer with a newline; only that one may be removed.
+    setup_git(
+        &s.repo,
+        &["worktree", "add", "-q", "-b", "nl", "../nl\n", "main"],
+    );
+    let nl = s.repo.parent().unwrap().join("nl\n");
+    let worktrees = list_worktrees(&s.repo).unwrap();
+    assert!(
+        worktrees.iter().any(|w| Path::new(&w.path) == nl),
+        "{worktrees:?}"
+    );
+    assert!(
+        changed_files(&s.repo, &rev("main"), &wt(&nl))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

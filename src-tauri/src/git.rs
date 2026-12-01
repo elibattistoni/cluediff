@@ -40,6 +40,9 @@ pub const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
 /// Git's own binary check looks for a NUL byte in the first 8000 bytes.
 const BINARY_CHECK_BYTES: usize = 8000;
 const MAX_COMMITS: u32 = 1000;
+/// At most this many listed worktrees are checked (two git calls each), so
+/// a repository listing thousands of fake ones can't stall the app.
+const MAX_WORKTREES: usize = 200;
 
 // ---------------------------------------------------------------------------
 // Types shared with the UI
@@ -228,12 +231,14 @@ pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, S
 
 /// The repository's worktrees, main worktree first. Bare and prunable
 /// (missing) worktrees are left out, and so is any entry that isn't really
-/// a worktree of this repository (see [`is_own_worktree`]).
+/// a worktree of this repository (see [`is_own_worktree`]). Only the first
+/// [`MAX_WORKTREES`] are considered.
 pub fn list_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
     ensure_supported_git()?;
     let common = common_dir(repo)?;
     Ok(listed_worktrees(repo)?
         .into_iter()
+        .take(MAX_WORKTREES)
         .filter(|wt| is_own_worktree(&common, Path::new(&wt.path)))
         .collect())
 }
@@ -302,10 +307,15 @@ fn common_dir(dir: &Path) -> Result<PathBuf, String> {
     let out = Git::new(dir)
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .run()?;
-    let path = String::from_utf8_lossy(&out)
-        .trim_end_matches('\n')
-        .to_string();
+    let path = output_line(&out);
     fs::canonicalize(&path).map_err(|e| format!("git folder {path}: {e}"))
+}
+
+/// A one-line git answer without git's line ending. Only that one newline
+/// goes: a path can itself end with a newline.
+fn output_line(out: &[u8]) -> String {
+    let out = out.strip_suffix(b"\n").unwrap_or(out);
+    String::from_utf8_lossy(out).into_owned()
 }
 
 /// True when git, run in `path`, sees `path` as its top folder and uses the
@@ -322,10 +332,7 @@ fn is_own_worktree(common: &Path, path: &Path) -> bool {
     else {
         return false;
     };
-    let top = String::from_utf8_lossy(&out)
-        .trim_end_matches('\n')
-        .to_string();
-    fs::canonicalize(top).is_ok_and(|top| top == path)
+    fs::canonicalize(output_line(&out)).is_ok_and(|top| top == path)
         && common_dir(&path).is_ok_and(|c| c == common)
 }
 
@@ -394,7 +401,9 @@ struct Resolved {
 
 impl Resolved {
     fn objects_dir(&self) -> Option<PathBuf> {
-        self.snapshot.as_ref().map(|dir| dir.path().join("objects"))
+        self.snapshot
+            .as_ref()
+            .map(|dir| dir.path().join("git").join("objects"))
     }
 }
 
@@ -453,10 +462,13 @@ enum Source {
     Oid(String),
     /// A regular file, hashed by git from its path.
     File,
-    /// Content hashed from bytes Whylens read itself: symlink targets, and
-    /// files whose name git's `--stdin-paths` would change (a newline or a
-    /// carriage return in it).
+    /// A symlink: its target, as git stores it.
     Bytes(Vec<u8>),
+    /// A regular file whose name git's `--stdin-paths` would change (a
+    /// newline or a carriage return in it): Whylens reads it itself, with
+    /// the checks of `read_checked`, when hashing. Holds the metadata seen
+    /// when the file was listed.
+    Checked(fs::Metadata),
 }
 
 struct Entry {
@@ -489,11 +501,25 @@ fn parse_index_entry(record: &str) -> Result<IndexEntry<'_>, String> {
 
 /// Turns a worktree's files (tracked, staged, modified, untracked; not
 /// ignored) into a git tree without writing to the repository.
+///
+/// The tree is built in a private, empty git folder (`<tmp>/git`, created
+/// without a template, so without hooks). Writing an index makes git run
+/// hooks, and a repository can declare hooks in its config, which no
+/// setting turns off; in the private folder git never reads that config.
+/// `worktree` must be canonical.
 fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
-    let objects = tmp.path().join("objects");
-    fs::create_dir(&objects).map_err(|e| format!("temporary folder: {e}"))?;
+    let format = Git::new(worktree)
+        .args(["rev-parse", "--show-object-format"])
+        .run()?;
+    let git_dir = tmp.path().join("git");
+    Git::new(tmp.path())
+        .args(["init", "--bare", "--quiet", "--template="])
+        .arg(format!("--object-format={}", output_line(&format)))
+        .arg(&git_dir)
+        .run()?;
+    let objects = git_dir.join("objects");
     let index = tmp.path().join("index");
 
     let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
@@ -555,20 +581,21 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         info.extend_from_slice(format!("{} {oid}\t{path}", entry.mode).as_bytes());
         info.push(0);
     }
-    Git::new(worktree)
+    // In the private git folder only: the repository's config is not read.
+    Git::new(tmp.path())
         .args(["update-index", "-z", "--index-info"])
+        .env("GIT_DIR", &git_dir)
         .env("GIT_INDEX_FILE", &index)
-        .env("GIT_OBJECT_DIRECTORY", &objects)
         .stdin(info)
         .timeout(SNAPSHOT_TIMEOUT)
         .run()?;
     // `--missing-ok`: blobs the repository already has aren't in the
-    // temporary directory, and git must not look for them in (and touch)
-    // the repository's object store while writing.
-    let tree = Git::new(worktree)
+    // private folder, and git must not look for them in (and touch) the
+    // repository's object store while writing.
+    let tree = Git::new(tmp.path())
         .args(["write-tree", "--missing-ok"])
+        .env("GIT_DIR", &git_dir)
         .env("GIT_INDEX_FILE", &index)
-        .env("GIT_OBJECT_DIRECTORY", &objects)
         .run()?;
 
     Ok(Resolved {
@@ -613,11 +640,7 @@ fn add_from_disk(
     } else if meta.is_file() {
         let mode = file_mode(&meta, tracked_mode);
         let source = if path.contains(['\n', '\r']) {
-            let bytes = read_checked(worktree, &full, &meta, MAX_OUTPUT as u64)?;
-            if bytes.len() > MAX_OUTPUT {
-                return Err(format!("{path}: too large"));
-            }
-            Source::Bytes(bytes)
+            Source::Checked(meta)
         } else {
             Source::File
         };
@@ -676,24 +699,29 @@ fn hash_entries(
         }
     }
 
+    // One at a time: at most one such file is in memory.
     for (path, entry) in entries {
-        match &entry.source {
-            Source::File => {}
+        let bytes = match &entry.source {
+            Source::File => continue,
             Source::Oid(oid) => {
                 oids.insert(path.clone(), oid.clone());
+                continue;
             }
-            Source::Bytes(bytes) => {
-                let out = Git::new(worktree)
-                    .args(["hash-object", "-w", "--no-filters", "--stdin"])
-                    .env("GIT_OBJECT_DIRECTORY", objects)
-                    .stdin(bytes.clone())
-                    .run()?;
-                oids.insert(
-                    path.clone(),
-                    String::from_utf8_lossy(&out).trim().to_string(),
-                );
+            Source::Bytes(bytes) => bytes.clone(),
+            Source::Checked(meta) => {
+                let bytes = read_checked(worktree, &worktree.join(path), meta, MAX_OUTPUT as u64)?;
+                if bytes.len() > MAX_OUTPUT {
+                    return Err(format!("{path}: larger than {MAX_OUTPUT} bytes"));
+                }
+                bytes
             }
-        }
+        };
+        let out = Git::new(worktree)
+            .args(["hash-object", "-w", "--no-filters", "--stdin"])
+            .env("GIT_OBJECT_DIRECTORY", objects)
+            .stdin(bytes)
+            .run()?;
+        oids.insert(path.clone(), output_line(&out));
     }
     Ok(oids)
 }
