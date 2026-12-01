@@ -119,10 +119,13 @@ Decisions:
   folder, where the repository's config is never read.
 - **The page names repositories by id, not path.** `pick_repo` keeps the folder the user
   picked in Rust (`repos.rs`) and returns an opaque id (`repo-1`, …) plus the path for
-  display. Every git command takes that id and rejects ids it never issued, so a
-  compromised page can read only repositories the user picked in this run, not any folder.
-  Worktree sides still carry a path, accepted only if it is a checked worktree of that
-  repository (next point).
+  display. Every repository command takes that id and rejects ids it never issued, so a
+  compromised page can point git only at folders the user picked in this run, not at any
+  folder. From there git still reads what it reaches like any git command: the
+  repository's git folder (for a linked worktree, inside another folder) and anything its
+  metadata points to. Worktree sides still carry a path: it must be spelled exactly as
+  `list_worktrees` returned it, and is matched as text before anything touches the disk,
+  then checked (next point).
 - **Worktrees are checked, not trusted.** The repository's metadata can list any folder
   as one of its worktrees, or point `core.worktree` elsewhere. A worktree is accepted only
   if git, run there, uses the repository's own git folder and sees that folder as its top.
