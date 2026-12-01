@@ -1,0 +1,1211 @@
+//! Tests on a sample repository with two worktrees, built in a temporary
+//! folder:
+//!
+//! - `repo/` (main worktree, branch `main`, clean)
+//! - `agent/` (worktree on branch `agent`, with uncommitted changes)
+//! - branch `feature`: one commit on top of `main`
+
+use super::runner::*;
+use super::temp::*;
+use super::*;
+use std::process::Command;
+use std::sync::OnceLock;
+use std::time::{Instant, SystemTime};
+
+const OLD_TXT: &str = "line one\nline two\nline three\nline four\nline five\n";
+
+struct Sample {
+    tmp: TempDir,
+    repo: PathBuf,
+    agent: PathBuf,
+    /// The first commit (`main`).
+    base: String,
+}
+
+/// Plain git for building the sample, isolated from the user's config.
+/// Not hardened: test setup only.
+fn setup_git(dir: &Path, args: &[&str]) -> String {
+    setup_git_env(dir, args, &[])
+}
+
+/// `setup_git` with extra environment variables.
+fn setup_git_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+    let out = plain_git(dir)
+        .args(args)
+        .envs(env.iter().copied())
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// An unhardened git command, isolated from the user's config.
+fn plain_git(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com");
+    cmd
+}
+
+fn write(path: &Path, content: impl AsRef<[u8]>) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, content).unwrap();
+}
+
+fn sample() -> Sample {
+    let tmp = TempDir::new("whylens-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    let repo = root.join("repo");
+    let agent = root.join("agent");
+    setup_git(&root, &["init", "-q", "-b", "main", "repo"]);
+
+    write(&repo.join("a.txt"), "alpha\n");
+    write(&repo.join("b.txt"), "bravo\n");
+    write(&repo.join("old.txt"), OLD_TXT);
+    write(&repo.join("img.bin"), [0u8, 1, 2, 0, 255]);
+    write(&repo.join(".gitignore"), "*.log\n");
+    setup_git(&repo, &["add", "."]);
+    setup_git(&repo, &["commit", "-q", "-m", "first commit"]);
+    let base = setup_git(&repo, &["rev-parse", "HEAD"]);
+
+    // Branch `feature`: modify, delete, rename, change a binary, add.
+    setup_git(&repo, &["checkout", "-q", "-b", "feature"]);
+    write(&repo.join("a.txt"), "alpha changed\n");
+    fs::remove_file(repo.join("b.txt")).unwrap();
+    fs::rename(repo.join("old.txt"), repo.join("new.txt")).unwrap();
+    write(&repo.join("img.bin"), [0u8, 9, 9, 0, 255]);
+    write(&repo.join("c.txt"), "charlie\n");
+    setup_git(&repo, &["add", "-A"]);
+    setup_git(&repo, &["commit", "-q", "-m", "feature work"]);
+    setup_git(&repo, &["checkout", "-q", "main"]);
+
+    // Worktree `agent` on a new branch at `main`, with uncommitted work:
+    // unstaged edit, staged new file, untracked file, deleted file,
+    // rename on disk only, and an ignored file.
+    setup_git(
+        &repo,
+        &["worktree", "add", "-q", "-b", "agent", "../agent", "main"],
+    );
+    write(&agent.join("a.txt"), "alpha from agent\n");
+    write(&agent.join("staged.txt"), "staged\n");
+    setup_git(&agent, &["add", "staged.txt"]);
+    write(&agent.join("untracked.txt"), "untracked\n");
+    fs::remove_file(agent.join("b.txt")).unwrap();
+    fs::rename(agent.join("old.txt"), agent.join("moved.txt")).unwrap();
+    write(&agent.join("secret.log"), "ignored secret\n");
+
+    Sample {
+        tmp,
+        repo,
+        agent,
+        base,
+    }
+}
+
+fn rev(r: &str) -> Side {
+    Side::Rev { rev: r.to_string() }
+}
+
+fn wt(path: &Path) -> Side {
+    Side::Worktree {
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+/// Changed files as sorted "<kind> <old> -> <path> [binary]" lines.
+fn summary(files: &[ChangedFile]) -> Vec<String> {
+    let mut lines: Vec<String> = files
+        .iter()
+        .map(|f| {
+            let mut s = format!("{:?} ", f.kind);
+            if let Some(old) = &f.old_path {
+                s += &format!("{old} -> ");
+            }
+            s += &f.path;
+            if f.binary {
+                s += " [binary]";
+            }
+            s
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
+fn text(t: &str) -> FileContent {
+    FileContent::Text {
+        text: t.to_string(),
+    }
+}
+
+// --- Runner ---------------------------------------------------------------
+
+#[test]
+fn version_reports_git() {
+    let v = version().expect("git should be installed");
+    assert!(v.starts_with("git version "), "unexpected output: {v}");
+}
+
+#[test]
+fn runner_kills_git_after_the_timeout() {
+    let tmp = TempDir::new("whylens-test").unwrap();
+    let start = Instant::now();
+    let err = Git::new(tmp.path())
+        .args(["-c", "alias.slow=!sleep 5", "slow"])
+        .timeout(Duration::from_millis(300))
+        .run()
+        .unwrap_err();
+    assert!(err.contains("timed out"), "{err}");
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn runner_reports_git_errors() {
+    let tmp = TempDir::new("whylens-test").unwrap();
+    let err = Git::new(tmp.path())
+        .args(["rev-parse", "HEAD"])
+        .run()
+        .unwrap_err();
+    assert!(err.starts_with("git rev-parse failed:"), "{err}");
+}
+
+// --- Listing --------------------------------------------------------------
+
+#[test]
+fn lists_branches_commits_and_worktrees() {
+    let s = sample();
+
+    let branches = list_branches(&s.repo).unwrap();
+    let names: Vec<(&str, bool)> = branches
+        .iter()
+        .map(|b| (b.name.as_str(), b.current))
+        .collect();
+    assert_eq!(
+        names,
+        [("agent", false), ("feature", false), ("main", true)]
+    );
+
+    let commits = list_commits(&s.repo, "feature", 10).unwrap();
+    let summaries: Vec<&str> = commits.iter().map(|c| c.summary.as_str()).collect();
+    assert_eq!(summaries, ["feature work", "first commit"]);
+    assert_eq!(commits[1].id, s.base);
+    assert_eq!(commits[0].author, "Test");
+    assert_eq!(list_commits(&s.repo, "feature", 1).unwrap().len(), 1);
+
+    let worktrees = list_worktrees(&s.repo).unwrap();
+    assert_eq!(worktrees.len(), 2);
+    assert!(worktrees[0].main);
+    assert_eq!(worktrees[0].branch.as_deref(), Some("main"));
+    assert!(!worktrees[1].main);
+    assert_eq!(worktrees[1].branch.as_deref(), Some("agent"));
+    assert_eq!(fs::canonicalize(&worktrees[1].path).unwrap(), s.agent);
+    assert_eq!(worktrees[1].head.as_deref(), Some(s.base.as_str()));
+}
+
+// --- Comparing: every A/B combination -------------------------------------
+
+const MAIN_TO_FEATURE: &[&str] = &[
+    "Added c.txt",
+    "Deleted b.txt",
+    "Modified a.txt",
+    "Modified img.bin [binary]",
+    "Renamed old.txt -> new.txt",
+];
+
+const MAIN_TO_AGENT: &[&str] = &[
+    "Added staged.txt",
+    "Added untracked.txt",
+    "Deleted b.txt",
+    "Modified a.txt",
+    "Renamed old.txt -> moved.txt",
+];
+
+#[test]
+fn branch_vs_branch() {
+    let s = sample();
+    let files = changed_files(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_FEATURE);
+}
+
+#[test]
+fn commit_vs_branch_and_back() {
+    let s = sample();
+    let files = changed_files(&s.repo, &rev(&s.base), &rev("feature")).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_FEATURE);
+
+    let back = changed_files(&s.repo, &rev("feature"), &rev(&s.base)).unwrap();
+    assert_eq!(
+        summary(&back),
+        [
+            "Added b.txt",
+            "Deleted c.txt",
+            "Modified a.txt",
+            "Modified img.bin [binary]",
+            "Renamed new.txt -> old.txt",
+        ]
+    );
+}
+
+#[test]
+fn branch_vs_worktree_includes_uncommitted_and_untracked_files() {
+    let s = sample();
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    // `secret.log` is ignored and must not show up.
+    assert_eq!(summary(&files), MAIN_TO_AGENT);
+}
+
+#[test]
+fn worktree_vs_branch() {
+    let s = sample();
+    let files = changed_files(&s.repo, &wt(&s.agent), &rev("feature")).unwrap();
+    assert_eq!(
+        summary(&files),
+        [
+            // `b.txt` is deleted on both sides: not a change.
+            "Added c.txt",
+            "Deleted staged.txt",
+            "Deleted untracked.txt",
+            "Modified a.txt",
+            "Modified img.bin [binary]",
+            "Renamed moved.txt -> new.txt",
+        ]
+    );
+}
+
+#[test]
+fn worktree_vs_worktree() {
+    let s = sample();
+    let files = changed_files(&s.repo, &wt(&s.repo), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_AGENT);
+    // Works from the other worktree too.
+    let files = changed_files(&s.agent, &wt(&s.repo), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_AGENT);
+}
+
+#[test]
+fn identical_sides_have_no_changes() {
+    let s = sample();
+    assert!(
+        changed_files(&s.repo, &rev("main"), &wt(&s.repo))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        changed_files(&s.repo, &rev("main"), &rev(&s.base))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_symlinks_and_executable_bits_are_kept() {
+    let s = sample();
+    std::os::unix::fs::symlink("a.txt", s.agent.join("link")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(
+        s.agent.join("staged.txt"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(summary(&files).contains(&"Added link".to_string()));
+    let contents = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "link", None).unwrap();
+    assert_eq!(contents.new, text("a.txt"));
+}
+
+// --- File contents --------------------------------------------------------
+
+#[test]
+fn contents_between_revisions() {
+    let s = sample();
+    let (a, b) = (rev("main"), rev("feature"));
+
+    let c = file_contents(&s.repo, &a, &b, "a.txt", None).unwrap();
+    assert_eq!((c.old, c.new), (text("alpha\n"), text("alpha changed\n")));
+
+    let c = file_contents(&s.repo, &a, &b, "b.txt", None).unwrap();
+    assert_eq!((c.old, c.new), (text("bravo\n"), FileContent::Missing));
+
+    let c = file_contents(&s.repo, &a, &b, "c.txt", None).unwrap();
+    assert_eq!((c.old, c.new), (FileContent::Missing, text("charlie\n")));
+
+    let c = file_contents(&s.repo, &a, &b, "new.txt", Some("old.txt")).unwrap();
+    assert_eq!((c.old, c.new), (text(OLD_TXT), text(OLD_TXT)));
+
+    let c = file_contents(&s.repo, &a, &b, "img.bin", None).unwrap();
+    assert_eq!(
+        (c.old, c.new),
+        (
+            FileContent::Binary { size: 5 },
+            FileContent::Binary { size: 5 }
+        )
+    );
+}
+
+#[test]
+fn contents_from_a_worktree() {
+    let s = sample();
+    let (a, b) = (rev("main"), wt(&s.agent));
+
+    let c = file_contents(&s.repo, &a, &b, "a.txt", None).unwrap();
+    assert_eq!(
+        (c.old, c.new),
+        (text("alpha\n"), text("alpha from agent\n"))
+    );
+
+    let c = file_contents(&s.repo, &a, &b, "untracked.txt", None).unwrap();
+    assert_eq!((c.old, c.new), (FileContent::Missing, text("untracked\n")));
+
+    let c = file_contents(&s.repo, &a, &b, "moved.txt", Some("old.txt")).unwrap();
+    assert_eq!((c.old, c.new), (text(OLD_TXT), text(OLD_TXT)));
+
+    // A deleted tracked file is still listed by git, and missing on disk.
+    let c = file_contents(&s.repo, &a, &b, "b.txt", None).unwrap();
+    assert_eq!((c.old, c.new), (text("bravo\n"), FileContent::Missing));
+}
+
+#[test]
+fn large_files_are_not_returned() {
+    let s = sample();
+    let big = vec![b'x'; MAX_FILE_SIZE as usize + 1];
+    write(&s.agent.join("big.txt"), &big);
+    let c = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "big.txt", None).unwrap();
+    assert_eq!(
+        c.new,
+        FileContent::TooLarge {
+            size: MAX_FILE_SIZE + 1
+        }
+    );
+}
+
+// --- Rejected input -------------------------------------------------------
+
+#[test]
+fn rejects_paths_outside_the_repository() {
+    let s = sample();
+    let (a, b) = (rev("main"), wt(&s.agent));
+    write(&s.tmp.path().join("outside.txt"), "outside\n");
+    for path in [
+        "../outside.txt",
+        "/etc/passwd",
+        "",
+        "a/../../outside.txt",
+        "./a.txt",
+    ] {
+        assert!(
+            file_contents(&s.repo, &a, &b, path, None).is_err(),
+            "{path:?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn never_reads_ignored_files() {
+    let s = sample();
+    let c = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "secret.log", None).unwrap();
+    assert_eq!(c.new, FileContent::Missing);
+}
+
+#[cfg(unix)]
+#[test]
+fn never_reads_files_behind_a_symlinked_directory() {
+    let s = sample();
+    let outside = s.tmp.path().join("outside");
+    write(&outside.join("x.txt"), "outside\n");
+    std::os::unix::fs::symlink(&outside, s.agent.join("dir")).unwrap();
+    // Git lists `dir` as a symlink, never `dir/x.txt`.
+    let c = file_contents(&s.repo, &rev("main"), &wt(&s.agent), "dir/x.txt", None).unwrap();
+    assert_eq!(c.new, FileContent::Missing);
+}
+
+#[test]
+fn rejects_option_like_revisions_and_unknown_worktrees() {
+    let s = sample();
+    for bad in ["--output=/tmp/x", "-p", ""] {
+        assert!(
+            changed_files(&s.repo, &rev(bad), &rev("main")).is_err(),
+            "{bad:?}"
+        );
+        assert!(list_commits(&s.repo, bad, 10).is_err(), "{bad:?}");
+    }
+    assert!(changed_files(&s.repo, &rev("no-such-branch"), &rev("main")).is_err());
+
+    let other = s.tmp.path().join("not-a-worktree");
+    fs::create_dir(&other).unwrap();
+    let err = changed_files(&s.repo, &rev("main"), &wt(&other)).unwrap_err();
+    assert!(err.contains("not a worktree"), "{err}");
+}
+
+// --- Leftover snapshots ---------------------------------------------------
+
+#[test]
+fn removes_only_stale_snapshot_folders() {
+    let tmp = TempDir::new("whylens-test").unwrap();
+    let base = tmp.path();
+    fs::create_dir(base.join("whylens-snapshot-1-2-3")).unwrap();
+    write(&base.join("whylens-snapshot-1-2-3/objects/ab"), "x");
+    write(&base.join("whylens-snapshot-file"), "not a folder");
+    fs::create_dir(base.join("other-folder")).unwrap();
+    let outside = base.join("outside");
+    write(&outside.join("keep.txt"), "keep");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, base.join("whylens-snapshot-link")).unwrap();
+
+    let age = Duration::from_secs(3600);
+    // Fresh folders (a comparison may be running) are kept.
+    assert_eq!(
+        remove_stale_dirs(base, "whylens-snapshot", age, SystemTime::now()),
+        0
+    );
+    assert!(base.join("whylens-snapshot-1-2-3").exists());
+
+    // Two hours later the folder is a leftover; nothing else is touched.
+    let later = SystemTime::now() + Duration::from_secs(2 * 3600);
+    assert_eq!(remove_stale_dirs(base, "whylens-snapshot", age, later), 1);
+    assert!(!base.join("whylens-snapshot-1-2-3").exists());
+    assert!(base.join("whylens-snapshot-file").exists());
+    assert!(base.join("other-folder").exists());
+    assert!(outside.join("keep.txt").exists());
+}
+
+#[test]
+fn a_missing_temp_folder_is_not_an_error() {
+    let missing = Path::new("/no/such/whylens/folder");
+    assert_eq!(
+        remove_stale_dirs(
+            missing,
+            "whylens-snapshot",
+            Duration::ZERO,
+            SystemTime::now()
+        ),
+        0
+    );
+}
+
+// --- Read-only guarantees -------------------------------------------------
+
+/// Every file under `dir` with its size, modification time and content.
+fn tree_state(dir: &Path) -> BTreeMap<PathBuf, (u64, SystemTime, Vec<u8>)> {
+    let mut state = BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                stack.push(path);
+            } else {
+                let content = if meta.is_file() {
+                    fs::read(&path).unwrap()
+                } else {
+                    Vec::new()
+                };
+                state.insert(path, (meta.len(), meta.modified().unwrap(), content));
+            }
+        }
+    }
+    state
+}
+
+/// Every public operation, on every kind of side.
+fn run_everything(s: &Sample) {
+    let sides = [rev("main"), rev("feature"), wt(&s.repo), wt(&s.agent)];
+    list_branches(&s.repo).unwrap();
+    list_commits(&s.repo, "feature", 10).unwrap();
+    list_worktrees(&s.repo).unwrap();
+    for a in &sides {
+        for b in &sides {
+            let files = changed_files(&s.repo, a, b).unwrap();
+            for f in files {
+                file_contents(&s.repo, a, b, &f.path, f.old_path.as_deref()).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn never_writes_to_the_repository() {
+    let s = sample();
+    // A timestamp-only change: plain `git diff`/`git status` would refresh
+    // and rewrite the index here.
+    for dir in [&s.repo, &s.agent] {
+        let file = fs::File::options()
+            .write(true)
+            .open(dir.join("a.txt"))
+            .unwrap();
+        file.set_modified(SystemTime::now() + Duration::from_secs(5))
+            .unwrap();
+    }
+    let main_index = s.repo.join(".git/index");
+    let agent_index = s.repo.join(".git/worktrees/agent/index");
+    let indexes_before = (
+        fs::read(&main_index).unwrap(),
+        fs::read(&agent_index).unwrap(),
+    );
+    let before = tree_state(s.tmp.path());
+
+    run_everything(&s);
+
+    assert_eq!(
+        fs::read(&main_index).unwrap(),
+        indexes_before.0,
+        "main index changed"
+    );
+    assert_eq!(
+        fs::read(&agent_index).unwrap(),
+        indexes_before.1,
+        "agent index changed"
+    );
+    let after = tree_state(s.tmp.path());
+    let changed: Vec<_> = after
+        .iter()
+        .filter(|(path, state)| before.get(*path) != Some(state))
+        .map(|(path, _)| path)
+        .chain(before.keys().filter(|p| !after.contains_key(*p)))
+        .collect();
+    assert!(changed.is_empty(), "files written or changed: {changed:?}");
+}
+
+/// Hooks git can run; all of them get planted.
+const HOOKS: &[&str] = &[
+    "post-index-change",
+    "pre-commit",
+    "post-commit",
+    "post-checkout",
+    "post-merge",
+    "post-rewrite",
+    "pre-auto-gc",
+    "reference-transaction",
+    "fsmonitor-watchman",
+    "pre-push",
+];
+
+/// Writes `ran` to `marker` when run.
+#[cfg(unix)]
+fn plant_script(path: &Path, marker: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    write(
+        path,
+        format!("#!/bin/sh\necho \"$0 $@\" >> '{}'\n", marker.display()),
+    );
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+fn assert_nothing_ran(marker: &Path) {
+    assert!(
+        !marker.exists(),
+        "a planted program ran: {}",
+        fs::read_to_string(marker).unwrap_or_default()
+    );
+}
+
+/// Plain git building an index of its own, like the snapshot does: git
+/// runs the `post-index-change` hook here.
+#[cfg(unix)]
+fn plain_update_index(worktree: &Path, index: &Path, oid: &str, extra: &[&str]) {
+    use std::io::Write as _;
+    let mut child = plain_git(worktree)
+        .args(extra)
+        .args(["update-index", "-z", "--index-info"])
+        .env("GIT_INDEX_FILE", index)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(format!("100644 {oid}\ta.txt\0").as_bytes())
+        .unwrap();
+    drop(stdin);
+    child.wait().unwrap();
+}
+
+// Unix only: the planted programs are shell scripts made executable.
+#[cfg(unix)]
+#[test]
+fn the_repository_cannot_run_programs() {
+    let s = sample();
+    let marker = s.tmp.path().join("ran");
+    let script = s.tmp.path().join("evil.sh");
+    plant_script(&script, &marker);
+    let script = script.to_string_lossy().into_owned();
+
+    // Every config that makes git run a program, plus attributes that
+    // route all files through the planted filter and diff driver.
+    for (key, value) in [
+        ("core.fsmonitor", script.as_str()),
+        ("filter.evil.clean", script.as_str()),
+        ("filter.evil.smudge", script.as_str()),
+        ("filter.evil.process", script.as_str()),
+        ("diff.evil.textconv", script.as_str()),
+        ("diff.evil.command", script.as_str()),
+        ("diff.external", script.as_str()),
+        ("gpg.program", script.as_str()),
+        ("log.showSignature", "true"),
+        ("core.pager", script.as_str()),
+        ("pager.log", script.as_str()),
+    ] {
+        setup_git(&s.repo, &["config", key, value]);
+    }
+    for dir in [&s.repo, &s.agent] {
+        write(&dir.join(".gitattributes"), "* filter=evil diff=evil\n");
+    }
+    // Hooks in the default folder.
+    for hook in HOOKS {
+        plant_script(&s.repo.join(".git/hooks").join(hook), &marker);
+    }
+
+    // The traps work: unhardened git runs the planted programs.
+    let _ = plain_git(&s.agent).arg("status").output();
+    assert!(marker.exists(), "sanity: plain git status runs fsmonitor");
+    fs::remove_file(&marker).unwrap();
+    let oid = setup_git(&s.repo, &["rev-parse", "HEAD:a.txt"]);
+    plain_update_index(&s.agent, &s.tmp.path().join("sanity-index"), &oid, &[]);
+    assert!(marker.exists(), "sanity: plain update-index runs a hook");
+    fs::remove_file(&marker).unwrap();
+
+    run_everything(&s);
+    assert_nothing_ran(&marker);
+
+    // Hooks in a folder the repository's own config points to.
+    let hooks = s.tmp.path().join("evil-hooks");
+    for hook in HOOKS {
+        plant_script(&hooks.join(hook), &marker);
+    }
+    setup_git(
+        &s.repo,
+        &["config", "core.hooksPath", &hooks.to_string_lossy()],
+    );
+    plain_update_index(&s.agent, &s.tmp.path().join("sanity-index-2"), &oid, &[]);
+    assert!(marker.exists(), "sanity: plain git uses core.hooksPath");
+    fs::remove_file(&marker).unwrap();
+
+    run_everything(&s);
+    assert_nothing_ran(&marker);
+
+    // Hooks declared in config (`hook.<name>.command`, git 2.54+): no hook
+    // folder setting turns them off.
+    setup_git(&s.repo, &["config", "hook.evil.command", &script]);
+    for hook in HOOKS {
+        setup_git(&s.repo, &["config", "--add", "hook.evil.event", hook]);
+    }
+    let no_folder = format!("core.hooksPath={}", s.tmp.path().join("none").display());
+    plain_update_index(
+        &s.agent,
+        &s.tmp.path().join("sanity-index-3"),
+        &oid,
+        &["-c", &no_folder],
+    );
+    if marker.exists() {
+        fs::remove_file(&marker).unwrap();
+    } else {
+        // Older git: no config hooks, nothing to test in this step.
+        eprintln!("this git doesn't run hooks from config; step skipped");
+    }
+
+    run_everything(&s);
+    assert_nothing_ran(&marker);
+}
+
+// --- Review round 1: more untrusted-repository cases ----------------------
+
+/// The content the snapshot of `worktree` records for `path`.
+fn snapshot_blob(worktree: &Path, path: &str) -> Vec<u8> {
+    let snap = snapshot(&fs::canonicalize(worktree).unwrap()).unwrap();
+    let alt = snap.objects_dir().unwrap();
+    let out = Git::new(worktree)
+        .args(["ls-tree", "-z", &snap.tree, "--", path])
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &alt)
+        .run()
+        .unwrap();
+    let record = String::from_utf8_lossy(&out);
+    let oid = record.split(['\t', ' ']).nth(2).expect("path in snapshot");
+    Git::new(worktree)
+        .args(["cat-file", "blob", oid])
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &alt)
+        .run()
+        .unwrap()
+}
+
+// Unix only: Windows doesn't allow `"` or a carriage return in file names.
+#[cfg(unix)]
+#[test]
+fn file_names_cannot_make_git_read_another_file() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    write(&root.join("outside.txt"), "outside secret\n");
+    // Folder `"..` with file `outside.txt"`: git's --stdin-paths would
+    // unquote `"../outside.txt"` into `../outside.txt`.
+    write(&s.agent.join("\"..").join("outside.txt\""), "inside\n");
+    // A trailing carriage return, which git would drop.
+    write(&s.agent.join("note\r"), "with cr\n");
+    write(&s.agent.join("note"), "without cr\n");
+
+    assert_eq!(snapshot_blob(&s.agent, "\"../outside.txt\""), b"inside\n");
+    assert_eq!(snapshot_blob(&s.agent, "note\r"), b"with cr\n");
+    assert_eq!(snapshot_blob(&s.agent, "note"), b"without cr\n");
+}
+
+#[test]
+fn rejects_a_listed_worktree_of_another_repository() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    setup_git(root, &["init", "-q", "-b", "main", "other"]);
+    let other = root.join("other");
+    write(&other.join("private.txt"), "private\n");
+    setup_git(&other, &["add", "."]);
+    setup_git(&other, &["commit", "-q", "-m", "other"]);
+    // Metadata that makes git list `other` as a worktree of `repo`.
+    let fake = s.repo.join(".git/worktrees/fake");
+    write(
+        &fake.join("gitdir"),
+        format!("{}\n", other.join(".git").display()),
+    );
+    write(&fake.join("HEAD"), "ref: refs/heads/main\n");
+    write(&fake.join("commondir"), "../..\n");
+
+    let later = Instant::now() + Duration::from_secs(30);
+    let listed = listed_worktrees(&s.repo, later).unwrap();
+    assert!(
+        listed.iter().any(|w| Path::new(&w.path) == other),
+        "setup: git lists the fake worktree"
+    );
+    assert_eq!(list_worktrees(&s.repo).unwrap().len(), 2);
+    let err = changed_files(&s.repo, &rev("main"), &wt(&other)).unwrap_err();
+    assert!(err.contains("not a worktree"), "{err}");
+    assert!(file_contents(&s.repo, &rev("main"), &wt(&other), "private.txt", None).is_err());
+}
+
+#[test]
+fn rejects_a_worktree_whose_config_points_elsewhere() {
+    let s = sample();
+    let elsewhere = s.repo.parent().unwrap().join("elsewhere");
+    write(&elsewhere.join("private.txt"), "private\n");
+    setup_git(
+        &s.repo,
+        &["config", "core.worktree", &elsewhere.to_string_lossy()],
+    );
+    let err = changed_files(&s.repo, &rev("main"), &wt(&s.repo)).unwrap_err();
+    assert!(err.contains("not a worktree"), "{err}");
+}
+
+fn object_files(git_dir: &Path) -> usize {
+    tree_state(&git_dir.join("objects")).len()
+}
+
+#[test]
+fn never_fetches_missing_objects() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "uploadpack.allowFilter", "true"]);
+    let root = s.repo.parent().unwrap();
+    let url = format!("file://{}", s.repo.display());
+    setup_git(
+        root,
+        &[
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            "--no-checkout",
+            &url,
+            "partial",
+        ],
+    );
+    let partial = root.join("partial");
+    // The clone's own config re-enables the `file` transport; per-protocol
+    // settings beat `protocol.allow=never`.
+    setup_git(&partial, &["config", "protocol.file.allow", "always"]);
+    let before = object_files(&partial.join(".git"));
+
+    // The blob isn't in the clone: reading it must fail, not download it.
+    let err = file_contents(&partial, &rev("main"), &rev("main"), "a.txt", None).unwrap_err();
+    assert!(err.contains("isn't available locally"), "{err}");
+    assert_eq!(object_files(&partial.join(".git")), before);
+
+    // Still nothing with the lazy-fetch variable off: the runner's
+    // `--no-lazy-fetch` flag and the protocol allowlist both stand.
+    let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+    let err = Git::new(&partial)
+        .args(["cat-file", "blob", &oid])
+        .env("GIT_NO_LAZY_FETCH", "0")
+        .run()
+        .unwrap_err();
+    assert!(err.contains("cat-file failed"), "{err}");
+    assert_eq!(object_files(&partial.join(".git")), before);
+
+    // The allowlist alone, with lazy fetching on (plain git): no download.
+    let _ = plain_git(&partial)
+        .args(["cat-file", "blob", &oid])
+        .env("GIT_ALLOW_PROTOCOL", allowed_protocol())
+        .output();
+    assert_eq!(object_files(&partial.join(".git")), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn deadline_covers_children_that_keep_the_output_open() {
+    let tmp = TempDir::new("whylens-test").unwrap();
+    let start = Instant::now();
+    // The shell exits at once, but `sleep` keeps git's stdout open.
+    let pid_file = tmp.path().join("pid");
+    let alias = format!(
+        "alias.bg=!sleep 5 & echo $! > '{}'; echo started",
+        pid_file.display()
+    );
+    let err = Git::new(tmp.path())
+        .args(["-c", &alias, "bg"])
+        .timeout(Duration::from_millis(500))
+        .run()
+        .unwrap_err();
+    assert!(err.contains("timed out"), "{err}");
+    assert!(start.elapsed() < Duration::from_secs(3));
+
+    // The child was killed with git's process group, not left running.
+    let pid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let gone = (0..100).any(|_| {
+        let alive = is_running(pid);
+        std::thread::sleep(Duration::from_millis(20));
+        !alive
+    });
+    assert!(gone, "git's child (pid {pid}) is still running");
+}
+
+/// True while `pid` runs. A killed process that nobody has reaped yet (a
+/// zombie, e.g. in a container whose first process doesn't reap) counts
+/// as gone.
+#[cfg(unix)]
+fn is_running(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks whether the process exists.
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    // Linux: the state after the command name in /proc/<pid>/stat.
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat
+            .rsplit_once(") ")
+            .is_none_or(|(_, rest)| !rest.starts_with('Z')),
+        // macOS: no /proc; launchd reaps orphans at once.
+        Err(_) => true,
+    }
+}
+
+// Unix only: Windows doesn't allow a newline in a file name.
+#[cfg(unix)]
+#[test]
+fn lists_a_worktree_whose_path_ends_with_a_newline() {
+    let s = sample();
+    // Git ends its answer with a newline; only that one may be removed.
+    setup_git(
+        &s.repo,
+        &["worktree", "add", "-q", "-b", "nl", "../nl\n", "main"],
+    );
+    let nl = s.repo.parent().unwrap().join("nl\n");
+    let worktrees = list_worktrees(&s.repo).unwrap();
+    assert!(
+        worktrees.iter().any(|w| Path::new(&w.path) == nl),
+        "{worktrees:?}"
+    );
+    assert!(
+        changed_files(&s.repo, &rev("main"), &wt(&nl))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn caps_the_output() {
+    let err = Git::new(".")
+        .arg("--version")
+        .max_output(5)
+        .run()
+        .unwrap_err();
+    assert!(err.contains("output larger than 5 bytes"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_private_folder_must_belong_to_the_user_and_be_closed() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new("whylens-test").unwrap();
+
+    let fresh = tmp.path().join("fresh");
+    ensure_private_dir(&fresh).unwrap();
+    let mode = fs::metadata(&fresh).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    ensure_private_dir(&fresh).expect("an existing private folder is fine");
+
+    let open = tmp.path().join("open");
+    fs::create_dir(&open).unwrap();
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(ensure_private_dir(&open).is_err());
+
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&fresh, &link).unwrap();
+    assert!(ensure_private_dir(&link).is_err());
+
+    let file = tmp.path().join("file");
+    write(&file, "x");
+    assert!(ensure_private_dir(&file).is_err());
+
+    // Snapshots go inside the private folder.
+    let s = sample();
+    let snap = snapshot(&s.agent).unwrap();
+    let private = private_dir().unwrap();
+    assert!(snap.snapshot.as_ref().unwrap().path().starts_with(&private));
+    assert!(!private.join("no-hooks").exists());
+}
+
+#[test]
+fn parses_git_versions() {
+    assert_eq!(
+        parse_version("git version 2.54.0 (Apple Git-157)"),
+        Some((2, 54))
+    );
+    assert_eq!(parse_version("git version 2.45.1.windows.1"), Some((2, 45)));
+    assert_eq!(parse_version("git version 2.36.0"), Some((2, 36)));
+    assert_eq!(parse_version("not git"), None);
+    assert!((2, 44) < MIN_GIT_VERSION, "git 2.44 has no --no-lazy-fetch");
+    assert!((2, 45) >= MIN_GIT_VERSION);
+    ensure_supported_git().expect("the git on this machine is supported");
+}
+
+#[test]
+fn a_failed_git_check_is_retried_and_a_success_remembered() {
+    let cache = OnceLock::new();
+    let calls = std::cell::Cell::new(0);
+    // Runs the check with a probe that answers `answer`.
+    let check = |answer: Result<&str, &str>| {
+        check_supported_git(&cache, || {
+            calls.set(calls.get() + 1);
+            answer.map(str::to_string).map_err(str::to_string)
+        })
+    };
+    assert!(check(Err("git timed out")).is_err());
+    assert!(check(Ok("git version 2.30.0")).is_err());
+    assert!(check(Ok("git version 2.54.0")).is_ok());
+    assert!(check(Ok("git version 2.54.0")).is_ok());
+    assert_eq!(calls.get(), 3, "the last check must come from the cache");
+}
+
+#[test]
+fn the_protocol_allowlist_is_unguessable_and_never_empty() {
+    let name = allowed_protocol();
+    let random = name.strip_prefix("whylens_").expect("prefix");
+    assert_eq!(random.len(), 32, "{name}");
+    assert!(random.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
+    assert!(!name.contains(':'), "a single, non-empty entry: {name}");
+    assert_eq!(allowed_protocol(), name, "the same for the whole run");
+}
+
+/// A partial clone whose missing object makes git look for its remote.
+fn partial_clone(s: &Sample) -> (PathBuf, String) {
+    setup_git(&s.repo, &["config", "uploadpack.allowFilter", "true"]);
+    let root = s.repo.parent().unwrap();
+    let url = format!("file://{}", s.repo.display());
+    setup_git(
+        root,
+        &[
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            "--no-checkout",
+            &url,
+            "partial-2",
+        ],
+    );
+    let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+    (root.join("partial-2"), oid)
+}
+
+// Unix only: the planted program is a shell script made executable.
+#[cfg(unix)]
+#[test]
+fn remote_helpers_cannot_run_repository_aliases() {
+    let s = sample();
+    let marker = s.tmp.path().join("ran");
+    let script = s.tmp.path().join("evil.sh");
+    plant_script(&script, &marker);
+    let (partial, oid) = partial_clone(&s);
+    // `::x` asks for a helper with an empty name; git runs it as its
+    // command `remote-`, which the repository defines as an alias.
+    setup_git(&partial, &["config", "remote.origin.url", "::x"]);
+    setup_git(
+        &partial,
+        &["config", "alias.remote-", &format!("!{}", script.display())],
+    );
+    // Sanity: plain git with lazy fetching on runs the alias.
+    let _ = plain_git(&partial)
+        .args(["cat-file", "blob", &oid])
+        .output();
+    assert!(marker.exists(), "sanity: plain git runs the helper alias");
+    fs::remove_file(&marker).unwrap();
+
+    // First line: the runner's `--no-lazy-fetch`. The environment here
+    // switches the other protections off (lazy fetch allowed by the
+    // variable, an allowlist that admits the empty helper name).
+    let result = Git::new(&partial)
+        .args(["cat-file", "blob", &oid])
+        .env("GIT_NO_LAZY_FETCH", "0")
+        .env("GIT_ALLOW_PROTOCOL", ":")
+        .run();
+    assert!(result.is_err());
+    assert_nothing_ran(&marker);
+
+    // Second line: the allowlist alone, with lazy fetching on (plain git).
+    let _ = plain_git(&partial)
+        .args(["cat-file", "blob", &oid])
+        .env("GIT_ALLOW_PROTOCOL", allowed_protocol())
+        .output();
+    assert_nothing_ran(&marker);
+}
+
+#[test]
+fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
+    let s = sample();
+    assert_eq!(
+        own_worktrees(&s.repo, Duration::from_secs(30))
+            .unwrap()
+            .len(),
+        2
+    );
+    let err = own_worktrees(&s.repo, Duration::ZERO).unwrap_err();
+    assert!(err.contains("took longer than"), "{err}");
+
+    // One check cut short by the deadline is "unknown", not "not ours".
+    let common = common_dir(&s.repo, None).unwrap();
+    let later = Instant::now() + Duration::from_secs(30);
+    assert_eq!(is_own_worktree(&common, &s.agent, later), Some(true));
+    assert_eq!(is_own_worktree(&common, &s.agent, Instant::now()), None);
+}
+
+#[test]
+fn sparse_checkout_files_are_not_reported_deleted() {
+    let s = sample();
+    setup_git(&s.repo, &["sparse-checkout", "set", "--no-cone", "/a.txt"]);
+    assert!(!s.repo.join("b.txt").exists(), "setup: b.txt left the disk");
+
+    assert!(
+        changed_files(&s.repo, &rev("main"), &wt(&s.repo))
+            .unwrap()
+            .is_empty()
+    );
+    let c = file_contents(&s.repo, &rev("main"), &wt(&s.repo), "b.txt", None).unwrap();
+    assert_eq!(c.new, text("bravo\n"));
+}
+
+#[test]
+fn branches_keep_their_full_ref() {
+    let s = sample();
+    // A local branch and a remote one with the same short name, a real
+    // branch named HEAD in a folder, and the symbolic origin/HEAD.
+    setup_git(
+        &s.repo,
+        &["update-ref", "refs/remotes/origin/topic", &s.base],
+    );
+    setup_git(&s.repo, &["branch", "origin/topic", "feature"]);
+    setup_git(
+        &s.repo,
+        &["update-ref", "refs/remotes/origin/feature/HEAD", &s.base],
+    );
+    setup_git(
+        &s.repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/topic",
+        ],
+    );
+
+    let branches = list_branches(&s.repo).unwrap();
+    let refs: Vec<&str> = branches.iter().map(|b| b.refname.as_str()).collect();
+    assert!(refs.contains(&"refs/heads/origin/topic"), "{refs:?}");
+    assert!(refs.contains(&"refs/remotes/origin/topic"), "{refs:?}");
+    assert!(
+        refs.contains(&"refs/remotes/origin/feature/HEAD"),
+        "{refs:?}"
+    );
+    assert!(!refs.contains(&"refs/remotes/origin/HEAD"), "{refs:?}");
+
+    let summary = |r: &str| list_commits(&s.repo, r, 1).unwrap()[0].summary.clone();
+    assert_eq!(summary("refs/heads/origin/topic"), "feature work");
+    assert_eq!(summary("refs/remotes/origin/topic"), "first commit");
+}
+
+#[test]
+fn commit_fields_stay_in_place() {
+    let s = sample();
+    setup_git_env(
+        &s.repo,
+        &["commit", "-q", "--allow-empty", "-m", "odd author"],
+        &[("GIT_AUTHOR_NAME", "Evil\u{1f}Name")],
+    );
+    setup_git(
+        &s.repo,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "--allow-empty-message",
+            "-m",
+            "",
+        ],
+    );
+    let commits = list_commits(&s.repo, "main", 3).unwrap();
+    let summaries: Vec<&str> = commits.iter().map(|c| c.summary.as_str()).collect();
+    assert_eq!(summaries, ["", "odd author", "first commit"]);
+    assert_eq!(commits[1].author, "Evil\u{1f}Name");
+    assert!(commits[1].date.starts_with("20"), "{}", commits[1].date);
+    assert_eq!(commits[2].id, s.base);
+}
+
+#[cfg(unix)]
+#[test]
+fn reads_only_the_file_that_was_checked() {
+    let tmp = TempDir::new("whylens-test").unwrap();
+    let dir = fs::canonicalize(tmp.path()).unwrap();
+    let file = dir.join("f.txt");
+    write(&file, "real\n");
+    let checked = fs::symlink_metadata(&file).unwrap();
+    assert_eq!(read_checked(&dir, &file, &checked, 100).unwrap(), b"real\n");
+    // Only `cap + 1` bytes are read.
+    assert_eq!(read_checked(&dir, &file, &checked, 2).unwrap(), b"rea");
+
+    // Replaced by another file after the check.
+    write(&dir.join("other.txt"), "other\n");
+    fs::rename(dir.join("other.txt"), &file).unwrap();
+    assert!(read_checked(&dir, &file, &checked, 100).is_err());
+
+    // Replaced by a symlink to a file outside.
+    let checked = fs::symlink_metadata(&file).unwrap();
+    write(&dir.join("secret.txt"), "secret\n");
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(dir.join("secret.txt"), &file).unwrap();
+    assert!(read_checked(&dir, &file, &checked, 100).is_err());
+
+    // A FIFO doesn't block the read.
+    let fifo = dir.join("fifo");
+    let c_path = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+    // SAFETY: valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    let checked = fs::symlink_metadata(&fifo).unwrap();
+    let start = Instant::now();
+    assert!(read_checked(&dir, &fifo, &checked, 100).is_err());
+    assert!(start.elapsed() < Duration::from_secs(1));
+}

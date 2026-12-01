@@ -1,9 +1,165 @@
-import type { Backend } from "./types";
+import type {
+  Backend,
+  Branch,
+  ChangedFile,
+  Commit,
+  FileContent,
+  Side,
+  Worktree,
+} from "./types";
+
+/** Path of the fake repository; the demo accepts any `repo` value. */
+export const DEMO_REPO = "/demo/whylens";
+const AGENT_WORKTREE = "/demo/whylens-agent";
+
+/** File contents of one side: text, or the size of a binary file. */
+type Snapshot = Record<string, string | { binary: number }>;
+
+const MAIN: Snapshot = {
+  "README.md": "# Demo app\n\nA small app to try Whylens.\n",
+  "src/login.ts":
+    'export function login(user: string) {\n  return fetch("/login", { body: user });\n}\n',
+  "src/utils.ts": "export const add = (a: number, b: number) => a + b;\n",
+  "logo.png": { binary: 2048 },
+};
+
+/** Branch `agent/fix-login`: one commit from a coding agent. */
+const AGENT_COMMIT: Snapshot = {
+  ...withoutKeys(MAIN, ["src/utils.ts"]),
+  "src/login.ts":
+    'export async function login(user: string) {\n  const res = await fetch("/login", { method: "POST", body: user });\n  if (!res.ok) throw new Error("login failed");\n  return res;\n}\n',
+  "src/math.ts": MAIN["src/utils.ts"],
+};
+
+/** The agent's worktree: the commit plus uncommitted work. */
+const AGENT_WORKTREE_FILES: Snapshot = {
+  ...AGENT_COMMIT,
+  "src/login.test.ts":
+    'import { login } from "./login";\n\ntest("login", () => expect(login).toBeDefined());\n',
+  "logo.png": { binary: 3072 },
+};
+
+const COMMITS: Record<string, Commit> = {
+  base: {
+    id: "1f3a9c0e5b7d2468ace13579bdf02468ace13579",
+    shortId: "1f3a9c0",
+    author: "Elisa",
+    date: "2026-11-30T10:00:00+01:00",
+    summary: "Add login",
+  },
+  agent: {
+    id: "7b2e4d6f8a0c1e3579bdf2468ace0246813579bd",
+    shortId: "7b2e4d6",
+    author: "Coding agent",
+    date: "2026-12-01T09:30:00+01:00",
+    summary: "Fix login error handling",
+  },
+};
+
+const BRANCHES: Branch[] = [
+  {
+    name: "agent/fix-login",
+    refname: "refs/heads/agent/fix-login",
+    commit: COMMITS.agent.id,
+    remote: false,
+    current: false,
+  },
+  {
+    name: "main",
+    refname: "refs/heads/main",
+    commit: COMMITS.base.id,
+    remote: false,
+    current: true,
+  },
+];
+
+/** Shortest commit id prefix accepted, like git's default abbreviation. */
+const MIN_ID_PREFIX = 4;
+
+const WORKTREES: Worktree[] = [
+  { path: DEMO_REPO, head: COMMITS.base.id, branch: "main", main: true },
+  { path: AGENT_WORKTREE, head: COMMITS.agent.id, branch: "agent/fix-login", main: false },
+];
+
+function withoutKeys(snapshot: Snapshot, keys: string[]): Snapshot {
+  return Object.fromEntries(Object.entries(snapshot).filter(([k]) => !keys.includes(k)));
+}
+
+function snapshotOf(side: Side): Snapshot {
+  if (side.kind === "worktree") {
+    if (side.path === DEMO_REPO) return MAIN;
+    if (side.path === AGENT_WORKTREE) return AGENT_WORKTREE_FILES;
+    throw new Error(`${side.path} is not a worktree of this repository`);
+  }
+  const { rev } = side;
+  // Same rule as the desktop app: never empty or option-like.
+  if (rev === "" || rev.startsWith("-")) throw new Error(`invalid revision: ${rev}`);
+  const isCommit = (id: string) => rev.length >= MIN_ID_PREFIX && id.startsWith(rev);
+  const isBranch = (name: string) => rev === name || rev === `refs/heads/${name}`;
+  if (isBranch("main") || isCommit(COMMITS.base.id)) return MAIN;
+  if (isBranch("agent/fix-login") || isCommit(COMMITS.agent.id)) return AGENT_COMMIT;
+  throw new Error(`unknown revision: ${rev}`);
+}
+
+/** The snapshot's own entry: never an inherited property like `toString`. */
+function entry(snapshot: Snapshot, path: string): Snapshot[string] | undefined {
+  return Object.prototype.hasOwnProperty.call(snapshot, path) ? snapshot[path] : undefined;
+}
+
+function same(a: Snapshot[string], b: Snapshot[string]): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Like git: added, deleted, modified, and exact renames. */
+function diffSnapshots(a: Snapshot, b: Snapshot): ChangedFile[] {
+  const deleted = Object.keys(a).filter((p) => !(p in b));
+  const added = Object.keys(b).filter((p) => !(p in a));
+  const files: ChangedFile[] = [];
+  for (const path of added) {
+    const from = deleted.find((old) => same(a[old], b[path]));
+    const binary = typeof b[path] !== "string";
+    if (from) {
+      deleted.splice(deleted.indexOf(from), 1);
+      files.push({ kind: "renamed", path, oldPath: from, binary });
+    } else {
+      files.push({ kind: "added", path, oldPath: null, binary });
+    }
+  }
+  for (const path of deleted) {
+    files.push({ kind: "deleted", path, oldPath: null, binary: typeof a[path] !== "string" });
+  }
+  for (const path of Object.keys(b)) {
+    if (path in a && !same(a[path], b[path])) {
+      files.push({ kind: "modified", path, oldPath: null, binary: typeof b[path] !== "string" });
+    }
+  }
+  return files.sort((x, y) => x.path.localeCompare(y.path));
+}
+
+function contentOf(snapshot: Snapshot, path: string): FileContent {
+  const value = entry(snapshot, path);
+  if (value === undefined) return { kind: "missing" };
+  if (typeof value === "string") return { kind: "text", text: value };
+  return { kind: "binary", size: value.binary };
+}
 
 /** Backend with fake data, for the browser-only demo. No git, no network. */
 export function createDemoBackend(): Backend {
   return {
     kind: "demo",
     gitVersion: async () => "git version 2.50.1 (demo)",
+    listBranches: async () => BRANCHES,
+    listCommits: async (_repo, rev, limit = 100) => {
+      const history = snapshotOf({ kind: "rev", rev }) === MAIN
+        ? [COMMITS.base]
+        : [COMMITS.agent, COMMITS.base];
+      return history.slice(0, Math.max(1, limit));
+    },
+    listWorktrees: async () => WORKTREES,
+    changedFiles: async (_repo, a, b) => diffSnapshots(snapshotOf(a), snapshotOf(b)),
+    fileContents: async (_repo, a, b, path, oldPath) => ({
+      old: contentOf(snapshotOf(a), oldPath ?? path),
+      new: contentOf(snapshotOf(b), path),
+    }),
   };
 }

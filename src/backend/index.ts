@@ -3,7 +3,7 @@ import { createDemoBackend } from "./demo";
 import { createTauriBackend } from "./tauri";
 import type { Backend, BackendKind } from "./types";
 
-export type { Backend, BackendKind } from "./types";
+export type * from "./types";
 
 /**
  * Picks the backend: `VITE_BACKEND=demo` forces the demo; otherwise Tauri

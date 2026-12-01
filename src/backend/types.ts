@@ -6,13 +6,99 @@
  *   lets the UI run with `npm run dev` without Tauri.
  *
  * Every method is read-only: Whylens never writes to a repository.
- * The comparison methods (refs, changed files, file contents) are added with
- * the git core in R0.1.
+ * `repo` is the path of the repository (any of its worktrees).
+ * The types mirror the Rust ones in `src-tauri/src/git.rs`.
  */
 export interface Backend {
   readonly kind: BackendKind;
   /** Output of `git --version`, e.g. "git version 2.50.1". */
   gitVersion(): Promise<string>;
+  /** Local and remote-tracking branches. */
+  listBranches(repo: string): Promise<Branch[]>;
+  /** Recent commits reachable from `rev`, newest first (default 100). */
+  listCommits(repo: string, rev: string, limit?: number): Promise<Commit[]>;
+  /** Worktrees of the repository, main worktree first. */
+  listWorktrees(repo: string): Promise<Worktree[]>;
+  /** Files that differ between A and B. */
+  changedFiles(repo: string, a: Side, b: Side): Promise<ChangedFile[]>;
+  /**
+   * Old content (in A) and new content (in B) of one file. Pass `oldPath`
+   * for a renamed or copied file.
+   */
+  fileContents(
+    repo: string,
+    a: Side,
+    b: Side,
+    path: string,
+    oldPath?: string,
+  ): Promise<FileContents>;
 }
 
 export type BackendKind = "tauri" | "demo";
+
+export interface Branch {
+  /** Short name for display, e.g. "main" or "origin/main". */
+  name: string;
+  /**
+   * Full ref, e.g. "refs/remotes/origin/main". Use it as the revision of a
+   * side: a local and a remote branch can share a short name.
+   */
+  refname: string;
+  commit: string;
+  remote: boolean;
+  /** Checked out in the worktree `repo` points to. */
+  current: boolean;
+}
+
+export interface Commit {
+  id: string;
+  shortId: string;
+  author: string;
+  /** Author date, ISO 8601. */
+  date: string;
+  summary: string;
+}
+
+export interface Worktree {
+  path: string;
+  /** null in a repository with no commits yet. */
+  head: string | null;
+  /** null when the HEAD is detached. */
+  branch: string | null;
+  /** The main worktree (the one that holds `.git`). */
+  main: boolean;
+}
+
+/**
+ * One side of a comparison: a branch, tag or commit, or a worktree with its
+ * uncommitted and untracked files.
+ */
+export type Side = { kind: "rev"; rev: string } | { kind: "worktree"; path: string };
+
+export type ChangeKind =
+  | "added"
+  | "modified"
+  | "deleted"
+  | "renamed"
+  | "copied"
+  | "typeChanged";
+
+export interface ChangedFile {
+  kind: ChangeKind;
+  /** Path in B (in A for a deleted file). */
+  path: string;
+  /** Path in A, for renamed and copied files. */
+  oldPath: string | null;
+  binary: boolean;
+}
+
+export type FileContent =
+  | { kind: "missing" }
+  | { kind: "text"; text: string }
+  | { kind: "binary"; size: number }
+  | { kind: "tooLarge"; size: number };
+
+export interface FileContents {
+  old: FileContent;
+  new: FileContent;
+}

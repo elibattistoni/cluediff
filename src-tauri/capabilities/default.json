@@ -6,6 +6,11 @@
     "main"
   ],
   "permissions": [
-    "allow-git-version"
+    "allow-git-version",
+    "allow-list-branches",
+    "allow-list-commits",
+    "allow-list-worktrees",
+    "allow-changed-files",
+    "allow-file-contents"
   ]
 }

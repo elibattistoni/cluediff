@@ -1,0 +1,164 @@
+//! Whylens' temporary folders.
+//!
+//! Everything lives in one private folder per user inside the system temp
+//! folder (`whylens-<uid>` on Unix, `whylens` on Windows, whose temp folder
+//! is already per user). On a shared `/tmp`, another user could create that
+//! folder first to read or swap what Whylens puts there, so Whylens uses it
+//! only if it is a real folder owned by the current user and closed to
+//! everyone else.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Name prefix of the folders that hold worktree snapshots.
+pub(crate) const SNAPSHOT_PREFIX: &str = "snapshot";
+/// A snapshot folder older than this is a leftover. A snapshot lives for
+/// one comparison, bounded by the git timeouts (minutes at most), so a
+/// running comparison is never touched.
+const STALE_SNAPSHOT_AGE: Duration = Duration::from_secs(60 * 60);
+
+/// The current user's private Whylens folder, created on first use.
+pub(crate) fn private_dir() -> Result<PathBuf, String> {
+    static DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    DIR.get_or_init(|| ensure_private_dir(&std::env::temp_dir().join(private_dir_name())))
+        .clone()
+}
+
+#[cfg(unix)]
+fn private_dir_name() -> String {
+    // SAFETY: getuid has no preconditions and can't fail.
+    format!("whylens-{}", unsafe { libc::getuid() })
+}
+
+#[cfg(not(unix))]
+fn private_dir_name() -> String {
+    "whylens".to_string()
+}
+
+/// Creates `path` (mode 0700 on Unix) if needed, and checks it is a real
+/// folder, not a symlink, owned by the current user and closed to others.
+pub(crate) fn ensure_private_dir(path: &Path) -> Result<PathBuf, String> {
+    let fail = |why: &str| format!("temporary folder {}: {why}", path.display());
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    match builder.create(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(fail(&e.to_string())),
+    }
+    let meta = fs::symlink_metadata(path).map_err(|e| fail(&e.to_string()))?;
+    if !meta.is_dir() {
+        return Err(fail("not a folder (a symlink or a file is in the way)"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: getuid has no preconditions and can't fail.
+        if meta.uid() != unsafe { libc::getuid() } {
+            return Err(fail("owned by another user"));
+        }
+        if meta.mode() & 0o077 != 0 {
+            return Err(fail("other users can access it"));
+        }
+    }
+    Ok(path.to_path_buf())
+}
+
+/// A private temporary folder, deleted on drop.
+pub(crate) struct TempDir(PathBuf);
+
+impl TempDir {
+    /// A new folder in the system temp folder (used by tests).
+    #[cfg(test)]
+    pub(crate) fn new(prefix: &str) -> io::Result<Self> {
+        Self::new_in(&std::env::temp_dir(), prefix)
+    }
+
+    /// A new folder `<prefix>-<pid>-<time>-<counter>` inside `base`.
+    pub(crate) fn new_in(base: &Path, prefix: &str) -> io::Result<Self> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        for _ in 0..100 {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("{prefix}-{}-{nanos}-{n}", std::process::id()));
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::Error::other("could not create a temporary folder"))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Deletes snapshot folders left behind, e.g. by a crash or a force quit in
+/// the middle of a comparison (then `Drop` never runs). Called once at app
+/// start; returns how many folders were deleted. Not every OS cleans its
+/// temp folder (Windows doesn't), so the app does.
+pub fn remove_stale_snapshots() -> usize {
+    let Ok(dir) = private_dir() else {
+        return 0;
+    };
+    remove_stale_dirs(&dir, SNAPSHOT_PREFIX, STALE_SNAPSHOT_AGE, SystemTime::now())
+}
+
+/// Deletes the folders in `base` named `<prefix>-…` that are older than
+/// `max_age` at `now`. Symlinks and files are left alone, and folders that
+/// can't be deleted are skipped.
+pub(crate) fn remove_stale_dirs(
+    base: &Path,
+    prefix: &str,
+    max_age: Duration,
+    now: SystemTime,
+) -> usize {
+    let Ok(entries) = fs::read_dir(base) else {
+        return 0;
+    };
+    let prefix = format!("{prefix}-");
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let stale = meta
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > max_age);
+        if meta.is_dir() && stale && fs::remove_dir_all(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}

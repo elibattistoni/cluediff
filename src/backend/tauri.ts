@@ -1,10 +1,28 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Backend } from "./types";
+import type {
+  Backend,
+  Branch,
+  ChangedFile,
+  Commit,
+  FileContents,
+  Worktree,
+} from "./types";
 
-/** Backend for the desktop app: each method calls one Rust command. */
+/**
+ * Backend for the desktop app: each method calls one Rust command.
+ * Tauri maps the camelCase argument names to the commands' snake_case ones.
+ */
 export function createTauriBackend(): Backend {
   return {
     kind: "tauri",
     gitVersion: () => invoke<string>("git_version"),
+    listBranches: (repo) => invoke<Branch[]>("list_branches", { repo }),
+    listCommits: (repo, rev, limit) =>
+      invoke<Commit[]>("list_commits", { repo, rev, limit }),
+    listWorktrees: (repo) => invoke<Worktree[]>("list_worktrees", { repo }),
+    changedFiles: (repo, a, b) =>
+      invoke<ChangedFile[]>("changed_files", { repo, a, b }),
+    fileContents: (repo, a, b, path, oldPath) =>
+      invoke<FileContents>("file_contents", { repo, a, b, path, oldPath }),
   };
 }
