@@ -1060,6 +1060,25 @@ fn remote_helpers_cannot_run_repository_aliases() {
 }
 
 #[test]
+fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
+    let s = sample();
+    assert_eq!(
+        own_worktrees(&s.repo, Duration::from_secs(30))
+            .unwrap()
+            .len(),
+        2
+    );
+    let err = own_worktrees(&s.repo, Duration::ZERO).unwrap_err();
+    assert!(err.contains("took longer than"), "{err}");
+
+    // One check cut short by the deadline is "unknown", not "not ours".
+    let common = common_dir(&s.repo, None).unwrap();
+    let later = Instant::now() + Duration::from_secs(30);
+    assert_eq!(is_own_worktree(&common, &s.agent, later), Some(true));
+    assert_eq!(is_own_worktree(&common, &s.agent, Instant::now()), None);
+}
+
+#[test]
 fn sparse_checkout_files_are_not_reported_deleted() {
     let s = sample();
     setup_git(&s.repo, &["sparse-checkout", "set", "--no-cone", "/a.txt"]);

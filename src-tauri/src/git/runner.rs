@@ -150,6 +150,13 @@ impl Git {
         self
     }
 
+    /// Ends the call at `deadline` at the latest, even if its own timeout
+    /// would allow longer.
+    pub(crate) fn deadline(mut self, deadline: Instant) -> Self {
+        self.deadline = Some(deadline);
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn max_output(mut self, bytes: usize) -> Self {
         self.max_output = bytes;

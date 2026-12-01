@@ -30,7 +30,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
 
 /// Timeout for hashing a whole worktree.
@@ -40,9 +40,10 @@ pub const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
 /// Git's own binary check looks for a NUL byte in the first 8000 bytes.
 const BINARY_CHECK_BYTES: usize = 8000;
 const MAX_COMMITS: u32 = 1000;
-/// At most this many listed worktrees are checked (two git calls each), so
-/// a repository listing thousands of fake ones can't stall the app.
-const MAX_WORKTREES: usize = 200;
+/// Time allowed for checking all of a repository's listed worktrees (two
+/// git calls each), so a repository listing thousands of fake ones can't
+/// stall the app. Running out is an error, never a partial list.
+const WORKTREE_CHECK_BUDGET: Duration = Duration::from_secs(30);
 
 // ---------------------------------------------------------------------------
 // Types shared with the UI
@@ -231,16 +232,39 @@ pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, S
 
 /// The repository's worktrees, main worktree first. Bare and prunable
 /// (missing) worktrees are left out, and so is any entry that isn't really
-/// a worktree of this repository (see [`is_own_worktree`]). Only the first
-/// [`MAX_WORKTREES`] are considered.
+/// a worktree of this repository (see [`is_own_worktree`]).
 pub fn list_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
     ensure_supported_git()?;
-    let common = common_dir(repo)?;
-    Ok(listed_worktrees(repo)?
-        .into_iter()
-        .take(MAX_WORKTREES)
-        .filter(|wt| is_own_worktree(&common, Path::new(&wt.path)))
-        .collect())
+    own_worktrees(repo, WORKTREE_CHECK_BUDGET)
+}
+
+/// [`list_worktrees`] with the time budget passed in.
+fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String> {
+    let deadline = Instant::now() + budget;
+    let listed = listed_worktrees(repo)?;
+    let too_slow = || {
+        format!(
+            "checking this repository's {} worktrees took longer than {}s",
+            listed.len(),
+            budget.as_secs()
+        )
+    };
+    let common = common_dir(repo, Some(deadline)).map_err(|e| {
+        if Instant::now() >= deadline {
+            too_slow()
+        } else {
+            e
+        }
+    })?;
+    let mut own = Vec::new();
+    for wt in &listed {
+        match is_own_worktree(&common, Path::new(&wt.path), deadline) {
+            Some(true) => own.push(wt.clone()),
+            Some(false) => {}
+            None => return Err(too_slow()),
+        }
+    }
+    Ok(own)
 }
 
 /// What `git worktree list` says, unchecked: the repository's metadata can
@@ -303,10 +327,12 @@ fn is_null_oid(oid: &str) -> bool {
 }
 
 /// The repository's common git folder (shared by all its worktrees).
-fn common_dir(dir: &Path) -> Result<PathBuf, String> {
-    let out = Git::new(dir)
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .run()?;
+fn common_dir(dir: &Path, deadline: Option<Instant>) -> Result<PathBuf, String> {
+    let mut git = Git::new(dir).args(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if let Some(deadline) = deadline {
+        git = git.deadline(deadline);
+    }
+    let out = git.run()?;
     let path = output_line(&out);
     fs::canonicalize(&path).map_err(|e| format!("git folder {path}: {e}"))
 }
@@ -322,18 +348,28 @@ fn output_line(out: &[u8]) -> String {
 /// repository's git folder (`common`). A crafted repository can list
 /// another project as one of its worktrees, or point `core.worktree`
 /// elsewhere; both fail this check.
-fn is_own_worktree(common: &Path, path: &Path) -> bool {
+///
+/// `None` when `deadline` passed before the answer was known: a check cut
+/// short must not look like a rejection.
+fn is_own_worktree(common: &Path, path: &Path, deadline: Instant) -> Option<bool> {
     let Ok(path) = fs::canonicalize(path) else {
-        return false;
+        return Some(false);
     };
-    let Ok(out) = Git::new(&path)
+    let top = Git::new(&path)
         .args(["rev-parse", "--path-format=absolute", "--show-toplevel"])
-        .run()
-    else {
-        return false;
+        .deadline(deadline)
+        .run();
+    let own = match top {
+        Ok(out) => {
+            fs::canonicalize(output_line(&out)).is_ok_and(|top| top == path)
+                && common_dir(&path, Some(deadline)).is_ok_and(|c| c == common)
+        }
+        Err(_) => false,
     };
-    fs::canonicalize(output_line(&out)).is_ok_and(|top| top == path)
-        && common_dir(&path).is_ok_and(|c| c == common)
+    if !own && Instant::now() >= deadline {
+        return None;
+    }
+    Some(own)
 }
 
 // ---------------------------------------------------------------------------
@@ -445,10 +481,14 @@ fn find_worktree(repo: &Path, path: &str) -> Result<PathBuf, String> {
     let listed = listed_worktrees(repo)?
         .iter()
         .any(|wt| fs::canonicalize(&wt.path).is_ok_and(|p| p == wanted));
-    if listed && is_own_worktree(&common_dir(repo)?, &wanted) {
-        Ok(wanted)
-    } else {
-        Err(not_ours())
+    if !listed {
+        return Err(not_ours());
+    }
+    let deadline = Instant::now() + WORKTREE_CHECK_BUDGET;
+    match is_own_worktree(&common_dir(repo, Some(deadline))?, &wanted, deadline) {
+        Some(true) => Ok(wanted),
+        Some(false) => Err(not_ours()),
+        None => Err(format!("checking worktree {path} took too long")),
     }
 }
 
