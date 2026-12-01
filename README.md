@@ -3,7 +3,8 @@
 Read-only desktop app to review what coding agents change in git repos, and ask them why.
 
 Whylens never writes to a repository: no edit, stage, commit, checkout or merge, and not
-even the index. Files come from git objects (`git cat-file`) or from the worktree on disk.
+even the index (one known exception: see "Known limits"). Files come from git objects
+(`git cat-file`) or from the worktree on disk.
 
 Status: early development (R0.1). macOS only, run from source.
 
@@ -25,7 +26,8 @@ Requirements:
   cargo --version
   ```
 
-- `git` on the `PATH`.
+- `git` 2.36 or newer on the `PATH` (`git --version`). Whylens refuses older versions with
+  a clear error.
 
 Then:
 
@@ -64,7 +66,9 @@ src/                  React + TypeScript UI (Vite)
     tauri.ts          Tauri adapter: calls Rust commands
     demo.ts           Demo adapter: fake data in the browser
 src-tauri/            Tauri 2 app (Rust)
-  src/git.rs          Read-only git access: hardened runner, listing, comparison
+  src/git.rs          Read-only git access: listing, comparison, safe file reads
+  src/git/runner.rs   The hardened git runner (every git call goes through it)
+  src/git/temp.rs     Private temporary folders and their cleanup
   src/git/tests.rs    Tests on a sample repo with two worktrees
   src/lib.rs          Tauri commands
   build.rs            Allow-list of app commands
@@ -78,29 +82,41 @@ Decisions:
   demo adapter. The demo adapter will power a static online demo with no Rust and no git.
 - **Git through the `git` command**, not a library: it matches what users see in their
   terminal, including worktrees.
-- **One hardened git runner.** Every git call goes through `Git` in `git.rs`. It stops
-  read commands from rewriting the index, stops the repository's config from running
-  programs, never fetches, ignores inherited `GIT_*` variables, and kills git after a
-  timeout. Never call `Command::new("git")` anywhere else; the module comment lists each
-  setting and why. Two tests guard this: the repository's files (index included) stay
-  byte-for-byte unchanged, and planted config programs never run.
-- **Comparison: A and B are both git trees.** A side is a revision (branch, tag, commit)
-  or a worktree, with its uncommitted and untracked files (ignored files are left out).
-  A worktree becomes a tree without touching the repository: its files are hashed with
-  `--no-filters`, objects git doesn't have yet go to a temporary object directory, and a
-  temporary index builds the tree there. Diffs read the repository plus that directory
-  as an alternate, so every A/B combination gets git's own rename detection.
-  The temporary folder (`whylens-snapshot-*` in the system temp folder) lives only for
-  one comparison and is deleted when it ends, also on errors. After a crash or force
-  quit it can stay behind, so at start the app deletes those older than one hour (not
-  every OS cleans its temp folder; Windows doesn't).
-  Limits of the prototype: each comparison hashes the whole worktree; content is
-  compared without clean filters (e.g. Git LFS files compare as their real content, not
-  the pointer); non-UTF-8 paths are shown lossily.
+- **Inspected repositories are untrusted.** An agent or a stranger may have prepared the
+  repository's config, hooks, metadata and file names. The code is written and tested
+  against that.
+- **One hardened git runner.** Every git call goes through `Git` in `git/runner.rs`;
+  never call `Command::new("git")` anywhere else. Each call: avoids index writes on
+  reads; runs no hook, fsmonitor, pager, filter, external diff or textconv the
+  repository configures; blocks every network transport (`protocol.allow=never`, which
+  also stops a partial clone's lazy fetch); ignores inherited `GIT_*` variables; caps
+  output at 64 MiB; and has one deadline for the whole call, after which git (on Unix
+  its whole process group) is killed. The module comment lists each setting and why.
+- **Worktrees are checked, not trusted.** The repository's metadata can list any folder
+  as one of its worktrees, or point `core.worktree` elsewhere. A worktree is accepted only
+  if git, run there, uses the repository's own git folder and sees that folder as its top.
+- **Comparison: A and B are both git trees.** A side is a revision (branch, tag, commit;
+  use a branch's full ref, e.g. `refs/heads/main`) or a worktree, with its uncommitted
+  and untracked files (ignored files are left out, like `git status`). A worktree
+  becomes a tree without touching the repository: its files are hashed with
+  `--no-filters` (paths sent as `./<path>`, since git unquotes a line starting with `"`;
+  names with a newline or a carriage return are read by Whylens itself), objects git
+  doesn't have yet go to a temporary object directory, and a temporary index builds the
+  tree there. Diffs read the repository plus that directory as an alternate, so every
+  A/B combination gets git's own rename detection. Sparse-checkout and submodule entries
+  come from the index, in the list and in the preview alike.
+- **Temporary folders** live in one private folder per user in the system temp folder
+  (`whylens-<uid>` on Unix): Whylens uses it only if it belongs to the user and is
+  closed to others. A snapshot folder lives for one comparison and is deleted when it
+  ends, also on errors. After a crash or force quit it can stay behind, so at start the
+  app deletes snapshot folders older than one hour (not every OS cleans its temp folder;
+  Windows doesn't).
 - **Worktree files are read only if git lists them** (tracked or untracked, not ignored),
-  never through a symlinked directory and never outside the worktree. Files over 5 MiB
-  come back as "too large", binary files (a NUL byte in the first 8000 bytes, as git
-  checks) as "binary".
+  never through a symlink (at the end of the path or in a parent folder), never from a
+  FIFO or device, and only if the file opened is the one that was checked (an agent may
+  be changing files while Whylens reads). Files over 5 MiB come back as "too large",
+  binary files (a NUL byte in the first 8000 bytes, as git checks) as "binary".
+
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main
   window may call only what `capabilities/default.json` grants: the app's own commands,
   no core permissions. No shell, filesystem or opener plugin. To add a command: register
@@ -112,3 +128,18 @@ Decisions:
 - **Strict CSP**, set in `tauri.conf.json`: the built app allows only its own files and
   Tauri's IPC origin. `devCsp` adds inline styles and the Vite websocket for
   `tauri dev` only.
+
+## Known limits
+
+The git core is a prototype:
+
+- Reading a repository that uses a split index updates the timestamp of its shared index
+  file: git does this on every read. The content stays unchanged.
+- Each comparison hashes the whole worktree, so large worktrees are slow.
+- Content is compared without clean filters: Git LFS files compare as their real
+  content, not the pointer.
+- Non-UTF-8 file names are shown lossily.
+- A submodule moved to another commit without staging it shows as unchanged.
+- The "binary" flag in the list follows git's attributes; the preview looks only at the
+  content.
+- Some further hardening is still open and tracked in the project's task list.
