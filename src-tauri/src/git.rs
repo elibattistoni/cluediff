@@ -240,22 +240,23 @@ pub fn list_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
 
 /// [`list_worktrees`] with the time budget passed in.
 fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String> {
+    // One deadline from the start: listing included.
     let deadline = Instant::now() + budget;
-    let listed = listed_worktrees(repo)?;
     let too_slow = || {
         format!(
-            "checking this repository's {} worktrees took longer than {}s",
-            listed.len(),
+            "checking this repository's worktrees took longer than {}s",
             budget.as_secs()
         )
     };
-    let common = common_dir(repo, Some(deadline)).map_err(|e| {
+    let past_deadline = |e: String| {
         if Instant::now() >= deadline {
             too_slow()
         } else {
             e
         }
-    })?;
+    };
+    let listed = listed_worktrees(repo, deadline).map_err(past_deadline)?;
+    let common = common_dir(repo, Some(deadline)).map_err(past_deadline)?;
     let mut own = Vec::new();
     for wt in &listed {
         match is_own_worktree(&common, Path::new(&wt.path), deadline) {
@@ -269,9 +270,10 @@ fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String>
 
 /// What `git worktree list` says, unchecked: the repository's metadata can
 /// list any folder.
-fn listed_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
+fn listed_worktrees(repo: &Path, deadline: Instant) -> Result<Vec<Worktree>, String> {
     let out = Git::new(repo)
         .args(["worktree", "list", "--porcelain", "-z"])
+        .deadline(deadline)
         .run()?;
     let mut worktrees = Vec::new();
     let mut current: Option<(Worktree, bool)> = None;
@@ -477,14 +479,15 @@ fn alternates(sides: &[&Resolved]) -> Result<Option<OsString>, String> {
 /// folder that isn't one of the repository's worktrees.
 fn find_worktree(repo: &Path, path: &str) -> Result<PathBuf, String> {
     let not_ours = || format!("{path} is not a worktree of this repository");
+    // One deadline from the start: listing included.
+    let deadline = Instant::now() + WORKTREE_CHECK_BUDGET;
     let wanted = fs::canonicalize(path).map_err(|e| format!("worktree {path}: {e}"))?;
-    let listed = listed_worktrees(repo)?
+    let listed = listed_worktrees(repo, deadline)?
         .iter()
         .any(|wt| fs::canonicalize(&wt.path).is_ok_and(|p| p == wanted));
     if !listed {
         return Err(not_ours());
     }
-    let deadline = Instant::now() + WORKTREE_CHECK_BUDGET;
     match is_own_worktree(&common_dir(repo, Some(deadline))?, &wanted, deadline) {
         Some(true) => Ok(wanted),
         Some(false) => Err(not_ours()),

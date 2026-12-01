@@ -778,7 +778,8 @@ fn rejects_a_listed_worktree_of_another_repository() {
     write(&fake.join("HEAD"), "ref: refs/heads/main\n");
     write(&fake.join("commondir"), "../..\n");
 
-    let listed = listed_worktrees(&s.repo).unwrap();
+    let later = Instant::now() + Duration::from_secs(30);
+    let listed = listed_worktrees(&s.repo, later).unwrap();
     assert!(
         listed.iter().any(|w| Path::new(&w.path) == other),
         "setup: git lists the fake worktree"
