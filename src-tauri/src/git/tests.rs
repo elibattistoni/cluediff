@@ -1501,7 +1501,7 @@ fn a_hung_folder_cannot_stall_the_worktree_check() {
     let deadline = Instant::now() + Duration::from_secs(1);
     let resolved = canonicalize_by(&s.agent, deadline);
     SLOW_PATHS.lock().unwrap().retain(|p| *p != s.agent);
-    assert!(resolved.unwrap_err().contains("took too long"));
+    assert!(resolved.unwrap_err().to_string().contains("took too long"));
     assert!(started.elapsed() < Duration::from_secs(4));
 }
 
@@ -1522,9 +1522,9 @@ fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
     let common = common_dir(&s.repo, later).unwrap();
     assert_eq!(
         own_worktree(&common, &s.agent, later),
-        Some(Some(s.agent.clone()))
+        Ok(Some(s.agent.clone()))
     );
-    assert_eq!(own_worktree(&common, &s.agent, Instant::now()), None);
+    assert!(own_worktree(&common, &s.agent, Instant::now()).is_err());
 }
 
 #[test]
@@ -1834,42 +1834,108 @@ fn previews_refuse_unchecked_content() {
     assert!(err.contains("changed while being read"), "{err}");
 }
 
-/// Helpers given up on count until the file system answers; past the cap,
-/// new resolutions fail at once instead of piling up threads. Helpers that
-/// answer in time don't count. An expired deadline starts no thread.
+/// Runs `f` with path resolutions on this thread counted in `own`, not in
+/// the app-wide counter the other tests share.
+fn with_resolvers<T>(own: &'static Resolvers, f: impl FnOnce() -> T) -> T {
+    TEST_RESOLVERS.set(Some(own));
+    let result = f();
+    TEST_RESOLVERS.set(None);
+    result
+}
+
+/// Every helper holds a permit from start to end, so even a burst of calls
+/// starts at most `MAX_RESOLVERS` threads; helpers that answer free their
+/// permit at once. An expired deadline starts no thread.
 #[test]
-fn stuck_path_resolutions_are_capped() {
-    // Its own counter: the app-wide one is shared with the other tests.
+fn path_resolution_threads_are_capped_even_in_a_burst() {
     static OWN: Resolvers = Resolvers::new();
     use std::sync::atomic::Ordering;
     let s = sample();
-    let soon = || Instant::now() + Duration::from_millis(50);
+    let running = || OWN.running.load(Ordering::SeqCst);
     let later = || Instant::now() + Duration::from_secs(5);
-    for _ in 0..MAX_ABANDONED * 2 {
+    for _ in 0..MAX_RESOLVERS * 2 {
         canonicalize_with(&OWN, &s.repo, later()).unwrap();
     }
-    assert_eq!(OWN.abandoned.load(Ordering::SeqCst), 0);
-
-    let slow = s.tmp.path().join("hung");
-    SLOW_PATHS.lock().unwrap().push(slow.clone());
-    for _ in 0..MAX_ABANDONED {
-        let err = canonicalize_with(&OWN, &slow, soon()).unwrap_err();
-        assert!(err.contains("took too long"), "{err}");
-    }
-    let err = canonicalize_with(&OWN, &s.repo, later()).unwrap_err();
-    assert!(err.contains("too many folders"), "{err}");
-
-    // The drive answers again: the stuck helpers finish and free the cap.
-    SLOW_PATHS.lock().unwrap().retain(|p| *p != slow);
     let until = Instant::now() + Duration::from_secs(5);
-    while OWN.abandoned.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+    while running() > 0 && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(OWN.abandoned.load(Ordering::SeqCst), 0);
-    assert!(canonicalize_with(&OWN, &s.repo, later()).is_ok());
+    assert_eq!(running(), 0, "answered helpers free their permit");
 
+    // A burst against a hung folder, all calls at once.
+    let slow = s.tmp.path().join("hung");
+    SLOW_PATHS.lock().unwrap().push(slow.clone());
+    let calls = MAX_RESOLVERS * 2;
+    let barrier = std::sync::Barrier::new(calls);
+    let errors: Vec<String> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..calls)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    let soon = Instant::now() + Duration::from_millis(200);
+                    canonicalize_with(&OWN, &slow, soon)
+                        .unwrap_err()
+                        .to_string()
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let timed_out = errors
+        .iter()
+        .filter(|e| e.contains("took too long"))
+        .count();
+    let refused = errors
+        .iter()
+        .filter(|e| e.contains("too many folders"))
+        .count();
+    assert_eq!((timed_out, refused), (MAX_RESOLVERS, calls - MAX_RESOLVERS));
+    assert_eq!(running(), MAX_RESOLVERS);
+
+    // An expired deadline starts nothing, even for the hung folder.
+    SLOW_PATHS.lock().unwrap().push(s.repo.clone());
+    OWN.running.store(0, Ordering::SeqCst);
     let err = canonicalize_with(&OWN, &s.repo, Instant::now()).unwrap_err();
-    assert!(err.contains("took too long"), "{err}");
+    assert!(err.to_string().contains("took too long"), "{err}");
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(running(), 0, "no helper was started");
+    OWN.running.store(MAX_RESOLVERS, Ordering::SeqCst);
+
+    // The drive answers again: the helpers end and free their permits.
+    SLOW_PATHS
+        .lock()
+        .unwrap()
+        .retain(|p| *p != slow && *p != s.repo);
+    let until = Instant::now() + Duration::from_secs(5);
+    while running() > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(running(), 0);
+    assert!(canonicalize_with(&OWN, &s.repo, later()).is_ok());
+}
+
+/// When no helper can start, the worktree check fails: it never answers
+/// with a shorter list.
+#[test]
+fn a_full_resolver_cap_is_an_error_not_a_shorter_list() {
+    static OWN: Resolvers = Resolvers::new();
+    let s = sample();
+    let later = Instant::now() + Duration::from_secs(30);
+    let common = common_dir(&s.repo, later).unwrap();
+    OWN.running
+        .store(MAX_RESOLVERS, std::sync::atomic::Ordering::SeqCst);
+    // Each worktree's check: "couldn't tell" is an error, never "not ours".
+    let checked = with_resolvers(&OWN, || own_worktree(&common, &s.agent, later));
+    assert!(checked.unwrap_err().contains("too many folders"));
+    let listed = with_resolvers(&OWN, || own_worktrees(&s.repo, Duration::from_secs(30)));
+    let err = listed.unwrap_err();
+    assert!(err.contains("too many folders"), "{err}");
+    let side = with_resolvers(&OWN, || compare(&s.repo, &rev("main"), &wt(&s.agent)));
+    let err = side.err().unwrap();
+    assert!(
+        err.contains("too many folders") && !err.contains("not a worktree"),
+        "{err}"
+    );
 }
 
 /// A repository's `diff.orderFile` can't reorder the list, and a missing

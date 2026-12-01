@@ -260,19 +260,20 @@ fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String>
         }
     };
     let listed = listed_worktrees(repo, deadline).map_err(past_deadline)?;
-    let common = common_dir(repo, deadline).map_err(past_deadline)?;
+    let common = common_dir(repo, deadline).map_err(|e| past_deadline(e.to_string()))?;
     // `None` when the folder isn't inside a worktree (e.g. the `.git` folder):
     // then no worktree is marked as opened.
     let opened = top_level(repo, deadline).ok();
     let mut own = Vec::new();
     for wt in &listed {
         match own_worktree(&common, Path::new(&wt.path), deadline) {
-            Some(Some(path)) => own.push(Worktree {
+            Ok(Some(path)) => own.push(Worktree {
                 opened: opened.as_deref() == Some(path.as_path()),
                 ..wt.clone()
             }),
-            Some(None) => {}
-            None => return Err(too_slow()),
+            Ok(None) => {}
+            // Never a shorter list: a check that couldn't finish is an error.
+            Err(e) => return Err(past_deadline(e)),
         }
     }
     Ok(own)
@@ -340,13 +341,14 @@ fn is_null_oid(oid: &str) -> bool {
 }
 
 /// The repository's common git folder (shared by all its worktrees).
-fn common_dir(dir: &Path, deadline: Instant) -> Result<PathBuf, String> {
+fn common_dir(dir: &Path, deadline: Instant) -> Result<PathBuf, Unresolved> {
     let out = Git::new(dir)
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .deadline(deadline)
-        .run()?;
+        .run()
+        .map_err(Unresolved::No)?;
     let path = output_line(&out);
-    canonicalize_by(Path::new(&path), deadline).map_err(|e| format!("git folder {e}"))
+    canonicalize_by(Path::new(&path), deadline).map_err(|e| e.context("git folder"))
 }
 
 /// A one-line git answer without git's line ending. Only that one newline
@@ -357,13 +359,41 @@ fn output_line(out: &[u8]) -> String {
 }
 
 /// The top folder of the worktree that holds `dir`, with symlinks resolved.
-fn top_level(dir: &Path, deadline: Instant) -> Result<PathBuf, String> {
+fn top_level(dir: &Path, deadline: Instant) -> Result<PathBuf, Unresolved> {
     let out = Git::new(dir)
         .args(["rev-parse", "--path-format=absolute", "--show-toplevel"])
         .deadline(deadline)
-        .run()?;
+        .run()
+        .map_err(Unresolved::No)?;
     let path = output_line(&out);
-    canonicalize_by(Path::new(&path), deadline).map_err(|e| format!("worktree folder {e}"))
+    canonicalize_by(Path::new(&path), deadline).map_err(|e| e.context("worktree folder"))
+}
+
+/// Why a path couldn't be resolved.
+#[derive(Debug)]
+enum Unresolved {
+    /// The answer is no: the file system (or git) said so.
+    No(String),
+    /// No answer: the deadline passed, or too many folders aren't answering.
+    /// Never to be taken as "no".
+    Undecided(String),
+}
+
+impl Unresolved {
+    fn context(self, what: &str) -> Self {
+        match self {
+            Self::No(e) => Self::No(format!("{what} {e}")),
+            Self::Undecided(e) => Self::Undecided(format!("{what} {e}")),
+        }
+    }
+}
+
+impl std::fmt::Display for Unresolved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::No(e) | Self::Undecided(e) => f.write_str(e),
+        }
+    }
 }
 
 /// `fs::canonicalize`, given up at `deadline`.
@@ -372,19 +402,20 @@ fn top_level(dir: &Path, deadline: Instant) -> Result<PathBuf, String> {
 /// cover it, and the repository's metadata can list any folder, e.g. one on
 /// a network drive that doesn't answer. The work runs in a helper thread and
 /// the caller stops waiting at the deadline. A helper given up on stays
-/// blocked until the system call returns; it holds nothing but its own path,
-/// and once [`MAX_ABANDONED`] are stuck, new resolutions fail at once, so
-/// repeated Refreshes against a hung drive can't pile up threads.
-fn canonicalize_by(path: &Path, deadline: Instant) -> Result<PathBuf, String> {
-    canonicalize_with(&RESOLVERS, path, deadline)
+/// blocked until the system call returns; it holds nothing but its own path.
+/// Each helper holds a permit from the moment it is started until it ends,
+/// and at most [`MAX_RESOLVERS`] exist, so repeated Refreshes against a hung
+/// drive can't pile up threads. Normal resolutions take microseconds.
+fn canonicalize_by(path: &Path, deadline: Instant) -> Result<PathBuf, Unresolved> {
+    canonicalize_with(resolvers(), path, deadline)
 }
 
-/// Most helper threads given up on and still blocked.
-const MAX_ABANDONED: usize = 8;
+/// Most helper threads alive at once.
+const MAX_RESOLVERS: usize = 32;
 
-/// Counts the helper threads of [`canonicalize_by`] given up on.
+/// Counts the live helper threads of [`canonicalize_by`].
 struct Resolvers {
-    abandoned: std::sync::atomic::AtomicUsize,
+    running: std::sync::atomic::AtomicUsize,
 }
 
 static RESOLVERS: Resolvers = Resolvers::new();
@@ -392,61 +423,86 @@ static RESOLVERS: Resolvers = Resolvers::new();
 impl Resolvers {
     const fn new() -> Self {
         Self {
-            abandoned: std::sync::atomic::AtomicUsize::new(0),
+            running: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// A permit for one helper, if fewer than [`MAX_RESOLVERS`] run.
+    fn permit(&'static self) -> Option<ResolverPermit> {
+        use std::sync::atomic::Ordering;
+        self.running
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < MAX_RESOLVERS).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| ResolverPermit(self))
     }
 }
 
-/// [`canonicalize_by`] counting stuck helpers in `resolvers`.
+/// One live helper, counted until dropped (when the helper ends).
+struct ResolverPermit(&'static Resolvers);
+
+impl Drop for ResolverPermit {
+    fn drop(&mut self) {
+        self.0
+            .running
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The counter [`canonicalize_by`] uses: the app-wide one, or in a test the
+/// one it set for its own thread.
+fn resolvers() -> &'static Resolvers {
+    #[cfg(test)]
+    if let Some(own) = TEST_RESOLVERS.get() {
+        return own;
+    }
+    &RESOLVERS
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_RESOLVERS: std::cell::Cell<Option<&'static Resolvers>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// [`canonicalize_by`] counting helpers in `resolvers`.
 fn canonicalize_with(
     resolvers: &'static Resolvers,
     path: &Path,
     deadline: Instant,
-) -> Result<PathBuf, String> {
-    use std::sync::atomic::Ordering;
+) -> Result<PathBuf, Unresolved> {
+    use std::sync::mpsc::RecvTimeoutError;
     let shown = path.display().to_string();
+    let too_slow = || Unresolved::Undecided(format!("{shown}: took too long to resolve"));
     if Instant::now() >= deadline {
-        return Err(format!("{shown}: took too long to resolve"));
+        return Err(too_slow());
     }
-    if resolvers.abandoned.load(Ordering::SeqCst) >= MAX_ABANDONED {
-        return Err(format!(
+    let Some(permit) = resolvers.permit() else {
+        return Err(Unresolved::Undecided(format!(
             "{shown}: too many folders are not answering (a hung network drive?)"
-        ));
-    }
-    // Set by the caller when it stops waiting. The helper reads it and
-    // sends its answer under the same lock, so exactly one side counts.
-    let given_up = std::sync::Arc::new(std::sync::Mutex::new(false));
-    let helper_given_up = std::sync::Arc::clone(&given_up);
+        )));
+    };
     let path = path.to_path_buf();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("whylens-canonicalize".into())
         .spawn(move || {
-            let result = resolve_path(&path);
-            let given_up = helper_given_up.lock().unwrap_or_else(|p| p.into_inner());
-            if *given_up {
-                resolvers.abandoned.fetch_sub(1, Ordering::SeqCst);
-            }
+            // Freed when the file system answers, not when the caller stops
+            // waiting.
+            let _permit = permit;
             // Never blocks (room for one); nobody may be listening any more.
-            let _ = tx.send(result);
+            let _ = tx.send(resolve_path(&path));
         })
-        .map_err(|e| format!("{shown}: {e}"))?;
-    let result = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(result) => result,
-        Err(_) => {
-            let mut given_up = given_up.lock().unwrap_or_else(|p| p.into_inner());
-            match rx.try_recv() {
-                // Answered just in time.
-                Ok(result) => result,
-                Err(_) => {
-                    *given_up = true;
-                    resolvers.abandoned.fetch_add(1, Ordering::SeqCst);
-                    return Err(format!("{shown}: took too long to resolve"));
-                }
-            }
-        }
-    };
-    result.map_err(|e| format!("{shown}: {e}"))
+        .map_err(|e| Unresolved::Undecided(format!("{shown}: {e}")))?;
+    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(Ok(resolved)) => Ok(resolved),
+        Ok(Err(e)) => Err(Unresolved::No(format!("{shown}: {e}"))),
+        Err(RecvTimeoutError::Timeout) => Err(too_slow()),
+        Err(RecvTimeoutError::Disconnected) => Err(Unresolved::Undecided(format!(
+            "{shown}: path resolution stopped unexpectedly"
+        ))),
+    }
 }
 
 /// `fs::canonicalize`; in tests, slow for the paths in [`SLOW_PATHS`].
@@ -482,18 +538,32 @@ static SLOW_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::n
 /// another project as one of its worktrees, or point `core.worktree`
 /// elsewhere; both fail this check.
 ///
-/// `Some(Some(canonical path))` for a worktree of the repository,
-/// `Some(None)` for anything else, and `None` when `deadline` passed before
-/// the answer was known: a check cut short must not look like a rejection.
-fn own_worktree(common: &Path, path: &Path, deadline: Instant) -> Option<Option<PathBuf>> {
-    let own = canonicalize_by(path, deadline).ok().filter(|path| {
-        top_level(path, deadline).is_ok_and(|top| top == *path)
-            && common_dir(path, deadline).is_ok_and(|c| c == common)
-    });
-    if own.is_none() && Instant::now() >= deadline {
-        return None;
+/// `Ok(Some(canonical path))` for a worktree of the repository, `Ok(None)`
+/// for anything else, and an error when the answer isn't known (deadline
+/// passed, or too many folders not answering): a check cut short must not
+/// look like a rejection.
+fn own_worktree(common: &Path, path: &Path, deadline: Instant) -> Result<Option<PathBuf>, String> {
+    /// "No" is an answer; "undecided" is an error.
+    fn undecided<T>(e: Unresolved) -> Result<Option<T>, String> {
+        match e {
+            Unresolved::Undecided(e) => Err(e),
+            Unresolved::No(_) => Ok(None),
+        }
     }
-    Some(own)
+    let path = match canonicalize_by(path, deadline) {
+        Ok(path) => path,
+        Err(e) => return undecided(e),
+    };
+    let same = |found: Result<PathBuf, Unresolved>, wanted: &Path| match found {
+        Ok(found) => Ok((found == wanted).then_some(())),
+        Err(e) => undecided(e),
+    };
+    let own = same(top_level(&path, deadline), &path)?.is_some()
+        && same(common_dir(&path, deadline), common)?.is_some();
+    if !own && Instant::now() >= deadline {
+        return Err(format!("{}: took too long to check", path.display()));
+    }
+    Ok(own.then_some(path))
 }
 
 // ---------------------------------------------------------------------------
@@ -723,11 +793,14 @@ fn find_worktree(repo: &Path, path: &str) -> Result<PathBuf, String> {
         return Err(not_ours());
     };
     // From here on, only git's own listing is used, never the page's string.
-    let common = common_dir(repo, deadline)?;
+    let common = common_dir(repo, deadline).map_err(|e| e.to_string())?;
     match own_worktree(&common, Path::new(&listed.path), deadline) {
-        Some(Some(canonical)) => Ok(canonical),
-        Some(None) => Err(not_ours()),
-        None => Err(format!("checking worktree {path} took too long")),
+        Ok(Some(canonical)) => Ok(canonical),
+        Ok(None) => Err(not_ours()),
+        Err(e) if Instant::now() >= deadline => {
+            Err(format!("checking worktree {path} took too long: {e}"))
+        }
+        Err(e) => Err(format!("checking worktree {path}: {e}")),
     }
 }
 
