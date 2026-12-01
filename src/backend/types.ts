@@ -7,32 +7,34 @@
  *
  * Every method is read-only: Whylens never writes to a repository.
  * `pickRepo` only opens a folder picker.
- * `repo` is the path of the repository (any of its worktrees).
- * The types mirror the Rust ones in `src-tauri/src/git.rs`.
+ * `repo` is the id `pickRepo` returned, never a path: the backend only reads
+ * folders the user picked.
+ * The types mirror the Rust ones in `src-tauri/src/git.rs` and `repos.rs`.
  */
 export interface Backend {
   readonly kind: BackendKind;
   /**
-   * Asks the user to pick a repository folder. `null` when they cancel.
-   * The desktop app shows the system's folder picker.
+   * Asks the user to pick a repository folder (any of its worktrees).
+   * `null` when they cancel. The desktop app shows the system's folder
+   * picker.
    */
-  pickRepo(): Promise<string | null>;
+  pickRepo(): Promise<PickedRepo | null>;
   /** Output of `git --version`, e.g. "git version 2.50.1". */
   gitVersion(): Promise<string>;
   /** Local and remote-tracking branches. */
-  listBranches(repo: string): Promise<Branch[]>;
+  listBranches(repo: RepoId): Promise<Branch[]>;
   /** Recent commits reachable from `rev`, newest first (default 100). */
-  listCommits(repo: string, rev: string, limit?: number): Promise<Commit[]>;
+  listCommits(repo: RepoId, rev: string, limit?: number): Promise<Commit[]>;
   /** Worktrees of the repository, main worktree first. */
-  listWorktrees(repo: string): Promise<Worktree[]>;
+  listWorktrees(repo: RepoId): Promise<Worktree[]>;
   /** Files that differ between A and B. */
-  changedFiles(repo: string, a: Side, b: Side): Promise<ChangedFile[]>;
+  changedFiles(repo: RepoId, a: Side, b: Side): Promise<ChangedFile[]>;
   /**
    * Old content (in A) and new content (in B) of one file. Pass `oldPath`
    * for a renamed or copied file.
    */
   fileContents(
-    repo: string,
+    repo: RepoId,
     a: Side,
     b: Side,
     path: string,
@@ -41,6 +43,16 @@ export interface Backend {
 }
 
 export type BackendKind = "tauri" | "demo";
+
+/** Opaque handle for a picked repository, e.g. "repo-1". */
+export type RepoId = string & { readonly __brand: "RepoId" };
+
+export interface PickedRepo {
+  /** Pass it as `repo` to the other methods. */
+  id: RepoId;
+  /** The folder the user picked, for display only. */
+  path: string;
+}
 
 export interface Branch {
   /** Short name for display, e.g. "main" or "origin/main". */
@@ -73,7 +85,7 @@ export interface Worktree {
   branch: string | null;
   /** The main worktree (the one that holds `.git`). */
   main: boolean;
-  /** The worktree that holds the folder passed to `listWorktrees`, as git sees it. */
+  /** The worktree that holds the picked folder, as git sees it. */
   opened: boolean;
 }
 

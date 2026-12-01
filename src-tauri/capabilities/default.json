@@ -1,14 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window: only the app's own read-only commands, plus the folder picker. Add individual core permissions when the UI needs them.",
+  "description": "Capability for the main window: only the app's own read-only commands that the UI uses, plus the folder picker. list_commits is not granted until the UI uses it. Add individual core permissions when the UI needs them.",
   "windows": [
     "main"
   ],
   "permissions": [
     "allow-git-version",
     "allow-list-branches",
-    "allow-list-commits",
     "allow-list-worktrees",
     "allow-changed-files",
     "allow-file-contents",

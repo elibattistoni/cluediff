@@ -88,6 +88,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/git/runner.rs   The hardened git runner (every git call goes through it)
   src/git/temp.rs     Private temporary folders and their cleanup
   src/git/tests.rs    Tests on a sample repo with two worktrees
+  src/repos.rs        Picked repositories behind opaque ids
   src/lib.rs          Tauri commands, including the folder picker
   build.rs            Allow-list of app commands
   capabilities/       What the window may call
@@ -116,6 +117,15 @@ Decisions:
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
   folder, where the repository's config is never read.
+- **The page names repositories by id, not path.** `pick_repo` keeps the folder the user
+  picked in Rust (`repos.rs`) and returns an opaque id (`repo-1`, …) plus the path for
+  display. Every repository command takes that id and rejects ids it never issued, so a
+  compromised page can point git only at folders the user picked in this run, not at any
+  folder. From there git still reads what it reaches like any git command: the
+  repository's git folder (for a linked worktree, inside another folder) and anything its
+  metadata points to. Worktree sides still carry a path: it must be spelled exactly as
+  `list_worktrees` returned it, and is matched as text before anything touches the disk,
+  then checked (next point).
 - **Worktrees are checked, not trusted.** The repository's metadata can list any folder
   as one of its worktrees, or point `core.worktree` elsewhere. A worktree is accepted only
   if git, run there, uses the repository's own git folder and sees that folder as its top.
@@ -148,8 +158,10 @@ Decisions:
   window may call only what `capabilities/default.json` grants: the app's own commands,
   no core permissions. No shell, filesystem or opener plugin. To add a command: register
   it in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the
-  capability. The only command that isn't read-only git is `pick_repo`: it opens the
-  system folder picker (the `rfd` crate) and returns only the picked path. It replaces
+  capability. Grant only commands the UI calls: `list_commits` is registered but not
+  granted until the UI uses it. The only command that isn't read-only git is `pick_repo`:
+  it opens the system folder picker (the `rfd` crate) and returns only an id and the
+  picked path. It replaces
   `tauri-plugin-dialog`, which would add `tauri-plugin-fs` and a dialog API whose options
   the page controls. Add individual core permissions (e.g. `core:event:allow-listen`) only when
   the UI needs them, never `core:default`.

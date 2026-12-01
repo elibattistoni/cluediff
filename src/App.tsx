@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { createBackend } from "./backend";
-import type { ChangedFile, Side } from "./backend";
+import type { ChangedFile, PickedRepo, Side } from "./backend";
 import {
   KIND_BADGE,
   type SideOption,
@@ -17,7 +17,9 @@ import "./App.css";
 
 function App() {
   const backend = useMemo(() => createBackend(), []);
-  const [repo, setRepo] = useState<string | null>(null);
+  /** The picked repository: its id for backend calls, its path for display. */
+  const [picked, setPicked] = useState<PickedRepo | null>(null);
+  const repo = picked?.id ?? null;
   const [pickError, setPickError] = useState<string | null>(null);
   /** A folder picker is open: "Open repository…" waits for it. */
   const [picking, setPicking] = useState(false);
@@ -39,9 +41,9 @@ function App() {
     setPickError(null);
     setPicking(true);
     try {
-      const picked = await backend.pickRepo();
-      if (picked === null) return;
-      setRepo(picked);
+      const chosen = await backend.pickRepo();
+      if (chosen === null) return;
+      setPicked(chosen);
       setChosenA(null);
       setChosenB(null);
       setChosenFile(null);
@@ -89,9 +91,9 @@ function App() {
         <button type="button" onClick={openRepo} disabled={picking}>
           Open repository…
         </button>
-        {repo && (
-          <span className="path repo-path" title={visibleText(repo)}>
-            {visibleText(splitPath(repo).name)}
+        {picked && (
+          <span className="path repo-path" title={visibleText(picked.path)}>
+            {visibleText(splitPath(picked.path).name)}
           </span>
         )}
         {repo && (

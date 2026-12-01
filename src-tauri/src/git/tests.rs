@@ -145,9 +145,11 @@ fn rev(r: &str) -> Side {
     Side::Rev { rev: r.to_string() }
 }
 
+/// A worktree side for `path`, spelled as `list_worktrees` returns it (what
+/// the UI sends back).
 fn wt(path: &Path) -> Side {
     Side::Worktree {
-        path: path.to_string_lossy().into_owned(),
+        path: git_path(path),
     }
 }
 
@@ -556,6 +558,36 @@ fn rejects_option_like_revisions_and_unknown_worktrees() {
     fs::create_dir(&other).unwrap();
     let err = changed_files(&s.repo, &rev("main"), &wt(&other)).unwrap_err();
     assert!(err.contains("not a worktree"), "{err}");
+}
+
+#[test]
+fn accepts_only_worktree_paths_spelled_as_listed() {
+    let s = sample();
+    // What the UI sends back: every path list_worktrees returned works.
+    for listed in list_worktrees(&s.repo).unwrap() {
+        let side = Side::Worktree { path: listed.path };
+        assert!(changed_files(&s.repo, &rev("main"), &side).is_ok());
+    }
+
+    // Anything else gets the same answer, before the page's path is opened:
+    // a missing folder, an existing one, and another spelling of a real
+    // worktree all look alike to the page.
+    let agent = git_path(&s.agent);
+    let existing = git_path(s.tmp.path());
+    let missing = format!("{existing}/no-such-folder");
+    let respelled = format!("{agent}/../agent");
+    for path in [missing, existing, respelled, format!("{agent}/")] {
+        let side = Side::Worktree { path: path.clone() };
+        let expected = format!("{path} is not a worktree of this repository");
+        assert_eq!(
+            changed_files(&s.repo, &rev("main"), &side).unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            file_contents(&s.repo, &rev("main"), &side, "a.txt", None).unwrap_err(),
+            expected
+        );
+    }
 }
 
 // --- Leftover snapshots ---------------------------------------------------
