@@ -1,5 +1,5 @@
 import { MergeView } from "@codemirror/merge";
-import { EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, highlightSpecialChars, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 import type { ChangedFile, FileContents } from "./backend";
@@ -32,16 +32,25 @@ function colorScheme(): Extension {
   return EditorView.darkTheme.of(dark);
 }
 
+/** Holds line wrapping, so the toggle changes it without rebuilding the view. */
+const wrapping = new Compartment();
+
+function wrapExtension(wrap: boolean): Extension {
+  return wrap ? EditorView.lineWrapping : [];
+}
+
 /** Stop the detailed diff after this long and fall back to a rougher one. */
 const DIFF_TIMEOUT_MS = 2000;
 
 interface Props {
   file: ChangedFile;
   contents: FileContents;
+  /** Wrap long lines instead of scrolling sideways. */
+  wrap: boolean;
 }
 
 /** Side-by-side diff of one file: A on the left, B on the right. */
-export function DiffView({ file, contents }: Props) {
+export function DiffView({ file, contents, wrap }: Props) {
   const oldReason = notShownReason(contents.old);
   const newReason = notShownReason(contents.new);
   const oldPath = file.oldPath ?? file.path;
@@ -58,7 +67,7 @@ export function DiffView({ file, contents }: Props) {
           {newReason ?? describe(contents.new.kind)}.
         </p>
       ) : (
-        <TextDiff oldText={textOf(contents.old)} newText={textOf(contents.new)} />
+        <TextDiff oldText={textOf(contents.old)} newText={textOf(contents.new)} wrap={wrap} />
       )}
     </div>
   );
@@ -78,23 +87,43 @@ function SideHeader({ label, path, missing }: { label: string; path: string; mis
   );
 }
 
-/** The CodeMirror merge view; rebuilt whenever the texts change. */
-function TextDiff({ oldText, newText }: { oldText: string; newText: string }) {
+/**
+ * The CodeMirror merge view: rebuilt when the texts change; the wrap toggle
+ * only reconfigures it, so the scroll position stays.
+ */
+function TextDiff({ oldText, newText, wrap }: { oldText: string; newText: string; wrap: boolean }) {
   const parent = useRef<HTMLDivElement>(null);
+  const view = useRef<MergeView | null>(null);
+  // Read when the view is built; later changes go through the effect below.
+  const wrapNow = useRef(wrap);
+  wrapNow.current = wrap;
 
   useEffect(() => {
     if (!parent.current) return;
-    const view = new MergeView({
-      a: { doc: oldText, extensions: [sideExtensions, colorScheme()] },
-      b: { doc: newText, extensions: [sideExtensions, colorScheme()] },
+    const extensions = () => [sideExtensions, colorScheme(), wrapping.of(wrapExtension(wrapNow.current))];
+    const merge = new MergeView({
+      a: { doc: oldText, extensions: extensions() },
+      b: { doc: newText, extensions: extensions() },
       parent: parent.current,
       gutter: true,
       highlightChanges: true,
       collapseUnchanged: { margin: 3, minSize: 6 },
       diffConfig: { timeout: DIFF_TIMEOUT_MS },
     });
-    return () => view.destroy();
+    view.current = merge;
+    return () => {
+      view.current = null;
+      merge.destroy();
+    };
   }, [oldText, newText]);
+
+  useEffect(() => {
+    const merge = view.current;
+    if (!merge) return;
+    const effects = wrapping.reconfigure(wrapExtension(wrap));
+    merge.a.dispatch({ effects });
+    merge.b.dispatch({ effects });
+  }, [wrap]);
 
   return <div className="merge" ref={parent} />;
 }

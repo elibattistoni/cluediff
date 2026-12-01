@@ -53,7 +53,8 @@ In the app: **Open repository…** picks a folder (any worktree of the repositor
 defaults to the `main` branch (else `master`) and B to the worktree you opened, with its
 uncommitted and untracked files; both dropdowns also list the other worktrees and the
 local and remote branches. Pick a file on the left to see A and B side by side.
-**Refresh** reloads the branches, the file list and the open diff.
+**Refresh** reloads the branches, the file list and the open diff. **Wrap lines** wraps
+long lines instead of scrolling each side sideways; the app remembers the choice.
 
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start

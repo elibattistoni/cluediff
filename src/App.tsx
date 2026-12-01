@@ -24,6 +24,11 @@ function App() {
   const [chosenA, setChosenA] = useState<string | null>(null);
   const [chosenB, setChosenB] = useState<string | null>(null);
   const [chosenFile, setChosenFile] = useState<string | null>(null);
+  const [wrap, setWrap] = useState(loadWrap);
+  const toggleWrap = (on: boolean) => {
+    setWrap(on);
+    saveWrap(on);
+  };
 
   const gitVersion = useAsync(() => backend.gitVersion(), [backend]);
 
@@ -105,6 +110,10 @@ function App() {
             <button type="button" onClick={() => setRefresh((n) => n + 1)}>
               Refresh
             </button>
+            <label className="toggle">
+              <input type="checkbox" checked={wrap} onChange={(e) => toggleWrap(e.target.checked)} />
+              Wrap lines
+            </label>
           </>
         )}
         {backend.kind === "demo" && <span className="demo-badge">demo data</span>}
@@ -144,7 +153,7 @@ function App() {
                 Couldn't read {selected.path}: {contents.error}
               </p>
             ) : contents.status === "ok" ? (
-              <DiffView file={selected} contents={contents.data} />
+              <DiffView file={selected} contents={contents.data} wrap={wrap} />
             ) : null}
           </section>
         </div>
@@ -153,6 +162,24 @@ function App() {
   );
 }
 
+/** Remembered "Wrap lines" choice; off when storage is unavailable. */
+const WRAP_KEY = "whylens.wrapLines";
+
+function loadWrap(): boolean {
+  try {
+    return localStorage.getItem(WRAP_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveWrap(on: boolean) {
+  try {
+    localStorage.setItem(WRAP_KEY, on ? "1" : "0");
+  } catch {
+    // Not remembered; the toggle still works for this session.
+  }
+}
 
 function SidePicker({
   label,
