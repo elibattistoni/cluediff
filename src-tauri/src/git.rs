@@ -627,7 +627,13 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
             );
             continue;
         }
-        add_from_disk(worktree, path, &mut entries, &mut symlink_dirs)?;
+        add_from_disk(
+            worktree,
+            path,
+            Some(index_mode(mode)),
+            &mut entries,
+            &mut symlink_dirs,
+        )?;
     }
 
     // Untracked files, without ignored ones. Nested repositories show up as
@@ -640,7 +646,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         if path.ends_with('/') || entries.contains_key(path.as_ref()) {
             continue;
         }
-        add_from_disk(worktree, &path, &mut entries, &mut symlink_dirs)?;
+        add_from_disk(worktree, &path, None, &mut entries, &mut symlink_dirs)?;
     }
 
     let oids = hash_entries(worktree, &objects, &entries)?;
@@ -684,9 +690,11 @@ fn index_mode(mode: &str) -> &'static str {
 
 /// Adds the file at `path` as it is on disk. Deleted files, directories and
 /// files under a symlinked directory (outside the worktree) are skipped.
+/// `tracked_mode` is the file's mode in the index, for a tracked file.
 fn add_from_disk(
     worktree: &Path,
     path: &str,
+    tracked_mode: Option<&'static str>,
     entries: &mut BTreeMap<String, Entry>,
     symlink_dirs: &mut HashMap<PathBuf, bool>,
 ) -> Result<(), String> {
@@ -706,11 +714,7 @@ fn add_from_disk(
             source: Source::Bytes(path_bytes(&target)),
         }
     } else if meta.is_file() {
-        let mode = if is_executable(&meta) {
-            "100755"
-        } else {
-            "100644"
-        };
+        let mode = file_mode(&meta, tracked_mode);
         let source = if path.contains('\n') {
             Source::Bytes(fs::read(&full).map_err(|e| format!("{path}: {e}"))?)
         } else {
@@ -1039,15 +1043,26 @@ fn has_symlink_parent(worktree: &Path, path: &str, cache: &mut HashMap<PathBuf, 
     false
 }
 
+/// Git mode of a regular file on disk: executable or not.
 #[cfg(unix)]
-fn is_executable(meta: &fs::Metadata) -> bool {
+fn file_mode(meta: &fs::Metadata, _tracked_mode: Option<&'static str>) -> &'static str {
     use std::os::unix::fs::PermissionsExt;
-    meta.permissions().mode() & 0o111 != 0
+    if meta.permissions().mode() & 0o111 != 0 {
+        "100755"
+    } else {
+        "100644"
+    }
 }
 
+/// Without an executable bit on disk (Windows), keep the index's mode, as
+/// git does with `core.fileMode=false`; otherwise every committed script
+/// would look modified.
 #[cfg(not(unix))]
-fn is_executable(_meta: &fs::Metadata) -> bool {
-    false
+fn file_mode(_meta: &fs::Metadata, tracked_mode: Option<&'static str>) -> &'static str {
+    match tracked_mode {
+        Some("100755") => "100755",
+        _ => "100644",
+    }
 }
 
 #[cfg(unix)]

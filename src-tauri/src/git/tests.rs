@@ -293,6 +293,7 @@ fn identical_sides_have_no_changes() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn worktree_symlinks_and_executable_bits_are_kept() {
     let s = sample();
@@ -403,6 +404,7 @@ fn never_reads_ignored_files() {
     assert_eq!(c.new, FileContent::Missing);
 }
 
+#[cfg(unix)]
 #[test]
 fn never_reads_files_behind_a_symlinked_directory() {
     let s = sample();
@@ -516,6 +518,8 @@ fn never_writes_to_the_repository() {
     assert!(changed.is_empty(), "files written or changed: {changed:?}");
 }
 
+// Unix only: the planted program is a shell script made executable.
+#[cfg(unix)]
 #[test]
 fn repository_config_cannot_run_programs() {
     let s = sample();
