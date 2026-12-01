@@ -1972,12 +1972,54 @@ fn the_repository_cannot_reorder_or_break_the_list() {
     assert_eq!(summary(&files), MAIN_TO_FEATURE);
 }
 
+/// Many new files: all of them in the snapshot, each with its own content
+/// (they are hashed in one git call, in order).
+#[test]
+fn many_new_files_keep_their_own_content() {
+    let s = sample();
+    for n in 0..300 {
+        write(
+            &s.agent.join(format!("new/{n:03}.txt")),
+            format!("file {n}\n"),
+        );
+    }
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let added = c
+        .files()
+        .iter()
+        .filter(|f| f.path.starts_with("new/"))
+        .count();
+    assert_eq!(added, 300);
+    for n in [0, 137, 299] {
+        let path = format!("new/{n:03}.txt");
+        let new = c.file_contents(&path, None).unwrap().new;
+        assert_eq!(new, text(&format!("file {n}\n")));
+    }
+}
+
+/// Part of a snapshot gone (one object file): git's error, plus what to do.
+#[test]
+fn a_partly_removed_snapshot_says_to_refresh() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let objects = c.b.objects_dir().unwrap();
+    let untracked = c.file_contents("untracked.txt", None).unwrap();
+    assert_eq!(untracked.new, text("untracked\n"));
+    for file in tree_state(&objects).keys() {
+        fs::remove_file(file).unwrap();
+    }
+    let err = c.file_contents("untracked.txt", None).unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
+}
+
 /// Like git, only the owner's execute bit makes a file executable.
 #[cfg(unix)]
 #[test]
 fn only_the_owner_execute_bit_counts() {
     use std::os::unix::fs::PermissionsExt;
     let s = sample();
+    // Explicit: git turns mode tracking off on file systems without it.
+    setup_git(&s.repo, &["config", "core.fileMode", "true"]);
     fs::set_permissions(s.agent.join("img.bin"), fs::Permissions::from_mode(0o654)).unwrap();
     assert_eq!(
         setup_git(&s.agent, &["status", "--porcelain", "--", "img.bin"]),

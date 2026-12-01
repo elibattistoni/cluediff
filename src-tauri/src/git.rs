@@ -638,9 +638,14 @@ impl Comparison {
         })();
         // A snapshot folder removed while reading (e.g. by another window's
         // cleanup) makes git fail on a missing object: say what to do.
-        contents.map_err(|e| {
+        contents.map_err(|e: String| {
+            let with_snapshot = self.a.snapshot.is_some() || self.b.snapshot.is_some();
             if self.a.snapshot_gone() || self.b.snapshot_gone() {
                 snapshot_gone()
+            } else if with_snapshot && !e.contains("press Refresh") {
+                // Part of a snapshot folder may be gone (cleanup removes it
+                // file by file): keep git's error, say what may help.
+                format!("{e} (if this comparison's temporary files were removed, press Refresh)")
             } else {
                 e
             }
@@ -1056,16 +1061,17 @@ fn add_from_disk(
 
 /// Object ids for every entry, and the paths whose content could not be
 /// checked (see below). Content the repository doesn't have yet is written
-/// to the temporary object directory, never to the repository.
+/// to the temporary object directory `objects`, never to the repository.
 ///
 /// Git hashes regular files by path, which follows a symlink an agent may
 /// swap in after the file was checked. That first pass only tells which
 /// content the repository already has (its own objects, nothing new). New
 /// content, the only content that goes into the snapshot, is read by
-/// Whylens with the checks of `read_checked` and handed to git as bytes, so
-/// a file from outside the worktree can't get in. Files too large to
-/// preview are still written by path, one pass, and listed as unchecked:
-/// previews never show their content.
+/// Whylens with the checks of `read_checked` and copied into private
+/// staging files next to `objects`, which one git call then hashes: a file
+/// from outside the worktree can't get in, and a thousand new files cost
+/// one git process, not a thousand. Files too large to preview are still
+/// written by path and listed as unchecked: previews never show them.
 fn hash_entries(
     worktree: &Path,
     objects: &Path,
@@ -1073,6 +1079,9 @@ fn hash_entries(
 ) -> Result<(HashMap<String, String>, HashSet<String>), String> {
     let mut oids = HashMap::new();
     let mut unchecked = HashSet::new();
+    let mut staging = Staging::new(objects)?;
+    // Paths whose content goes through `staging`, in staging order.
+    let mut staged: Vec<&String> = Vec::new();
 
     let files: Vec<(&String, &fs::Metadata)> = entries
         .iter()
@@ -1111,7 +1120,8 @@ fn hash_entries(
                 large.push(*path);
                 continue;
             }
-            oids.insert((*path).clone(), write_blob(worktree, objects, bytes)?);
+            staging.add(&bytes)?;
+            staged.push(path);
         }
         if !large.is_empty() {
             let written = hash_paths(worktree, Some(objects), &large)?;
@@ -1139,19 +1149,79 @@ fn hash_entries(
                 bytes
             }
         };
-        oids.insert(path.clone(), write_blob(worktree, objects, bytes)?);
+        staging.add(&bytes)?;
+        staged.push(path);
+    }
+
+    for (path, oid) in staged.into_iter().zip(staging.hash(worktree, objects)?) {
+        oids.insert(path.clone(), oid);
     }
     Ok((oids, unchecked))
 }
 
-/// Writes `bytes` as a blob to the temporary object directory `objects`.
-fn write_blob(worktree: &Path, objects: &Path, bytes: Vec<u8>) -> Result<String, String> {
-    let out = Git::new(worktree)
-        .args(["hash-object", "-w", "--no-filters", "--stdin"])
-        .env("GIT_OBJECT_DIRECTORY", objects)
-        .stdin(bytes)
-        .run()?;
-    Ok(output_line(&out))
+/// Private copies of checked content, hashed together by one git call.
+/// Removed when dropped.
+struct Staging {
+    dir: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+impl Staging {
+    /// A new, empty staging folder next to `objects` (in the snapshot's
+    /// private folder).
+    fn new(objects: &Path) -> Result<Self, String> {
+        let dir = objects.with_file_name("staging");
+        fs::create_dir(&dir).map_err(|e| format!("temporary folder {}: {e}", dir.display()))?;
+        Ok(Self {
+            dir,
+            files: Vec::new(),
+        })
+    }
+
+    fn add(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let file = self.dir.join(self.files.len().to_string());
+        fs::write(&file, bytes).map_err(|e| format!("temporary file {}: {e}", file.display()))?;
+        self.files.push(file);
+        Ok(())
+    }
+
+    /// Writes every staged file to `objects`; their ids, in staging order.
+    fn hash(&self, worktree: &Path, objects: &Path) -> Result<Vec<String>, String> {
+        if self.files.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Absolute paths inside Whylens' own private folder: they never
+        // start with `"`, and hold no newline.
+        let mut stdin = Vec::new();
+        for file in &self.files {
+            stdin.extend_from_slice(path_bytes(file).as_slice());
+            stdin.push(b'\n');
+        }
+        let out = Git::new(worktree)
+            .args(["hash-object", "-w", "--no-filters", "--stdin-paths"])
+            .env("GIT_OBJECT_DIRECTORY", objects)
+            .stdin(stdin)
+            .timeout(SNAPSHOT_TIMEOUT)
+            .run()?;
+        let oids: Vec<String> = String::from_utf8_lossy(&out)
+            .lines()
+            .map(str::to_string)
+            .collect();
+        if oids.len() != self.files.len() {
+            return Err(format!(
+                "git hash-object returned {} ids for {} files",
+                oids.len(),
+                self.files.len()
+            ));
+        }
+        Ok(oids)
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
 }
 
 /// `git hash-object --no-filters` on many paths: no clean filters run.
