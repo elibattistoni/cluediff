@@ -65,12 +65,16 @@ fn write(path: &Path, content: impl AsRef<[u8]>) {
 }
 
 /// `path` as git reads it in a file or URL. On Windows, `fs::canonicalize`
-/// returns `\\?\C:\…` paths, which git doesn't understand: drop the prefix
-/// and use forward slashes.
+/// returns `\\?\C:\…` and `\\?\UNC\server\share\…` paths, which git doesn't
+/// understand: turn them into `C:/…` and `//server/share/…`.
 fn git_path(path: &Path) -> String {
     let p = path.to_string_lossy();
     if cfg!(windows) {
-        p.strip_prefix(r"\\?\").unwrap_or(&p).replace('\\', "/")
+        let plain = match p.strip_prefix(r"\\?\UNC\") {
+            Some(rest) => format!(r"\\{rest}"),
+            None => p.strip_prefix(r"\\?\").unwrap_or(&p).to_string(),
+        };
+        plain.replace('\\', "/")
     } else {
         p.into_owned()
     }
