@@ -81,8 +81,9 @@ fn git_path(path: &Path) -> String {
 }
 
 /// A `file://` URL for the repository at `path` (`file:///C:/…` on Windows).
+/// Git decodes `%XX` in URLs, so a literal `%` becomes `%25`.
 fn file_url(path: &Path) -> String {
-    let p = git_path(path);
+    let p = git_path(path).replace('%', "%25");
     if p.starts_with('/') {
         format!("file://{p}")
     } else {
