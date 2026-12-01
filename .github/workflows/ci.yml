@@ -13,9 +13,10 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels its outdated run; runs on main always finish.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
