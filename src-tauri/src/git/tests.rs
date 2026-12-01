@@ -2302,3 +2302,33 @@ fn worktree_files_with_names_that_are_not_utf8() {
     );
     assert_eq!(contents(b"dir-\xfe/inner.txt").new, text("in a folder\n"));
 }
+
+/// A branch whose name isn't UTF-8 is left out: its lossy name could
+/// resolve to another branch (here one with the replacement character).
+#[test]
+fn leaves_out_branch_names_that_are_not_utf8() {
+    let s = sample();
+    let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+    // Written as packed refs: macOS can't create the loose ref file.
+    let mut packed = Vec::new();
+    packed.extend_from_slice(format!("{} refs/heads/br-", s.base).as_bytes());
+    packed.extend_from_slice(b"\xff\n");
+    packed.extend_from_slice(format!("{feature} refs/heads/br-\u{fffd}\n").as_bytes());
+    let file = s.repo.join(".git").join("packed-refs");
+    let mut all = fs::read(&file)
+        .unwrap_or_else(|_| b"# pack-refs with: peeled fully-peeled sorted \n".to_vec());
+    all.extend_from_slice(&packed);
+    fs::write(&file, all).unwrap();
+    assert!(
+        setup_git(&s.repo, &["for-each-ref", "refs/heads"]).contains("br-"),
+        "sanity: git lists the packed branches"
+    );
+
+    let names: Vec<String> = list_branches(&s.repo)
+        .unwrap()
+        .into_iter()
+        .filter(|b| b.name.starts_with("br-"))
+        .map(|b| format!("{} {}", b.name, b.commit))
+        .collect();
+    assert_eq!(names, [format!("br-\u{fffd} {feature}")]);
+}

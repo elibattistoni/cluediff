@@ -236,7 +236,9 @@ pub struct FileContents {
 // ---------------------------------------------------------------------------
 
 /// Local and remote-tracking branches. Symbolic refs such as `origin/HEAD`
-/// only point at another branch and are left out.
+/// only point at another branch and are left out, and so are branches whose
+/// name isn't UTF-8 (Linux allows it): the page names a branch by its text,
+/// and a lossy name could resolve to another branch.
 pub fn list_branches(repo: &Path) -> Result<Vec<Branch>, String> {
     ensure_supported_git()?;
     let out = Git::new(repo)
@@ -248,7 +250,11 @@ pub fn list_branches(repo: &Path) -> Result<Vec<Branch>, String> {
         ])
         .run()?;
     let mut branches = Vec::new();
-    for line in String::from_utf8_lossy(&out).lines() {
+    // A ref name holds no newline or other control character.
+    for line in out.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
         let fields: Vec<&str> = line.split('\0').collect();
         let [refname, commit, head, symref] = fields[..] else {
             return Err(format!("unexpected git for-each-ref output: {line:?}"));
