@@ -3,7 +3,7 @@ import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, highlightSpecialChars, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 import type { ChangedFile, FileContents } from "./backend";
-import { notShownReason, textOf } from "./compare";
+import { notShownReason, textOf, visibleText } from "./compare";
 import { styleNonce } from "./cspNonce";
 
 /**
@@ -12,7 +12,9 @@ import { styleNonce } from "./cspNonce";
  */
 const sideExtensions: Extension = [
   lineNumbers(),
-  highlightSpecialChars(),
+  // CodeMirror's default list misses these bidirectional embeddings and an
+  // isolate: show them as markers too, like the overrides it already marks.
+  highlightSpecialChars({ addSpecialChars: /[\u202a-\u202c\u2068]/ }),
   EditorState.readOnly.of(true),
   EditorView.cspNonce.of(styleNonce() ?? ""),
   EditorView.theme({
@@ -87,7 +89,7 @@ function SideHeader({ label, path, missing }: { label: string; path: string; mis
   return (
     <div className="diff-header">
       <span className="side-badge">{label}</span>
-      <span className="path">{path}</span>
+      <span className="path">{visibleText(path)}</span>
       {missing && <span className="muted"> (not in {label})</span>}
     </div>
   );

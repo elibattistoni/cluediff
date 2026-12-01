@@ -9,6 +9,7 @@ import {
   sideOptions,
   splitPath,
   textOf,
+  visibleText,
   worktreeOf,
 } from "./compare";
 
@@ -82,6 +83,25 @@ describe("defaultSides", () => {
   it("uses the main worktree for B when the folder is outside every worktree", () => {
     expect(defaultSides("/elsewhere", worktrees, []).b).toBe("wt:/code/app");
     expect(defaultSides("/elsewhere", [], [])).toEqual({ a: null, b: null });
+  });
+});
+
+describe("visibleText", () => {
+  it("shows direction overrides, zero-width characters and line breaks", () => {
+    expect(visibleText("invoice\u202Efdp.exe")).toBe("invoice⟨U+202E⟩fdp.exe");
+    expect(visibleText("a\u200Bb\nc\u2066d\uFEFF")).toBe(
+      "a⟨U+200B⟩b⟨U+000A⟩c⟨U+2066⟩d⟨U+FEFF⟩",
+    );
+  });
+
+  it("leaves ordinary names, accents and other scripts alone", () => {
+    expect(visibleText("src/città/日本語.ts")).toBe("src/città/日本語.ts");
+  });
+
+  it("is applied to branch labels and error messages", () => {
+    const evil = { name: "fix\u202Egnp.sh", refname: "refs/heads/x", commit: "c", remote: false, current: false };
+    expect(sideOptions([], [evil])[0].label).toBe("fix⟨U+202E⟩gnp.sh");
+    expect(errorMessage("bad name: a\u202Eb")).toBe("bad name: a⟨U+202E⟩b");
   });
 });
 

@@ -14,6 +14,26 @@ export interface SideOption {
   side: Side;
 }
 
+/**
+ * Characters that are invisible or change the reading direction: control
+ * characters (including line breaks), bidirectional marks, embeddings,
+ * overrides and isolates, zero-width characters and the byte order mark.
+ */
+const HIDDEN_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+/**
+ * Text from the repository (file, branch and folder names, git errors) made
+ * safe to display: each hidden or direction-changing character becomes a
+ * visible `⟨U+202E⟩`, so a name like `invoice<U+202E>fdp.exe` can't pass for
+ * `invoiceexe.pdf`. For display only: git calls keep the original value.
+ */
+export function visibleText(text: string): string {
+  return text.replace(HIDDEN_CHARS, (c) => {
+    const code = c.codePointAt(0) ?? 0;
+    return `⟨U+${code.toString(16).toUpperCase().padStart(4, "0")}⟩`;
+  });
+}
+
 /** Key of a side: `wt:<path>` or `rev:<rev>`. */
 export function sideKey(side: Side): string {
   return side.kind === "worktree" ? `wt:${side.path}` : `rev:${side.rev}`;
@@ -24,13 +44,14 @@ export function sideOptions(worktrees: Worktree[], branches: Branch[]): SideOpti
   const fromWorktree = (w: Worktree): SideOption => {
     const side: Side = { kind: "worktree", path: w.path };
     const what = w.branch ?? (w.head ? `detached at ${w.head.slice(0, 7)}` : "no commits");
-    return { key: sideKey(side), label: `${what} · ${splitPath(w.path).name}`, group: "Worktrees", side };
+    const label = visibleText(`${what} · ${splitPath(w.path).name}`);
+    return { key: sideKey(side), label, group: "Worktrees", side };
   };
   const fromBranch = (b: Branch): SideOption => {
     const side: Side = { kind: "rev", rev: b.refname };
     return {
       key: sideKey(side),
-      label: b.name,
+      label: visibleText(b.name),
       group: b.remote ? "Remote branches" : "Local branches",
       side,
     };
@@ -143,9 +164,12 @@ export function textOf(content: FileContent): string {
   return content.kind === "text" ? content.text : "";
 }
 
-/** Error message from a rejected backend call (Tauri rejects with a string). */
+/**
+ * Error message from a rejected backend call (Tauri rejects with a string),
+ * ready to display: git errors can quote file and branch names.
+ */
 export function errorMessage(error: unknown): string {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  const message =
+    typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
+  return visibleText(message);
 }

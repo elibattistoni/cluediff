@@ -9,6 +9,7 @@ import {
   fileKey,
   sideOptions,
   splitPath,
+  visibleText,
 } from "./compare";
 import { DiffView } from "./DiffView";
 import { type AsyncState, useAsync } from "./useAsync";
@@ -84,8 +85,8 @@ function App() {
           Open repository…
         </button>
         {repo && (
-          <span className="path repo-path" title={repo}>
-            {splitPath(repo).name}
+          <span className="path repo-path" title={visibleText(repo)}>
+            {visibleText(splitPath(repo).name)}
           </span>
         )}
         {repo && (
@@ -147,10 +148,10 @@ function App() {
           </aside>
           <section className="viewer" aria-label="Diff">
             {!selected ? null : contents.status === "loading" ? (
-              <p className="muted pad">Loading {selected.path}…</p>
+              <p className="muted pad">Loading {visibleText(selected.path)}…</p>
             ) : contents.status === "error" ? (
               <p className="error">
-                Couldn't read {selected.path}: {contents.error}
+                Couldn't read {visibleText(selected.path)}: {contents.error}
               </p>
             ) : contents.status === "ok" ? (
               <DiffView file={selected} contents={contents.data} wrap={wrap} />
@@ -257,7 +258,7 @@ function FileList({
               type="button"
               className={file === selected ? "file selected" : "file"}
               onClick={() => onSelect(file)}
-              title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+              title={visibleText(file.oldPath ? `${file.oldPath} → ${file.path}` : file.path)}
             >
               <span className={`kind kind-${file.kind}`}>{KIND_BADGE[file.kind]}</span>
               <FileName file={file} />
@@ -279,9 +280,9 @@ function FileName({ file }: { file: ChangedFile }) {
   const oldLabel = old && (old.dir === dir ? old.name : file.oldPath);
   return (
     <span className="path file-name">
-      {name}
-      {dir && <span className="muted"> {dir}</span>}
-      {oldLabel && <span className="muted"> ← {oldLabel}</span>}
+      {visibleText(name)}
+      {dir && <span className="muted"> {visibleText(dir)}</span>}
+      {oldLabel && <span className="muted"> ← {visibleText(oldLabel)}</span>}
     </span>
   );
 }
