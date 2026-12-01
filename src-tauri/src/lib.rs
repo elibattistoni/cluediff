@@ -1,8 +1,9 @@
 mod git;
+mod repos;
 
 use git::{Branch, ChangedFile, Commit, FileContents, Side, Worktree};
+use repos::{PickedRepo, RepoId, Repos};
 use std::future::Future;
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,44 +30,66 @@ async fn git_version() -> Result<String, String> {
     blocking(git::version).await
 }
 
-/// Local and remote-tracking branches of the repository at `repo`.
+// Every git command takes a `RepoId` from `pick_repo`, never a path: see
+// `repos.rs`. Worktree sides still carry a path, which `git.rs` accepts only
+// if it is a checked worktree of that repository.
+
+/// Local and remote-tracking branches of the picked repository.
 #[tauri::command]
-async fn list_branches(repo: PathBuf) -> Result<Vec<Branch>, String> {
+async fn list_branches(
+    repos: tauri::State<'_, Repos>,
+    repo: RepoId,
+) -> Result<Vec<Branch>, String> {
+    let repo = repos.path(&repo)?;
     blocking(move || git::list_branches(&repo)).await
 }
 
 /// Recent commits reachable from `rev`, newest first.
 #[tauri::command]
 async fn list_commits(
-    repo: PathBuf,
+    repos: tauri::State<'_, Repos>,
+    repo: RepoId,
     rev: String,
     limit: Option<u32>,
 ) -> Result<Vec<Commit>, String> {
+    let repo = repos.path(&repo)?;
     let limit = limit.unwrap_or(DEFAULT_COMMIT_LIMIT);
     blocking(move || git::list_commits(&repo, &rev, limit)).await
 }
 
 /// Worktrees of the repository, main worktree first.
 #[tauri::command]
-async fn list_worktrees(repo: PathBuf) -> Result<Vec<Worktree>, String> {
+async fn list_worktrees(
+    repos: tauri::State<'_, Repos>,
+    repo: RepoId,
+) -> Result<Vec<Worktree>, String> {
+    let repo = repos.path(&repo)?;
     blocking(move || git::list_worktrees(&repo)).await
 }
 
 /// Files that differ between A and B.
 #[tauri::command]
-async fn changed_files(repo: PathBuf, a: Side, b: Side) -> Result<Vec<ChangedFile>, String> {
+async fn changed_files(
+    repos: tauri::State<'_, Repos>,
+    repo: RepoId,
+    a: Side,
+    b: Side,
+) -> Result<Vec<ChangedFile>, String> {
+    let repo = repos.path(&repo)?;
     blocking(move || git::changed_files(&repo, &a, &b)).await
 }
 
 /// Old (A) and new (B) content of one changed file.
 #[tauri::command]
 async fn file_contents(
-    repo: PathBuf,
+    repos: tauri::State<'_, Repos>,
+    repo: RepoId,
     a: Side,
     b: Side,
     path: String,
     old_path: Option<String>,
 ) -> Result<FileContents, String> {
+    let repo = repos.path(&repo)?;
     blocking(move || git::file_contents(&repo, &a, &b, &path, old_path.as_deref())).await
 }
 
@@ -77,10 +100,14 @@ type FolderPicker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>
 /// picker. `None` when the user cancels, the window is gone or a picker is
 /// already open.
 ///
-/// The page can't choose the dialog's options or starting folder: it only
-/// gets back the path the user picked.
+/// The page can't choose the dialog's options or starting folder. It gets
+/// back an id for the picked folder (the only way to name it in later calls)
+/// and its path, for display.
 #[tauri::command]
-async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+async fn pick_repo(
+    window: tauri::WebviewWindow,
+    repos: tauri::State<'_, Repos>,
+) -> Result<Option<PickedRepo>, String> {
     // One picker at a time: a second click before the first picker appears
     // would otherwise open another one, and the last answer would win.
     if PICKER_OPEN.swap(true, Ordering::SeqCst) {
@@ -93,11 +120,7 @@ async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<String>, Strin
     let Some(folder) = picker.await else {
         return Ok(None);
     };
-    folder
-        .path()
-        .to_str()
-        .map(|path| Some(path.to_owned()))
-        .ok_or_else(|| "the folder's path is not valid UTF-8".to_owned())
+    repos.pick(folder.path()).map(Some)
 }
 
 /// Set while a folder picker is open (from the click until it closes).
@@ -151,6 +174,7 @@ pub fn run() {
     std::thread::spawn(git::remove_stale_snapshots);
 
     tauri::Builder::default()
+        .manage(Repos::default())
         .invoke_handler(tauri::generate_handler![
             git_version,
             list_branches,

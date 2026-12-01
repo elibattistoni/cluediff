@@ -4,14 +4,33 @@ import type {
   ChangedFile,
   Commit,
   FileContent,
+  PickedRepo,
+  RepoId,
   Side,
   Worktree,
 } from "./types";
 
-/** Path of the fake repository; the demo accepts any `repo` value. */
+/** Path of the fake repository's main worktree. */
 export const DEMO_REPO = "/demo/whylens";
 /** The agent's worktree: what "Open repository" picks in the demo. */
 export const AGENT_WORKTREE = "/demo/whylens-agent";
+
+/** The demo's repository ids, like the ones `pick_repo` issues. */
+export const DEMO_REPO_ID = "repo-1" as RepoId;
+export const AGENT_REPO_ID = "repo-2" as RepoId;
+
+const PICKED: Record<RepoId, string> = {
+  [DEMO_REPO_ID]: DEMO_REPO,
+  [AGENT_REPO_ID]: AGENT_WORKTREE,
+};
+
+/** The folder behind `repo`; like the desktop app, unknown ids are rejected. */
+function pickedPath(repo: RepoId): string {
+  if (!Object.prototype.hasOwnProperty.call(PICKED, repo)) {
+    throw new Error("unknown repository: open it again");
+  }
+  return PICKED[repo];
+}
 
 /** File contents of one side: text, or the size of a binary file. */
 type Snapshot = Record<string, string | { binary: number }>;
@@ -148,20 +167,33 @@ function contentOf(snapshot: Snapshot, path: string): FileContent {
 export function createDemoBackend(): Backend {
   return {
     kind: "demo",
-    pickRepo: async () => AGENT_WORKTREE,
+    pickRepo: async (): Promise<PickedRepo> => ({ id: AGENT_REPO_ID, path: AGENT_WORKTREE }),
     gitVersion: async () => "git version 2.50.1 (demo)",
-    listBranches: async () => BRANCHES,
-    listCommits: async (_repo, rev, limit = 100) => {
+    listBranches: async (repo) => {
+      pickedPath(repo);
+      return BRANCHES;
+    },
+    listCommits: async (repo, rev, limit = 100) => {
+      pickedPath(repo);
       const history = snapshotOf({ kind: "rev", rev }) === MAIN
         ? [COMMITS.base]
         : [COMMITS.agent, COMMITS.base];
       return history.slice(0, Math.max(1, limit));
     },
-    listWorktrees: async (repo) => WORKTREES.map((w) => ({ ...w, opened: w.path === repo })),
-    changedFiles: async (_repo, a, b) => diffSnapshots(snapshotOf(a), snapshotOf(b)),
-    fileContents: async (_repo, a, b, path, oldPath) => ({
-      old: contentOf(snapshotOf(a), oldPath ?? path),
-      new: contentOf(snapshotOf(b), path),
-    }),
+    listWorktrees: async (repo) => {
+      const opened = pickedPath(repo);
+      return WORKTREES.map((w) => ({ ...w, opened: w.path === opened }));
+    },
+    changedFiles: async (repo, a, b) => {
+      pickedPath(repo);
+      return diffSnapshots(snapshotOf(a), snapshotOf(b));
+    },
+    fileContents: async (repo, a, b, path, oldPath) => {
+      pickedPath(repo);
+      return {
+        old: contentOf(snapshotOf(a), oldPath ?? path),
+        new: contentOf(snapshotOf(b), path),
+      };
+    },
   };
 }
