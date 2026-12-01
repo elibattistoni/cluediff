@@ -39,8 +39,14 @@ function wrapExtension(wrap: boolean): Extension {
   return wrap ? EditorView.lineWrapping : [];
 }
 
-/** Stop the detailed diff after this long and fall back to a rougher one. */
-const DIFF_TIMEOUT_MS = 2000;
+/**
+ * Limits of the detailed diff, after which CodeMirror falls back to a rougher
+ * but fast one. `scanLimit: 500` is CodeMirror's own default, which a custom
+ * `diffConfig` replaces: without it, two very different large single-line
+ * files (still under the 5 MiB preview limit) take seconds and freeze the
+ * window.
+ */
+const DIFF_CONFIG = { scanLimit: 500, timeout: 2000 };
 
 interface Props {
   file: ChangedFile;
@@ -108,7 +114,7 @@ function TextDiff({ oldText, newText, wrap }: { oldText: string; newText: string
       gutter: true,
       highlightChanges: true,
       collapseUnchanged: { margin: 3, minSize: 6 },
-      diffConfig: { timeout: DIFF_TIMEOUT_MS },
+      diffConfig: DIFF_CONFIG,
     });
     view.current = merge;
     return () => {
