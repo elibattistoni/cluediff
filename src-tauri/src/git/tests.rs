@@ -2116,7 +2116,24 @@ fn commit_names(repo: &Path, parent: &str, branch: &str, remove: &[&[u8]], add: 
         info.extend_from_slice(path);
         info.push(0);
     }
-    setup_git_stdin(repo, &["update-index", "-z", "--index-info"], &env, &info);
+    // Git for Windows refuses names with `\` by default (`core.protectNTFS`)
+    // and `update-index` then skips them silently: a test may need them.
+    let args = [
+        "-c",
+        "core.protectNTFS=false",
+        "update-index",
+        "-z",
+        "--index-info",
+    ];
+    setup_git_stdin(repo, &args, &env, &info);
+    let listed = setup_git_stdin(repo, &["ls-files", "-z"], &env, b"");
+    for (path, _) in add {
+        let wanted = String::from_utf8_lossy(path);
+        assert!(
+            listed.split('\0').any(|p| p == wanted),
+            "{wanted:?} not committed"
+        );
+    }
     let tree = setup_git_stdin(repo, &["write-tree"], &env, b"");
     let commit = setup_git(repo, &["commit-tree", &tree, "-p", parent, "-m", branch]);
     setup_git(
