@@ -88,9 +88,10 @@ Decisions:
 - **One hardened git runner.** Every git call goes through `Git` in `git/runner.rs`;
   never call `Command::new("git")` anywhere else. Each call: avoids index writes on
   reads; turns off the fsmonitor, pager, filters, external diff, textconv and hook
-  folders the repository configures; blocks every network transport with a protocol
-  allowlist that matches nothing (`GIT_ALLOW_PROTOCOL`), which the repository's config
-  can't override; ignores inherited `GIT_*` variables; caps output at 64 MiB; and has
+  folders the repository configures; blocks every network transport and remote helper
+  with a protocol allowlist (`GIT_ALLOW_PROTOCOL`) holding one random name, new for each
+  run, that no transport or helper can have and the repository's config can't override;
+  ignores inherited `GIT_*` variables; caps output at 64 MiB; and has
   one deadline for the whole call, after which git (on Unix its whole process group) is
   killed. The module comment lists each setting and why.
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
@@ -100,6 +101,8 @@ Decisions:
 - **Worktrees are checked, not trusted.** The repository's metadata can list any folder
   as one of its worktrees, or point `core.worktree` elsewhere. A worktree is accepted only
   if git, run there, uses the repository's own git folder and sees that folder as its top.
+  Checking all listed worktrees has one 30-second budget: running out is an error, never a
+  shorter list.
 - **Comparison: A and B are both git trees.** A side is a revision (branch, tag, commit;
   use a branch's full ref, e.g. `refs/heads/main`) or a worktree, with its uncommitted
   and untracked files (ignored files are left out, like `git status`). A worktree
