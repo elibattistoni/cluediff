@@ -1,0 +1,191 @@
+import { describe, expect, it } from "vitest";
+import type { Branch, Worktree } from "./backend";
+import {
+  defaultSides,
+  errorMessage,
+  fileKey,
+  formatSize,
+  lineEndingNote,
+  lineEndings,
+  notShownReason,
+  sideOptions,
+  splitPath,
+  textOf,
+  visibleText,
+} from "./compare";
+import { sameDeps } from "./useAsync";
+
+const branch = (name: string, remote = false): Branch => ({
+  name,
+  refname: remote ? `refs/remotes/${name}` : `refs/heads/${name}`,
+  commit: "c0ffee",
+  remote,
+  current: false,
+});
+
+const worktrees: Worktree[] = [
+  { path: "/code/app", head: "aaaaaaaa", branch: "main", main: true, opened: false },
+  { path: "/code/app-agent", head: "bbbbbbbb", branch: "agent/x", main: false, opened: false },
+  { path: "/code/app/nested", head: "cccccccc", branch: null, main: false, opened: false },
+];
+
+/** The sample worktrees, as listed when the folder at `path` was opened. */
+const openedAt = (path: string) => worktrees.map((w) => ({ ...w, opened: w.path === path }));
+
+describe("sideOptions", () => {
+  it("lists worktrees, then local, then remote branches", () => {
+    const options = sideOptions(worktrees, [branch("origin/main", true), branch("main")]);
+    expect(options.map((o) => [o.group, o.key])).toEqual([
+      ["Worktrees", "wt:/code/app"],
+      ["Worktrees", "wt:/code/app-agent"],
+      ["Worktrees", "wt:/code/app/nested"],
+      ["Local branches", "rev:refs/heads/main"],
+      ["Remote branches", "rev:refs/remotes/origin/main"],
+    ]);
+    expect(options[1].label).toBe("agent/x · app-agent");
+    expect(options[2].label).toBe("detached at ccccccc · nested");
+  });
+});
+
+describe("defaultSides", () => {
+  it("compares main with the worktree git marked as opened", () => {
+    const sides = defaultSides(openedAt("/code/app-agent"), [branch("agent/x"), branch("main")]);
+    expect(sides).toEqual({ a: "rev:refs/heads/main", b: "wt:/code/app-agent" });
+    expect(defaultSides(openedAt("/code/app/nested"), []).b).toBe("wt:/code/app/nested");
+  });
+
+  it("falls back to master, then the main worktree's branch", () => {
+    expect(defaultSides(worktrees, [branch("master")]).a).toBe("rev:refs/heads/master");
+    const trunk = [{ ...worktrees[0], branch: "trunk" }];
+    expect(defaultSides(trunk, [branch("dev"), branch("trunk")]).a).toBe("rev:refs/heads/trunk");
+  });
+
+  it("never picks a remote branch by name for A", () => {
+    expect(defaultSides(worktrees, [branch("origin/main", true)]).a).toBeNull();
+  });
+
+  it("uses the main worktree for B when none is marked as opened", () => {
+    expect(defaultSides(worktrees, []).b).toBe("wt:/code/app");
+    expect(defaultSides([], [])).toEqual({ a: null, b: null });
+  });
+});
+
+describe("visibleText", () => {
+  it("shows direction overrides, zero-width characters and line breaks", () => {
+    expect(visibleText("invoice\u202Efdp.exe")).toBe("invoice⟨U+202E⟩fdp.exe");
+    expect(visibleText("a\u200Bb\nc\u2066d\uFEFF")).toBe(
+      "a⟨U+200B⟩b⟨U+000A⟩c⟨U+2066⟩d⟨U+FEFF⟩",
+    );
+  });
+
+  it("shows soft hyphens, variation selectors, tag characters and Hangul fillers", () => {
+    expect(visibleText("a\u00ADb\uFE0Fc\u{E0061}d\u3164e")).toBe(
+      "a⟨U+00AD⟩b⟨U+FE0F⟩c⟨U+E0061⟩d⟨U+3164⟩e",
+    );
+  });
+
+  it("keeps a literal marker distinguishable from a real hidden character", () => {
+    expect(visibleText("a⟨U+200B⟩b")).not.toBe(visibleText("a\u200Bb"));
+    expect(visibleText("a⟨U+200B⟩b")).toBe("a⟨U+27E8⟩U+200B⟩b");
+  });
+
+  it("leaves ordinary names, accents and other scripts alone", () => {
+    expect(visibleText("src/città/日本語.ts")).toBe("src/città/日本語.ts");
+    expect(visibleText("notes 😀 ✓.md")).toBe("notes 😀 ✓.md");
+  });
+
+  it("is applied to branch labels and error messages", () => {
+    const evil = { name: "fix\u202Egnp.sh", refname: "refs/heads/x", commit: "c", remote: false, current: false };
+    expect(sideOptions([], [evil])[0].label).toBe("fix⟨U+202E⟩gnp.sh");
+    expect(errorMessage("bad name: a\u202Eb")).toBe("bad name: a⟨U+202E⟩b");
+  });
+});
+
+describe("splitPath", () => {
+  it("splits the name from its folder", () => {
+    expect(splitPath("src/a/b.ts")).toEqual({ name: "b.ts", dir: "src/a" });
+    expect(splitPath("README.md")).toEqual({ name: "README.md", dir: "" });
+    expect(splitPath("/code/app-agent/")).toEqual({ name: "app-agent", dir: "/code" });
+    expect(splitPath("C:\\code\\app")).toEqual({ name: "app", dir: "C:\\code" });
+  });
+});
+
+describe("file helpers", () => {
+  it("keys a rename by both paths", () => {
+    const renamed = { kind: "renamed" as const, path: "b", oldPath: "a", binary: false };
+    const added = { kind: "added" as const, path: "b", oldPath: null, binary: false };
+    expect(fileKey(renamed)).not.toBe(fileKey(added));
+  });
+
+  it("formats sizes", () => {
+    expect(formatSize(512)).toBe("512 B");
+    expect(formatSize(2048)).toBe("2.0 KiB");
+    expect(formatSize(5.5 * 1024 * 1024)).toBe("5.5 MiB");
+  });
+
+  it("says why a side isn't shown as text", () => {
+    expect(notShownReason({ kind: "binary", size: 2048 })).toBe("binary file, 2.0 KiB");
+    expect(notShownReason({ kind: "tooLarge", size: 6 * 1024 * 1024 })).toBe(
+      "too large to show, 6.0 MiB",
+    );
+    expect(notShownReason({ kind: "missing" })).toBeNull();
+    expect(textOf({ kind: "missing" })).toBe("");
+  });
+
+  it("reads Tauri string errors and Error objects", () => {
+    expect(errorMessage("not a git repository")).toBe("not a git repository");
+    expect(errorMessage(new Error("boom"))).toBe("boom");
+  });
+});
+
+describe("line endings", () => {
+  it("names the line endings a text uses", () => {
+    expect(lineEndings("a\nb\n")).toBe("LF");
+    expect(lineEndings("a\r\nb\r\n")).toBe("CRLF");
+    expect(lineEndings("a\rb")).toBe("CR");
+    expect(lineEndings("a\r\nb\n")).toBe("mixed");
+    expect(lineEndings("one line")).toBe("none");
+  });
+
+  it("explains a change that is only in line endings", () => {
+    expect(lineEndingNote("a\r\nb\r\n", "a\nb\n")).toBe(
+      "Only line endings changed: A uses CRLF, B uses LF.",
+    );
+    expect(lineEndingNote("a\r\nb\n", "a\nb\r\n")).toBe(
+      "Only line endings changed (both mixed, in different places).",
+    );
+  });
+
+  it("mentions line endings next to other changes", () => {
+    expect(lineEndingNote("a\r\nb\r\n", "a\nc\n")).toBe(
+      "Line endings differ: A uses CRLF, B uses LF.",
+    );
+    // One CRLF line added to an LF file: no existing ending changed.
+    expect(lineEndingNote("a\nb\n", "a\nb\nc\r\n")).toBe(
+      "Line endings differ: A uses LF, B uses mixed.",
+    );
+  });
+
+  it("treats a lone \\r and a final line without a break correctly", () => {
+    expect(lineEndingNote("a\rb", "a\nb")).toBe("Only line endings changed: A uses CR, B uses LF.");
+    expect(lineEndingNote("a\r\n", "a")).toBeNull();
+    expect(lineEndingNote("a\r\nb", "a\nbc")).toBe("Line endings differ: A uses CRLF, B uses LF.");
+  });
+
+  it("says nothing when line endings don't differ or a side has none", () => {
+    expect(lineEndingNote("a\nb\n", "a\nc\n")).toBeNull();
+    expect(lineEndingNote("", "a\r\nb\r\n")).toBeNull();
+    expect(lineEndingNote("same", "same")).toBeNull();
+  });
+});
+
+describe("sameDeps", () => {
+  it("compares inputs item by item, like React", () => {
+    const backend = {};
+    expect(sameDeps([backend, "repo", 1], [backend, "repo", 1])).toBe(true);
+    expect(sameDeps([backend, "repo", 1], [backend, "repo", 2])).toBe(false);
+    expect(sameDeps([{}], [{}])).toBe(false);
+    expect(sameDeps([NaN], [NaN])).toBe(true);
+    expect(sameDeps([], ["repo"])).toBe(false);
+  });
+});

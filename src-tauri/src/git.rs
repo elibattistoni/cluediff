@@ -84,6 +84,10 @@ pub struct Worktree {
     pub branch: Option<String>,
     /// The main worktree (the one that holds `.git`).
     pub main: bool,
+    /// The worktree that holds the folder passed to [`list_worktrees`], as
+    /// git sees it. Comparing path text instead would miss symlinks, a
+    /// different letter case, and a `\` in a Unix folder name.
+    pub opened: bool,
 }
 
 /// One side of a comparison.
@@ -257,10 +261,18 @@ fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String>
     };
     let listed = listed_worktrees(repo, deadline).map_err(past_deadline)?;
     let common = common_dir(repo, Some(deadline)).map_err(past_deadline)?;
+    // `None` when the folder isn't inside a worktree (e.g. the `.git` folder):
+    // then no worktree is marked as opened.
+    let opened = top_level(repo, deadline).ok();
     let mut own = Vec::new();
     for wt in &listed {
         match is_own_worktree(&common, Path::new(&wt.path), deadline) {
-            Some(true) => own.push(wt.clone()),
+            Some(true) => own.push(Worktree {
+                opened: opened
+                    .as_deref()
+                    .is_some_and(|top| fs::canonicalize(&wt.path).is_ok_and(|p| p == top)),
+                ..wt.clone()
+            }),
             Some(false) => {}
             None => return Err(too_slow()),
         }
@@ -295,6 +307,7 @@ fn listed_worktrees(repo: &Path, deadline: Instant) -> Result<Vec<Worktree>, Str
                     head: None,
                     branch: None,
                     main: first,
+                    opened: false,
                 },
                 false,
             ));
@@ -346,6 +359,16 @@ fn output_line(out: &[u8]) -> String {
     String::from_utf8_lossy(out).into_owned()
 }
 
+/// The top folder of the worktree that holds `dir`, with symlinks resolved.
+fn top_level(dir: &Path, deadline: Instant) -> Result<PathBuf, String> {
+    let out = Git::new(dir)
+        .args(["rev-parse", "--path-format=absolute", "--show-toplevel"])
+        .deadline(deadline)
+        .run()?;
+    let path = output_line(&out);
+    fs::canonicalize(&path).map_err(|e| format!("worktree folder {path}: {e}"))
+}
+
 /// True when git, run in `path`, sees `path` as its top folder and uses the
 /// repository's git folder (`common`). A crafted repository can list
 /// another project as one of its worktrees, or point `core.worktree`
@@ -357,17 +380,8 @@ fn is_own_worktree(common: &Path, path: &Path, deadline: Instant) -> Option<bool
     let Ok(path) = fs::canonicalize(path) else {
         return Some(false);
     };
-    let top = Git::new(&path)
-        .args(["rev-parse", "--path-format=absolute", "--show-toplevel"])
-        .deadline(deadline)
-        .run();
-    let own = match top {
-        Ok(out) => {
-            fs::canonicalize(output_line(&out)).is_ok_and(|top| top == path)
-                && common_dir(&path, Some(deadline)).is_ok_and(|c| c == common)
-        }
-        Err(_) => false,
-    };
+    let own = top_level(&path, deadline).is_ok_and(|top| top == path)
+        && common_dir(&path, Some(deadline)).is_ok_and(|c| c == common);
     if !own && Instant::now() >= deadline {
         return None;
     }

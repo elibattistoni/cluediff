@@ -10,7 +10,8 @@ import type {
 
 /** Path of the fake repository; the demo accepts any `repo` value. */
 export const DEMO_REPO = "/demo/whylens";
-const AGENT_WORKTREE = "/demo/whylens-agent";
+/** The agent's worktree: what "Open repository" picks in the demo. */
+export const AGENT_WORKTREE = "/demo/whylens-agent";
 
 /** File contents of one side: text, or the size of a binary file. */
 type Snapshot = Record<string, string | { binary: number }>;
@@ -76,7 +77,7 @@ const BRANCHES: Branch[] = [
 /** Shortest commit id prefix accepted, like git's default abbreviation. */
 const MIN_ID_PREFIX = 4;
 
-const WORKTREES: Worktree[] = [
+const WORKTREES: Omit<Worktree, "opened">[] = [
   { path: DEMO_REPO, head: COMMITS.base.id, branch: "main", main: true },
   { path: AGENT_WORKTREE, head: COMMITS.agent.id, branch: "agent/fix-login", main: false },
 ];
@@ -147,6 +148,7 @@ function contentOf(snapshot: Snapshot, path: string): FileContent {
 export function createDemoBackend(): Backend {
   return {
     kind: "demo",
+    pickRepo: async () => AGENT_WORKTREE,
     gitVersion: async () => "git version 2.50.1 (demo)",
     listBranches: async () => BRANCHES,
     listCommits: async (_repo, rev, limit = 100) => {
@@ -155,7 +157,7 @@ export function createDemoBackend(): Backend {
         : [COMMITS.agent, COMMITS.base];
       return history.slice(0, Math.max(1, limit));
     },
-    listWorktrees: async () => WORKTREES,
+    listWorktrees: async (repo) => WORKTREES.map((w) => ({ ...w, opened: w.path === repo })),
     changedFiles: async (_repo, a, b) => diffSnapshots(snapshotOf(a), snapshotOf(b)),
     fileContents: async (_repo, a, b, path, oldPath) => ({
       old: contentOf(snapshotOf(a), oldPath ?? path),

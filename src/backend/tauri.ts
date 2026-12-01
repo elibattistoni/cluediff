@@ -15,6 +15,7 @@ import type {
 export function createTauriBackend(): Backend {
   return {
     kind: "tauri",
+    pickRepo: () => invoke<string | null>("pick_repo"),
     gitVersion: () => invoke<string>("git_version"),
     listBranches: (repo) => invoke<Branch[]>("list_branches", { repo }),
     listCommits: (repo, rev, limit) =>
