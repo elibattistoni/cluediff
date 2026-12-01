@@ -260,7 +260,7 @@ fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String>
         }
     };
     let listed = listed_worktrees(repo, deadline).map_err(past_deadline)?;
-    let common = common_dir(repo, Some(deadline)).map_err(past_deadline)?;
+    let common = common_dir(repo, deadline).map_err(past_deadline)?;
     // `None` when the folder isn't inside a worktree (e.g. the `.git` folder):
     // then no worktree is marked as opened.
     let opened = top_level(repo, deadline).ok();
@@ -268,9 +268,9 @@ fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String>
     for wt in &listed {
         match is_own_worktree(&common, Path::new(&wt.path), deadline) {
             Some(true) => own.push(Worktree {
-                opened: opened
-                    .as_deref()
-                    .is_some_and(|top| fs::canonicalize(&wt.path).is_ok_and(|p| p == top)),
+                opened: opened.as_deref().is_some_and(|top| {
+                    canonicalize_by(Path::new(&wt.path), deadline).is_ok_and(|p| p == top)
+                }),
                 ..wt.clone()
             }),
             Some(false) => {}
@@ -342,14 +342,13 @@ fn is_null_oid(oid: &str) -> bool {
 }
 
 /// The repository's common git folder (shared by all its worktrees).
-fn common_dir(dir: &Path, deadline: Option<Instant>) -> Result<PathBuf, String> {
-    let mut git = Git::new(dir).args(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-    if let Some(deadline) = deadline {
-        git = git.deadline(deadline);
-    }
-    let out = git.run()?;
+fn common_dir(dir: &Path, deadline: Instant) -> Result<PathBuf, String> {
+    let out = Git::new(dir)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .deadline(deadline)
+        .run()?;
     let path = output_line(&out);
-    fs::canonicalize(&path).map_err(|e| format!("git folder {path}: {e}"))
+    canonicalize_by(Path::new(&path), deadline).map_err(|e| format!("git folder {e}"))
 }
 
 /// A one-line git answer without git's line ending. Only that one newline
@@ -366,8 +365,50 @@ fn top_level(dir: &Path, deadline: Instant) -> Result<PathBuf, String> {
         .deadline(deadline)
         .run()?;
     let path = output_line(&out);
-    fs::canonicalize(&path).map_err(|e| format!("worktree folder {path}: {e}"))
+    canonicalize_by(Path::new(&path), deadline).map_err(|e| format!("worktree folder {e}"))
 }
+
+/// `fs::canonicalize`, given up at `deadline`.
+///
+/// Resolving a path touches the disk outside git, so git's deadlines don't
+/// cover it, and the repository's metadata can list any folder, e.g. one on
+/// a network drive that doesn't answer. The work runs in a helper thread and
+/// the caller stops waiting at the deadline. A blocked helper stays blocked
+/// until the system call returns; it holds nothing but its own path.
+fn canonicalize_by(path: &Path, deadline: Instant) -> Result<PathBuf, String> {
+    let shown = path.display().to_string();
+    let path = path.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("whylens-canonicalize".into())
+        .spawn(move || {
+            // The receiver may have stopped waiting: nothing to tell then.
+            let _ = tx.send(resolve_path(&path));
+        })
+        .map_err(|e| format!("{shown}: {e}"))?;
+    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(result) => result.map_err(|e| format!("{shown}: {e}")),
+        Err(_) => Err(format!("{shown}: took too long to resolve")),
+    }
+}
+
+/// `fs::canonicalize`; in tests, slow for the paths in [`SLOW_PATHS`].
+fn resolve_path(path: &Path) -> io::Result<PathBuf> {
+    #[cfg(test)]
+    if SLOW_PATHS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .any(|slow| slow == path)
+    {
+        std::thread::sleep(Duration::from_secs(10));
+    }
+    fs::canonicalize(path)
+}
+
+/// Paths that [`resolve_path`] resolves slowly, like a hung network drive.
+#[cfg(test)]
+static SLOW_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// True when git, run in `path`, sees `path` as its top folder and uses the
 /// repository's git folder (`common`). A crafted repository can list
@@ -377,11 +418,10 @@ fn top_level(dir: &Path, deadline: Instant) -> Result<PathBuf, String> {
 /// `None` when `deadline` passed before the answer was known: a check cut
 /// short must not look like a rejection.
 fn is_own_worktree(common: &Path, path: &Path, deadline: Instant) -> Option<bool> {
-    let Ok(path) = fs::canonicalize(path) else {
-        return Some(false);
-    };
-    let own = top_level(&path, deadline).is_ok_and(|top| top == path)
-        && common_dir(&path, Some(deadline)).is_ok_and(|c| c == common);
+    let own = canonicalize_by(path, deadline).is_ok_and(|path| {
+        top_level(&path, deadline).is_ok_and(|top| top == path)
+            && common_dir(&path, deadline).is_ok_and(|c| c == common)
+    });
     if !own && Instant::now() >= deadline {
         return None;
     }
@@ -506,8 +546,14 @@ fn find_worktree(repo: &Path, path: &str) -> Result<PathBuf, String> {
         return Err(not_ours());
     };
     // From here on, only git's own listing is used, never the page's string.
-    let wanted = fs::canonicalize(&listed.path).map_err(|_| not_ours())?;
-    match is_own_worktree(&common_dir(repo, Some(deadline))?, &wanted, deadline) {
+    let wanted = match canonicalize_by(Path::new(&listed.path), deadline) {
+        Ok(path) => path,
+        Err(_) if Instant::now() >= deadline => {
+            return Err(format!("checking worktree {path} took too long"));
+        }
+        Err(_) => return Err(not_ours()),
+    };
+    match is_own_worktree(&common_dir(repo, deadline)?, &wanted, deadline) {
         Some(true) => Ok(wanted),
         Some(false) => Err(not_ours()),
         None => Err(format!("checking worktree {path} took too long")),

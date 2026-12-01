@@ -1228,6 +1228,28 @@ fn remote_helpers_cannot_run_repository_aliases() {
     assert_nothing_ran(&marker);
 }
 
+/// A listed worktree whose path takes long to resolve (e.g. on a network
+/// drive that doesn't answer) ends at the deadline, like a slow git call.
+#[test]
+fn a_hung_folder_cannot_stall_the_worktree_check() {
+    let s = sample();
+    SLOW_PATHS.lock().unwrap().push(s.agent.clone());
+    let started = Instant::now();
+    let err = own_worktrees(&s.repo, Duration::from_secs(2)).unwrap_err();
+    let elapsed = started.elapsed();
+    SLOW_PATHS.lock().unwrap().retain(|p| *p != s.agent);
+    assert!(err.contains("took longer than"), "{err}");
+    assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
+
+    let started = Instant::now();
+    SLOW_PATHS.lock().unwrap().push(s.agent.clone());
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let resolved = canonicalize_by(&s.agent, deadline);
+    SLOW_PATHS.lock().unwrap().retain(|p| *p != s.agent);
+    assert!(resolved.unwrap_err().contains("took too long"));
+    assert!(started.elapsed() < Duration::from_secs(4));
+}
+
 #[test]
 fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
     let s = sample();
@@ -1241,8 +1263,8 @@ fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
     assert!(err.contains("took longer than"), "{err}");
 
     // One check cut short by the deadline is "unknown", not "not ours".
-    let common = common_dir(&s.repo, None).unwrap();
     let later = Instant::now() + Duration::from_secs(30);
+    let common = common_dir(&s.repo, later).unwrap();
     assert_eq!(is_own_worktree(&common, &s.agent, later), Some(true));
     assert_eq!(is_own_worktree(&common, &s.agent, Instant::now()), None);
 }
