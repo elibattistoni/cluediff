@@ -138,20 +138,19 @@ function diffSnapshots(a: Snapshot, b: Snapshot): ChangedFile[] {
   const files: ChangedFile[] = [];
   for (const path of added) {
     const from = deleted.find((old) => same(a[old], b[path]));
-    const binary = typeof b[path] !== "string";
     if (from) {
       deleted.splice(deleted.indexOf(from), 1);
-      files.push({ kind: "renamed", path, oldPath: from, binary });
+      files.push({ kind: "renamed", path, oldPath: from });
     } else {
-      files.push({ kind: "added", path, oldPath: null, binary });
+      files.push({ kind: "added", path, oldPath: null });
     }
   }
   for (const path of deleted) {
-    files.push({ kind: "deleted", path, oldPath: null, binary: typeof a[path] !== "string" });
+    files.push({ kind: "deleted", path, oldPath: null });
   }
   for (const path of Object.keys(b)) {
     if (path in a && !same(a[path], b[path])) {
-      files.push({ kind: "modified", path, oldPath: null, binary: typeof b[path] !== "string" });
+      files.push({ kind: "modified", path, oldPath: null });
     }
   }
   return files.sort((x, y) => x.path.localeCompare(y.path));

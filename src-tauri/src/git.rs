@@ -37,7 +37,8 @@ use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Larger files are reported as too large instead of being returned.
 pub const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
-/// Git's own binary check looks for a NUL byte in the first 8000 bytes.
+/// Content with a NUL byte in its first 8000 bytes is binary: git's own
+/// check, without the repository's attributes (see [`classify`]).
 const BINARY_CHECK_BYTES: usize = 8000;
 const MAX_COMMITS: u32 = 1000;
 /// Time allowed for checking all of a repository's listed worktrees (two
@@ -120,7 +121,6 @@ pub struct ChangedFile {
     pub path: String,
     /// Path in A, for renamed and copied files.
     pub old_path: Option<String>,
-    pub binary: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -457,17 +457,7 @@ pub fn compare(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
         &alternates,
         &[&["--name-status", "-z", "-M"][..], &trees].concat(),
     )?;
-    let numstat = diff(
-        repo,
-        &alternates,
-        &[&["--numstat", "-z", "-M"][..], &trees].concat(),
-    )?;
-    let binary = parse_numstat_binary(&numstat)?;
-
-    let mut files = parse_name_status(&name_status)?;
-    for file in &mut files {
-        file.binary = binary.contains(&file.path);
-    }
+    let files = parse_name_status(&name_status)?;
     Ok(Comparison {
         repo: repo.to_path_buf(),
         a,
@@ -1075,6 +1065,10 @@ fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 
+/// The one rule for "binary": a NUL byte in the first 8000 bytes, the check
+/// git itself makes. Git would also follow the repository's attributes
+/// (`binary`, `-diff`), but those are the repository's to set: an agent
+/// could mark its text changes binary to keep them out of the diff.
 fn classify(bytes: Vec<u8>) -> FileContent {
     let size = bytes.len() as u64;
     if bytes[..bytes.len().min(BINARY_CHECK_BYTES)].contains(&0) {
@@ -1122,37 +1116,9 @@ fn parse_name_status(out: &[u8]) -> Result<Vec<ChangedFile>, String> {
             kind,
             path,
             old_path,
-            binary: false,
         });
     }
     Ok(files)
-}
-
-/// Paths (in B) that git counts as binary: numstat shows "-\t-".
-fn parse_numstat_binary(out: &[u8]) -> Result<HashSet<String>, String> {
-    let mut tokens = split_nul(out).map(|t| String::from_utf8_lossy(t).into_owned());
-    let mut binary = HashSet::new();
-    while let Some(token) = tokens.next() {
-        let mut fields = token.splitn(3, '\t');
-        let (Some(added), Some(_deleted), Some(path)) =
-            (fields.next(), fields.next(), fields.next())
-        else {
-            return Err(format!("unexpected git diff --numstat output: {token:?}"));
-        };
-        let path = if path.is_empty() {
-            // Rename: the old and new paths follow as their own tokens.
-            tokens.next();
-            tokens
-                .next()
-                .ok_or("git diff --numstat: missing renamed path")?
-        } else {
-            path.to_string()
-        };
-        if added == "-" {
-            binary.insert(path);
-        }
-    }
-    Ok(binary)
 }
 
 /// A revision from the UI: never empty or option-like.

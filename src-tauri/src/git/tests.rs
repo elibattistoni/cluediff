@@ -153,7 +153,7 @@ fn wt(path: &Path) -> Side {
     }
 }
 
-/// Changed files as sorted "<kind> <old> -> <path> [binary]" lines.
+/// Changed files as sorted "<kind> <old> -> <path>" lines.
 fn summary(files: &[ChangedFile]) -> Vec<String> {
     let mut lines: Vec<String> = files
         .iter()
@@ -163,9 +163,6 @@ fn summary(files: &[ChangedFile]) -> Vec<String> {
                 s += &format!("{old} -> ");
             }
             s += &f.path;
-            if f.binary {
-                s += " [binary]";
-            }
             s
         })
         .collect();
@@ -346,7 +343,7 @@ const MAIN_TO_FEATURE: &[&str] = &[
     "Added c.txt",
     "Deleted b.txt",
     "Modified a.txt",
-    "Modified img.bin [binary]",
+    "Modified img.bin",
     "Renamed old.txt -> new.txt",
 ];
 
@@ -378,7 +375,7 @@ fn commit_vs_branch_and_back() {
             "Added b.txt",
             "Deleted c.txt",
             "Modified a.txt",
-            "Modified img.bin [binary]",
+            "Modified img.bin",
             "Renamed new.txt -> old.txt",
         ]
     );
@@ -404,7 +401,7 @@ fn worktree_vs_branch() {
             "Deleted staged.txt",
             "Deleted untracked.txt",
             "Modified a.txt",
-            "Modified img.bin [binary]",
+            "Modified img.bin",
             "Renamed moved.txt -> new.txt",
         ]
     );
@@ -609,6 +606,32 @@ fn large_files_are_not_returned() {
             size: MAX_FILE_SIZE + 1
         }
     );
+}
+
+/// One rule for "binary", from the content only: the repository's
+/// attributes can neither hide a text change as binary nor show binary
+/// content as text.
+#[test]
+fn binary_follows_the_content_not_the_attributes() {
+    let s = sample();
+    write(
+        &s.agent.join(".gitattributes"),
+        "a.txt binary\nimg.bin diff\n",
+    );
+    write(&s.agent.join("img.bin"), [0u8, 7, 7, 0, 255]);
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let a = c.file_contents("a.txt", None).unwrap();
+    assert_eq!(a.new, text("alpha from agent\n"));
+    let img = c.file_contents("img.bin", None).unwrap();
+    assert_eq!(img.new, FileContent::Binary { size: 5 });
+    // The list carries no flag of its own that could disagree.
+    let listed = serde_json::to_value(c.files()).unwrap();
+    for file in listed.as_array().unwrap() {
+        assert_eq!(
+            file.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["kind", "oldPath", "path"]
+        );
+    }
 }
 
 // --- Rejected input -------------------------------------------------------
@@ -1188,7 +1211,6 @@ fn never_fetches_missing_objects() {
             kind: ChangeKind::Modified,
             path: "a.txt".into(),
             old_path: None,
-            binary: false,
         }],
     };
     let err = comparison.file_contents("a.txt", None).unwrap_err();

@@ -63,8 +63,8 @@ describe("demo backend", () => {
     const agent: Side = { kind: "worktree", path: worktrees[1].path };
     const { files } = await backend.changedFiles(DEMO_REPO_ID, agentBranch, agent);
     expect(files).toEqual([
-      { kind: "modified", path: "logo.png", oldPath: null, binary: true },
-      { kind: "added", path: "src/login.test.ts", oldPath: null, binary: false },
+      { kind: "modified", path: "logo.png", oldPath: null },
+      { kind: "added", path: "src/login.test.ts", oldPath: null },
     ]);
   });
 

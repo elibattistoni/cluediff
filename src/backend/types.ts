@@ -115,7 +115,6 @@ export interface ChangedFile {
   path: string;
   /** Path in A, for renamed and copied files. */
   oldPath: string | null;
-  binary: boolean;
 }
 
 export interface ChangedFiles {
