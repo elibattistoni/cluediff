@@ -172,6 +172,40 @@ export function textOf(content: FileContent): string {
   return content.kind === "text" ? content.text : "";
 }
 
+export type LineEndings = "LF" | "CRLF" | "CR" | "mixed" | "none";
+
+/** Which line endings a text uses. */
+export function lineEndings(text: string): LineEndings {
+  const found = new Set<string>();
+  for (const match of text.matchAll(/\r\n|\r|\n/g)) {
+    found.add(match[0] === "\r\n" ? "CRLF" : match[0] === "\r" ? "CR" : "LF");
+    if (found.size > 1) return "mixed";
+  }
+  const [only] = found;
+  return (only as LineEndings | undefined) ?? "none";
+}
+
+/**
+ * A note about line endings, or `null`. The diff view can't show them:
+ * CodeMirror reads `\r\n`, `\r` and `\n` all as line breaks, so a file whose
+ * only change is CRLF → LF would show no difference at all.
+ */
+export function lineEndingNote(oldText: string, newText: string): string | null {
+  if (oldText === newText) return null;
+  const a = lineEndings(oldText);
+  const b = lineEndings(newText);
+  const unify = (text: string) => text.replace(/\r\n?/g, "\n");
+  if (unify(oldText) === unify(newText)) {
+    return a === b
+      ? `Only line endings changed (both ${a}, in different places).`
+      : `Only line endings changed: A uses ${a}, B uses ${b}.`;
+  }
+  if (a !== b && a !== "none" && b !== "none") {
+    return `Line endings also changed: A uses ${a}, B uses ${b}.`;
+  }
+  return null;
+}
+
 /**
  * Error message from a rejected backend call (Tauri rejects with a string),
  * ready to display: git errors can quote file and branch names.

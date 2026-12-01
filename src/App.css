@@ -252,6 +252,13 @@ button:hover {
   color: var(--muted);
 }
 
+.notice.line-endings {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-soft);
+}
+
 /* The merge view scrolls as one: both sides stay lined up. */
 .merge {
   flex: 1;

@@ -1,9 +1,9 @@
 import { MergeView } from "@codemirror/merge";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, highlightSpecialChars, lineNumbers } from "@codemirror/view";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { ChangedFile, FileContents } from "./backend";
-import { notShownReason, textOf, visibleText } from "./compare";
+import { lineEndingNote, notShownReason, textOf, visibleText } from "./compare";
 import { styleNonce } from "./cspNonce";
 
 /**
@@ -75,7 +75,7 @@ export function DiffView({ file, contents, wrap }: Props) {
           {newReason ?? describe(contents.new.kind)}.
         </p>
       ) : (
-        <TextDiff oldText={textOf(contents.old)} newText={textOf(contents.new)} wrap={wrap} />
+        <TextDiffWithNote oldText={textOf(contents.old)} newText={textOf(contents.new)} wrap={wrap} />
       )}
     </div>
   );
@@ -92,6 +92,21 @@ function SideHeader({ label, path, missing }: { label: string; path: string; mis
       <span className="path">{visibleText(path)}</span>
       {missing && <span className="muted"> (not in {label})</span>}
     </div>
+  );
+}
+
+/** The text diff, with a note when line endings differ (the diff can't show them). */
+function TextDiffWithNote(props: { oldText: string; newText: string; wrap: boolean }) {
+  // Scans up to two 5 MiB texts: only when they change, not on every render.
+  const note = useMemo(
+    () => lineEndingNote(props.oldText, props.newText),
+    [props.oldText, props.newText],
+  );
+  return (
+    <>
+      {note && <p className="notice line-endings">{note}</p>}
+      <TextDiff {...props} />
+    </>
   );
 }
 

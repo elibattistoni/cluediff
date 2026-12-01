@@ -5,6 +5,8 @@ import {
   errorMessage,
   fileKey,
   formatSize,
+  lineEndingNote,
+  lineEndings,
   notShownReason,
   sideOptions,
   splitPath,
@@ -150,6 +152,37 @@ describe("file helpers", () => {
   it("reads Tauri string errors and Error objects", () => {
     expect(errorMessage("not a git repository")).toBe("not a git repository");
     expect(errorMessage(new Error("boom"))).toBe("boom");
+  });
+});
+
+describe("line endings", () => {
+  it("names the line endings a text uses", () => {
+    expect(lineEndings("a\nb\n")).toBe("LF");
+    expect(lineEndings("a\r\nb\r\n")).toBe("CRLF");
+    expect(lineEndings("a\rb")).toBe("CR");
+    expect(lineEndings("a\r\nb\n")).toBe("mixed");
+    expect(lineEndings("one line")).toBe("none");
+  });
+
+  it("explains a change that is only in line endings", () => {
+    expect(lineEndingNote("a\r\nb\r\n", "a\nb\n")).toBe(
+      "Only line endings changed: A uses CRLF, B uses LF.",
+    );
+    expect(lineEndingNote("a\r\nb\n", "a\nb\r\n")).toBe(
+      "Only line endings changed (both mixed, in different places).",
+    );
+  });
+
+  it("mentions line endings next to other changes", () => {
+    expect(lineEndingNote("a\r\nb\r\n", "a\nc\n")).toBe(
+      "Line endings also changed: A uses CRLF, B uses LF.",
+    );
+  });
+
+  it("says nothing when line endings don't differ or a side has none", () => {
+    expect(lineEndingNote("a\nb\n", "a\nc\n")).toBeNull();
+    expect(lineEndingNote("", "a\r\nb\r\n")).toBeNull();
+    expect(lineEndingNote("same", "same")).toBeNull();
   });
 });
 
