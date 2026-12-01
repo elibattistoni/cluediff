@@ -2443,7 +2443,8 @@ fn previews_refuse_content_that_does_not_match_its_object_id() {
     assert!(err.contains("changed while being read"), "{err}");
 }
 
-/// Only a complete answer for a blob of the expected id and an allowed size.
+/// Only a complete answer for a blob of the expected id and an allowed size;
+/// "missing" is its own answer.
 #[test]
 fn reads_only_a_complete_blob_answer() {
     let oid = "1".repeat(40);
@@ -2453,17 +2454,39 @@ fn reads_only_a_complete_blob_answer() {
         out
     };
     let ok = answer(&format!("{oid} blob 3"), b"abc\n");
-    assert_eq!(blob_content(&ok, &oid), Some(&b"abc"[..]));
+    assert_eq!(parse_batch(&ok, &oid), Answer::Blob(b"abc".to_vec()));
+    let mut limit = vec![b'x'; MAX_FILE_SIZE as usize];
+    let exact = answer(
+        &format!("{oid} blob {MAX_FILE_SIZE}"),
+        &[&limit[..], b"\n"].concat(),
+    );
+    assert_eq!(parse_batch(&exact, &oid), Answer::Blob(limit.clone()));
+    assert_eq!(
+        parse_batch(&answer(&format!("{oid} missing"), b""), &oid),
+        Answer::Missing
+    );
+    limit.push(b'x');
+    let over = answer(
+        &format!("{oid} blob {}", MAX_FILE_SIZE + 1),
+        &[&limit[..], b"\n"].concat(),
+    );
     for wrong in [
         answer(&format!("{oid} tag 3"), b"abc\n"),
         answer(&format!("{oid} blob 4"), b"abc\n"),
         answer(&format!("{oid} blob 3"), b"abcd\n"),
         answer(&format!("{oid} blob 3"), b"abc"),
         answer(&format!("{} blob 3", "2".repeat(40)), b"abc\n"),
-        answer(&format!("{oid} missing"), b""),
-        answer(&format!("{oid} blob {}", MAX_FILE_SIZE + 1), b""),
+        answer(&format!("{} missing", "2".repeat(40)), b""),
+        answer(&format!("{oid} blob {}", usize::MAX), b"abc\n"),
+        answer(&format!("{oid} blob 18446744073709551616"), b"abc\n"),
+        over,
     ] {
-        assert_eq!(blob_content(&wrong, &oid), None, "{:?}", label(&wrong));
+        assert_eq!(
+            parse_batch(&wrong, &oid),
+            Answer::Invalid,
+            "{:?}",
+            label(&wrong[..80.min(wrong.len())])
+        );
     }
 }
 
@@ -2591,4 +2614,51 @@ fn never_reads_a_file_by_its_short_name() {
         let contents = c.file_contents(&f.id()).unwrap();
         assert_ne!(contents.new, text("ignored long\n"), "{}", label(&f.path));
     }
+}
+
+/// A repository object under the id of a snapshot object (here a large
+/// one, so its size would hide the small file) doesn't replace it: a
+/// worktree side reads its own private copy first.
+#[test]
+fn a_worktree_side_reads_its_own_copy_first() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let listed = setup_git_stdin(&s.agent, &["hash-object", "--stdin"], &[], b"untracked\n");
+    let object = |oid: &str| s.repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+    assert!(
+        !object(&listed).exists(),
+        "sanity: only the snapshot has it"
+    );
+    let big = blob(&s.repo, &"x".repeat(MAX_FILE_SIZE as usize + 1));
+    fs::create_dir_all(object(&listed).parent().unwrap()).unwrap();
+    fs::copy(object(&big), object(&listed)).unwrap();
+
+    let untracked = c.file_contents_at("untracked.txt", None).unwrap();
+    assert_eq!(untracked.new, text("untracked\n"));
+}
+
+/// A file of exactly the preview limit is shown; one byte more is too large.
+#[test]
+fn previews_files_up_to_exactly_the_limit() {
+    let s = sample();
+    let limit = "x".repeat(MAX_FILE_SIZE as usize);
+    let over = "y".repeat(MAX_FILE_SIZE as usize + 1);
+    commit_names(
+        &s.repo,
+        "main",
+        "limits",
+        &[],
+        &[(b"limit.txt", &limit), (b"over.txt", &over)],
+    );
+    let c = compare(&s.repo, &rev("main"), &rev("limits")).unwrap();
+    assert_eq!(
+        c.file_contents_at("limit.txt", None).unwrap().new,
+        text(&limit)
+    );
+    assert_eq!(
+        c.file_contents_at("over.txt", None).unwrap().new,
+        FileContent::TooLarge {
+            size: MAX_FILE_SIZE + 1
+        }
+    );
 }

@@ -746,19 +746,29 @@ impl Comparison {
             "160000" => return Ok(submodule(&blob.oid)),
             _ => {}
         }
-        // "<oid> blob <size>", or "<oid> missing" for an object git doesn't
-        // have (e.g. in a partial clone): Whylens never downloads it.
-        let out = self
-            .git()
-            .args(["cat-file", "--batch-check"])
-            .stdin(format!("{}\n", blob.oid).into_bytes())
-            .run()?;
-        let line = output_line(&out);
-        let unexpected = || format!("unexpected git cat-file output: {line:?}");
-        let size: u64 = match line.split(' ').collect::<Vec<_>>()[..] {
-            [_, "blob", size] => size.parse().map_err(|_| unexpected())?,
-            [_, "missing"] => return Err(not_available(path)),
-            _ => return Err(unexpected()),
+        // A worktree side's own objects come from its private snapshot folder
+        // first, where the repository can't put another object under the
+        // same id (see `read_blob`). Anything else (the repository's objects,
+        // which the snapshot didn't need to copy) from the repository plus
+        // the snapshots.
+        let private = side.objects_dir();
+        let mut store = None;
+        let mut info = None;
+        if let Some(dir) = &private
+            && let found @ Info::Blob(_) = self.object_info(Some(dir), &blob.oid)?
+        {
+            store = Some(dir.as_path());
+            info = Some(found);
+        }
+        let info = match info {
+            Some(info) => info,
+            None => self.object_info(None, &blob.oid)?,
+        };
+        let size = match info {
+            Info::Blob(size) => size,
+            // E.g. in a partial clone: Whylens never downloads it.
+            Info::Missing => return Err(not_available(path)),
+            Info::Other(line) => return Err(format!("unexpected git cat-file output: {line:?}")),
         };
         if size > MAX_FILE_SIZE {
             return Ok(FileContent::TooLarge { size });
@@ -768,38 +778,69 @@ impl Comparison {
             // Listed as too large, now small: it changed while being hashed.
             return Err(changed());
         }
-        let bytes = self.read_blob(&blob.oid)?.ok_or_else(changed)?;
-        Ok(classify(bytes))
+        match self.read_blob(store, &blob.oid)? {
+            Answer::Blob(bytes) => Ok(classify(bytes)),
+            Answer::Missing => Err(not_available(path)),
+            Answer::Invalid => Err(changed()),
+        }
     }
 
-    /// The content of blob `oid`, only if it really is that blob: `None`
-    /// when git returns another type, more than [`MAX_FILE_SIZE`] bytes, or
-    /// bytes that don't hash to `oid`; an error when git fails.
+    /// What `cat-file --batch-check` says about `oid`, in `store` only (a
+    /// snapshot's private object folder) or, with `None`, in the repository
+    /// plus the snapshots.
+    fn object_info(&self, store: Option<&Path>, oid: &str) -> Result<Info, String> {
+        let out = self
+            .git_in(store)
+            .args(["cat-file", "--batch-check"])
+            .stdin(format!("{oid}\n").into_bytes())
+            .run()?;
+        let line = output_line(&out);
+        Ok(match line.split(' ').collect::<Vec<_>>()[..] {
+            [found, "blob", size] if found == oid => match size.parse() {
+                Ok(size) => Info::Blob(size),
+                Err(_) => Info::Other(line),
+            },
+            [found, "missing"] if found == oid => Info::Missing,
+            _ => Info::Other(line),
+        })
+    }
+
+    /// The content of blob `oid` from `store` (see [`object_info`]), only
+    /// if it really is that blob: [`Answer::Invalid`] when git returns
+    /// another type, more than [`MAX_FILE_SIZE`] bytes, or bytes that don't
+    /// hash to `oid`; an error when git fails.
     ///
     /// Git doesn't check that an object's content matches its id when it
     /// reads it, and it looks in the repository's own object store before
-    /// the snapshot's: the repository (an agent) can put other bytes under
+    /// the snapshots': the repository (an agent) can put other bytes under
     /// the same id, also after the size was checked. `cat-file --batch`
     /// returns type, size and content in one answer and never follows a tag
     /// (`cat-file blob` would); hashing the content again proves it is the
     /// object the comparison listed.
-    fn read_blob(&self, oid: &str) -> Result<Option<Vec<u8>>, String> {
+    ///
+    /// [`object_info`]: Self::object_info
+    fn read_blob(&self, store: Option<&Path>, oid: &str) -> Result<Answer, String> {
         // "<oid> <type> <size>\n<content>\n"; the header is under 100 bytes.
         let out = self
-            .git()
+            .git_in(store)
             .args(["cat-file", "--batch"])
             .stdin(format!("{oid}\n").into_bytes())
             .max_output(MAX_FILE_SIZE as usize + 256)
             .run()?;
-        let Some(content) = blob_content(&out, oid) else {
-            return Ok(None);
+        let content = match parse_batch(&out, oid) {
+            Answer::Blob(content) => content,
+            other => return Ok(other),
         };
         let hashed = self
             .git()
             .args(["hash-object", "--no-filters", "--stdin"])
-            .stdin(content.to_vec())
+            .stdin(content.clone())
             .run()?;
-        Ok((output_line(&hashed) == oid).then(|| content.to_vec()))
+        Ok(if output_line(&hashed) == oid {
+            Answer::Blob(content)
+        } else {
+            Answer::Invalid
+        })
     }
 
     /// Git in the repository, also reading the snapshots' objects.
@@ -810,20 +851,57 @@ impl Comparison {
             None => git,
         }
     }
+
+    /// [`git`](Self::git), or git reading only the object folder `store`.
+    fn git_in(&self, store: Option<&Path>) -> Git {
+        match store {
+            Some(objects) => Git::new(&self.repo).env("GIT_OBJECT_DIRECTORY", objects),
+            None => self.git(),
+        }
+    }
 }
 
-/// The content in a `cat-file --batch` answer for `oid`, if it is a blob of
-/// at most [`MAX_FILE_SIZE`] bytes and the answer is complete.
-fn blob_content<'a>(out: &'a [u8], oid: &str) -> Option<&'a [u8]> {
-    let newline = out.iter().position(|b| *b == b'\n')?;
-    let header = std::str::from_utf8(&out[..newline]).ok()?;
-    let [found, "blob", size] = header.split(' ').collect::<Vec<_>>()[..] else {
-        return None;
+/// What `cat-file --batch-check` says about an object.
+enum Info {
+    Blob(u64),
+    Missing,
+    /// Another type, or an answer for another id: the whole line.
+    Other(String),
+}
+
+/// What `cat-file --batch` returned for an object.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    /// A blob of at most [`MAX_FILE_SIZE`] bytes, complete.
+    Blob(Vec<u8>),
+    /// Git doesn't have it (any more).
+    Missing,
+    /// Anything else: another type or id, too large, cut short.
+    Invalid,
+}
+
+/// Parses a `cat-file --batch` answer for `oid`: "<oid> <type> <size>\n"
+/// then the content and a newline, or "<oid> missing\n".
+fn parse_batch(out: &[u8], oid: &str) -> Answer {
+    let Some(newline) = out.iter().position(|b| *b == b'\n') else {
+        return Answer::Invalid;
     };
-    let size: usize = size.parse().ok()?;
-    let content = &out[newline + 1..];
-    let complete = content.len() == size + 1 && content.last() == Some(&b'\n');
-    (found == oid && size as u64 <= MAX_FILE_SIZE && complete).then(|| &content[..size])
+    let Ok(header) = std::str::from_utf8(&out[..newline]) else {
+        return Answer::Invalid;
+    };
+    let size = match header.split(' ').collect::<Vec<_>>()[..] {
+        [found, "missing"] if found == oid && out.len() == newline + 1 => return Answer::Missing,
+        [found, "blob", size] if found == oid => size,
+        _ => return Answer::Invalid,
+    };
+    // The limit first: a declared size can be anything.
+    match size.parse::<u64>() {
+        Ok(size) if size <= MAX_FILE_SIZE => match out[newline + 1..].strip_suffix(b"\n") {
+            Some(content) if content.len() as u64 == size => Answer::Blob(content.to_vec()),
+            _ => Answer::Invalid,
+        },
+        _ => Answer::Invalid,
+    }
 }
 
 /// `git diff` with the hardened diff flags, reading extra object directories.

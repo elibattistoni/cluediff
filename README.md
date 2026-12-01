@@ -183,9 +183,12 @@ Decisions:
 - **A preview shows only the object the comparison listed.** Git doesn't check that an
   object's content matches its id when it reads it, and it looks in the repository's
   object store before the snapshot's, so a repository could put other bytes under a
-  listed id. A preview reads type, size and content in one `cat-file --batch` answer
-  (never following a tag), at most 5 MiB, and hashes the content again: if it isn't
-  the listed object, the preview says the file changed and asks for a Refresh.
+  listed id. A worktree side reads its objects from its private snapshot folder first,
+  without the repository's store; only objects the snapshot didn't copy (the repository
+  already had them) come from the repository. A preview reads type, size and content in
+  one `cat-file --batch` answer (never following a tag), at most 5 MiB, and hashes the
+  content again: if it isn't the listed object, the preview says the file changed and
+  asks for a Refresh.
 - **One rule for "binary"**: a NUL byte in the first 8000 bytes, the check git itself
   makes, without the repository's attributes (`binary`, `-diff`): those are the
   repository's to set, and an agent could use them to keep a text change out of the diff.
@@ -257,6 +260,8 @@ The git core is a prototype:
 - A submodule moved to another commit without staging it shows as unchanged.
 - A tracked file whose name changed only in letter case on disk (e.g. `README.md` to
   `Readme.md` on macOS) shows as deleted; `git status` shows it as unchanged.
+- For a branch or commit side, "too large" shows the size the repository reports for
+  the object; a repository could report a false one.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
