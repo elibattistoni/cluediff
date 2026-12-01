@@ -1,29 +1,250 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { createBackend } from "./backend";
+import type { ChangedFile, Side } from "./backend";
+import {
+  KIND_BADGE,
+  type SideOption,
+  defaultSides,
+  errorMessage,
+  fileKey,
+  sideOptions,
+} from "./compare";
+import { DiffView } from "./DiffView";
+import { type AsyncState, useAsync } from "./useAsync";
 import "./App.css";
 
 function App() {
   const backend = useMemo(() => createBackend(), []);
-  const [gitVersion, setGitVersion] = useState<string>("…");
+  const [repo, setRepo] = useState<string | null>(null);
+  const [pickError, setPickError] = useState<string | null>(null);
+  /** Bumped by "Refresh": every list and the open diff load again. */
+  const [refresh, setRefresh] = useState(0);
+  /** The user's A/B choice; `null` means the default. */
+  const [chosenA, setChosenA] = useState<string | null>(null);
+  const [chosenB, setChosenB] = useState<string | null>(null);
+  const [chosenFile, setChosenFile] = useState<string | null>(null);
 
-  useEffect(() => {
-    backend
-      .gitVersion()
-      .then(setGitVersion)
-      .catch((e: unknown) => setGitVersion(`error: ${String(e)}`));
-  }, [backend]);
+  const gitVersion = useAsync(() => backend.gitVersion(), [backend]);
+
+  const openRepo = async () => {
+    setPickError(null);
+    try {
+      const picked = await backend.pickRepo();
+      if (picked === null) return;
+      setRepo(picked);
+      setChosenA(null);
+      setChosenB(null);
+      setChosenFile(null);
+    } catch (error) {
+      setPickError(errorMessage(error));
+    }
+  };
+
+  // Branches and worktrees of the repository: the A/B choices.
+  const repoInfo = useAsync(
+    repo
+      ? () => Promise.all([backend.listWorktrees(repo), backend.listBranches(repo)])
+      : null,
+    [backend, repo, refresh],
+  );
+  const options = repoInfo.status === "ok" ? sideOptions(...repoInfo.data) : [];
+  const defaults =
+    repo && repoInfo.status === "ok" ? defaultSides(repo, ...repoInfo.data) : { a: null, b: null };
+  const findOption = (key: string | null) => options.find((o) => o.key === key);
+  const optionA = findOption(chosenA) ?? findOption(defaults.a);
+  const optionB = findOption(chosenB) ?? findOption(defaults.b);
+  const a = optionA?.side;
+  const b = optionB?.side;
+
+  const files = useAsync(
+    repo && a && b ? () => backend.changedFiles(repo, a, b) : null,
+    [backend, repo, optionA?.key, optionB?.key, refresh],
+  );
+  const fileList = files.status === "ok" ? files.data : [];
+  // The chosen file, else the first one (also after a refresh removed it).
+  const selected = fileList.find((f) => fileKey(f) === chosenFile) ?? fileList[0];
+
+  const contents = useAsync(
+    repo && a && b && selected
+      ? () => backend.fileContents(repo, a, b, selected.path, selected.oldPath ?? undefined)
+      : null,
+    [backend, repo, optionA?.key, optionB?.key, selected && fileKey(selected), refresh],
+  );
 
   return (
-    <main className="shell">
-      <h1>Whylens</h1>
-      <p>Read-only review of what coding agents change in your git repos.</p>
-      <dl>
-        <dt>Backend</dt>
-        <dd>{backend.kind}</dd>
-        <dt>Git</dt>
-        <dd>{gitVersion}</dd>
-      </dl>
-    </main>
+    <div className="app">
+      <header className="toolbar">
+        <button type="button" onClick={openRepo}>
+          Open repository…
+        </button>
+        {repo && (
+          <span className="path repo-path" title={repo}>
+            {folderName(repo)}
+          </span>
+        )}
+        {repo && (
+          <>
+            <SidePicker
+              label="A"
+              options={options}
+              value={optionA}
+              loading={repoInfo.status === "loading"}
+              onChange={setChosenA}
+            />
+            <span className="arrow" aria-hidden>
+              →
+            </span>
+            <SidePicker
+              label="B"
+              options={options}
+              value={optionB}
+              loading={repoInfo.status === "loading"}
+              onChange={setChosenB}
+            />
+            <button type="button" onClick={() => setRefresh((n) => n + 1)}>
+              Refresh
+            </button>
+          </>
+        )}
+        {backend.kind === "demo" && <span className="demo-badge">demo data</span>}
+      </header>
+
+      {pickError && <p className="error">Couldn't open the folder picker: {pickError}</p>}
+      {repoInfo.status === "error" && (
+        <p className="error">Couldn't read the repository: {repoInfo.error}</p>
+      )}
+
+      {!repo ? (
+        <div className="empty">
+          <p>Open a git repository to compare two of its versions side by side.</p>
+          <p className="muted">
+            By default, A is the <code>main</code> branch and B is the worktree you open, with
+            its uncommitted and untracked files.
+          </p>
+          {gitVersion.status === "ok" && <p className="muted path">{gitVersion.data}</p>}
+          {gitVersion.status === "error" && <p className="error">{gitVersion.error}</p>}
+        </div>
+      ) : (
+        <div className="body">
+          <aside className="files" aria-label="Changed files">
+            <FileList
+              state={files}
+              selected={selected}
+              sides={a && b ? [a, b] : null}
+              repoStatus={repoInfo.status}
+              onSelect={(f) => setChosenFile(fileKey(f))}
+            />
+          </aside>
+          <section className="viewer" aria-label="Diff">
+            {!selected ? null : contents.status === "loading" ? (
+              <p className="muted pad">Loading {selected.path}…</p>
+            ) : contents.status === "error" ? (
+              <p className="error">
+                Couldn't read {selected.path}: {contents.error}
+              </p>
+            ) : contents.status === "ok" ? (
+              <DiffView file={selected} contents={contents.data} />
+            ) : null}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Last part of a path: the folder's name. */
+function folderName(path: string): string {
+  return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+}
+
+function SidePicker({
+  label,
+  options,
+  value,
+  loading,
+  onChange,
+}: {
+  label: string;
+  options: SideOption[];
+  value: SideOption | undefined;
+  loading: boolean;
+  onChange: (key: string) => void;
+}) {
+  const groups = ["Worktrees", "Local branches", "Remote branches"] as const;
+  return (
+    <label className="side-picker">
+      <span className="side-badge">{label}</span>
+      <select
+        value={value?.key ?? ""}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={options.length === 0}
+      >
+        {!value && (
+          <option value="">{loading ? "Loading…" : options.length ? "Choose…" : "—"}</option>
+        )}
+        {groups.map((group) => {
+          const inGroup = options.filter((o) => o.group === group);
+          return inGroup.length === 0 ? null : (
+            <optgroup key={group} label={group}>
+              {inGroup.map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.label}
+                </option>
+              ))}
+            </optgroup>
+          );
+        })}
+      </select>
+    </label>
+  );
+}
+
+function FileList({
+  state,
+  selected,
+  sides,
+  repoStatus,
+  onSelect,
+}: {
+  state: AsyncState<ChangedFile[]>;
+  selected: ChangedFile | undefined;
+  sides: [Side, Side] | null;
+  /** Loading the branches and worktrees; an error is shown above. */
+  repoStatus: AsyncState<unknown>["status"];
+  onSelect: (file: ChangedFile) => void;
+}) {
+  if (repoStatus === "loading") return <p className="muted pad">Loading branches and worktrees…</p>;
+  if (repoStatus === "error") return null;
+  if (!sides) return <p className="muted pad">Choose A and B.</p>;
+  if (state.status === "loading" || state.status === "idle") {
+    return <p className="muted pad">Comparing…</p>;
+  }
+  if (state.status === "error") return <p className="error">Couldn't compare: {state.error}</p>;
+  if (state.data.length === 0) return <p className="muted pad">No differences.</p>;
+  return (
+    <>
+      <p className="muted pad count">
+        {state.data.length} changed {state.data.length === 1 ? "file" : "files"}
+      </p>
+      <ul>
+        {state.data.map((file) => (
+          <li key={fileKey(file)}>
+            <button
+              type="button"
+              className={file === selected ? "file selected" : "file"}
+              onClick={() => onSelect(file)}
+              title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+            >
+              <span className={`kind kind-${file.kind}`}>{KIND_BADGE[file.kind]}</span>
+              <span className="path">
+                {file.oldPath && <span className="muted">{file.oldPath} → </span>}
+                {file.path}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
