@@ -834,8 +834,8 @@ fn never_fetches_missing_objects() {
     assert!(err.contains("isn't available locally"), "{err}");
     assert_eq!(object_files(&partial.join(".git")), before);
 
-    // Transports stay blocked even where git ignores GIT_NO_LAZY_FETCH
-    // (older versions): only the protocol allowlist is left here.
+    // Still nothing with the lazy-fetch variable off: the runner's
+    // `--no-lazy-fetch` flag and the protocol allowlist both stand.
     let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
     let err = Git::new(&partial)
         .args(["cat-file", "blob", &oid])
@@ -843,6 +843,13 @@ fn never_fetches_missing_objects() {
         .run()
         .unwrap_err();
     assert!(err.contains("cat-file failed"), "{err}");
+    assert_eq!(object_files(&partial.join(".git")), before);
+
+    // The allowlist alone, with lazy fetching on (plain git): no download.
+    let _ = plain_git(&partial)
+        .args(["cat-file", "blob", &oid])
+        .env("GIT_ALLOW_PROTOCOL", allowed_protocol())
+        .output();
     assert_eq!(object_files(&partial.join(".git")), before);
 }
 
@@ -973,8 +980,8 @@ fn parses_git_versions() {
     assert_eq!(parse_version("git version 2.45.1.windows.1"), Some((2, 45)));
     assert_eq!(parse_version("git version 2.36.0"), Some((2, 36)));
     assert_eq!(parse_version("not git"), None);
-    assert!((2, 35) < MIN_GIT_VERSION);
-    assert!((2, 36) >= MIN_GIT_VERSION);
+    assert!((2, 44) < MIN_GIT_VERSION, "git 2.44 has no --no-lazy-fetch");
+    assert!((2, 45) >= MIN_GIT_VERSION);
     ensure_supported_git().expect("the git on this machine is supported");
 }
 
@@ -1049,13 +1056,22 @@ fn remote_helpers_cannot_run_repository_aliases() {
     assert!(marker.exists(), "sanity: plain git runs the helper alias");
     fs::remove_file(&marker).unwrap();
 
-    // Lazy fetching on, as in a git that ignores GIT_NO_LAZY_FETCH: only
-    // the protocol allowlist stands in the way.
+    // First line: the runner's `--no-lazy-fetch`. The environment here
+    // switches the other protections off (lazy fetch allowed by the
+    // variable, an allowlist that admits the empty helper name).
     let result = Git::new(&partial)
         .args(["cat-file", "blob", &oid])
         .env("GIT_NO_LAZY_FETCH", "0")
+        .env("GIT_ALLOW_PROTOCOL", ":")
         .run();
     assert!(result.is_err());
+    assert_nothing_ran(&marker);
+
+    // Second line: the allowlist alone, with lazy fetching on (plain git).
+    let _ = plain_git(&partial)
+        .args(["cat-file", "blob", &oid])
+        .env("GIT_ALLOW_PROTOCOL", allowed_protocol())
+        .output();
     assert_nothing_ran(&marker);
 }
 

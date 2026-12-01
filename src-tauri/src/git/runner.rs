@@ -14,12 +14,16 @@
 //!   no setting turns off; they fire when git writes an index or a ref, so
 //!   Whylens never writes either in the repository's context (the snapshot
 //!   writes its index in a private git folder, see `snapshot` in `git.rs`);
-//! - **never uses the network and runs no remote helper**:
-//!   `GIT_ALLOW_PROTOCOL` allows one protocol name that no transport or
-//!   helper can have (see [`allowed_protocol`]) and overrides the
+//! - **never uses the network and runs no remote helper**: the only git
+//!   operation Whylens runs that could reach a remote is the lazy fetch of
+//!   a partial clone's missing objects, and `--no-lazy-fetch` (plus
+//!   `GIT_NO_LAZY_FETCH=1`, for git's own subprocesses) turns it off. Git
+//!   older than 2.45 lacks that switch, so Whylens refuses it (an older
+//!   git also writes to the repository's config while trying a lazy
+//!   fetch). As a second line: `GIT_ALLOW_PROTOCOL` allows only a random,
+//!   unguessable protocol name (see [`allowed_protocol`]) and overrides the
 //!   repository's config (which could re-enable a protocol with
-//!   `protocol.<name>.allow`); plus `protocol.allow=never`,
-//!   `GIT_NO_LAZY_FETCH=1` (partial clones, recent git) and
+//!   `protocol.<name>.allow`); plus `protocol.allow=never` and
 //!   `GIT_TERMINAL_PROMPT=0`;
 //! - ignores `GIT_*` variables inherited from the environment;
 //! - has **one deadline** for the whole call, output collection included
@@ -41,9 +45,9 @@ use std::time::{Duration, Instant};
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Maximum bytes read from git's stdout (and stderr) in one call.
 pub(crate) const MAX_OUTPUT: usize = 64 * 1024 * 1024;
-/// Oldest git Whylens supports: `worktree list -z` and a boolean
-/// `core.fsmonitor` both arrived in git 2.36.
-pub(crate) const MIN_GIT_VERSION: (u32, u32) = (2, 36);
+/// Oldest git Whylens supports: `--no-lazy-fetch` arrived in git 2.45
+/// (`worktree list -z` and a boolean `core.fsmonitor` in 2.36).
+pub(crate) const MIN_GIT_VERSION: (u32, u32) = (2, 45);
 
 /// `-c` settings passed to every git call. They override every config file.
 const HARDENED_CONFIG: &[&str] = &[
@@ -70,15 +74,15 @@ const HARDENED_ENV: &[(&str, &str)] = &[
 pub(crate) const DIFF_FLAGS: &[&str] = &["--no-ext-diff", "--no-textconv", "--no-color"];
 
 /// The only entry of `GIT_ALLOW_PROTOCOL`: `whylens_` plus 128 random bits,
-/// new for each app run.
+/// new for each app run. A second line of defence: with lazy fetching off,
+/// git doesn't look for a transport at all.
 ///
-/// An allowlist entry must not match anything a repository can name:
-/// - never empty: a remote URL `::x` asks for a helper with an empty name,
-///   which git runs as its command `remote-`, i.e. a repository alias;
-/// - an `_`: git refuses it in an alias name, so no `remote-<entry>` alias
-///   can exist;
-/// - random: `remote.<name>.vcs` can name any helper, so the entry must be
-///   impossible to guess.
+/// An allowlist entry must not match anything a repository can name. A
+/// remote can ask for any helper (`::x` asks for one with an empty name,
+/// `remote.<name>.vcs` for any name), and git runs helper `<name>` as its
+/// command `remote-<name>`, which the repository can define as an alias.
+/// So the entry is never empty and can't be guessed: the repository can't
+/// read it, and the code that makes it is public but the bits aren't.
 pub(crate) fn allowed_protocol() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(|| {
@@ -182,7 +186,12 @@ impl Git {
         for (key, value) in &self.env {
             cmd.env(key, value);
         }
-        cmd.arg("--no-pager").arg("-C").arg(&self.dir);
+        // `--no-lazy-fetch` also makes an older git fail loudly (unknown
+        // option) instead of fetching.
+        cmd.arg("--no-pager")
+            .arg("--no-lazy-fetch")
+            .arg("-C")
+            .arg(&self.dir);
         for setting in HARDENED_CONFIG {
             cmd.arg("-c").arg(setting);
         }
