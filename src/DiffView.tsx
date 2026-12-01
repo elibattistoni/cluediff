@@ -12,9 +12,15 @@ import { styleNonce } from "./cspNonce";
  */
 const sideExtensions: Extension = [
   lineNumbers(),
-  // CodeMirror's default list misses these bidirectional embeddings and an
-  // isolate: show them as markers too, like the overrides it already marks.
-  highlightSpecialChars({ addSpecialChars: /[\u202a-\u202c\u2068]/ }),
+  // Shown as markers too, on top of CodeMirror's own list: bidirectional
+  // embeddings and an isolate (it already marks the overrides), invisible
+  // operators, Hangul fillers, and the tag characters and supplementary
+  // variation selectors used to hide text in plain sight. Emoji variation
+  // selectors (U+FE00–FE0F) stay unmarked: they are common in ordinary text.
+  highlightSpecialChars({
+    addSpecialChars:
+      /[\u202a-\u202c\u2068\u2060-\u2064\u115f\u1160\u3164\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u,
+  }),
   EditorState.readOnly.of(true),
   EditorView.cspNonce.of(styleNonce() ?? ""),
   EditorView.theme({

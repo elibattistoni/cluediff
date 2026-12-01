@@ -78,8 +78,20 @@ describe("visibleText", () => {
     );
   });
 
+  it("shows soft hyphens, variation selectors, tag characters and Hangul fillers", () => {
+    expect(visibleText("a\u00ADb\uFE0Fc\u{E0061}d\u3164e")).toBe(
+      "a⟨U+00AD⟩b⟨U+FE0F⟩c⟨U+E0061⟩d⟨U+3164⟩e",
+    );
+  });
+
+  it("keeps a literal marker distinguishable from a real hidden character", () => {
+    expect(visibleText("a⟨U+200B⟩b")).not.toBe(visibleText("a\u200Bb"));
+    expect(visibleText("a⟨U+200B⟩b")).toBe("a⟨U+27E8⟩U+200B⟩b");
+  });
+
   it("leaves ordinary names, accents and other scripts alone", () => {
     expect(visibleText("src/città/日本語.ts")).toBe("src/città/日本語.ts");
+    expect(visibleText("notes 😀 ✓.md")).toBe("notes 😀 ✓.md");
   });
 
   it("is applied to branch labels and error messages", () => {

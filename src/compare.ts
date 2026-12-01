@@ -15,17 +15,21 @@ export interface SideOption {
 }
 
 /**
- * Characters that are invisible or change the reading direction: control
- * characters (including line breaks), bidirectional marks, embeddings,
- * overrides and isolates, zero-width characters and the byte order mark.
+ * Characters that are invisible or change the reading direction, by Unicode's
+ * own categories rather than a hand-made list: control characters (including
+ * line breaks), format characters (bidirectional marks, overrides and
+ * isolates, zero-width characters, the byte order mark, the soft hyphen, tag
+ * characters) and every other "default ignorable" one (variation selectors,
+ * Hangul fillers). Plus `⟨` itself, so a name can't fake a marker.
  */
-const HIDDEN_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}⟨]/gu;
 
 /**
  * Text from the repository (file, branch and folder names, git errors) made
  * safe to display: each hidden or direction-changing character becomes a
  * visible `⟨U+202E⟩`, so a name like `invoice<U+202E>fdp.exe` can't pass for
- * `invoiceexe.pdf`. For display only: git calls keep the original value.
+ * `invoiceexe.pdf`. A literal `⟨` becomes `⟨U+27E8⟩`, so the text `⟨U+200B⟩`
+ * in a name still looks different from a real zero-width space. For display only: git calls keep the original value.
  */
 export function visibleText(text: string): string {
   return text.replace(HIDDEN_CHARS, (c) => {
