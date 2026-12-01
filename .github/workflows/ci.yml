@@ -1,0 +1,91 @@
+# Tests and build on macOS, Linux and Windows for every pull request to main.
+# Security: read-only token, no pull_request_target, actions pinned to commit
+# SHAs, checkout without stored credentials.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels its outdated run; runs on main always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Rust tests need git >= 2.45 (--no-lazy-fetch).
+      - name: Check git version
+        shell: bash
+        run: |
+          out=$(git --version)
+          echo "$out"
+          if [[ ! $out =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]]; then
+            echo "::error::can't read the git version from: $out"
+            exit 1
+          fi
+          major=${BASH_REMATCH[1]}
+          minor=${BASH_REMATCH[2]}
+          if (( major < 2 || (major == 2 && minor < 45) )); then
+            echo "::error::git $major.$minor is older than 2.45"
+            exit 1
+          fi
+
+      # Tauri's system libraries (WebKitGTK 4.1, GTK 3), see
+      # https://v2.tauri.app/start/prerequisites/#linux
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Set up Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm packages
+        run: npm ci
+
+      - name: Frontend tests
+        run: npm test
+
+      - name: Type check and build
+        run: npm run build
+
+      - name: Rust tests
+        run: npm run test:rust
