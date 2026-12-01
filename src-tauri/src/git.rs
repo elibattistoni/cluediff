@@ -491,17 +491,22 @@ fn alternates(sides: &[&Resolved]) -> Result<Option<OsString>, String> {
 
 /// The canonical path of the worktree of `repo` at `path`. Rejects any
 /// folder that isn't one of the repository's worktrees.
+///
+/// `path` comes from the page, so it must be exactly a path that
+/// [`list_worktrees`] returned (the UI sends those back unchanged), and it is
+/// matched as a string before anything touches the disk. Opening the page's
+/// path first would tell the page which paths exist, and on Windows a
+/// `\\server\share` path would make the system connect to that server.
 fn find_worktree(repo: &Path, path: &str) -> Result<PathBuf, String> {
     let not_ours = || format!("{path} is not a worktree of this repository");
     // One deadline from the start: listing included.
     let deadline = Instant::now() + WORKTREE_CHECK_BUDGET;
-    let wanted = fs::canonicalize(path).map_err(|e| format!("worktree {path}: {e}"))?;
-    let listed = listed_worktrees(repo, deadline)?
-        .iter()
-        .any(|wt| fs::canonicalize(&wt.path).is_ok_and(|p| p == wanted));
-    if !listed {
+    let listed = listed_worktrees(repo, deadline)?;
+    let Some(listed) = listed.iter().find(|wt| wt.path == path) else {
         return Err(not_ours());
-    }
+    };
+    // From here on, only git's own listing is used, never the page's string.
+    let wanted = fs::canonicalize(&listed.path).map_err(|_| not_ours())?;
     match is_own_worktree(&common_dir(repo, Some(deadline))?, &wanted, deadline) {
         Some(true) => Ok(wanted),
         Some(false) => Err(not_ours()),
