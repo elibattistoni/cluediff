@@ -2436,3 +2436,14 @@ fn reads_only_a_complete_blob_answer() {
         assert_eq!(blob_content(&wrong, &oid), None, "{:?}", label(&wrong));
     }
 }
+
+/// On Windows, `\` and `:` in a git path would name another file (a folder
+/// separator, an NTFS stream or a drive): such a path isn't on disk.
+#[cfg(windows)]
+#[test]
+fn windows_disk_paths_never_split_on_a_backslash_or_colon() {
+    assert_eq!(disk_path(b"dir/file"), Some(PathBuf::from("dir/file")));
+    for path in [&b"dir\\file"[..], b"file:stream", b"C:file", b"a\xff"] {
+        assert_eq!(disk_path(path), None, "{:?}", label(path));
+    }
+}

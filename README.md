@@ -244,8 +244,8 @@ The git core is a prototype:
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,
   and a worktree folder or branch whose name isn't is left out of the A/B lists. File
   names inside a worktree can be any bytes (see "File names are bytes").
-- On Windows, a file committed on Linux with a name that isn't UTF-8 can't exist on
-  disk, so a worktree side shows it as deleted.
+- On Windows, a file committed on Linux with a name that isn't UTF-8, or with `\` or
+  `:` in its name, can't exist on disk, so a worktree side shows it as deleted.
 - A submodule moved to another commit without staging it shows as unchanged.
 - Some further hardening is still open and tracked in the project's task list.
 

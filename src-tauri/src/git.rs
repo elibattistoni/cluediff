@@ -1204,9 +1204,15 @@ fn disk_path(path: &[u8]) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)))
 }
 
+/// On Windows a `\` in a git path would also separate folders (`dir\file`
+/// would read `dir/file`) and a `:` would name an NTFS stream or a drive;
+/// Git for Windows doesn't check such names out either: `None` too.
 #[cfg(not(unix))]
 fn disk_path(path: &[u8]) -> Option<PathBuf> {
-    std::str::from_utf8(path).ok().map(PathBuf::from)
+    std::str::from_utf8(path)
+        .ok()
+        .filter(|p| !p.contains(['\\', ':']))
+        .map(PathBuf::from)
 }
 
 /// The file on disk for a snapshot entry that [`add_from_disk`] found there.
