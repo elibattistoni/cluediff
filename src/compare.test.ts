@@ -12,6 +12,7 @@ import {
   visibleText,
   worktreeOf,
 } from "./compare";
+import { sameDeps } from "./useAsync";
 
 const branch = (name: string, remote = false): Branch => ({
   name,
@@ -139,5 +140,16 @@ describe("file helpers", () => {
   it("reads Tauri string errors and Error objects", () => {
     expect(errorMessage("not a git repository")).toBe("not a git repository");
     expect(errorMessage(new Error("boom"))).toBe("boom");
+  });
+});
+
+describe("sameDeps", () => {
+  it("compares inputs item by item, like React", () => {
+    const backend = {};
+    expect(sameDeps([backend, "repo", 1], [backend, "repo", 1])).toBe(true);
+    expect(sameDeps([backend, "repo", 1], [backend, "repo", 2])).toBe(false);
+    expect(sameDeps([{}], [{}])).toBe(false);
+    expect(sameDeps([NaN], [NaN])).toBe(true);
+    expect(sameDeps([], ["repo"])).toBe(false);
   });
 });
