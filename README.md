@@ -152,7 +152,9 @@ Decisions:
   and handed to git as bytes: an agent swapping a file for a symlink mid-way can't get a
   file from outside the worktree in. The checked bytes go to private staging files that
   one git call hashes, so many new files cost one git process. Files too large to preview
-  (over 5 MiB) are still hashed by path, and previews never show their content. New objects go to a temporary
+  (over 5 MiB) are still hashed by path, and previews never show their content: the
+  object git wrote must still be over 5 MiB, else the file changed while being read and
+  the comparison fails (so it can't be previewed as another file either). New objects go to a temporary
   object directory, and a temporary index builds the tree there. Diffs read the repository plus that directory as an alternate, so every
   A/B combination gets git's own rename detection. Sparse-checkout and submodule entries
   come from the index. The snapshot follows the repository's `core.fileMode` and

@@ -1819,11 +1819,25 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
     assert!(err.contains("changed while being read"), "{err}");
     assert!(tree_state(&objects).is_empty(), "nothing was written");
 
-    // Too large to preview: hashed by path, but marked as unchecked.
+    // Too large to preview, so hashed by path: what git read is small, so
+    // the file changed (here: swapped for a symlink to a small file).
     let big = vec![b'x'; MAX_FILE_SIZE as usize + 1];
     let entries = checked_then_swapped("big.bin", big);
+    let err = hash_entries(&s.agent, &objects, &entries).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+
+    // Still large when hashed: written by path, marked as unchecked.
+    let big = s.agent.join("still-big.bin");
+    write(&big, vec![b'y'; MAX_FILE_SIZE as usize + 1]);
+    let entries = BTreeMap::from([(
+        b"still-big.bin".to_vec(),
+        Entry {
+            mode: "100644",
+            source: Source::File(fs::symlink_metadata(&big).unwrap()),
+        },
+    )]);
     let (_, unchecked) = hash_entries(&s.agent, &objects, &entries).unwrap();
-    assert!(unchecked.contains(b"big.bin".as_slice()));
+    assert!(unchecked.contains(b"still-big.bin".as_slice()));
 }
 
 /// A preview never shows the content of an unchecked file.

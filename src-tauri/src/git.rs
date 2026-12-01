@@ -1353,6 +1353,7 @@ fn hash_entries(
         }
         if !large.is_empty() {
             let written = hash_paths(worktree, Some(objects), &large)?;
+            check_still_large(worktree, objects, &large, &written)?;
             for (path, oid) in large.into_iter().zip(written) {
                 oids.insert(path.clone(), oid);
                 unchecked.insert(path.clone());
@@ -1386,6 +1387,47 @@ fn hash_entries(
         oids.insert(path.clone(), oid);
     }
     Ok((oids, unchecked))
+}
+
+/// Fails unless every object written by path for a file too large to
+/// preview is still larger than [`MAX_FILE_SIZE`]: such an object is never
+/// shown, on either side. A file that shrank while git read it (e.g. swapped
+/// for a symlink to a small file elsewhere) would otherwise be an unchecked
+/// object small enough to preview, also as another file with the same
+/// content.
+fn check_still_large(
+    worktree: &Path,
+    objects: &Path,
+    paths: &[&Vec<u8>],
+    oids: &[String],
+) -> Result<(), String> {
+    let stdin = oids.iter().fold(String::new(), |s, oid| s + oid + "\n");
+    // Only the private folder the objects were written to.
+    let out = Git::new(worktree)
+        .args(["cat-file", "--batch-check"])
+        .env("GIT_OBJECT_DIRECTORY", objects)
+        .stdin(stdin.into_bytes())
+        .run()?;
+    let out = String::from_utf8_lossy(&out);
+    let lines: Vec<&str> = out.lines().collect();
+    if lines.len() != oids.len() {
+        return Err(format!("unexpected git cat-file output: {out:?}"));
+    }
+    for ((path, oid), line) in paths.iter().zip(oids).zip(lines) {
+        let large = match line.split(' ').collect::<Vec<_>>()[..] {
+            [found, "blob", size] => {
+                found == oid && size.parse::<u64>().is_ok_and(|n| n > MAX_FILE_SIZE)
+            }
+            _ => false,
+        };
+        if !large {
+            return Err(format!(
+                "{} changed while being read; try again",
+                label(path)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Private copies of checked content, hashed together by one git call.
