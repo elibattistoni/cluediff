@@ -44,6 +44,11 @@ pub const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
 /// Git's own binary check looks for a NUL byte in the first 8000 bytes.
 const BINARY_CHECK_BYTES: usize = 8000;
 const MAX_COMMITS: u32 = 1000;
+/// Name prefix of the temporary folders that hold worktree snapshots.
+const SNAPSHOT_PREFIX: &str = "whylens-snapshot";
+/// A snapshot folder older than this is a leftover: a snapshot lives only
+/// for one comparison (seconds), so a running comparison is never touched.
+const STALE_SNAPSHOT_AGE: Duration = Duration::from_secs(60 * 60);
 
 /// `-c` settings passed to every git call. They override every config file.
 const HARDENED_CONFIG: &[&str] = &[
@@ -588,7 +593,7 @@ struct Entry {
 /// Turns a worktree's files (tracked, staged, modified, untracked; not
 /// ignored) into a git tree without writing to the repository.
 fn snapshot(worktree: &Path) -> Result<Resolved, String> {
-    let tmp = TempDir::new("whylens-snapshot").map_err(|e| format!("temporary folder: {e}"))?;
+    let tmp = TempDir::new(SNAPSHOT_PREFIX).map_err(|e| format!("temporary folder: {e}"))?;
     let objects = tmp.path().join("objects");
     fs::create_dir(&objects).map_err(|e| format!("temporary folder: {e}"))?;
     let index = tmp.path().join("index");
@@ -1118,6 +1123,48 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Deletes snapshot folders left behind in the system temp folder, e.g. by
+/// a crash or a force quit in the middle of a comparison (then `Drop` never
+/// runs). Called once at app start; returns how many folders were deleted.
+/// Not every OS cleans its temp folder (Windows doesn't), so the app does.
+pub fn remove_stale_snapshots() -> usize {
+    remove_stale_dirs(
+        &std::env::temp_dir(),
+        SNAPSHOT_PREFIX,
+        STALE_SNAPSHOT_AGE,
+        SystemTime::now(),
+    )
+}
+
+/// Deletes the folders in `base` named `<prefix>-…` that are older than
+/// `max_age` at `now`. Symlinks and files are left alone, and folders that
+/// can't be deleted (e.g. another user's, in a shared `/tmp`) are skipped.
+fn remove_stale_dirs(base: &Path, prefix: &str, max_age: Duration, now: SystemTime) -> usize {
+    let Ok(entries) = fs::read_dir(base) else {
+        return 0;
+    };
+    let prefix = format!("{prefix}-");
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let stale = meta
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > max_age);
+        if meta.is_dir() && stale && fs::remove_dir_all(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 #[cfg(test)]

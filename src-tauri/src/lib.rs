@@ -69,6 +69,10 @@ async fn file_contents(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Leftover snapshot folders from a crash; in the background so the
+    // window doesn't wait for it.
+    std::thread::spawn(git::remove_stale_snapshots);
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             git_version,

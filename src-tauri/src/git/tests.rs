@@ -434,6 +434,52 @@ fn rejects_option_like_revisions_and_unknown_worktrees() {
     assert!(err.contains("not a worktree"), "{err}");
 }
 
+// --- Leftover snapshots ---------------------------------------------------
+
+#[test]
+fn removes_only_stale_snapshot_folders() {
+    let tmp = TempDir::new("whylens-test").unwrap();
+    let base = tmp.path();
+    fs::create_dir(base.join("whylens-snapshot-1-2-3")).unwrap();
+    write(&base.join("whylens-snapshot-1-2-3/objects/ab"), "x");
+    write(&base.join("whylens-snapshot-file"), "not a folder");
+    fs::create_dir(base.join("other-folder")).unwrap();
+    let outside = base.join("outside");
+    write(&outside.join("keep.txt"), "keep");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, base.join("whylens-snapshot-link")).unwrap();
+
+    let age = Duration::from_secs(3600);
+    // Fresh folders (a comparison may be running) are kept.
+    assert_eq!(
+        remove_stale_dirs(base, "whylens-snapshot", age, SystemTime::now()),
+        0
+    );
+    assert!(base.join("whylens-snapshot-1-2-3").exists());
+
+    // Two hours later the folder is a leftover; nothing else is touched.
+    let later = SystemTime::now() + Duration::from_secs(2 * 3600);
+    assert_eq!(remove_stale_dirs(base, "whylens-snapshot", age, later), 1);
+    assert!(!base.join("whylens-snapshot-1-2-3").exists());
+    assert!(base.join("whylens-snapshot-file").exists());
+    assert!(base.join("other-folder").exists());
+    assert!(outside.join("keep.txt").exists());
+}
+
+#[test]
+fn a_missing_temp_folder_is_not_an_error() {
+    let missing = Path::new("/no/such/whylens/folder");
+    assert_eq!(
+        remove_stale_dirs(
+            missing,
+            "whylens-snapshot",
+            Duration::ZERO,
+            SystemTime::now()
+        ),
+        0
+    );
+}
+
 // --- Read-only guarantees -------------------------------------------------
 
 /// Every file under `dir` with its size, modification time and content.

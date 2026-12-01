@@ -90,6 +90,10 @@ Decisions:
   `--no-filters`, objects git doesn't have yet go to a temporary object directory, and a
   temporary index builds the tree there. Diffs read the repository plus that directory
   as an alternate, so every A/B combination gets git's own rename detection.
+  The temporary folder (`whylens-snapshot-*` in the system temp folder) lives only for
+  one comparison and is deleted when it ends, also on errors. After a crash or force
+  quit it can stay behind, so at start the app deletes those older than one hour (not
+  every OS cleans its temp folder; Windows doesn't).
   Limits of the prototype: each comparison hashes the whole worktree; content is
   compared without clean filters (e.g. Git LFS files compare as their real content, not
   the pointer); non-UTF-8 paths are shown lossily.
