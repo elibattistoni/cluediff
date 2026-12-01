@@ -1,10 +1,61 @@
-import { MergeView } from "@codemirror/merge";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
-import { EditorView, highlightSpecialChars, lineNumbers } from "@codemirror/view";
+import { type Chunk, getChunks, MergeView } from "@codemirror/merge";
+import { Compartment, EditorState, type Extension, RangeSetBuilder } from "@codemirror/state";
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  highlightSpecialChars,
+  lineNumbers,
+  ViewPlugin,
+  type ViewUpdate,
+} from "@codemirror/view";
 import { useEffect, useMemo, useRef } from "react";
 import type { ChangedFile, FileContents } from "./backend";
-import { lineEndingNote, notShownReason, textOf, visibleText } from "./compare";
+import {
+  changedWordRanges,
+  lineEndingNote,
+  notShownReason,
+  textOf,
+  visibleText,
+} from "./compare";
 import { styleNonce } from "./cspNonce";
+
+const changedWord = Decoration.mark({ class: "wl-changedWord" });
+
+/**
+ * Marks the changed words of each chunk, in place of CodeMirror's
+ * `highlightChanges` (which underlines them). Only chunks with lines on both
+ * sides: in a block that was only added or only deleted, every word changed,
+ * so the line tint alone says it and the text stays easy to read.
+ */
+function changedWordMarks(view: EditorView): DecorationSet {
+  const info = getChunks(view.state);
+  const builder = new RangeSetBuilder<Decoration>();
+  if (!info) return builder.finish();
+  for (const [from, to] of changedWordRanges(info.chunks, info.side === "a")) {
+    builder.add(from, to, changedWord);
+  }
+  return builder.finish();
+}
+
+const changedWords = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    chunks: readonly Chunk[] | undefined;
+    constructor(view: EditorView) {
+      this.decorations = changedWordMarks(view);
+      this.chunks = getChunks(view.state)?.chunks;
+    }
+    update(update: ViewUpdate) {
+      const chunks = getChunks(update.state)?.chunks;
+      if (chunks !== this.chunks) {
+        this.chunks = chunks;
+        this.decorations = changedWordMarks(update.view);
+      }
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+);
 
 /**
  * Both sides are read-only but keep a real selection, so a later version can
@@ -31,7 +82,19 @@ const sideExtensions: Extension = [
       color: "var(--muted)",
       borderRight: "1px solid var(--border)",
     },
+    // Change colors, GitHub-style: A (old) red, B (new) green; whole changed
+    // lines get a light tint, changed words a stronger one on top, with no
+    // underline. Same specificity as CodeMirror's own merge rules (its
+    // `&light` is one class, like this theme's `&`); these win because the
+    // base theme is mounted first.
+    "&.cm-merge-a .cm-changedLine": { backgroundColor: "var(--diff-deleted-line)" },
+    "&.cm-merge-b .cm-changedLine": { backgroundColor: "var(--diff-added-line)" },
+    "&.cm-merge-a .wl-changedWord": { backgroundColor: "var(--diff-deleted-word)", borderRadius: "2px" },
+    "&.cm-merge-b .wl-changedWord": { backgroundColor: "var(--diff-added-word)", borderRadius: "2px" },
+    "&.cm-merge-a .cm-changedLineGutter": { background: "var(--deleted)" },
+    "&.cm-merge-b .cm-changedLineGutter": { background: "var(--added)" },
   }),
+  changedWords,
 ];
 
 /** CodeMirror's merge colors for a light or dark background. */
@@ -135,7 +198,8 @@ function TextDiff({ oldText, newText, wrap }: { oldText: string; newText: string
       b: { doc: newText, extensions: extensions() },
       parent: parent.current,
       gutter: true,
-      highlightChanges: true,
+      // Changed words are marked by `changedWords` instead (no underline).
+      highlightChanges: false,
       collapseUnchanged: { margin: 3, minSize: 6 },
       diffConfig: DIFF_CONFIG,
     });
