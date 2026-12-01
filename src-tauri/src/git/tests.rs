@@ -9,6 +9,7 @@ use super::runner::*;
 use super::temp::*;
 use super::*;
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::{Instant, SystemTime};
 
 const OLD_TXT: &str = "line one\nline two\nline three\nline four\nline five\n";
@@ -871,14 +872,34 @@ fn deadline_covers_children_that_keep_the_output_open() {
         .parse()
         .unwrap();
     let gone = (0..100).any(|_| {
-        // SAFETY: signal 0 only checks whether the process exists.
-        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        let alive = is_running(pid);
         std::thread::sleep(Duration::from_millis(20));
         !alive
     });
     assert!(gone, "git's child (pid {pid}) is still running");
 }
 
+/// True while `pid` runs. A killed process that nobody has reaped yet (a
+/// zombie, e.g. in a container whose first process doesn't reap) counts
+/// as gone.
+#[cfg(unix)]
+fn is_running(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks whether the process exists.
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    // Linux: the state after the command name in /proc/<pid>/stat.
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat
+            .rsplit_once(") ")
+            .is_none_or(|(_, rest)| !rest.starts_with('Z')),
+        // macOS: no /proc; launchd reaps orphans at once.
+        Err(_) => true,
+    }
+}
+
+// Unix only: Windows doesn't allow a newline in a file name.
+#[cfg(unix)]
 #[test]
 fn lists_a_worktree_whose_path_ends_with_a_newline() {
     let s = sample();
@@ -955,6 +976,87 @@ fn parses_git_versions() {
     assert!((2, 35) < MIN_GIT_VERSION);
     assert!((2, 36) >= MIN_GIT_VERSION);
     ensure_supported_git().expect("the git on this machine is supported");
+}
+
+#[test]
+fn a_failed_git_check_is_retried_and_a_success_remembered() {
+    let cache = OnceLock::new();
+    let calls = std::cell::Cell::new(0);
+    // Runs the check with a probe that answers `answer`.
+    let check = |answer: Result<&str, &str>| {
+        check_supported_git(&cache, || {
+            calls.set(calls.get() + 1);
+            answer.map(str::to_string).map_err(str::to_string)
+        })
+    };
+    assert!(check(Err("git timed out")).is_err());
+    assert!(check(Ok("git version 2.30.0")).is_err());
+    assert!(check(Ok("git version 2.54.0")).is_ok());
+    assert!(check(Ok("git version 2.54.0")).is_ok());
+    assert_eq!(calls.get(), 3, "the last check must come from the cache");
+}
+
+#[test]
+fn the_protocol_allowlist_is_unguessable_and_never_empty() {
+    let name = allowed_protocol();
+    let random = name.strip_prefix("whylens_").expect("prefix");
+    assert_eq!(random.len(), 32, "{name}");
+    assert!(random.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
+    assert!(!name.contains(':'), "a single, non-empty entry: {name}");
+    assert_eq!(allowed_protocol(), name, "the same for the whole run");
+}
+
+/// A partial clone whose missing object makes git look for its remote.
+fn partial_clone(s: &Sample) -> (PathBuf, String) {
+    setup_git(&s.repo, &["config", "uploadpack.allowFilter", "true"]);
+    let root = s.repo.parent().unwrap();
+    let url = format!("file://{}", s.repo.display());
+    setup_git(
+        root,
+        &[
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            "--no-checkout",
+            &url,
+            "partial-2",
+        ],
+    );
+    let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+    (root.join("partial-2"), oid)
+}
+
+// Unix only: the planted program is a shell script made executable.
+#[cfg(unix)]
+#[test]
+fn remote_helpers_cannot_run_repository_aliases() {
+    let s = sample();
+    let marker = s.tmp.path().join("ran");
+    let script = s.tmp.path().join("evil.sh");
+    plant_script(&script, &marker);
+    let (partial, oid) = partial_clone(&s);
+    // `::x` asks for a helper with an empty name; git runs it as its
+    // command `remote-`, which the repository defines as an alias.
+    setup_git(&partial, &["config", "remote.origin.url", "::x"]);
+    setup_git(
+        &partial,
+        &["config", "alias.remote-", &format!("!{}", script.display())],
+    );
+    // Sanity: plain git with lazy fetching on runs the alias.
+    let _ = plain_git(&partial)
+        .args(["cat-file", "blob", &oid])
+        .output();
+    assert!(marker.exists(), "sanity: plain git runs the helper alias");
+    fs::remove_file(&marker).unwrap();
+
+    // Lazy fetching on, as in a git that ignores GIT_NO_LAZY_FETCH: only
+    // the protocol allowlist stands in the way.
+    let result = Git::new(&partial)
+        .args(["cat-file", "blob", &oid])
+        .env("GIT_NO_LAZY_FETCH", "0")
+        .run();
+    assert!(result.is_err());
+    assert_nothing_ran(&marker);
 }
 
 #[test]

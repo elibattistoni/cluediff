@@ -14,14 +14,17 @@
 //!   no setting turns off; they fire when git writes an index or a ref, so
 //!   Whylens never writes either in the repository's context (the snapshot
 //!   writes its index in a private git folder, see `snapshot` in `git.rs`);
-//! - **never uses the network**: `GIT_ALLOW_PROTOCOL` is an allowlist that
-//!   matches no protocol and overrides the repository's config (which could
-//!   re-enable one with `protocol.<name>.allow`); plus
-//!   `protocol.allow=never`, `GIT_NO_LAZY_FETCH=1` (partial clones) and
+//! - **never uses the network and runs no remote helper**:
+//!   `GIT_ALLOW_PROTOCOL` allows one protocol name that no transport or
+//!   helper can have (see [`allowed_protocol`]) and overrides the
+//!   repository's config (which could re-enable a protocol with
+//!   `protocol.<name>.allow`); plus `protocol.allow=never`,
+//!   `GIT_NO_LAZY_FETCH=1` (partial clones, recent git) and
 //!   `GIT_TERMINAL_PROMPT=0`;
 //! - ignores `GIT_*` variables inherited from the environment;
-//! - has **one deadline** for the whole call, output collection included;
-//!   on timeout the process (on Unix its whole process group) is killed;
+//! - has **one deadline** for the whole call, output collection included
+//!   (and optionally a shared deadline for a series of calls); on timeout
+//!   the process (on Unix its whole process group) is killed;
 //! - caps git's output, so a huge answer can't exhaust memory.
 
 use super::temp::private_dir;
@@ -54,10 +57,8 @@ const HARDENED_CONFIG: &[&str] = &[
 ];
 
 /// Environment set on every git call, after removing all inherited `GIT_*`.
+/// (`GIT_ALLOW_PROTOCOL` is set separately: see [`allowed_protocol`].)
 const HARDENED_ENV: &[(&str, &str)] = &[
-    // A list of two empty protocol names: no real protocol is allowed. Not
-    // an empty value, which some platforms drop from the environment.
-    ("GIT_ALLOW_PROTOCOL", ":"),
     ("GIT_OPTIONAL_LOCKS", "0"),
     ("GIT_NO_LAZY_FETCH", "1"),
     ("GIT_TERMINAL_PROMPT", "0"),
@@ -68,6 +69,30 @@ const HARDENED_ENV: &[(&str, &str)] = &[
 /// Flags for every `git diff`: no external diff tool, no textconv.
 pub(crate) const DIFF_FLAGS: &[&str] = &["--no-ext-diff", "--no-textconv", "--no-color"];
 
+/// The only entry of `GIT_ALLOW_PROTOCOL`: `whylens_` plus 128 random bits,
+/// new for each app run.
+///
+/// An allowlist entry must not match anything a repository can name:
+/// - never empty: a remote URL `::x` asks for a helper with an empty name,
+///   which git runs as its command `remote-`, i.e. a repository alias;
+/// - an `_`: git refuses it in an alias name, so no `remote-<entry>` alias
+///   can exist;
+/// - random: `remote.<name>.vcs` can name any helper, so the entry must be
+///   impossible to guess.
+pub(crate) fn allowed_protocol() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        // `RandomState` is seeded from the OS's random generator.
+        use std::hash::BuildHasher;
+        let state = std::collections::hash_map::RandomState::new();
+        format!(
+            "whylens_{:016x}{:016x}",
+            state.hash_one(1u8),
+            state.hash_one(2u8)
+        )
+    })
+}
+
 /// One hardened git call.
 pub(crate) struct Git {
     dir: PathBuf,
@@ -75,6 +100,8 @@ pub(crate) struct Git {
     env: Vec<(OsString, OsString)>,
     stdin: Option<Vec<u8>>,
     timeout: Duration,
+    /// A deadline shared with other calls (e.g. one check of many).
+    deadline: Option<Instant>,
     max_output: usize,
 }
 
@@ -87,6 +114,7 @@ impl Git {
             env: Vec::new(),
             stdin: None,
             timeout: DEFAULT_TIMEOUT,
+            deadline: None,
             max_output: MAX_OUTPUT,
         }
     }
@@ -143,6 +171,7 @@ impl Git {
         for (key, value) in HARDENED_ENV {
             cmd.env(key, value);
         }
+        cmd.env("GIT_ALLOW_PROTOCOL", allowed_protocol());
         for (key, value) in &self.env {
             cmd.env(key, value);
         }
@@ -173,7 +202,16 @@ impl Git {
     /// timeout, or when the output is larger than the cap.
     pub(crate) fn run(self) -> Result<Vec<u8>, String> {
         let name = self.name();
-        let timed_out = || format!("git {name} timed out after {}s", self.timeout.as_secs_f32());
+        let now = Instant::now();
+        let deadline = match self.deadline {
+            Some(shared) => shared.min(now + self.timeout),
+            None => now + self.timeout,
+        };
+        let allowed = deadline.saturating_duration_since(now);
+        let timed_out = || format!("git {name} timed out after {}s", allowed.as_secs_f32());
+        if allowed.is_zero() {
+            return Err(timed_out());
+        }
         let mut cmd = self.command()?;
         cmd.stdin(if self.stdin.is_some() {
             Stdio::piped()
@@ -183,7 +221,6 @@ impl Git {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-        let deadline = Instant::now() + self.timeout;
         let mut child = cmd.spawn().map_err(|e| format!("could not run git: {e}"))?;
 
         // Pipes are drained in threads so git never blocks on a full pipe.
@@ -204,13 +241,13 @@ impl Git {
             match has_exited(&mut child) {
                 Ok(true) => break,
                 Ok(false) => {}
-                Err(e) => {
-                    kill(&mut child);
-                    return Err(format!("git {name}: {e}"));
-                }
+                // Git's state is unknown (e.g. someone else reaped it): its
+                // pid may already belong to another process, so nothing is
+                // signalled.
+                Err(e) => return Err(format!("git {name}: {e}")),
             }
             if Instant::now() >= deadline {
-                kill(&mut child);
+                kill(child);
                 return Err(timed_out());
             }
             thread::sleep(pause);
@@ -223,7 +260,7 @@ impl Git {
             rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
         };
         let (Ok(stdout), Ok(stderr)) = (collect(&stdout), collect(&stderr)) else {
-            kill(&mut child);
+            kill(child);
             return Err(timed_out());
         };
         // Git has exited: this only collects its status.
@@ -277,17 +314,23 @@ fn has_exited(child: &mut Child) -> std::io::Result<bool> {
     let pid = libc::id_t::from(child.id());
     // SAFETY: an all-zero siginfo_t is valid; waitid only writes into it.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    // SAFETY: plain system call on our own child, with a valid pointer.
-    let rc = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            pid,
-            &mut info,
-            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-        )
-    };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error());
+    loop {
+        // SAFETY: plain system call on our own child, with a valid pointer.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if rc == 0 {
+            break;
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
     }
     // With WNOHANG, si_pid stays 0 while the child is still running.
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -303,8 +346,12 @@ fn has_exited(child: &mut Child) -> std::io::Result<bool> {
     child.try_wait().map(|status| status.is_some())
 }
 
-/// Kills git and, on Unix, every process in its group, then reaps git.
-fn kill(child: &mut Child) {
+/// Kills git and, on Unix, every process in its group. Only call it while
+/// git is known to be unreaped (running, or exited and seen by
+/// `has_exited`): then the group id still belongs to git's group. Git is
+/// reaped in the background, so a process stuck in the kernel can't hold
+/// up the caller.
+fn kill(mut child: Child) {
     #[cfg(unix)]
     if let Ok(pid) = i32::try_from(child.id()) {
         // SAFETY: plain system call. The group id is git's own pid (set
@@ -315,7 +362,9 @@ fn kill(child: &mut Child) {
         }
     }
     let _ = child.kill();
-    let _ = child.wait();
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
 }
 
 /// Returns the output of `git --version`, e.g. `git version 2.50.1`.
@@ -329,14 +378,22 @@ pub fn version() -> Result<String, String> {
 /// (e.g. git not installed yet, or a timeout), the next call checks again.
 pub(crate) fn ensure_supported_git() -> Result<(), String> {
     static SUPPORTED: OnceLock<()> = OnceLock::new();
-    if SUPPORTED.get().is_some() {
+    check_supported_git(&SUPPORTED, version)
+}
+
+/// [`ensure_supported_git`] with the cache and the version probe passed in.
+pub(crate) fn check_supported_git(
+    supported: &OnceLock<()>,
+    probe: impl FnOnce() -> Result<String, String>,
+) -> Result<(), String> {
+    if supported.get().is_some() {
         return Ok(());
     }
-    let v = version()?;
+    let v = probe()?;
     let (major, minor) = MIN_GIT_VERSION;
     match parse_version(&v) {
         Some(found) if found >= MIN_GIT_VERSION => {
-            let _ = SUPPORTED.set(());
+            let _ = supported.set(());
             Ok(())
         }
         _ => Err(format!(
