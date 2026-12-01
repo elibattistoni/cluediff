@@ -117,8 +117,9 @@ Decisions:
   and has one deadline for the whole call, after which git (on Unix its whole process
   group) is killed. Diffs also override the repository's config: paths always from the
   top (`diff.relative` could make the list and the preview name different files),
-  submodule changes always listed, git's default rename limit. The module comment lists
-  each setting and why.
+  submodule changes always listed, git's default rename limit, git's own order
+  (`diff.orderFile` could reorder the list, and a missing order file would break every
+  comparison). The module comment lists each setting and why.
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
@@ -138,8 +139,9 @@ Decisions:
   Checking all listed worktrees has one 30-second budget: running out is an error, never a
   shorter list. The budget also covers resolving each listed path (`canonicalize`, which
   runs outside git): it runs in a helper thread, so a folder on a network drive that
-  doesn't answer can't stall the app. Once 8 such threads are stuck, new resolutions fail
-  at once instead of piling up threads.
+  doesn't answer can't stall the app. Each helper thread holds a permit until it ends, at
+  most 32 at once, so repeated Refreshes against a hung drive can't pile up threads; when
+  none is free, the check is an error, never a shorter list.
 - **Comparison: A and B are both git trees.** A side is a revision (branch, tag, commit;
   use a branch's full ref, e.g. `refs/heads/main`) or a worktree, with its uncommitted
   and untracked files (ignored files are left out, like `git status`). A worktree
@@ -148,8 +150,9 @@ Decisions:
   but only to learn which content the repository already has. New content, the only
   content that goes into the snapshot, is read by Whylens itself with the checks below
   and handed to git as bytes: an agent swapping a file for a symlink mid-way can't get a
-  file from outside the worktree in. Files too large to preview (over 5 MiB) are still
-  hashed by path, and previews never show their content. New objects go to a temporary
+  file from outside the worktree in. The checked bytes go to private staging files that
+  one git call hashes, so many new files cost one git process. Files too large to preview
+  (over 5 MiB) are still hashed by path, and previews never show their content. New objects go to a temporary
   object directory, and a temporary index builds the tree there. Diffs read the repository plus that directory as an alternate, so every
   A/B combination gets git's own rename detection. Sparse-checkout and submodule entries
   come from the index. The snapshot follows the repository's `core.fileMode` and
@@ -163,7 +166,8 @@ Decisions:
   file in between: newer changes show after **Refresh**. `file_contents` reads only a file
   of that comparison's list, with its listed old path. The app keeps the 4 comparisons
   started last (not finished last: a slow, outdated comparison can't push out the one on
-  screen); an older id gets "out of date; press Refresh".
+  screen); an older id gets "out of date; press Refresh", and so does a comparison that
+  newer ones already pushed out by the time it finishes.
 - **One rule for "binary"**: a NUL byte in the first 8000 bytes, the check git itself
   makes, without the repository's attributes (`binary`, `-diff`): those are the
   repository's to set, and an agent could use them to keep a text change out of the diff.
