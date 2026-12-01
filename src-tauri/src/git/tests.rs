@@ -2670,3 +2670,69 @@ fn previews_files_up_to_exactly_the_limit() {
         }
     );
 }
+
+// --- Review round 3 of PR #8 ----------------------------------------------------
+
+/// A folder is listed only after it was checked not to be a symlink: a
+/// tracked file under a symlinked folder never makes Whylens list the
+/// folder it points to (here one that can't be listed, which would fail
+/// the comparison).
+#[cfg(unix)]
+#[test]
+fn never_lists_a_folder_outside_the_worktree() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sample();
+    let outside = s.tmp.path().join("outside");
+    write(&outside.join("file.txt"), "outside\n");
+    std::os::unix::fs::symlink(&outside, s.agent.join("linked")).unwrap();
+    track_without_file(&s.agent, "linked/file.txt", "tracked\n");
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o700)).unwrap();
+    let c = result.unwrap();
+    assert!(
+        !summary(c.files())
+            .iter()
+            .any(|f| f.contains("linked/file.txt") && f.starts_with("Added")),
+        "{:?}",
+        summary(c.files())
+    );
+}
+
+/// A folder whose files can be opened by name but that can't be listed is
+/// an error, not a folder of deleted files.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cant_be_listed_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sample();
+    write(&s.agent.join("locked/file.txt"), "locked\n");
+    setup_git(&s.agent, &["add", "locked/file.txt"]);
+    let locked = s.agent.join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o100)).unwrap();
+    let listable = fs::read_dir(&locked).is_ok();
+    let result = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    if listable {
+        eprintln!("running as root: every folder can be listed, nothing to check");
+        return;
+    }
+    let err = result.err().expect("an error, not a deleted file");
+    assert!(err.contains("can't list folder"), "{err}");
+}
+
+/// With `core.precomposeUnicode=false` git keeps each Unicode spelling as
+/// its own name: a tracked composed name doesn't open the ignored file
+/// spelled decomposed (macOS opens either spelling).
+#[test]
+fn keeps_unicode_spellings_apart_when_git_does() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "core.precomposeUnicode", "false"]);
+    write(&s.agent.join("cafe\u{301}.log"), "ignored accent\n");
+    track_without_file(&s.agent, "caf\u{e9}.log", "tracked\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    for f in c.files() {
+        let contents = c.file_contents(&f.id()).unwrap();
+        assert_ne!(contents.new, text("ignored accent\n"), "{}", label(&f.path));
+    }
+}

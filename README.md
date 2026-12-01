@@ -208,8 +208,11 @@ Decisions:
   finds a file by another name: on a case-insensitive file system (macOS and Windows by
   default) a tracked `SECRET.LOG` opens an ignored `secret.log`, and Windows also opens a
   file by its 8.3 short name, without trailing dots or spaces, or a device (`CON`). On
-  macOS names are compared in composed Unicode (NFC), as git reports them, because the
-  disk may keep the decomposed form. On Unix, when Whylens reads a file itself, it also checks that the file
+  macOS, when git composes names (`core.precomposeUnicode`, its default there), a name
+  also matches the one entry whose composed form (NFC) it is, because the disk may keep
+  the decomposed form; otherwise names must match byte for byte. Symlinked folders are
+  checked before any folder is listed, so no folder outside the worktree is listed, and
+  a folder that can't be listed is an error, not a folder of deleted files. On Unix, when Whylens reads a file itself, it also checks that the file
   it opened is the one it checked before (an agent may be changing files while Whylens
   reads). In a preview, files over 5 MiB come back as "too large", binary files as
   "binary".
@@ -257,6 +260,8 @@ The git core is a prototype:
   names inside a worktree can be any bytes (see "File names are bytes").
 - On Windows, a file committed on Linux with a name that isn't UTF-8, or with `\` or
   `:` in its name, can't exist on disk, so a worktree side shows it as deleted.
+- A worktree folder that holds listed files but can't be listed (e.g. execute-only
+  permissions) makes the comparison fail with an error.
 - A submodule moved to another commit without staging it shows as unchanged.
 - A tracked file whose name changed only in letter case on disk (e.g. `README.md` to
   `Readme.md` on macOS) shows as deleted; `git status` shows it as unchanged.

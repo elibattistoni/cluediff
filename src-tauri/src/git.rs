@@ -1185,6 +1185,10 @@ struct Checkout {
     /// `core.symlinks`: when false, git checks a symlink out as a plain file
     /// holding its target, and still counts it as a symlink.
     symlinks: bool,
+    /// `core.precomposeUnicode` (macOS): git names files in composed Unicode
+    /// (NFC) whatever form the disk keeps. When false, git keeps each
+    /// spelling as it is (see [`spelled_exactly`]).
+    precompose: bool,
 }
 
 impl Checkout {
@@ -1193,6 +1197,8 @@ impl Checkout {
             // No executable bit to trust on Windows.
             file_mode: cfg!(unix) && config_bool(worktree, "core.fileMode", true)?,
             symlinks: config_bool(worktree, "core.symlinks", true)?,
+            precompose: cfg!(target_os = "macos")
+                && config_bool(worktree, "core.precomposeUnicode", false)?,
         })
     }
 }
@@ -1234,9 +1240,16 @@ fn add_from_disk(
     let Some(relative) = disk_path(path) else {
         return Ok(());
     };
+    // Symlinked folders first: the name check lists folders, and must never
+    // list one outside the worktree.
     if !is_safe_relative(&relative)
-        || !spelled_exactly(worktree, &relative, &mut lookups.listings)
         || has_symlink_parent(worktree, &relative, &mut lookups.symlink_dirs)
+        || !spelled_exactly(
+            worktree,
+            &relative,
+            checkout.precompose,
+            &mut lookups.listings,
+        )?
     {
         return Ok(());
     }
@@ -1273,55 +1286,98 @@ fn add_from_disk(
 struct Lookups {
     /// Whether a folder is a symlink (see [`has_symlink_parent`]).
     symlink_dirs: HashMap<PathBuf, bool>,
-    /// A folder's entry names (see [`spelled_exactly`]); `None` if it
-    /// can't be listed.
-    listings: HashMap<PathBuf, Option<HashSet<OsString>>>,
+    /// A folder's complete listing (see [`spelled_exactly`]); `None` when
+    /// the folder doesn't exist (or isn't a folder).
+    listings: HashMap<PathBuf, Option<Listing>>,
 }
 
-/// True when every part of `relative` is the name of an entry of its folder,
+/// The entry names of one folder.
+struct Listing {
+    names: HashSet<OsString>,
+    /// How many entries have each composed (NFC) name; macOS only.
+    composed: HashMap<OsString, usize>,
+}
+
+/// Whether every part of `relative` is the name of an entry of its folder,
 /// spelled exactly as git names it. Opening a path also finds a file by
 /// another name: on a case-insensitive file system (macOS and Windows by
 /// default) `SECRET.LOG` opens the ignored `secret.log`, and Windows also
 /// opens a file by its 8.3 short name (`LONGFI~1.TXT`), without trailing
 /// dots or spaces, or a device (`CON`). None of those is an entry's own
 /// name, so such a path counts as not on disk, like a deleted file.
+///
+/// With `precompose` (macOS, `core.precomposeUnicode`), git names files in
+/// composed Unicode while the disk may keep the decomposed form (`e` +
+/// accent): a name also matches the one entry whose composed form it is.
+/// Two entries with that composed form (a normalization-sensitive volume)
+/// match neither.
+///
+/// A folder that exists but can't be listed completely is an error, not a
+/// missing file: its files may still be readable by name. The caller checks
+/// for symlinked folders first, so only folders inside the worktree are
+/// listed.
 fn spelled_exactly(
     worktree: &Path,
     relative: &Path,
-    listings: &mut HashMap<PathBuf, Option<HashSet<OsString>>>,
-) -> bool {
+    precompose: bool,
+    listings: &mut HashMap<PathBuf, Option<Listing>>,
+) -> Result<bool, String> {
     let mut dir = worktree.to_path_buf();
     for component in relative.components() {
         let Component::Normal(name) = component else {
-            return false;
+            return Ok(false);
         };
-        let names = listings.entry(dir.clone()).or_insert_with(|| {
-            let entries = fs::read_dir(&dir).ok()?;
-            Some(
-                entries
-                    .filter_map(Result::ok)
-                    .map(|e| name_key(&e.file_name()))
-                    .collect(),
-            )
-        });
-        if !names
-            .as_ref()
-            .is_some_and(|names| names.contains(&name_key(name)))
-        {
-            return false;
+        if !listings.contains_key(&dir) {
+            let listing = list_folder(&dir)?;
+            listings.insert(dir.clone(), listing);
+        }
+        let Some(listing) = &listings[&dir] else {
+            return Ok(false);
+        };
+        let found = listing.names.contains(name)
+            || (precompose && listing.composed.get(&composed(name)) == Some(&1));
+        if !found {
+            return Ok(false);
         }
         dir.push(name);
     }
-    true
+    Ok(true)
 }
 
-/// A file name as compared with its folder's listing: as it is, except on
-/// macOS, where git names files in composed Unicode (NFC, its
-/// `core.precomposeUnicode` default) while the disk may keep the decomposed
-/// form (`e` + accent): both sides are composed. The file system treats the
-/// two forms as one name, so this lets no other file in.
+/// The complete listing of `dir`; `None` when it doesn't exist or isn't a
+/// folder, an error when it can't be listed completely.
+fn list_folder(dir: &Path) -> Result<Option<Listing>, String> {
+    let cant_list = |e: io::Error| format!("can't list folder {}: {e}", dir.display());
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(cant_list(e)),
+    };
+    let mut listing = Listing {
+        names: HashSet::new(),
+        composed: HashMap::new(),
+    };
+    for entry in entries {
+        let name = entry.map_err(cant_list)?.file_name();
+        if cfg!(target_os = "macos") {
+            *listing.composed.entry(composed(&name)).or_default() += 1;
+        }
+        listing.names.insert(name);
+    }
+    Ok(Some(listing))
+}
+
+/// `name` in composed Unicode (NFC), as git reports names on macOS by
+/// default; a name that isn't UTF-8 as it is.
 #[cfg(target_os = "macos")]
-fn name_key(name: &std::ffi::OsStr) -> OsString {
+fn composed(name: &std::ffi::OsStr) -> OsString {
     match name.to_str() {
         Some(name) => icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
             .normalize(name)
@@ -1332,7 +1388,7 @@ fn name_key(name: &std::ffi::OsStr) -> OsString {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn name_key(name: &std::ffi::OsStr) -> OsString {
+fn composed(name: &std::ffi::OsStr) -> OsString {
     name.to_owned()
 }
 
