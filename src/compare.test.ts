@@ -7,6 +7,7 @@ import {
   formatSize,
   notShownReason,
   sideOptions,
+  splitPath,
   textOf,
   worktreeOf,
 } from "./compare";
@@ -35,7 +36,8 @@ describe("sideOptions", () => {
       ["Local branches", "rev:refs/heads/main"],
       ["Remote branches", "rev:refs/remotes/origin/main"],
     ]);
-    expect(options[2].label).toBe("detached at ccccccc (/code/app/nested)");
+    expect(options[1].label).toBe("agent/x · app-agent");
+    expect(options[2].label).toBe("detached at ccccccc · nested");
   });
 });
 
@@ -80,6 +82,15 @@ describe("defaultSides", () => {
   it("uses the main worktree for B when the folder is outside every worktree", () => {
     expect(defaultSides("/elsewhere", worktrees, []).b).toBe("wt:/code/app");
     expect(defaultSides("/elsewhere", [], [])).toEqual({ a: null, b: null });
+  });
+});
+
+describe("splitPath", () => {
+  it("splits the name from its folder", () => {
+    expect(splitPath("src/a/b.ts")).toEqual({ name: "b.ts", dir: "src/a" });
+    expect(splitPath("README.md")).toEqual({ name: "README.md", dir: "" });
+    expect(splitPath("/code/app-agent/")).toEqual({ name: "app-agent", dir: "/code" });
+    expect(splitPath("C:\\code\\app")).toEqual({ name: "app", dir: "C:\\code" });
   });
 });
 

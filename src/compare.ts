@@ -24,7 +24,7 @@ export function sideOptions(worktrees: Worktree[], branches: Branch[]): SideOpti
   const fromWorktree = (w: Worktree): SideOption => {
     const side: Side = { kind: "worktree", path: w.path };
     const what = w.branch ?? (w.head ? `detached at ${w.head.slice(0, 7)}` : "no commits");
-    return { key: sideKey(side), label: `${what} (${w.path})`, group: "Worktrees", side };
+    return { key: sideKey(side), label: `${what} · ${splitPath(w.path).name}`, group: "Worktrees", side };
   };
   const fromBranch = (b: Branch): SideOption => {
     const side: Side = { kind: "rev", rev: b.refname };
@@ -85,6 +85,17 @@ export function defaultSides(
     a: branchA ? sideKey({ kind: "rev", rev: branchA.refname }) : null,
     b: worktreeB ? sideKey({ kind: "worktree", path: worktreeB.path }) : null,
   };
+}
+
+/**
+ * A path's last part and the folder before it: `src/a/b.ts` gives
+ * `{ name: "b.ts", dir: "src/a" }`. Handles `/` and `\\`.
+ */
+export function splitPath(path: string): { name: string; dir: string } {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (cut < 0) return { name: trimmed || path, dir: "" };
+  return { name: trimmed.slice(cut + 1), dir: trimmed.slice(0, cut) };
 }
 
 /** One-letter badge, as in `git status --short`. */

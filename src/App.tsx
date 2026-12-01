@@ -8,6 +8,7 @@ import {
   errorMessage,
   fileKey,
   sideOptions,
+  splitPath,
 } from "./compare";
 import { DiffView } from "./DiffView";
 import { type AsyncState, useAsync } from "./useAsync";
@@ -79,7 +80,7 @@ function App() {
         </button>
         {repo && (
           <span className="path repo-path" title={repo}>
-            {folderName(repo)}
+            {splitPath(repo).name}
           </span>
         )}
         {repo && (
@@ -152,10 +153,6 @@ function App() {
   );
 }
 
-/** Last part of a path: the folder's name. */
-function folderName(path: string): string {
-  return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
-}
 
 function SidePicker({
   label,
@@ -236,15 +233,29 @@ function FileList({
               title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
             >
               <span className={`kind kind-${file.kind}`}>{KIND_BADGE[file.kind]}</span>
-              <span className="path">
-                {file.oldPath && <span className="muted">{file.oldPath} → </span>}
-                {file.path}
-              </span>
+              <FileName file={file} />
             </button>
           </li>
         ))}
       </ul>
     </>
+  );
+}
+
+/**
+ * The file's name first, then its folder in grey, so the name stays visible
+ * when the row is cut. A rename also shows the old name.
+ */
+function FileName({ file }: { file: ChangedFile }) {
+  const { name, dir } = splitPath(file.path);
+  const old = file.oldPath ? splitPath(file.oldPath) : null;
+  const oldLabel = old && (old.dir === dir ? old.name : file.oldPath);
+  return (
+    <span className="path file-name">
+      {name}
+      {dir && <span className="muted"> {dir}</span>}
+      {oldLabel && <span className="muted"> ← {oldLabel}</span>}
+    </span>
   );
 }
 
