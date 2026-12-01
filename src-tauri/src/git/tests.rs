@@ -1872,6 +1872,40 @@ fn stuck_path_resolutions_are_capped() {
     assert!(err.contains("took too long"), "{err}");
 }
 
+/// A repository's `diff.orderFile` can't reorder the list, and a missing
+/// order file doesn't break every comparison.
+#[test]
+fn the_repository_cannot_reorder_or_break_the_list() {
+    let s = sample();
+    let order = s.tmp.path().join("order");
+    write(&order, "new.txt\n");
+    setup_git(&s.repo, &["config", "diff.orderFile", &git_path(&order)]);
+    let first = |files: &[ChangedFile]| files[0].path.clone();
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-only", "main", "feature"])
+            .lines()
+            .next(),
+        Some("new.txt"),
+        "sanity: plain git follows the order file"
+    );
+    let files = changed_files(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(first(&files), "a.txt");
+
+    let missing = s.tmp.path().join("no-such-order-file");
+    setup_git(&s.repo, &["config", "diff.orderFile", &git_path(&missing)]);
+    assert!(
+        !plain_git(&s.repo)
+            .args(["diff", "--name-only", "main", "feature"])
+            .output()
+            .unwrap()
+            .status
+            .success(),
+        "sanity: plain git fails"
+    );
+    let files = changed_files(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_FEATURE);
+}
+
 /// Like git, only the owner's execute bit makes a file executable.
 #[cfg(unix)]
 #[test]

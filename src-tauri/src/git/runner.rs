@@ -80,7 +80,10 @@ const HARDENED_ENV: &[(&str, &str)] = &[
 /// repository's top, never relative to the opened folder
 /// (`diff.relative`), which would also leave files out; changed submodules
 /// always listed (`diff.ignoreSubmodules`, `submodule.<name>.ignore` could
-/// hide them); git's default rename limit (`diff.renameLimit`).
+/// hide them); git's default rename limit (`diff.renameLimit`); git's own
+/// order (`diff.orderFile` could reorder the list, and a missing order file
+/// would make every comparison fail; Git for Windows reads `/dev/null` as
+/// `nul`).
 pub(crate) const DIFF_FLAGS: &[&str] = &[
     "--no-ext-diff",
     "--no-textconv",
@@ -88,6 +91,7 @@ pub(crate) const DIFF_FLAGS: &[&str] = &[
     "--no-relative",
     "--ignore-submodules=none",
     "-l1000",
+    "-O/dev/null",
 ];
 
 /// The only entry of `GIT_ALLOW_PROTOCOL`: `whylens_` plus 128 random bits,
