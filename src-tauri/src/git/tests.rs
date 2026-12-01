@@ -2096,7 +2096,15 @@ fn commit_names(repo: &Path, parent: &str, branch: &str, remove: &[&[u8]], add: 
     let index = repo.parent().unwrap().join(format!("{branch}.index"));
     // As git reads it: on Windows, without the `\\?\` prefix.
     let index_path = git_path(&index);
-    let env = [("GIT_INDEX_FILE", OsStr::new(&index_path))];
+    // Git for Windows refuses names with `\` by default (`core.protectNTFS`):
+    // `read-tree` fails and `update-index` skips them silently. A test may
+    // need them, so the setting is off for every call that handles names.
+    let env = [
+        ("GIT_INDEX_FILE", OsStr::new(&index_path)),
+        ("GIT_CONFIG_COUNT", OsStr::new("1")),
+        ("GIT_CONFIG_KEY_0", OsStr::new("core.protectNTFS")),
+        ("GIT_CONFIG_VALUE_0", OsStr::new("false")),
+    ];
     setup_git_stdin(repo, &["read-tree", parent], &env, b"");
     let mut info = Vec::new();
     for path in remove {
@@ -2116,16 +2124,7 @@ fn commit_names(repo: &Path, parent: &str, branch: &str, remove: &[&[u8]], add: 
         info.extend_from_slice(path);
         info.push(0);
     }
-    // Git for Windows refuses names with `\` by default (`core.protectNTFS`)
-    // and `update-index` then skips them silently: a test may need them.
-    let args = [
-        "-c",
-        "core.protectNTFS=false",
-        "update-index",
-        "-z",
-        "--index-info",
-    ];
-    setup_git_stdin(repo, &args, &env, &info);
+    setup_git_stdin(repo, &["update-index", "-z", "--index-info"], &env, &info);
     let listed = setup_git_stdin(repo, &["ls-files", "-z"], &env, b"");
     for (path, _) in add {
         let wanted = String::from_utf8_lossy(path);
