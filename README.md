@@ -49,6 +49,16 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend). |
 | `npm run tauri build -- --bundles app` | Builds `src-tauri/target/release/bundle/macos/Whylens.app`. |
 
+In the app: **Open repository…** picks a folder (any worktree of the repository). A
+defaults to the `main` branch (else `master`) and B to the worktree you opened, with its
+uncommitted and untracked files; both dropdowns also list the other worktrees and the
+local and remote branches. Pick a file on the left to see A and B side by side.
+**Refresh** reloads the branches, the file list and the open diff.
+
+To check the built app's Content Security Policy without bundling, run
+`npm run tauri build -- --debug --no-bundle` and start
+`src-tauri/target/debug/whylens`: unlike `tauri dev`, it uses the production `csp`.
+
 ## Test
 
 | Command | What it runs |
@@ -63,6 +73,11 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 
 ```
 src/                  React + TypeScript UI (Vite)
+  App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
+  DiffView.tsx        Side-by-side diff (CodeMirror merge view)
+  compare.ts          A/B options, defaults and labels (no React; tested)
+  cspNonce.ts         Style nonce for CodeMirror under the strict CSP
+  useAsync.ts         Loading/error state of backend calls
   backend/            The only way the UI reaches git
     types.ts          Backend interface
     tauri.ts          Tauri adapter: calls Rust commands
@@ -72,7 +87,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/git/runner.rs   The hardened git runner (every git call goes through it)
   src/git/temp.rs     Private temporary folders and their cleanup
   src/git/tests.rs    Tests on a sample repo with two worktrees
-  src/lib.rs          Tauri commands
+  src/lib.rs          Tauri commands, including the folder picker
   build.rs            Allow-list of app commands
   capabilities/       What the window may call
 ```
@@ -132,13 +147,28 @@ Decisions:
   window may call only what `capabilities/default.json` grants: the app's own commands,
   no core permissions. No shell, filesystem or opener plugin. To add a command: register
   it in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the
-  capability. Add individual core permissions (e.g. `core:event:allow-listen`) only when
+  capability. The only command that isn't read-only git is `pick_repo`: it opens the
+  system folder picker (the `rfd` crate) and returns only the picked path. It replaces
+  `tauri-plugin-dialog`, which would add `tauri-plugin-fs` and a dialog API whose options
+  the page controls. Add individual core permissions (e.g. `core:event:allow-listen`) only when
   the UI needs them, never `core:default`.
 - **Commands don't block the main thread.** Tauri runs a command without `async` on the
   main thread, so commands are `async` and run git in `spawn_blocking`.
 - **Strict CSP**, set in `tauri.conf.json`: the built app allows only its own files and
   Tauri's IPC origin. `devCsp` adds inline styles and the Vite websocket for
   `tauri dev` only.
+- **CodeMirror's styles use a nonce, not `'unsafe-inline'`.** CodeMirror adds `<style>`
+  tags at run time, which the strict CSP blocks. Tauri gives every `<style>` tag in
+  `index.html` a random nonce on each load and adds it to `style-src`, so `index.html`
+  has an empty `<style></style>`; `src/cspNonce.ts` reads its nonce and CodeMirror puts
+  it on its own tags. Keep that empty tag. `tauri dev` doesn't show a missing nonce (its
+  `devCsp` allows inline styles): check with the debug build above.
+- **Diff renderer: CodeMirror 6 merge view** (`@codemirror/merge`), not Monaco: about
+  1.5 MB installed instead of about 80 MB, no web workers, and it works under the strict
+  CSP. Both sides are read-only editors that keep a real selection, for selecting lines
+  to "ask why" later. A long detailed diff gives up after 2 s and falls back to a rougher
+  one. CodeMirror packages are pinned to exact versions, with `overrides` in
+  `package.json` for their shared dependencies.
 
 ## Known limits
 
@@ -154,3 +184,10 @@ The git core is a prototype:
 - The "binary" flag in the list follows git's attributes; the preview looks only at the
   content.
 - Some further hardening is still open and tracked in the project's task list.
+
+The diff viewer is a first version:
+
+- No syntax highlighting yet.
+- Refresh rebuilds the open diff, so its scroll position resets.
+- A defaults to the local `main` branch, which may be behind `origin/main` if it was
+  never pulled; pick `origin/main` in A to compare with the remote.
