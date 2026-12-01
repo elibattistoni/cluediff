@@ -59,6 +59,16 @@ describe("worktreeOf", () => {
     const win: Worktree[] = [{ path: "C:\\code\\app", head: null, branch: null, main: true }];
     expect(worktreeOf("C:\\code\\app\\src", win)?.path).toBe("C:\\code\\app");
   });
+
+  it("matches a picker path with backslashes to git's forward slashes", () => {
+    const git: Worktree[] = [
+      { path: "C:/src/app", head: null, branch: "main", main: true },
+      { path: "C:/src/app-agent", head: null, branch: "agent", main: false },
+    ];
+    expect(worktreeOf("C:\\src\\app-agent", git)?.path).toBe("C:/src/app-agent");
+    expect(worktreeOf("C:\\src\\app-agent\\", git)?.path).toBe("C:/src/app-agent");
+    expect(worktreeOf("C:\\src\\app-other", git)).toBeUndefined();
+  });
 });
 
 describe("defaultSides", () => {

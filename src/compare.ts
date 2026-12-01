@@ -63,20 +63,28 @@ export function sideOptions(worktrees: Worktree[], branches: Branch[]): SideOpti
   ];
 }
 
-/** Path without trailing separators, for comparisons. */
-function trimSeparators(path: string): string {
-  return path.replace(/[\\/]+$/, "");
+/**
+ * Path for comparisons: `/` as the only separator, none at the end. On
+ * Windows the folder picker gives `C:\\src\\app` while git lists `C:/src/app`.
+ */
+function comparablePath(path: string): string {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
 /**
  * The worktree that contains `folder`: the one with the longest path that is
  * `folder` itself or one of its parents. `undefined` when none does.
+ *
+ * The comparison is by text. `pick_repo` resolves symlinks on macOS and Linux
+ * so the picked path matches git's; a folder picked with a different letter
+ * case than on disk (case-insensitive volumes) still doesn't match, and B
+ * then falls back to the main worktree.
  */
 export function worktreeOf(folder: string, worktrees: Worktree[]): Worktree | undefined {
-  const target = trimSeparators(folder);
+  const target = comparablePath(folder);
   const contains = (w: Worktree) => {
-    const root = trimSeparators(w.path);
-    return target === root || target.startsWith(`${root}/`) || target.startsWith(`${root}\\`);
+    const root = comparablePath(w.path);
+    return target === root || target.startsWith(`${root}/`);
   };
   return worktrees
     .filter(contains)

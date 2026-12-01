@@ -82,11 +82,21 @@ async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<String>, Strin
     else {
         return Ok(None);
     };
-    folder
-        .path()
-        .to_str()
+    let path = real_path(folder.path().to_path_buf());
+    path.to_str()
         .map(|path| Some(path.to_owned()))
         .ok_or_else(|| "the folder's path is not valid UTF-8".to_owned())
+}
+
+/// The picked folder with symlinks resolved, as git lists worktrees (e.g.
+/// `/private/tmp/x` for `/tmp/x` on macOS), so the UI can find which
+/// worktree was opened. Unchanged when it can't be resolved. Not on Windows,
+/// where `canonicalize` returns `\\?\` paths that git doesn't use.
+fn real_path(path: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        return path;
+    }
+    std::fs::canonicalize(&path).unwrap_or(path)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -107,4 +117,27 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::real_path;
+
+    #[test]
+    fn real_path_resolves_symlinks_and_keeps_unresolvable_paths() {
+        let base = std::env::temp_dir().join(format!("whylens-real-path-{}", std::process::id()));
+        let real = base.join("repo");
+        let link = base.join("link");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let resolved = real_path(link.clone());
+        assert_eq!(resolved, std::fs::canonicalize(&real).unwrap());
+        assert_ne!(resolved, link);
+
+        let missing = base.join("missing");
+        assert_eq!(real_path(missing.clone()), missing);
+
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }
