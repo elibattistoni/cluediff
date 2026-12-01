@@ -149,34 +149,78 @@ export function textOf(content: FileContent): string {
 
 export type LineEndings = "LF" | "CRLF" | "CR" | "mixed" | "none";
 
+const LF = 10;
+const CR = 13;
+
 /** Which line endings a text uses. */
 export function lineEndings(text: string): LineEndings {
-  const found = new Set<string>();
-  for (const match of text.matchAll(/\r\n|\r|\n/g)) {
-    found.add(match[0] === "\r\n" ? "CRLF" : match[0] === "\r" ? "CR" : "LF");
-    if (found.size > 1) return "mixed";
+  // Most files have no `\r` at all: two fast searches instead of a scan.
+  if (!text.includes("\r")) return text.includes("\n") ? "LF" : "none";
+  let found: LineEndings = "none";
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    let kind: LineEndings;
+    if (c === LF) kind = "LF";
+    else if (c !== CR) continue;
+    else if (text.charCodeAt(i + 1) === LF) {
+      kind = "CRLF";
+      i++;
+    } else kind = "CR";
+    if (found !== "none" && found !== kind) return "mixed";
+    found = kind;
   }
-  const [only] = found;
-  return (only as LineEndings | undefined) ?? "none";
+  return found;
+}
+
+/** Length of the line break at `i` (`\r\n` is 2), or 0 when there is none. */
+function breakAt(text: string, i: number): number {
+  const c = text.charCodeAt(i);
+  if (c === LF) return 1;
+  if (c !== CR) return 0;
+  return text.charCodeAt(i + 1) === LF ? 2 : 1;
+}
+
+/** Same text once `\r\n`, `\r` and `\n` count as the same line break. No copies. */
+function sameIgnoringLineEndings(a: string, b: string): boolean {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const x = breakAt(a, i);
+    const y = breakAt(b, j);
+    if (x && y) {
+      i += x;
+      j += y;
+    } else if (x || y || a.charCodeAt(i) !== b.charCodeAt(j)) {
+      return false;
+    } else {
+      i++;
+      j++;
+    }
+  }
+  return i === a.length && j === b.length;
 }
 
 /**
  * A note about line endings, or `null`. The diff view can't show them:
  * CodeMirror reads `\r\n`, `\r` and `\n` all as line breaks, so a file whose
- * only change is CRLF → LF would show no difference at all.
+ * only change is CRLF → LF would show no difference at all. Other changes
+ * only get a note when the two sides use different kinds of line endings:
+ * moving endings around inside a file that is mixed on both sides isn't
+ * detected.
  */
 export function lineEndingNote(oldText: string, newText: string): string | null {
   if (oldText === newText) return null;
+  // Only `\n` on both sides: nothing to say.
+  if (!oldText.includes("\r") && !newText.includes("\r")) return null;
   const a = lineEndings(oldText);
   const b = lineEndings(newText);
-  const unify = (text: string) => text.replace(/\r\n?/g, "\n");
-  if (unify(oldText) === unify(newText)) {
+  if (sameIgnoringLineEndings(oldText, newText)) {
     return a === b
       ? `Only line endings changed (both ${a}, in different places).`
       : `Only line endings changed: A uses ${a}, B uses ${b}.`;
   }
   if (a !== b && a !== "none" && b !== "none") {
-    return `Line endings also changed: A uses ${a}, B uses ${b}.`;
+    return `Line endings differ: A uses ${a}, B uses ${b}.`;
   }
   return null;
 }

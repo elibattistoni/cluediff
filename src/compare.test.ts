@@ -158,8 +158,18 @@ describe("line endings", () => {
 
   it("mentions line endings next to other changes", () => {
     expect(lineEndingNote("a\r\nb\r\n", "a\nc\n")).toBe(
-      "Line endings also changed: A uses CRLF, B uses LF.",
+      "Line endings differ: A uses CRLF, B uses LF.",
     );
+    // One CRLF line added to an LF file: no existing ending changed.
+    expect(lineEndingNote("a\nb\n", "a\nb\nc\r\n")).toBe(
+      "Line endings differ: A uses LF, B uses mixed.",
+    );
+  });
+
+  it("treats a lone \\r and a final line without a break correctly", () => {
+    expect(lineEndingNote("a\rb", "a\nb")).toBe("Only line endings changed: A uses CR, B uses LF.");
+    expect(lineEndingNote("a\r\n", "a")).toBeNull();
+    expect(lineEndingNote("a\r\nb", "a\nbc")).toBe("Line endings differ: A uses CRLF, B uses LF.");
   });
 
   it("says nothing when line endings don't differ or a side has none", () => {
