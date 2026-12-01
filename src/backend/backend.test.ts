@@ -74,9 +74,28 @@ describe("demo backend", () => {
     expect(renamed.old).toEqual(renamed.new);
     expect(renamed.new.kind).toBe("text");
 
-    const { comparison: back } = await backend.changedFiles(DEMO_REPO_ID, agentBranch, main);
-    const added = await backend.fileContents(back, "src/utils.ts", "src/math.ts");
-    expect(added.new.kind).toBe("text");
+    const back = await backend.changedFiles(DEMO_REPO_ID, agentBranch, main);
+    const reverse = back.files.find((f) => f.kind === "renamed");
+    expect(reverse).toEqual({ kind: "renamed", path: "src/utils.ts", oldPath: "src/math.ts" });
+    const undone = await backend.fileContents(back.comparison, "src/utils.ts", "src/math.ts");
+    expect(undone).toEqual(renamed);
+
+    // `src/login.test.ts` exists only in the agent's worktree.
+    const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
+    const agent: Side = { kind: "worktree", path: worktrees[1].path };
+    const gone = await backend.changedFiles(DEMO_REPO_ID, agent, agentBranch);
+    expect(gone.files).toContainEqual({ kind: "deleted", path: "src/login.test.ts", oldPath: null });
+    const deleted = await backend.fileContents(gone.comparison, "src/login.test.ts");
+    expect(deleted.old.kind).toBe("text");
+    expect(deleted.new).toEqual({ kind: "missing" });
+  });
+
+  it("can't be tricked into reading another file by changing the returned list", async () => {
+    const { comparison, files } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    files[0].path = "README.md";
+    await expect(backend.fileContents(comparison, "README.md")).rejects.toThrow(
+      /not a changed file/,
+    );
   });
 
   it("reads only files the comparison listed, like the real backend", async () => {

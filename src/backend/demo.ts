@@ -203,7 +203,9 @@ export function createDemoBackend(): Backend {
       const files = diffSnapshots(before, after);
       next += 1;
       const id = `comparison-${next}` as ComparisonId;
-      kept.push({ id, a: before, b: after, files });
+      // The kept list is the allowlist for previews: the caller gets copies,
+      // so changing them can't unlock another file.
+      kept.push({ id, a: before, b: after, files: files.map((f) => ({ ...f })) });
       if (kept.length > KEPT) kept.shift();
       return { comparison: id, files };
     },
