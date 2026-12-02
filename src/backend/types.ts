@@ -5,7 +5,7 @@
  * - `demo`: fake data inside the browser. Powers the static online demo and
  *   lets the UI run with `npm run dev` without Tauri.
  *
- * Every method is read-only: Whylens never writes to a repository.
+ * Every method is read-only: ClueDiff never writes to a repository.
  * `pickRepo` only opens a folder picker.
  * `repo` is the id `pickRepo` returned, never a path: the backend only reads
  * folders the user picked.

@@ -144,7 +144,7 @@ describe("demo backend", () => {
   });
 
   it("rejects repository ids it never issued, and paths", async () => {
-    for (const forged of ["repo-9", "", "/demo/whylens", "toString"] as RepoId[]) {
+    for (const forged of ["repo-9", "", "/demo/cluediff", "toString"] as RepoId[]) {
       await expect(backend.listBranches(forged)).rejects.toThrow(/unknown repository/);
       await expect(backend.listWorktrees(forged)).rejects.toThrow(/unknown repository/);
       await expect(backend.listCommits(forged, "main")).rejects.toThrow(/unknown repository/);
