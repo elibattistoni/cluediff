@@ -209,8 +209,17 @@ pub fn run() {
             file_contents,
             pick_repo,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Dropping the kept comparisons deletes their snapshot folders.
+            // Without this a normal quit left them behind until a later
+            // start removed them (unused for over an hour).
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                drop(app.state::<Comparisons<Comparison>>().clear());
+            }
+        });
 }
 
 #[cfg(test)]

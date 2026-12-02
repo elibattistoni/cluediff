@@ -3,10 +3,10 @@
 Read-only desktop app to review what coding agents change in git repos, and ask them why.
 
 Whylens never writes to a repository: no edit, stage, commit, checkout or merge, and not
-even the index (one known exception: see "Known limits"). Files come from git objects
-(`git cat-file`) or from the worktree on disk.
+even the index. Files come from git objects (`git cat-file`) or from the worktree on disk.
 
-Status: early development (R0.1). macOS only, run from source.
+Status: early development (R0.1). macOS only, run from source or as a local, unsigned
+build (see "Build the macOS app").
 
 ## Setup (macOS)
 
@@ -29,7 +29,8 @@ Requirements:
 - `git` 2.45 or newer on the `PATH` (`git --version`): Whylens needs its
   `--no-lazy-fetch` switch and refuses older versions with a clear error. Recent macOS
   (Xcode Command Line Tools) has a new enough git; some Linux distributions ship an older
-  one (e.g. Ubuntu 24.04 has 2.43) and need a newer git first.
+  one (e.g. Ubuntu 24.04 has 2.43) and need a newer git first. The built app, started
+  from Finder, may use another git than your terminal: see "Which git the app uses".
 
 Then:
 
@@ -47,7 +48,7 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | --- | --- |
 | `npm run tauri dev` | Desktop app with hot reload, real git. |
 | `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend). |
-| `npm run tauri build -- --bundles app` | Builds `src-tauri/target/release/bundle/macos/Whylens.app`. |
+| `npm run tauri build` | Builds the macOS app and disk image (see "Build the macOS app"). |
 
 In the app: **Open repository…** picks a folder (any worktree of the repository). A
 defaults to the `main` branch (else `master`) and B to the worktree you opened, with its
@@ -59,6 +60,48 @@ long lines instead of scrolling each side sideways; the app remembers the choice
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start
 `src-tauri/target/debug/whylens`: unlike `tauri dev`, it uses the production `csp`.
+
+## Build the macOS app
+
+```sh
+npm run tauri build
+```
+
+It writes two files under `src-tauri/target/release/bundle/` (about 1.5 minutes on an
+Apple Silicon Mac):
+
+- `macos/Whylens.app` (about 4.3 MB): the app; drag it to Applications.
+- `dmg/Whylens_<version>_aarch64.dmg` (about 2.1 MB): a disk image with the app
+  (`aarch64` = Apple Silicon). `npm run tauri build -- --bundles app` builds only the app.
+
+The build is **not signed with a Developer ID and not notarized** (that needs the paid
+Apple Developer Program; it belongs to R1.0). It only carries the ad hoc signature the
+linker adds. A build made on your own Mac opens normally. A copy downloaded or sent from
+another Mac is blocked the first time, and since macOS 15 right-click → **Open** no
+longer gets past that: try to open the app once, then go to System Settings → Privacy &
+Security and click **Open Anyway** (only for a copy you trust).
+
+**Which git the app uses.** The app runs `git` from its `PATH`. Started from Finder or
+the Dock, an app gets the system's `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), not the
+one your shell sets up in `~/.zshrc`, so it uses `/usr/bin/git` (from the Xcode Command
+Line Tools). Check it with `/usr/bin/git --version`: it must be 2.45 or newer, else
+Whylens refuses to compare. If only a git you installed yourself (e.g. Homebrew) is new
+enough, start the app from Terminal, where it gets your shell's `PATH`:
+`/Applications/Whylens.app/Contents/MacOS/whylens`.
+
+### Tested build (R0.1)
+
+Built and checked by hand on 2 Dec 2026, on macOS 27.2.1 (Apple Silicon, arm64) with
+git 2.54.0, from commit `62030f7` plus this build's changes:
+
+- Comparisons of a branch with a worktree, a worktree with a branch and two branches:
+  the expected changed and untracked files, and the expected side-by-side diffs.
+- Keyboard only (macOS "Keyboard navigation" on): every control and every file of the
+  list is reached with Tab and works with Space, Enter and the arrow keys.
+- No writes: the size, modification time and content hash of every file of the test
+  repository and its worktree were the same before and after.
+- Quitting (after the previews had loaded) deletes the snapshot folders of the kept
+  comparisons.
 
 ## Test
 
@@ -239,10 +282,16 @@ Decisions:
   (`whylens-<uid>` on Unix, where Whylens uses it only if it belongs to the user and is
   closed to others). A snapshot folder lives as long as its comparison is kept (see the
   previews above) and is deleted when it is dropped, also on errors. Each preview marks
-  it as used (an `in-use` file's time). After a crash or force quit it can stay behind, so
-  at start the app deletes snapshot folders unused for over an hour (not every OS cleans
-  its temp folder; Windows doesn't). If that removes the folder of a comparison another
-  window still shows, its previews ask for a Refresh.
+  it as used (an `in-use` file's time). Quitting the app drops every kept comparison
+  (`RunEvent::Exit` in `lib.rs`, on the main thread). This cleanup is best effort: a
+  folder can stay behind after a crash or force quit, for a comparison still being built
+  or a preview still reading when the app quits (the process can end first), or when
+  deleting fails. So at start the app deletes snapshot folders unused for over an hour;
+  a folder left by a quit a moment ago waits for a later start. The OS doesn't
+  reliably clean its temp folder (macOS and Windows' Storage Sense only sometimes do).
+  If the start-up cleanup removes the folder of a comparison another window still shows,
+  its previews ask for a Refresh. Deleting large folders at quit is synchronous; how long
+  it takes on a large worktree isn't measured yet.
 - **A worktree file is read only if git lists it** (tracked or untracked, not ignored),
   only under its own name, never through a symlink (at the end of the path or in a
   parent folder), and never from a FIFO or device. "Its own name": every part of the

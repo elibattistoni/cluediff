@@ -87,6 +87,17 @@ impl<T> Comparisons<T> {
             .ok_or_else(|| "this comparison is out of date; press Refresh".to_owned())
     }
 
+    /// Removes every kept comparison and returns them, so the caller decides
+    /// where they are dropped (and their snapshot folders deleted). A
+    /// comparison a preview is still reading lives until that preview ends.
+    pub fn clear(&self) -> Vec<Arc<T>> {
+        self.lock()
+            .kept
+            .drain(..)
+            .map(|(_, _, comparison)| comparison)
+            .collect()
+    }
+
     /// A panic while the lock was held can't leave the list half-written
     /// (every change is one insert or pop), so a poisoned lock is still
     /// usable.
@@ -161,6 +172,19 @@ mod tests {
             let err = kept.get(&ComparisonId(forged.to_owned())).unwrap_err();
             assert!(err.contains("out of date"), "{forged}: {err}");
         }
+    }
+
+    #[test]
+    fn clear_hands_back_every_kept_comparison() {
+        let kept = Comparisons::default();
+        let ids: Vec<ComparisonId> = (0..KEPT).map(|n| add(&kept, n).0).collect();
+        let mut cleared: Vec<usize> = kept.clear().iter().map(|c| **c).collect();
+        cleared.sort();
+        assert_eq!(cleared, (0..KEPT).collect::<Vec<_>>());
+        for id in &ids {
+            assert!(kept.get(id).unwrap_err().contains("out of date"));
+        }
+        assert!(kept.clear().is_empty());
     }
 
     #[test]
