@@ -2502,7 +2502,16 @@ fn reads_only_a_complete_blob_answer() {
 #[test]
 fn windows_disk_paths_never_split_on_a_backslash_or_colon() {
     assert_eq!(disk_path(b"dir/file"), Some(PathBuf::from("dir/file")));
-    for path in [&b"dir\\file"[..], b"file:stream", b"C:file", b"a\xff"] {
+    for path in [
+        &b"dir\\file"[..],
+        b"file:stream",
+        b"C:file",
+        b"a\xff",
+        b"CON/file.txt",
+        b"dir./file.txt",
+        b"dir /file.txt",
+        b"src/nul.txt",
+    ] {
         assert_eq!(disk_path(path), None, "{:?}", label(path));
     }
 }
