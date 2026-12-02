@@ -4283,6 +4283,41 @@ fn a_pack_folder_link_in_another_letter_case_is_found() {
     assert!(err.contains("doesn't follow it"), "{err}");
 }
 
+/// `extensions.submodulePathConfig` only says where submodules keep their
+/// git folders, which ClueDiff never opens: such a repository opens.
+#[test]
+fn accepts_the_submodule_path_extension() {
+    let s = sample();
+    let config = s.repo.join(".git/config");
+    let text = fs::read_to_string(&config).unwrap()
+        + "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tsubmodulePathConfig = true\n";
+    fs::write(&config, text).unwrap();
+    run_everything(&s);
+}
+
+/// Reflog revisions (`HEAD@{1}`) resolve as in git: the view copies the
+/// reflogs, the common ones and each worktree's own.
+#[test]
+fn reflog_revisions_resolve() {
+    let s = sample();
+    // A second entry in the agent worktree's own reflog (`HEAD@{0}`
+    // resolves even without one).
+    setup_git(&s.agent, &["checkout", "-q", "--detach"]);
+    for (dir, rev_text) in [(&s.repo, "HEAD@{1}"), (&s.agent, "HEAD@{1}")] {
+        let expected = setup_git(dir, &["rev-parse", rev_text]);
+        let commits = list_commits(dir, rev_text, 1).unwrap();
+        assert_eq!(commits[0].id, expected, "{rev_text} in {}", dir.display());
+    }
+    let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+    assert_eq!(
+        setup_git(&s.repo, &["rev-parse", "HEAD@{1}"]),
+        feature,
+        "sanity: HEAD was on feature before main"
+    );
+    let files = changed_files(&s.repo, &rev("main"), &rev("HEAD@{1}")).unwrap();
+    assert!(!files.is_empty());
+}
+
 /// The deadline is checked during the copy, not only before it.
 #[test]
 fn the_view_copy_stops_at_the_deadline_midway() {

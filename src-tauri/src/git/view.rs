@@ -515,6 +515,9 @@ impl Settings {
                         | "preciousobjects"
                         | "noop"
                         | "noop-v1"
+                        // Where submodules keep their git folders (git 2.54),
+                        // which ClueDiff never opens.
+                        | "submodulepathconfig"
                 ) {
                     return Err(format!(
                         "this repository uses the git extension {name:?}, which ClueDiff doesn't support"
@@ -770,6 +773,17 @@ impl View {
                 &mut budget,
             )?;
         }
+        // Reflogs, for revisions like `HEAD@{1}` (a reftable keeps them in
+        // its tables).
+        if real_dir(&location.common.join("logs"))? {
+            create_dir(&common.join("logs"))?;
+            copy_tree(
+                &location.common.join("logs"),
+                &common.join("logs"),
+                0,
+                &mut budget,
+            )?;
+        }
         if settings.reftable {
             create_dir(&common.join("reftable"))?;
             copy_reftable(
@@ -861,6 +875,10 @@ impl View {
         create_dir(&dir)?;
         copy_capped(&from.join("HEAD"), &dir.join("HEAD"), &mut budget)?;
         create_dir(&dir.join("refs"))?;
+        if real_dir(&from.join("logs"))? {
+            create_dir(&dir.join("logs"))?;
+            copy_tree(&from.join("logs"), &dir.join("logs"), 0, &mut budget)?;
+        }
         if reftable {
             create_dir(&dir.join("reftable"))?;
             copy_reftable(&from.join("reftable"), &dir.join("reftable"), &mut budget)?;
