@@ -211,6 +211,11 @@ fn snapshot_of(worktree: &Path) -> Result<(View, Resolved), String> {
 
 /// A runner call with no repository at all: `GIT_DIR` names a folder that
 /// doesn't exist.
+/// A deadline no test reaches.
+fn far_deadline() -> Instant {
+    Instant::now() + Duration::from_secs(60)
+}
+
 fn no_repo_git(dir: &Path) -> Git {
     Git::new(dir).env("GIT_DIR", dir.join("no-git-folder"))
 }
@@ -1179,7 +1184,7 @@ fn rejects_a_listed_worktree_of_another_repository() {
     write(&fake.join("commondir"), "../..\n");
 
     let (repo, _) = open(&s.repo).unwrap();
-    let listed = listed_worktrees(&repo).unwrap();
+    let listed = listed_worktrees(&repo, far_deadline()).unwrap();
     assert!(
         listed
             .iter()
@@ -1544,7 +1549,7 @@ fn a_hung_folder_cannot_stall_the_worktree_check() {
 /// The sample repository and its listing of the `agent` worktree.
 fn agent_listing(s: &Sample) -> (Repo, Listed) {
     let (repo, _) = open(&s.repo).unwrap();
-    let agent = listed_worktrees(&repo)
+    let agent = listed_worktrees(&repo, far_deadline())
         .unwrap()
         .into_iter()
         .find(|w| fs::canonicalize(&w.path).is_ok_and(|p| p == s.agent))
@@ -3927,4 +3932,182 @@ fn reads_settings_like_git() {
     let (_, agent) = locate_by(&s.agent, later).unwrap();
     let agent = Repo::at(agent, later).unwrap().settings;
     assert!(agent.file_mode && !agent.symlinks);
+}
+
+/// The paths to plant a trap from `dir`: enough `..` to reach the root,
+/// then the trap's absolute path, so it names the same file from the
+/// repository's folder and from the view's.
+#[cfg(unix)]
+fn from_anywhere(trap: &Path) -> String {
+    format!(
+        "{}{}",
+        "../".repeat(64),
+        git_path(trap).trim_start_matches('/')
+    )
+}
+
+/// A reftable manifest can name only tables in its own folder: a name
+/// leading outside is refused, and git never opens it.
+#[cfg(unix)]
+#[test]
+fn a_reftable_manifest_cannot_name_files_outside() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    setup_git(
+        &root,
+        &["init", "-q", "-b", "main", "--ref-format=reftable", "repo"],
+    );
+    let repo = root.join("repo");
+    write(&repo.join("a.txt"), "alpha\n");
+    setup_git(&repo, &["add", "."]);
+    setup_git(&repo, &["commit", "-q", "-m", "first"]);
+    let trap = Tripwire::new(root.join("trap"));
+    let manifest = repo.join(".git/reftable/tables.list");
+    let text = fs::read_to_string(&manifest).unwrap() + &from_anywhere(&trap.path) + "\n";
+    fs::write(&manifest, text).unwrap();
+    let _ = plain_git(&repo).args(["for-each-ref"]).output();
+    assert!(trap.take(), "sanity: plain git opens the named file");
+
+    let err = list_branches(&repo).unwrap_err();
+    assert!(err.contains("not a reftable table"), "{err}");
+    assert!(list_worktrees(&repo).is_err());
+    assert!(!trap.take(), "git opened the file the manifest names");
+    trap.release();
+}
+
+/// The repository's metadata folders must be real folders: a link could
+/// lead to another repository's refs, ignore rules or alternates.
+#[cfg(unix)]
+#[test]
+fn metadata_folders_must_not_be_links() {
+    for folder in ["refs", "info", "objects/info", "worktrees"] {
+        let s = sample();
+        let real = s.repo.join(".git").join(folder);
+        fs::create_dir_all(&real).unwrap();
+        let moved = s.tmp.path().join("elsewhere");
+        fs::rename(&real, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &real).unwrap();
+        let err = list_worktrees(&s.repo).unwrap_err();
+        assert!(err.contains("doesn't follow it"), "{folder}: {err}");
+        if folder != "worktrees" {
+            let err = list_branches(&s.repo).unwrap_err();
+            assert!(err.contains("doesn't follow it"), "{folder}: {err}");
+        }
+    }
+}
+
+/// Every entry of the object folders must be a regular file: git would
+/// open a linked loose object or pack wherever it points.
+#[cfg(unix)]
+#[test]
+fn the_object_store_holds_only_plain_files() {
+    let s = sample();
+    let objects = s.repo.join(".git/objects");
+    let loose = fs::read_dir(&objects)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().len() == 2)
+        .flat_map(|dir| fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()))
+        .next()
+        .expect("a loose object");
+    let copy = s.tmp.path().join("object-copy");
+    fs::copy(&loose, &copy).unwrap();
+    fs::remove_file(&loose).unwrap();
+    std::os::unix::fs::symlink(&copy, &loose).unwrap();
+    let out = plain_git(&s.repo)
+        .args(["log", "--oneline"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "sanity: git follows the link");
+
+    let err = list_branches(&s.repo).unwrap_err();
+    assert!(err.contains("plain files"), "{err}");
+}
+
+/// Git skips only empty lines and comments in `alternates`: a line of
+/// spaces names a store, so the repository is refused.
+#[test]
+fn a_line_of_spaces_in_alternates_still_borrows() {
+    let s = sample();
+    write(&s.repo.join(".git/objects/info/alternates"), " \n");
+    let err = list_branches(&s.repo).unwrap_err();
+    assert!(err.contains("borrows objects"), "{err}");
+}
+
+/// One huge metadata file is never copied: the view has a byte limit.
+// Unix only: a sparse file of that size is instant there.
+#[cfg(unix)]
+#[test]
+fn a_huge_metadata_file_is_not_copied() {
+    let s = sample();
+    let packed = fs::File::create(s.repo.join(".git/packed-refs")).unwrap();
+    packed.set_len(256 * 1024 * 1024 + 1).unwrap();
+    let err = list_branches(&s.repo).unwrap_err();
+    assert!(err.contains("too large to copy"), "{err}");
+}
+
+/// Worktree folders added to a view share its budget: N worktrees can't
+/// copy N times the limit.
+#[test]
+fn worktree_folders_share_the_view_budget() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    setup_git(
+        &root,
+        &["init", "-q", "-b", "main", "--ref-format=reftable", "repo"],
+    );
+    let repo_dir = root.join("repo");
+    write(&repo_dir.join("a.txt"), "alpha\n");
+    setup_git(&repo_dir, &["add", "."]);
+    setup_git(&repo_dir, &["commit", "-q", "-m", "first"]);
+    setup_git(
+        &repo_dir,
+        &["worktree", "add", "-q", "-b", "agent", "../agent", "main"],
+    );
+    let (repo, view) = open(&repo_dir).unwrap();
+    let used = view.bytes_used();
+    let record = fs::canonicalize(repo_dir.join(".git/worktrees/agent")).unwrap();
+    view.worktree_dir_for(&repo, &record).unwrap();
+
+    let view = View::of(&repo, Budget::limited(1000, used, far_deadline())).unwrap();
+    let err = view.worktree_dir_for(&repo, &record).unwrap_err();
+    assert!(err.contains("too large to copy"), "{err}");
+}
+
+/// Copying the metadata stops at the deadline.
+#[test]
+fn the_view_copy_has_a_deadline() {
+    let s = sample();
+    let (repo, _) = open(&s.repo).unwrap();
+    let err = View::of(&repo, Budget::new(Instant::now()))
+        .err()
+        .expect("past the deadline");
+    assert!(err.contains("took too long"), "{err}");
+}
+
+/// Windows: a worktree record naming another computer is never resolved
+/// (resolving connects to it). Elsewhere `//x` is a local path.
+#[test]
+fn worktree_records_on_another_computer_are_never_resolved() {
+    for path in [r"\\server\share\wt", "//server/share/wt"] {
+        assert_eq!(is_network_path(path), cfg!(windows), "{path}");
+    }
+    assert!(!is_network_path("C:/repo/wt"));
+    #[cfg(windows)]
+    {
+        let s = sample();
+        let (repo, _) = open(&s.repo).unwrap();
+        let listed = Listed {
+            path: r"\\cluediff-test.invalid\share\wt".to_owned(),
+            main: false,
+            git_dir: repo.location.common.join("worktrees").join("wt"),
+        };
+        let started = Instant::now();
+        assert!(
+            own_worktree(&repo, &listed, far_deadline())
+                .unwrap()
+                .is_none()
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 }

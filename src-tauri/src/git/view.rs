@@ -24,6 +24,12 @@
 //!   `objects/info/alternates` (on Windows, which has no links without admin
 //!   rights, git reads the object folder itself, checked just before). A
 //!   repository that borrows objects through alternates is refused.
+//! - Nothing copied or linked leads outside the repository: the metadata
+//!   folders (`refs`, `reftable`, `info`, `objects/info`, `worktrees`) must
+//!   be real folders, not links; a reftable manifest (`tables.list`) may
+//!   name only plain table files, and the view gets a manifest of its own;
+//!   every entry of the object folders must be a regular file. The copies
+//!   share one budget per request (files, bytes, deadline).
 //!
 //! What git still reads: the user's own global and system config, the
 //! repository's objects and the worktree's files. The user's `includeIf
@@ -35,6 +41,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -45,6 +52,71 @@ const MAX_SMALL_FILE: u64 = 1024 * 1024;
 const MAX_REF_FILES: usize = 200_000;
 /// Deepest ref folder copied.
 const MAX_REF_DEPTH: usize = 64;
+/// Most bytes copied into one view (`HEAD`, refs, reftable tables,
+/// `shallow`, `info/exclude`), so one huge file can't fill the temporary
+/// folder. Real repositories with a million refs stay well under it.
+const MAX_COPY_BYTES: u64 = 256 * 1024 * 1024;
+
+/// What copying a repository's metadata may use, for one request: shared
+/// by the view and every worktree folder it adds.
+#[derive(Debug)]
+pub(crate) struct Budget {
+    pub max_files: usize,
+    pub max_bytes: u64,
+    pub deadline: Instant,
+    files: usize,
+    bytes: u64,
+}
+
+impl Budget {
+    pub(crate) fn new(deadline: Instant) -> Self {
+        Self {
+            max_files: MAX_REF_FILES,
+            max_bytes: MAX_COPY_BYTES,
+            deadline,
+            files: 0,
+            bytes: 0,
+        }
+    }
+
+    /// Counts one more file or folder at `path`; an error past the deadline
+    /// or the file limit.
+    fn file(&mut self, path: &Path) -> Result<(), String> {
+        self.in_time(path)?;
+        self.files += 1;
+        if self.files > self.max_files {
+            return Err(format!("{}: too many files to copy", path.display()));
+        }
+        Ok(())
+    }
+
+    fn in_time(&self, path: &Path) -> Result<(), String> {
+        if Instant::now() >= self.deadline {
+            return Err(format!("{}: took too long to copy", path.display()));
+        }
+        Ok(())
+    }
+
+    /// The bytes still allowed.
+    fn bytes_left(&self) -> u64 {
+        self.max_bytes.saturating_sub(self.bytes)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bytes_used(&self) -> u64 {
+        self.bytes
+    }
+
+    /// A budget with other limits, to test them.
+    #[cfg(test)]
+    pub(crate) fn limited(max_files: usize, max_bytes: u64, deadline: Instant) -> Self {
+        Self {
+            max_files,
+            max_bytes,
+            ..Self::new(deadline)
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Finding the git folder
@@ -157,10 +229,16 @@ fn read_pointer(file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
 /// Windows: a path the repository names must not be on another computer
 /// (`\\server\share`, `//server/share`): just opening it makes Windows
 /// connect to that server.
+/// True when `text` names a path on another computer (Windows only:
+/// `\\server\share`, `//server/share`, and device paths, which start the
+/// same way). On Unix, `//x` is a local path.
+pub(crate) fn is_network_path(text: &str) -> bool {
+    cfg!(windows) && (text.starts_with(r"\\") || text.starts_with("//"))
+}
+
 #[cfg(windows)]
 fn refuse_network_path(path: &Path, named_in: &Path) -> io::Result<()> {
-    let text = path.to_string_lossy();
-    if text.starts_with(r"\\") || text.starts_with("//") {
+    if is_network_path(&path.to_string_lossy()) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!(
@@ -254,11 +332,44 @@ pub(crate) fn read_small(path: &Path, follow: bool) -> io::Result<Option<Vec<u8>
 /// Copies the regular file `from` to `to` (a new file), without following
 /// a symlink or waiting on a pipe. A missing `from` copies nothing.
 pub(crate) fn copy_regular(from: &Path, to: &Path) -> Result<(), String> {
+    let Some((mut file, _)) = open_regular(from)? else {
+        return Ok(());
+    };
+    let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    io::copy(&mut file, &mut copy).map_err(|e| format!("{}: {e}", from.display()))?;
+    Ok(())
+}
+
+/// [`copy_regular`] within `budget`: the file counts, and so do its bytes.
+fn copy_capped(from: &Path, to: &Path, budget: &mut Budget) -> Result<(), String> {
+    budget.file(from)?;
+    let Some((file, len)) = open_regular(from)? else {
+        return Ok(());
+    };
+    let left = budget.bytes_left();
+    let too_large = || format!("{}: too large to copy", from.display());
+    if len > left {
+        return Err(too_large());
+    }
+    let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    // The file may grow meanwhile: never more than what is left.
+    let copied = io::copy(&mut file.take(left + 1), &mut copy)
+        .map_err(|e| format!("{}: {e}", from.display()))?;
+    if copied > left {
+        return Err(too_large());
+    }
+    budget.bytes += copied;
+    Ok(())
+}
+
+/// The regular file `from`, opened without following a symlink or waiting
+/// on a pipe, and its size; `None` when it doesn't exist.
+fn open_regular(from: &Path) -> Result<Option<(fs::File, u64)>, String> {
     let failed = |e: io::Error| format!("{}: {e}", from.display());
     match fs::symlink_metadata(from) {
         Ok(meta) if meta.is_file() => {}
         Ok(_) => return Err(format!("{}: not a regular file", from.display())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(failed(e)),
     }
     let mut options = fs::OpenOptions::new();
@@ -268,13 +379,27 @@ pub(crate) fn copy_regular(from: &Path, to: &Path) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let mut file = options.open(from).map_err(failed)?;
-    if !file.metadata().map_err(failed)?.is_file() {
+    let file = options.open(from).map_err(failed)?;
+    let meta = file.metadata().map_err(failed)?;
+    if !meta.is_file() {
         return Err(format!("{}: not a regular file", from.display()));
     }
-    let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    io::copy(&mut file, &mut copy).map_err(failed)?;
-    Ok(())
+    Ok(Some((file, meta.len())))
+}
+
+/// True when `path` is a real folder, false when nothing is there. A
+/// symlink (or on Windows a junction) or a file there is an error: a
+/// metadata folder that is a link could lead to another repository's files.
+pub(crate) fn real_dir(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !meta.is_symlink() => Ok(true),
+        Ok(_) => Err(format!(
+            "{}: not a folder (a link or a file); ClueDiff doesn't follow it",
+            path.display()
+        )),
+        Err(e) if is_absent(&e) => Ok(false),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -536,13 +661,16 @@ pub(crate) struct View {
     /// Windows: the repository's object folder, which git reads directly.
     #[cfg(not(unix))]
     objects: PathBuf,
-    /// Counter for the extra worktree folders of [`View::worktree_git`].
+    /// Counter for the extra worktree folders of [`View::worktree_dir_for`].
     extra: AtomicUsize,
+    /// What copying may still use, shared by every worktree folder added.
+    budget: Mutex<Budget>,
 }
 
 impl View {
-    /// Builds the private view of `repo`'s git folder.
-    pub(crate) fn of(repo: &Repo) -> Result<Self, String> {
+    /// Builds the private view of `repo`'s git folder, copying within
+    /// `budget` (also used by the worktree folders added later).
+    pub(crate) fn of(repo: &Repo, mut budget: Budget) -> Result<Self, String> {
         let location = &repo.location;
         let settings = &repo.settings;
         let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
@@ -550,39 +678,47 @@ impl View {
         let common = tmp.path().join("common");
         create_dir(&common)?;
         write_file(&common.join("config"), settings.private_config().as_bytes())?;
-        copy_regular(&location.common.join("HEAD"), &common.join("HEAD"))?;
-        copy_regular(
-            &location.common.join("packed-refs"),
-            &common.join("packed-refs"),
-        )?;
-        copy_regular(&location.common.join("shallow"), &common.join("shallow"))?;
+        // `location.common` is canonical: no link above these files.
+        for name in ["HEAD", "packed-refs", "shallow"] {
+            copy_capped(&location.common.join(name), &common.join(name), &mut budget)?;
+        }
         create_dir(&common.join("info"))?;
-        copy_regular(
-            &location.common.join("info").join("exclude"),
-            &common.join("info").join("exclude"),
-        )?;
-        let mut copied = 0;
+        if real_dir(&location.common.join("info"))? {
+            copy_capped(
+                &location.common.join("info").join("exclude"),
+                &common.join("info").join("exclude"),
+                &mut budget,
+            )?;
+        }
         create_dir(&common.join("refs"))?;
-        copy_tree(
-            &location.common.join("refs"),
-            &common.join("refs"),
-            0,
-            &mut copied,
-        )?;
+        if real_dir(&location.common.join("refs"))? {
+            copy_tree(
+                &location.common.join("refs"),
+                &common.join("refs"),
+                0,
+                &mut budget,
+            )?;
+        }
         if settings.reftable {
             create_dir(&common.join("reftable"))?;
-            copy_tree(
+            copy_reftable(
                 &location.common.join("reftable"),
                 &common.join("reftable"),
-                0,
-                &mut copied,
+                &mut budget,
             )?;
         }
         let objects = objects_folder(&location.common)?;
+        let folders = object_folders(&objects, &budget)?;
         create_dir(&common.join("objects"))?;
         create_dir(&common.join("objects").join("info"))?;
         #[cfg(unix)]
-        link_objects(&objects, &common.join("objects"))?;
+        for name in &folders {
+            let to = common.join("objects").join(name);
+            std::os::unix::fs::symlink(objects.join(name), &to)
+                .map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+        #[cfg(not(unix))]
+        let _ = folders;
 
         let view = Self {
             git_dir: common.clone(),
@@ -591,6 +727,7 @@ impl View {
             #[cfg(not(unix))]
             objects,
             extra: AtomicUsize::new(0),
+            budget: Mutex::new(budget),
             tmp,
         };
         if location.git_dir == location.common {
@@ -645,13 +782,17 @@ impl View {
     /// its `HEAD` (and its own reftable), and a `commondir` pointing to the
     /// private common folder.
     fn worktree_dir(&self, from: &Path, reftable: bool, name: &str) -> Result<PathBuf, String> {
+        let mut budget = self
+            .budget
+            .lock()
+            .map_err(|_| "the view's copy budget is unusable".to_owned())?;
         let dir = self.tmp.path().join(name);
         create_dir(&dir)?;
-        copy_regular(&from.join("HEAD"), &dir.join("HEAD"))?;
+        copy_capped(&from.join("HEAD"), &dir.join("HEAD"), &mut budget)?;
         create_dir(&dir.join("refs"))?;
         if reftable {
             create_dir(&dir.join("reftable"))?;
-            copy_tree(&from.join("reftable"), &dir.join("reftable"), 0, &mut 0)?;
+            copy_reftable(&from.join("reftable"), &dir.join("reftable"), &mut budget)?;
         }
         let mut pointer = path_bytes(&self.common);
         pointer.push(b'\n');
@@ -669,6 +810,12 @@ impl View {
     pub(crate) fn is_gone(&self) -> bool {
         !self.git_dir.exists()
     }
+
+    /// The bytes copied so far.
+    #[cfg(test)]
+    pub(crate) fn bytes_used(&self) -> u64 {
+        self.budget.lock().unwrap().bytes_used()
+    }
 }
 
 /// The repository's object folder, checked: a real folder (not a symlink),
@@ -680,14 +827,22 @@ fn objects_folder(common: &Path) -> Result<PathBuf, String> {
         Ok(_) => return Err(format!("{}: not a folder", objects.display())),
         Err(e) => return Err(format!("{}: {e}", objects.display())),
     }
+    // A linked `info` folder could lead to another `alternates` file (on
+    // Windows git reads this folder itself).
+    if !real_dir(&objects.join("info"))? {
+        return Ok(objects);
+    }
+    #[cfg(not(unix))]
+    check_plain(&objects.join("info"), 1)?;
     let alternates = objects.join("info").join("alternates");
     let listed = read_small(&alternates, false)
         .map_err(|e| format!("{e}"))?
         .unwrap_or_default();
-    // Git skips empty lines and `#` comments.
-    let borrows = String::from_utf8_lossy(&listed)
-        .lines()
-        .any(|line| !line.trim().is_empty() && !line.starts_with('#'));
+    // Git skips only empty lines and lines starting with `#`: any other
+    // line, even one of spaces, names a store.
+    let borrows = listed
+        .split(|b| *b == b'\n')
+        .any(|line| !line.is_empty() && line[0] != b'#');
     if borrows {
         return Err("this repository borrows objects from another repository \
              (objects/info/alternates, e.g. after `git clone --shared` or `--reference`); \
@@ -697,17 +852,18 @@ fn objects_folder(common: &Path) -> Result<PathBuf, String> {
     Ok(objects)
 }
 
-/// Links each of the repository's object folders (`00`…`ff` and `pack`)
-/// into the private object folder `to`, so git reads the repository's
-/// objects but never its `info/alternates`. Each must be a real folder: a
-/// symlink could lead to another store. (A folder swapped for a symlink
-/// right after this check is the parent-folder race of reading files.)
-#[cfg(unix)]
-fn link_objects(from: &Path, to: &Path) -> Result<(), String> {
-    let listing = fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
+/// The repository's object folders (`00`…`ff` and `pack`), checked: each
+/// a real folder holding only regular files. A link, there or inside, would
+/// make git open a file outside the store (a FIFO stalls it, another
+/// repository's objects appear). On Unix the view links these folders; on
+/// Windows git reads them in place. (A folder swapped for a link right
+/// after this check is the parent-folder race of reading files.)
+fn object_folders(objects: &Path, budget: &Budget) -> Result<Vec<OsString>, String> {
+    let listing = fs::read_dir(objects).map_err(|e| format!("{}: {e}", objects.display()))?;
+    let mut folders = Vec::new();
     for entry in listing {
         let name = entry
-            .map_err(|e| format!("{}: {e}", from.display()))?
+            .map_err(|e| format!("{}: {e}", objects.display()))?
             .file_name();
         let wanted = name.to_str().is_some_and(|n| {
             n == "pack" || (n.len() == 2 && n.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -715,21 +871,48 @@ fn link_objects(from: &Path, to: &Path) -> Result<(), String> {
         if !wanted {
             continue;
         }
-        let real = from.join(&name);
-        match fs::symlink_metadata(&real) {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(_) => return Err(format!("{}: not a folder", real.display())),
-            Err(e) => return Err(format!("{}: {e}", real.display())),
+        let folder = objects.join(&name);
+        if !real_dir(&folder)? {
+            continue;
         }
-        std::os::unix::fs::symlink(&real, to.join(&name))
-            .map_err(|e| format!("{}: {e}", to.display()))?;
+        budget.in_time(&folder)?;
+        check_plain(&folder, 0)?;
+        folders.push(name);
+    }
+    Ok(folders)
+}
+
+/// Checks that the folder `dir` holds only regular files and, `depth`
+/// levels down, real folders holding the same: no link, no special file.
+fn check_plain(dir: &Path, depth: usize) -> Result<(), String> {
+    let listing = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for entry in listing {
+        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = entry.path();
+        // Not followed: a link is reported as a link.
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if kind.is_file() {
+            continue;
+        }
+        if kind.is_dir() && depth > 0 && real_dir(&path)? {
+            check_plain(&path, depth - 1)?;
+            continue;
+        }
+        return Err(format!(
+            "{}: not a regular file; ClueDiff reads only plain files in the object store",
+            path.display()
+        ));
     }
     Ok(())
 }
 
-/// Copies the regular files of the folder `from` into `to` (which exists),
-/// folder by folder. Symlinks and special files are left out.
-fn copy_tree(from: &Path, to: &Path, depth: usize, copied: &mut usize) -> Result<(), String> {
+/// Copies the regular files of the real folder `from` into `to` (which
+/// exists), folder by folder, within `budget`. Symlinks and special files
+/// are left out. A missing `from` copies nothing; a linked one is an error
+/// (see [`real_dir`]).
+fn copy_tree(from: &Path, to: &Path, depth: usize, budget: &mut Budget) -> Result<(), String> {
     let listing = match fs::read_dir(from) {
         Ok(listing) => listing,
         Err(e) if is_absent(&e) => return Ok(()),
@@ -739,24 +922,55 @@ fn copy_tree(from: &Path, to: &Path, depth: usize, copied: &mut usize) -> Result
         let name: OsString = entry
             .map_err(|e| format!("{}: {e}", from.display()))?
             .file_name();
-        *copied += 1;
-        if *copied > MAX_REF_FILES {
-            return Err(format!("{}: too many refs", from.display()));
-        }
         let source = from.join(&name);
         let meta =
             fs::symlink_metadata(&source).map_err(|e| format!("{}: {e}", source.display()))?;
         if meta.is_dir() {
+            budget.file(&source)?;
             if depth >= MAX_REF_DEPTH {
                 return Err(format!("{}: refs nested too deep", source.display()));
             }
             create_dir(&to.join(&name))?;
-            copy_tree(&source, &to.join(&name), depth + 1, copied)?;
+            copy_tree(&source, &to.join(&name), depth + 1, budget)?;
         } else if meta.is_file() {
-            copy_regular(&source, &to.join(&name))?;
+            copy_capped(&source, &to.join(&name), budget)?;
         }
     }
     Ok(())
+}
+
+/// Copies a reftable folder: only the tables its manifest (`tables.list`)
+/// names, each a plain table name (`0x…-0x…-….ref`), and a new manifest
+/// listing them. Git opens each name relative to the folder, so a name like
+/// `../x` would make it open a file outside. A missing folder copies
+/// nothing; a linked one is an error.
+fn copy_reftable(from: &Path, to: &Path, budget: &mut Budget) -> Result<(), String> {
+    if !real_dir(from)? {
+        return Ok(());
+    }
+    let manifest = from.join("tables.list");
+    let listed = read_small(&manifest, false)
+        .map_err(|e| format!("{e}"))?
+        .unwrap_or_default();
+    let mut kept = Vec::new();
+    for name in listed.split(|b| *b == b'\n').filter(|n| !n.is_empty()) {
+        let plain = name.strip_suffix(b".ref").is_some_and(|stem| {
+            !stem.is_empty() && stem.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        });
+        if !plain {
+            return Err(format!(
+                "{} names {:?}, which is not a reftable table; ClueDiff doesn't read it",
+                manifest.display(),
+                String::from_utf8_lossy(name)
+            ));
+        }
+        // Plain ASCII, checked above.
+        let name = std::str::from_utf8(name).unwrap_or_default();
+        copy_capped(&from.join(name), &to.join(name), budget)?;
+        kept.extend_from_slice(name.as_bytes());
+        kept.push(b'\n');
+    }
+    write_file(&to.join("tables.list"), &kept)
 }
 
 fn create_dir(path: &Path) -> Result<(), String> {

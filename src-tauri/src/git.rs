@@ -36,7 +36,10 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
-use view::{Location, Repo, View, copy_regular, git_arg, git_text, read_small};
+use view::{
+    Budget, Location, Repo, View, copy_regular, git_arg, git_text, is_network_path, read_small,
+    real_dir,
+};
 
 /// Timeout for hashing a whole worktree.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -340,7 +343,7 @@ fn open(dir: &Path) -> Result<(Repo, View), String> {
     let deadline = Instant::now() + DEFAULT_TIMEOUT;
     let (_, location) = locate_by(dir, deadline).map_err(|e| e.to_string())?;
     let repo = Repo::at(location, deadline)?;
-    let view = View::of(&repo)?;
+    let view = View::of(&repo, Budget::new(deadline))?;
     Ok((repo, view))
 }
 
@@ -371,12 +374,12 @@ fn own_worktrees(dir: &Path, budget: Duration) -> Result<Vec<Worktree>, String> 
     };
     let (_, location) = locate_by(dir, deadline).map_err(|e| past_deadline(e.to_string()))?;
     let repo = Repo::at(location, deadline).map_err(past_deadline)?;
-    let view = View::of(&repo)?;
+    let view = View::of(&repo, Budget::new(deadline)).map_err(past_deadline)?;
     // `None` when the folder isn't inside a worktree (e.g. the `.git` folder):
     // then no worktree is marked as opened.
     let opened = repo.location.worktree.clone();
     let mut own = Vec::new();
-    for listed in listed_worktrees(&repo)? {
+    for listed in listed_worktrees(&repo, deadline).map_err(past_deadline)? {
         match own_worktree(&repo, &listed, deadline) {
             Ok(Some(found)) => {
                 let (head, branch) = worktree_head(&view, &repo, &listed.git_dir, deadline)
@@ -413,8 +416,10 @@ struct Listed {
 /// The worktrees the repository's metadata lists, as `git worktree list`
 /// does: the main worktree (the folder that holds the common `.git`
 /// folder), then each record in `<common>/worktrees`, by path. Read by
-/// ClueDiff from the repository's files, without git.
-fn listed_worktrees(repo: &Repo) -> Result<Vec<Listed>, String> {
+/// ClueDiff from the repository's files, without git, before `deadline`.
+/// A linked `worktrees` folder is an error: it could lead to another
+/// repository's records.
+fn listed_worktrees(repo: &Repo, deadline: Instant) -> Result<Vec<Listed>, String> {
     let common = &repo.location.common;
     let mut listed = Vec::new();
     if common.file_name() == Some(".git".as_ref())
@@ -427,6 +432,9 @@ fn listed_worktrees(repo: &Repo) -> Result<Vec<Listed>, String> {
         });
     }
     let records = common.join("worktrees");
+    if !real_dir(&records)? {
+        return Ok(listed);
+    }
     let entries = match fs::read_dir(&records) {
         Ok(entries) => entries,
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound) => return Ok(listed),
@@ -434,6 +442,9 @@ fn listed_worktrees(repo: &Repo) -> Result<Vec<Listed>, String> {
     };
     let mut linked = Vec::new();
     for entry in entries {
+        if Instant::now() >= deadline {
+            return Err(format!("{}: took too long to list", records.display()));
+        }
         let name = entry
             .map_err(|e| format!("{}: {e}", records.display()))?
             .file_name();
@@ -738,6 +749,12 @@ static SLOW_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::n
 /// isn't known (deadline passed, or too many folders not answering): a
 /// check cut short must not look like a rejection.
 fn own_worktree(repo: &Repo, listed: &Listed, deadline: Instant) -> Result<Option<Repo>, String> {
+    // Windows: even resolving a path on another computer connects to it
+    // (sending the user's login hash). The repository's metadata names this
+    // path, so it is never touched.
+    if is_network_path(&listed.path) {
+        return Ok(None);
+    }
     let (path, location) = match locate_by(Path::new(&listed.path), deadline) {
         Ok(found) => found,
         Err(Unresolved::Undecided(e)) => return Err(e),
@@ -1321,7 +1338,7 @@ fn alternates(sides: &[&Resolved]) -> Result<Option<OsString>, String> {
 fn find_worktree(repo: &Repo, path: &str) -> Result<Repo, String> {
     let not_ours = || format!("{path} is not a worktree of this repository");
     let deadline = Instant::now() + WORKTREE_CHECK_BUDGET;
-    let listed = listed_worktrees(repo)?;
+    let listed = listed_worktrees(repo, deadline)?;
     let Some(listed) = listed.iter().find(|wt| wt.path == path) else {
         return Err(not_ours());
     };
