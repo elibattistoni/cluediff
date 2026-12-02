@@ -1321,43 +1321,88 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     let mut entries = Entries::new();
     let mut lookups = Lookups::default();
 
+    // A sparse index keeps folders outside the sparse-checkout patterns as
+    // one entry each (a tree id). Git would expand them from the
+    // repository's object store, which can hold another tree under that id:
+    // `--sparse` keeps them as they are, and they are expanded from checked
+    // copies (see `expand_sparse`). Git also expands them when such a folder
+    // is on disk, to look for files present outside the patterns, unless
+    // told to expect such files: those files are looked for below.
     let cached = Git::new(worktree)
-        .args(["ls-files", "-z", "-s", "-t"])
+        .args(["-c", "sparse.expectFilesOutsideOfPatterns=true"])
+        .args(["ls-files", "-z", "-s", "-t", "--sparse"])
         .run()?;
+    let mut tracked = Vec::new();
+    let mut sparse_dirs = Vec::new();
     for record in split_nul(&cached) {
         let entry = parse_index_entry(record)?;
-        if entries.contains_key(entry.path) {
+        if entry.mode == "040000" {
+            sparse_dirs.push((entry.path.to_vec(), entry.oid.to_string()));
+        } else {
+            tracked.push(Tracked {
+                path: entry.path.to_vec(),
+                mode: entry.mode.to_string(),
+                oid: entry.oid.to_string(),
+                skip_worktree: entry.tag == "S",
+            });
+        }
+    }
+    tracked.extend(expand_sparse(worktree, &git_dir, &sparse_dirs)?);
+    for entry in &tracked {
+        if entries.contains_key(&entry.path) {
             continue; // Unmerged paths have one entry per stage.
         }
-        // Submodules and sparse entries: what the index says.
-        if entry.mode == "160000" || entry.tag == "S" {
+        // A skip-worktree file present on disk anyway is read from disk,
+        // as git does in a sparse checkout.
+        if entry.mode != "160000" {
+            add_from_disk(
+                worktree,
+                &entry.path,
+                Some(index_mode(&entry.mode)),
+                checkout,
+                &mut entries,
+                &mut lookups,
+            )?;
+        }
+        // Submodules and skip-worktree files not on disk: what the index
+        // says.
+        if (entry.mode == "160000" || entry.skip_worktree) && !entries.contains_key(&entry.path) {
             let mode = if entry.mode == "160000" {
                 "160000"
             } else {
-                index_mode(entry.mode)
+                index_mode(&entry.mode)
             };
             entries.insert(
-                entry.path.to_vec(),
+                entry.path.clone(),
                 Entry {
                     mode,
-                    source: Source::Oid(entry.oid.to_string()),
+                    source: Source::Oid(entry.oid.clone()),
                 },
             );
-            continue;
         }
-        add_from_disk(
-            worktree,
-            entry.path,
-            Some(index_mode(entry.mode)),
-            checkout,
-            &mut entries,
-            &mut lookups,
-        )?;
     }
 
     // Untracked files, without ignored ones. Nested repositories show up as
-    // "dir/" and are left out.
-    let others = Git::new(worktree)
+    // "dir/" and are left out. With a sparse index, git would expand it from
+    // the repository's object store to know which files are tracked: it
+    // reads a private, full index of the same files instead, and
+    // `index.sparse=false` keeps git from making it sparse again (which can
+    // write trees to the object store).
+    let mut others = Git::new(worktree);
+    if !sparse_dirs.is_empty() {
+        let full = tmp.path().join("tracked-index");
+        let mut info = Vec::new();
+        for entry in &tracked {
+            info.extend_from_slice(format!("{} {}\t", entry.mode, entry.oid).as_bytes());
+            info.extend_from_slice(&entry.path);
+            info.push(0);
+        }
+        write_index(tmp.path(), &git_dir, &full, info)?;
+        others = others
+            .env("GIT_INDEX_FILE", full)
+            .args(["-c", "index.sparse=false"]);
+    }
+    let others = others
         .args(["ls-files", "-z", "--others", "--exclude-standard"])
         .run()?;
     for path in split_nul(&others) {
@@ -1378,14 +1423,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         info.extend_from_slice(path);
         info.push(0);
     }
-    // In the private git folder only: the repository's config is not read.
-    Git::new(tmp.path())
-        .args(["update-index", "-z", "--index-info"])
-        .env("GIT_DIR", &git_dir)
-        .env("GIT_INDEX_FILE", &index)
-        .stdin(info)
-        .timeout(SNAPSHOT_TIMEOUT)
-        .run()?;
+    write_index(tmp.path(), &git_dir, &index, info)?;
     // `--missing-ok`: blobs the repository already has aren't in the
     // private folder, and git must not look for them in (and touch) the
     // repository's object store while writing.
@@ -1413,6 +1451,71 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
             files,
         }),
     })
+}
+
+/// A tracked file, as the index (or a sparse folder of it) lists it.
+struct Tracked {
+    path: Vec<u8>,
+    mode: String,
+    oid: String,
+    /// Not expected on disk: outside the sparse-checkout patterns.
+    skip_worktree: bool,
+}
+
+/// The files of a sparse index's sparse folders `dirs` (path ending in `/`,
+/// tree id). The trees are copied from the repository into the snapshot's
+/// private git folder `git_dir` (see [`copy_trees`]) and listed there, so a
+/// tree the repository holds under another id makes the snapshot fail
+/// instead of listing other files.
+fn expand_sparse(
+    worktree: &Path,
+    git_dir: &Path,
+    dirs: &[(Vec<u8>, String)],
+) -> Result<Vec<Tracked>, String> {
+    let trees: Vec<&str> = dirs.iter().map(|(_, tree)| tree.as_str()).collect();
+    copy_trees(worktree, git_dir, &trees)?;
+    let mut files = Vec::new();
+    for (dir, tree) in dirs {
+        let out = Git::new(git_dir)
+            .env("GIT_DIR", git_dir)
+            .args(["ls-tree", "-r", "-z", "--end-of-options", tree])
+            .run()?;
+        // "<mode> <type> <oid>\t<path>"
+        for record in split_nul(&out) {
+            let bad = || format!("unexpected git ls-tree output: {:?}", label(record));
+            let tab = record.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
+            let meta = std::str::from_utf8(&record[..tab]).map_err(|_| bad())?;
+            let [mode, _kind, oid] = meta.split(' ').collect::<Vec<_>>()[..] else {
+                return Err(bad());
+            };
+            let mut path = dir.clone();
+            if !path.ends_with(b"/") {
+                path.push(b'/');
+            }
+            path.extend_from_slice(&record[tab + 1..]);
+            files.push(Tracked {
+                path,
+                mode: mode.to_string(),
+                oid: oid.to_string(),
+                skip_worktree: true,
+            });
+        }
+    }
+    Ok(files)
+}
+
+/// Writes the index `index` with the entries `info` (`update-index
+/// --index-info -z` records) in the private git folder `git_dir`, where the
+/// repository's config (and its hooks) is never read.
+fn write_index(tmp: &Path, git_dir: &Path, index: &Path, info: Vec<u8>) -> Result<(), String> {
+    Git::new(tmp)
+        .args(["update-index", "-z", "--index-info"])
+        .env("GIT_DIR", git_dir)
+        .env("GIT_INDEX_FILE", index)
+        .stdin(info)
+        .timeout(SNAPSHOT_TIMEOUT)
+        .run()?;
+    Ok(())
 }
 
 /// How the worktree's checkout stores what the file system may not support,

@@ -3213,3 +3213,62 @@ fn a_planted_tree_cannot_change_a_list_between_revisions() {
     // The copy of the swapped tree gets another id: an error, never a list.
     assert_eq!(seen, [(Plant::Loose, true), (Plant::Packed, true)]);
 }
+
+/// A sparse index keeps folders outside the sparse-checkout patterns as
+/// one tree id each, and git expands them from the object store, also to
+/// tell untracked files apart. A tree planted under such an id must not
+/// change the list. (Compared with `main`, which has no such folder: the
+/// other side's trees are checked too.)
+#[test]
+fn a_sparse_index_is_expanded_from_checked_copies() {
+    let mut seen = Vec::new();
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let dir = branch_worktree(&s, "sparse");
+        write(&dir.join("in/i.txt"), "inside\n");
+        write(&dir.join("out/x.txt"), "outside\n");
+        write(&dir.join("out/y.txt"), "only in the index\n");
+        commit_all(&dir, "two folders");
+        setup_git(
+            &dir,
+            &["sparse-checkout", "set", "--cone", "--sparse-index", "in"],
+        );
+        assert!(!dir.join("out").exists(), "sanity: out/ left the disk");
+        write(&dir.join("out/new.txt"), "new outside\n");
+        // A tracked file outside the patterns, on disk anyway: read from
+        // disk, as git does.
+        write(&dir.join("out/x.txt"), "outside, changed\n");
+        let sparse = setup_git(
+            &dir,
+            &[
+                "-c",
+                "sparse.expectFilesOutsideOfPatterns=true",
+                "ls-files",
+                "--sparse",
+                "-s",
+            ],
+        );
+        assert!(
+            sparse.contains("040000"),
+            "sanity: a sparse index: {sparse}"
+        );
+        let c = compare(&s.repo, &rev("main"), &wt(&dir)).unwrap();
+        let added = |f: &str| format!("Added {f}");
+        let expected: Vec<String> = ["in/i.txt", "out/new.txt", "out/x.txt", "out/y.txt"]
+            .map(added)
+            .into();
+        assert_eq!(summary(c.files()), expected, "{how:?}");
+        let x = c.file_contents_at("out/x.txt", None).unwrap();
+        assert_eq!(x.new, text("outside, changed\n"), "{how:?}");
+
+        // Plant a tree that drops `y.txt` (not on disk) under the folder's id.
+        let blob_of = |f: &str| setup_git(&dir, &["rev-parse", &format!("sparse:out/{f}")]);
+        let forged = literal_tree(&s.repo, &[(b"x.txt", &blob_of("x.txt"))]);
+        let out = setup_git(&dir, &["rev-parse", "sparse:out"]);
+        plant(&s.repo, &out, &forged, how);
+        let listed = changed_files(&s.repo, &rev("main"), &wt(&dir)).map(|f| summary(&f));
+        seen.push((how, listed));
+    }
+    // The copy of the planted tree gets another id: an error, never a list.
+    assert!(seen.iter().all(|(_, listed)| listed.is_err()), "{seen:?}");
+}
