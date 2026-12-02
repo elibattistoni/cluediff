@@ -764,10 +764,8 @@ impl Comparison {
             .filter(|_| from_repository)
             .and_then(|disk| Some((disk, disk.files.get(path)?)));
         match (outcome, found) {
-            (Ok(FileContent::TooLarge { .. }) | Err(_), Some((disk, found)))
-                if let Some(content) = self.read_again(disk, found, &blob.oid, path)? =>
-            {
-                Ok(content)
+            (Ok(FileContent::TooLarge { .. }) | Err(_), Some((disk, found))) => {
+                self.read_again(disk, found, &blob.oid, path)
             }
             (outcome, _) => outcome,
         }
@@ -811,21 +809,23 @@ impl Comparison {
     }
 
     /// The worktree file `found` read again from disk, with the checks of
-    /// [`read_checked`], if it is still object `oid`: `None` when it is now
-    /// too large to preview, an error when it changed.
+    /// [`read_checked`], if it is still object `oid`; else an error that
+    /// asks for a Refresh. `found` was small enough to preview when it was
+    /// listed, so a file now too large changed too: its size is never taken
+    /// from the repository.
     fn read_again(
         &self,
         disk: &Disk,
         found: &OnDisk,
         oid: &str,
         path: &[u8],
-    ) -> Result<Option<FileContent>, String> {
+    ) -> Result<FileContent, String> {
         let changed = || format!("{} changed while being read; press Refresh", label(path));
         let full = disk.worktree.join(&found.native);
         let bytes = read_checked(&disk.worktree, &full, &found.meta, MAX_FILE_SIZE)
             .map_err(|_| changed())?;
         if bytes.len() as u64 > MAX_FILE_SIZE {
-            return Ok(None);
+            return Err(changed());
         }
         let hashed = self
             .git()
@@ -833,7 +833,7 @@ impl Comparison {
             .stdin(bytes.clone())
             .run()?;
         if output_line(&hashed) == oid {
-            Ok(Some(classify(bytes)))
+            Ok(classify(bytes))
         } else {
             Err(changed())
         }

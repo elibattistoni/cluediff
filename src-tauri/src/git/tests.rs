@@ -3272,3 +3272,26 @@ fn a_sparse_index_is_expanded_from_checked_copies() {
     // The copy of the planted tree gets another id: an error, never a list.
     assert!(seen.iter().all(|(_, listed)| listed.is_err()), "{seen:?}");
 }
+
+/// A worktree file that grew past the preview limit after the comparison
+/// asks for a Refresh: the size the repository reports for its object
+/// (here a planted one) is never shown for it.
+#[test]
+fn a_file_that_grew_asks_for_a_refresh() {
+    let s = sample();
+    write(&s.agent.join("a.txt"), "bravo\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let bravo = setup_git(&s.repo, &["rev-parse", "main:b.txt"]);
+    let big = "x".repeat(MAX_FILE_SIZE as usize + 1);
+    plant(&s.repo, &bravo, &blob(&s.repo, &big), Plant::Loose);
+    // In place: the same file, now too large.
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(s.agent.join("a.txt"))
+        .unwrap();
+    std::io::Write::write_all(&mut file, big.as_bytes()).unwrap();
+    drop(file);
+
+    let err = c.file_contents_at("a.txt", None).unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
+}
