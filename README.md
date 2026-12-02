@@ -238,8 +238,10 @@ Decisions:
 - **Temporary folders** live in one private folder per user in the system temp folder
   (`whylens-<uid>` on Unix, where Whylens uses it only if it belongs to the user and is
   closed to others). A snapshot folder lives as long as its comparison is kept (see the
-  previews above) and is deleted when it is dropped, also on errors. Each preview marks
-  it as used (an `in-use` file's time). After a crash or force quit it can stay behind, so
+  previews above) and is deleted when it is dropped, also on errors. Quitting the app
+  drops every kept comparison (`RunEvent::Exit` in `lib.rs`). Each preview marks
+  it as used (an `in-use` file's time). After a crash or force quit, or for a
+  comparison still being built at quit, it can stay behind, so
   at start the app deletes snapshot folders unused for over an hour (not every OS cleans
   its temp folder; Windows doesn't). If that removes the folder of a comparison another
   window still shows, its previews ask for a Refresh.
