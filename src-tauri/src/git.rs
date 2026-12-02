@@ -413,6 +413,10 @@ struct Listed {
     git_dir: PathBuf,
 }
 
+/// Most worktree records read: real repositories have a handful, and each
+/// record costs a few small reads.
+const MAX_WORKTREE_RECORDS: usize = 10_000;
+
 /// The worktrees the repository's metadata lists, as `git worktree list`
 /// does: the main worktree (the folder that holds the common `.git`
 /// folder), then each record in `<common>/worktrees`, by path. Read by
@@ -441,9 +445,15 @@ fn listed_worktrees(repo: &Repo, deadline: Instant) -> Result<Vec<Listed>, Strin
         Err(e) => return Err(format!("{}: {e}", records.display())),
     };
     let mut linked = Vec::new();
-    for entry in entries {
+    for (count, entry) in entries.enumerate() {
         if Instant::now() >= deadline {
             return Err(format!("{}: took too long to list", records.display()));
+        }
+        if count >= MAX_WORKTREE_RECORDS {
+            return Err(format!(
+                "{}: more than {MAX_WORKTREE_RECORDS} worktree records",
+                records.display()
+            ));
         }
         let name = entry
             .map_err(|e| format!("{}: {e}", records.display()))?

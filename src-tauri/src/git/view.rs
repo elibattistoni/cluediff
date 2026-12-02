@@ -230,10 +230,14 @@ fn read_pointer(file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
 /// (`\\server\share`, `//server/share`): just opening it makes Windows
 /// connect to that server.
 /// True when `text` names a path on another computer (Windows only:
-/// `\\server\share`, `//server/share`, and device paths, which start the
-/// same way). On Unix, `//x` is a local path.
+/// `\\server\share`, `//server/share` or any mix of the two separators, and
+/// device paths, which start the same way). On Unix, `//x` is a local path.
 pub(crate) fn is_network_path(text: &str) -> bool {
-    cfg!(windows) && (text.starts_with(r"\\") || text.starts_with("//"))
+    // Windows reads `/` and `\` alike: `\/server` and `/\server` are
+    // network paths too.
+    let separator = |b: Option<&u8>| matches!(b, Some(b'/' | b'\\'));
+    let bytes = text.as_bytes();
+    cfg!(windows) && separator(bytes.first()) && separator(bytes.get(1))
 }
 
 #[cfg(windows)]

@@ -4170,7 +4170,12 @@ fn untracked_names_follow_the_compared_worktrees_settings() {
 /// (resolving connects to it). Elsewhere `//x` is a local path.
 #[test]
 fn worktree_records_on_another_computer_are_never_resolved() {
-    for path in [r"\\server\share\wt", "//server/share/wt"] {
+    for path in [
+        r"\\server\share\wt",
+        "//server/share/wt",
+        r"\/server/share/wt",
+        r"/\server\share\wt",
+    ] {
         assert_eq!(is_network_path(path), cfg!(windows), "{path}");
     }
     assert!(!is_network_path("C:/repo/wt"));
@@ -4281,6 +4286,18 @@ fn a_pack_folder_link_in_another_letter_case_is_found() {
     }
     let err = list_branches(&s.repo).unwrap_err();
     assert!(err.contains("doesn't follow it"), "{err}");
+}
+
+/// The worktree listing reads at most a fixed number of records.
+#[test]
+fn too_many_worktree_records_is_an_error() {
+    let s = sample();
+    let records = s.repo.join(".git/worktrees");
+    for n in 0..10_001 {
+        fs::create_dir(records.join(format!("extra-{n}"))).unwrap();
+    }
+    let err = list_worktrees(&s.repo).unwrap_err();
+    assert!(err.contains("worktree records"), "{err}");
 }
 
 /// `extensions.submodulePathConfig` only says where submodules keep their
