@@ -175,12 +175,22 @@ Decisions:
   comparison fails). The copy is small (5,050 trees: 0.75 MB, about 50 ms). Rename
   detection needs file contents, which mostly only the repository has, so a second diff
   in the repository pairs renames, and only a deleted and an added file of the list with
-  the same mode and content on each side. A sparse index (`index.sparse`) is read the
-  same way: its folders outside the sparse-checkout patterns are kept as folders
-  (`ls-files --sparse`, with `sparse.expectFilesOutsideOfPatterns=true`, else git expands
-  them when such a folder is on disk), their trees are copied and listed in the snapshot's
-  private folder, and untracked files are listed against a private, full index of the
-  same files (with `index.sparse=false`: making it sparse again can write trees).
+  the same mode and content on each side.
+- **The worktree's index is read from a copy, in a private git folder.** Read in the
+  repository, git turns the index into the form the repository's config asks for: a
+  sparse index (folders outside the sparse-checkout patterns kept as one tree id each) is
+  expanded from the repository's object store, and a full index is made sparse, which can
+  write trees into that store. So git reads a copy (and a split index's shared part,
+  which git would otherwise refresh) in a private git folder with no objects and its own
+  config: first as a full index; if it is sparse, git can't expand it, says so on stderr
+  and goes on without those folders (exiting with success), so it is read again as a
+  sparse index, which the private config (cone mode) keeps as it is. Anything git writes
+  to stderr fails the snapshot. Sparse folders' trees are copied and listed in the
+  snapshot's private folder, like the revision sides' trees. Untracked files are listed
+  against a private, full index of the files read (merge stages kept,
+  `index.sparse=false`). A path the index holds that git never checks out (e.g. `..` or
+  `.git`) fails the snapshot, and a file (or symlink) that replaced a folder known only
+  from the index wins over it.
 - **Previews come from the comparison that listed the files.** `changed_files` keeps the
   comparison (both trees and their snapshot folders) in Rust and returns an id with the
   list (`comparisons.rs`); `file_contents` takes that id and reads both sides from those
@@ -286,8 +296,6 @@ Decisions:
 
 The git core is a prototype:
 
-- Reading a repository that uses a split index updates the timestamp of its shared index
-  file: git does this on every read. The content stays unchanged.
 - Each comparison hashes the whole worktree, so large worktrees are slow.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
@@ -314,8 +322,10 @@ The git core is a prototype:
 - Comparisons copy the revision sides' trees (and a sparse index's folders) through
   git's 64 MiB output limit: a repository whose trees take more than that can't be
   compared.
-- With a sparse index, a `.gitignore` outside the sparse-checkout patterns and not on
-  disk doesn't apply to untracked files.
+- In a sparse checkout, a `.gitignore` that isn't on disk doesn't apply to untracked
+  files.
+- Ignore rules are the repository's own (`.gitignore`, `.git/info/exclude`,
+  `core.excludesFile`): an agent can hide a new file from the list with them.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
