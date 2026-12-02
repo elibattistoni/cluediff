@@ -1231,6 +1231,7 @@ fn never_fetches_missing_objects() {
         tree: tree.clone(),
         snapshot: None,
         unchecked: HashSet::new(),
+        disk: None,
     };
     let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
     let blob = || Blob {
@@ -1857,11 +1858,13 @@ fn previews_refuse_unchecked_content() {
             tree: tree("main"),
             snapshot: None,
             unchecked: HashSet::new(),
+            disk: None,
         },
         b: Resolved {
             tree: tree("feature"),
             snapshot: None,
             unchecked: HashSet::from([b"a.txt".to_vec()]),
+            disk: None,
         },
         alternates: None,
         files: compare(&s.repo, &rev("main"), &rev("feature"))
@@ -2035,7 +2038,8 @@ fn many_new_files_keep_their_own_content() {
     }
 }
 
-/// Part of a snapshot gone (one object file): git's error, plus what to do.
+/// Part of a snapshot gone (its object files): the file is read again from
+/// disk while it is unchanged, else the preview says what to do.
 #[test]
 fn a_partly_removed_snapshot_says_to_refresh() {
     let s = sample();
@@ -2046,6 +2050,9 @@ fn a_partly_removed_snapshot_says_to_refresh() {
     for file in tree_state(&objects).keys() {
         fs::remove_file(file).unwrap();
     }
+    let untracked = c.file_contents_at("untracked.txt", None).unwrap();
+    assert_eq!(untracked.new, text("untracked\n"));
+    write(&s.agent.join("untracked.txt"), "edited\n");
     let err = c.file_contents_at("untracked.txt", None).unwrap_err();
     assert!(err.contains("press Refresh"), "{err}");
 }
@@ -2386,6 +2393,16 @@ fn blob(repo: &Path, content: &str) -> String {
 /// A tree object written exactly as given, regular files only. Git never
 /// writes a malformed tree; `--literally` lets a test do it.
 fn literal_tree(repo: &Path, entries: &[(&[u8], &str)]) -> String {
+    setup_git_stdin(
+        repo,
+        &["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],
+        &[],
+        &tree_bytes(entries),
+    )
+}
+
+/// The bytes of a tree object with these regular files, in this order.
+fn tree_bytes(entries: &[(&[u8], &str)]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for (name, oid) in entries {
         bytes.extend_from_slice(b"100644 ");
@@ -2397,12 +2414,7 @@ fn literal_tree(repo: &Path, entries: &[(&[u8], &str)]) -> String {
                 .map(|i| u8::from_str_radix(&oid[i..i + 2], 16).unwrap()),
         );
     }
-    setup_git_stdin(
-        repo,
-        &["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],
-        &[],
-        &bytes,
-    )
+    bytes
 }
 
 /// A tree that lists one path twice, with different content: git lists the
@@ -2966,4 +2978,561 @@ fn never_reads_a_path_with_empty_or_dot_parts() {
         .unwrap();
         assert!(entries.is_empty(), "{:?}", label(path));
     }
+}
+
+// --- The repository's object store is untrusted (R0.2) ---------------------
+
+/// How a test plants an object: as a loose object file, or in a pack of
+/// its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Plant {
+    Loose,
+    Packed,
+}
+
+/// Puts the bytes of the repository's loose object `decoy` under the id
+/// `target`, as an agent could: git doesn't check that an object's content
+/// matches its id when it reads it. A loose plant replaces any loose
+/// object `target`; a packed one gets a pack whose index lists the decoy
+/// under `target` (SHA-1 repositories).
+fn plant(repo: &Path, target: &str, decoy: &str, how: Plant) {
+    let objects = repo.join(".git/objects");
+    let loose = |oid: &str| objects.join(&oid[..2]).join(&oid[2..]);
+    // Loose objects and packs are read-only; Windows won't replace a
+    // read-only file.
+    let writable = |path: &Path| {
+        let mut perms = fs::metadata(path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(path, perms).unwrap();
+    };
+    match how {
+        Plant::Loose => {
+            let to = loose(target);
+            if to.exists() {
+                writable(&to);
+                fs::remove_file(&to).unwrap();
+            }
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(loose(decoy), &to).unwrap();
+        }
+        Plant::Packed => {
+            let base = objects.join("pack").join("planted");
+            let hash = setup_git_stdin(
+                repo,
+                &["pack-objects", "-q", &git_path(&base)],
+                &[],
+                format!("{decoy}\n").as_bytes(),
+            );
+            let idx = objects.join("pack").join(format!("planted-{hash}.idx"));
+            writable(&idx);
+            let mut bytes = fs::read(&idx).unwrap();
+            assert_eq!(&bytes[..8], b"\xfftOc\0\0\0\x02", "sanity: index v2");
+            let id: Vec<u8> = (0..40)
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&target[i..i + 2], 16).unwrap())
+                .collect();
+            // One object: the fan-out counts it from its first byte on.
+            for i in 0..256 {
+                let count = u32::from(i >= usize::from(id[0]));
+                bytes[8 + 4 * i..12 + 4 * i].copy_from_slice(&count.to_be_bytes());
+            }
+            bytes[8 + 1024..8 + 1024 + 20].copy_from_slice(&id);
+            fs::write(&idx, bytes).unwrap();
+        }
+    }
+}
+
+/// The id of a tree with these regular files, written nowhere.
+fn tree_id(repo: &Path, entries: &[(&[u8], &str)]) -> String {
+    setup_git_stdin(
+        repo,
+        &["hash-object", "-t", "tree", "--stdin"],
+        &[],
+        &tree_bytes(entries),
+    )
+}
+
+/// The agent can work out the id of a snapshot tree in advance and plant
+/// another tree under it. The list must still come from the snapshot's
+/// own trees.
+#[test]
+fn a_planted_tree_cannot_change_the_list() {
+    let mut seen = Vec::new();
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let dir = branch_worktree(&s, "trees");
+        write(&dir.join("d/a.txt"), "alpha\n");
+        commit_all(&dir, "folder d");
+        write(&dir.join("d/b.txt"), "hidden change\n");
+        let a = setup_git(&dir, &["rev-parse", "HEAD:d/a.txt"]);
+        let b = setup_git_stdin(&dir, &["hash-object", "--stdin"], &[], b"hidden change\n");
+        // The snapshot's `d` will hold a.txt and b.txt: plant the
+        // committed `d` (a.txt only) under its id.
+        let snapshot_d = tree_id(&dir, &[(b"a.txt", &a), (b"b.txt", &b)]);
+        let committed_d = setup_git(&dir, &["rev-parse", "HEAD:d"]);
+        plant(&s.repo, &snapshot_d, &committed_d, how);
+        // `cat-file tree` doesn't check the content against the id.
+        let shown = setup_git(&s.repo, &["cat-file", "tree", &snapshot_d]);
+        assert!(
+            shown.contains("a.txt") && !shown.contains("b.txt"),
+            "sanity: git reads the planted tree ({how:?})"
+        );
+
+        let c = compare(&s.repo, &rev("trees"), &wt(&dir)).unwrap();
+        let b = c.file_contents_at("d/b.txt", None).map(|b| b.new);
+        seen.push((how, summary(c.files()), b));
+    }
+    let expected = |how| {
+        (
+            how,
+            vec!["Added d/b.txt".to_string()],
+            Ok(text("hidden change\n")),
+        )
+    };
+    assert_eq!(seen, [expected(Plant::Loose), expected(Plant::Packed)]);
+}
+
+/// An object planted under a worktree file's id, before the comparison
+/// (the repository then seems to have the content) or after it, can make
+/// git report another size or return other bytes. The preview still shows
+/// the file: from the snapshot's copy, or read again from disk and checked
+/// against the listed id.
+#[test]
+fn a_planted_blob_cannot_hide_a_worktree_file() {
+    let big = "x".repeat(MAX_FILE_SIZE as usize + 1);
+    let mut seen = Vec::new();
+    let mut expected = Vec::new();
+    // Planted before the comparison, for a new file.
+    for how in [Plant::Loose, Plant::Packed] {
+        for decoy in [big.as_str(), "forgedxxx\n"] {
+            let s = sample();
+            let listed =
+                setup_git_stdin(&s.agent, &["hash-object", "--stdin"], &[], b"untracked\n");
+            plant(&s.repo, &listed, &blob(&s.repo, decoy), how);
+            let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+            let untracked = c.file_contents_at("untracked.txt", None).map(|f| f.new);
+            let case = format!("before, {how:?}, {} bytes", decoy.len());
+            seen.push((case.clone(), untracked));
+            expected.push((case, Ok(text("untracked\n"))));
+        }
+    }
+    // Planted after the comparison, over content the repository already
+    // had (the agent can stage its change first).
+    for decoy in [big.as_str(), "fake!\n"] {
+        let s = sample();
+        write(&s.agent.join("a.txt"), "bravo\n");
+        let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+        let bravo = setup_git(&s.repo, &["rev-parse", "main:b.txt"]);
+        plant(&s.repo, &bravo, &blob(&s.repo, decoy), Plant::Loose);
+        let a = c.file_contents_at("a.txt", None).map(|f| f.new);
+        let case = format!("after, {} bytes", decoy.len());
+        seen.push((case.clone(), a));
+        expected.push((case, Ok(text("bravo\n"))));
+    }
+    assert_eq!(seen, expected);
+}
+
+/// The list comes from the private diff; the repository's diff only pairs
+/// renames, and only a deleted and an added file of that list, with the
+/// same content on each side.
+#[test]
+fn renames_pair_only_listed_files() {
+    let (one, two, three) = ("1".repeat(40), "2".repeat(40), "3".repeat(40));
+    let zero = "0".repeat(40);
+    // `git diff --raw -z` records: "<modes> <oids> <status>" and paths.
+    let raw = |records: &[(String, &[&str])]| {
+        let mut out = Vec::new();
+        for (meta, paths) in records {
+            out.extend(format!(":{meta}\0").bytes());
+            for path in *paths {
+                out.extend(path.bytes().chain([0]));
+            }
+        }
+        parse_raw(&out).unwrap()
+    };
+    let listed = raw(&[
+        (format!("100644 000000 {one} {zero} D"), &["old.txt"]),
+        (format!("000000 100644 {zero} {two} A"), &["new.txt"]),
+        (format!("100644 100644 {one} {three} M"), &["kept.txt"]),
+    ]);
+    let rename = |old: &str, new: &str, from: &str, to: &str| {
+        raw(&[(format!("100644 100644 {old} {new} R090"), &[from, to])])
+    };
+    let merged = with_renames(listed.clone(), rename(&one, &two, "old.txt", "new.txt"));
+    assert_eq!(
+        summary(&merged),
+        ["Modified kept.txt", "Renamed old.txt -> new.txt"]
+    );
+    // Another content on either side, or a path the list doesn't delete or
+    // add: no pairing, the list stays as it is.
+    for hint in [
+        rename(&one, &three, "old.txt", "new.txt"),
+        rename(&three, &two, "old.txt", "new.txt"),
+        rename(&one, &two, "kept.txt", "new.txt"),
+        rename(&one, &two, "old.txt", "other.txt"),
+    ] {
+        let merged = with_renames(listed.clone(), hint);
+        assert_eq!(
+            summary(&merged),
+            ["Added new.txt", "Deleted old.txt", "Modified kept.txt"]
+        );
+    }
+    // A hint can't add, drop or change a file of the list.
+    let merged = with_renames(
+        listed.clone(),
+        raw(&[(format!("100644 100644 {one} {two} M"), &["kept.txt"])]),
+    );
+    assert_eq!(merged, listed);
+}
+
+/// A commit's tree can be swapped too, for as long as the review lasts: a
+/// second object under a subtree's id (a pack is read before a loose
+/// object, and a loose object can be overwritten and put back later).
+/// Two revisions must never list a swapped tree.
+#[test]
+fn a_planted_tree_cannot_change_a_list_between_revisions() {
+    let mut seen = Vec::new();
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let dir = branch_worktree(&s, "trees");
+        write(&dir.join("d/a.txt"), "alpha\n");
+        commit_all(&dir, "folder d");
+        setup_git(&dir, &["branch", "before"]);
+        write(&dir.join("d/b.txt"), "hidden change\n");
+        commit_all(&dir, "hidden change");
+        let real = setup_git(&dir, &["rev-parse", "HEAD:d"]);
+        let before = setup_git(&dir, &["rev-parse", "before:d"]);
+        plant(&s.repo, &real, &before, how);
+        let raw = setup_git(&s.repo, &["diff", "--raw", "before", "trees"]);
+        assert_eq!(raw, "", "sanity: git lists no change ({how:?})");
+
+        let listed = changed_files(&s.repo, &rev("before"), &rev("trees")).map(|f| summary(&f));
+        seen.push((how, listed.is_err()));
+    }
+    // The copy of the swapped tree gets another id: an error, never a list.
+    assert_eq!(seen, [(Plant::Loose, true), (Plant::Packed, true)]);
+}
+
+/// A sparse index keeps folders outside the sparse-checkout patterns as
+/// one tree id each, and git expands them from the object store, also to
+/// tell untracked files apart. A tree planted under such an id must not
+/// change the list. (Compared with `main`, which has no such folder: the
+/// other side's trees are checked too.)
+#[test]
+fn a_sparse_index_is_expanded_from_checked_copies() {
+    let mut seen = Vec::new();
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let dir = branch_worktree(&s, "sparse");
+        write(&dir.join("in/i.txt"), "inside\n");
+        write(&dir.join("out/x.txt"), "outside\n");
+        write(&dir.join("out/y.txt"), "only in the index\n");
+        commit_all(&dir, "two folders");
+        setup_git(
+            &dir,
+            &["sparse-checkout", "set", "--cone", "--sparse-index", "in"],
+        );
+        assert!(!dir.join("out").exists(), "sanity: out/ left the disk");
+        write(&dir.join("out/new.txt"), "new outside\n");
+        // A tracked file outside the patterns, on disk anyway: read from
+        // disk, as git does.
+        write(&dir.join("out/x.txt"), "outside, changed\n");
+        let sparse = setup_git(
+            &dir,
+            &[
+                "-c",
+                "sparse.expectFilesOutsideOfPatterns=true",
+                "ls-files",
+                "--sparse",
+                "-s",
+            ],
+        );
+        assert!(
+            sparse.contains("040000"),
+            "sanity: a sparse index: {sparse}"
+        );
+        let c = compare(&s.repo, &rev("main"), &wt(&dir)).unwrap();
+        let added = |f: &str| format!("Added {f}");
+        let expected: Vec<String> = ["in/i.txt", "out/new.txt", "out/x.txt", "out/y.txt"]
+            .map(added)
+            .into();
+        assert_eq!(summary(c.files()), expected, "{how:?}");
+        let x = c.file_contents_at("out/x.txt", None).unwrap();
+        assert_eq!(x.new, text("outside, changed\n"), "{how:?}");
+
+        // Plant a tree that drops `y.txt` (not on disk) under the folder's id.
+        let blob_of = |f: &str| setup_git(&dir, &["rev-parse", &format!("sparse:out/{f}")]);
+        let forged = literal_tree(&s.repo, &[(b"x.txt", &blob_of("x.txt"))]);
+        let out = setup_git(&dir, &["rev-parse", "sparse:out"]);
+        plant(&s.repo, &out, &forged, how);
+        let listed = changed_files(&s.repo, &rev("main"), &wt(&dir)).map(|f| summary(&f));
+        seen.push((how, listed));
+    }
+    // The copy of the planted tree gets another id: an error, never a list.
+    let missing = |listed: &Result<_, String>| {
+        listed
+            .as_ref()
+            .is_err_and(|e| e.contains("not a tree object"))
+    };
+    assert!(seen.iter().all(|(_, listed)| missing(listed)), "{seen:?}");
+}
+
+/// A worktree file that grew past the preview limit after the comparison
+/// asks for a Refresh: the size the repository reports for its object
+/// (here a planted one) is never shown for it.
+#[test]
+fn a_file_that_grew_asks_for_a_refresh() {
+    let s = sample();
+    write(&s.agent.join("a.txt"), "bravo\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let bravo = setup_git(&s.repo, &["rev-parse", "main:b.txt"]);
+    let big = "x".repeat(MAX_FILE_SIZE as usize + 1);
+    plant(&s.repo, &bravo, &blob(&s.repo, &big), Plant::Loose);
+    // In place: the same file, now too large.
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(s.agent.join("a.txt"))
+        .unwrap();
+    std::io::Write::write_all(&mut file, big.as_bytes()).unwrap();
+    drop(file);
+
+    let err = c.file_contents_at("a.txt", None).unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
+}
+
+/// A sparse folder of `dir` (branch "sparse"): `in/` checked out, `out/`
+/// (x.txt, y.txt) kept as one tree id in a sparse index.
+fn sparse_worktree(s: &Sample) -> PathBuf {
+    let dir = branch_worktree(s, "sparse");
+    write(&dir.join("in/i.txt"), "inside\n");
+    write(&dir.join("out/x.txt"), "outside\n");
+    write(&dir.join("out/y.txt"), "only in the index\n");
+    commit_all(&dir, "two folders");
+    setup_git(
+        &dir,
+        &["sparse-checkout", "set", "--cone", "--sparse-index", "in"],
+    );
+    assert!(!dir.join("out").exists(), "sanity: out/ left the disk");
+    dir
+}
+
+/// Plants, under the id of the sparse folder `out/`, a tree without `y.txt`.
+fn plant_without_y(s: &Sample, dir: &Path, how: Plant) {
+    let x = setup_git(dir, &["rev-parse", "sparse:out/x.txt"]);
+    let forged = literal_tree(&s.repo, &[(b"x.txt", &x)]);
+    let out = setup_git(dir, &["rev-parse", "sparse:out"]);
+    plant(&s.repo, &out, &forged, how);
+}
+
+/// The repository's config can disagree with its index (here: not allow a
+/// sparse index, or not cone mode), which makes git expand a sparse index
+/// from the repository's object store as it reads it. The index is read
+/// on its own instead: the list stays right, and a tree planted under a
+/// sparse folder's id is never listed.
+#[test]
+fn the_repository_config_cannot_expand_a_sparse_index() {
+    let all = ["Added in/i.txt", "Added out/x.txt", "Added out/y.txt"];
+    for config in ["index.sparse", "core.sparseCheckoutCone"] {
+        for how in [Plant::Loose, Plant::Packed] {
+            let s = sample();
+            let dir = sparse_worktree(&s);
+            setup_git(&dir, &["config", "--worktree", config, "false"]);
+            let expanded = setup_git(&dir, &["ls-files", "--sparse"]);
+            assert!(
+                expanded.contains("out/x.txt"),
+                "sanity: git expands ({config})"
+            );
+            let files = changed_files(&s.repo, &rev("main"), &wt(&dir)).unwrap();
+            assert_eq!(summary(&files), all, "{config} {how:?}");
+
+            plant_without_y(&s, &dir, how);
+            let plain = setup_git(&dir, &["ls-files", "--sparse"]);
+            assert!(!plain.contains("out/y.txt"), "sanity: git lists the plant");
+            let err = changed_files(&s.repo, &rev("main"), &wt(&dir)).unwrap_err();
+            assert!(err.contains("not a tree object"), "{config} {how:?}: {err}");
+        }
+    }
+}
+
+/// A full index that the repository's config allows to be sparse: git
+/// makes it sparse as it reads it, and writes the trees it needs into the
+/// repository's object store. Reading it for a comparison writes nothing.
+#[test]
+fn reading_the_index_writes_no_objects() {
+    let s = sample();
+    let dir = sparse_worktree(&s);
+    setup_git(&dir, &["config", "--worktree", "index.sparse", "true"]);
+    // Staged new content, the index kept full: trees the store doesn't have.
+    write(&dir.join("in/i.txt"), "staged\n");
+    setup_git(&dir, &["-c", "index.sparse=false", "add", "in/i.txt"]);
+    let before = object_files(&s.repo.join(".git"));
+
+    let files = changed_files(&s.repo, &rev("sparse"), &wt(&dir)).unwrap();
+    assert_eq!(summary(&files), ["Modified in/i.txt"]);
+    assert_eq!(object_files(&s.repo.join(".git")), before);
+
+    let flags = ["-c", "sparse.expectFilesOutsideOfPatterns=true"];
+    setup_git(&dir, &[&flags[..], &["ls-files", "--sparse"]].concat());
+    assert!(
+        object_files(&s.repo.join(".git")) > before,
+        "sanity: git reading the index in the repository writes objects"
+    );
+}
+
+/// A file (or a symlink) that replaced a sparse folder: the folder's files
+/// are known only from the index, and the file on disk wins.
+#[test]
+fn a_file_replacing_a_sparse_folder_is_listed() {
+    let s = sample();
+    let dir = sparse_worktree(&s);
+    write(&dir.join("out"), "a file now\n");
+    let expected = ["Added out", "Deleted out/x.txt", "Deleted out/y.txt"];
+    let files = changed_files(&s.repo, &rev("sparse"), &wt(&dir)).unwrap();
+    assert_eq!(summary(&files), expected);
+    #[cfg(unix)]
+    {
+        fs::remove_file(dir.join("out")).unwrap();
+        std::os::unix::fs::symlink("in", dir.join("out")).unwrap();
+        let files = changed_files(&s.repo, &rev("sparse"), &wt(&dir)).unwrap();
+        assert_eq!(summary(&files), expected, "symlink");
+    }
+}
+
+/// An index can hold a path git never checks out (here `d/.git`, written
+/// into the index file directly): the comparison fails instead of leaving
+/// the file out.
+#[test]
+fn an_index_path_git_never_checks_out_is_refused() {
+    let s = sample();
+    let dir = branch_worktree(&s, "odd");
+    write(&dir.join("d/.gxt"), "renamed in the index\n");
+    commit_all(&dir, "odd name");
+    let index = PathBuf::from(setup_git(
+        &dir,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let mut bytes = fs::read(&index).unwrap();
+    let at = bytes.windows(6).position(|w| w == b"d/.gxt").unwrap();
+    bytes[at..at + 6].copy_from_slice(b"d/.git");
+    // A null checksum: git doesn't check the file (`index.skipHash`).
+    let len = bytes.len();
+    bytes[len - 20..].fill(0);
+    fs::write(&index, bytes).unwrap();
+    let listed = setup_git(&dir, &["ls-files"]);
+    assert!(listed.contains("d/.git"), "sanity: git reads it: {listed}");
+
+    let err = changed_files(&s.repo, &rev("main"), &wt(&dir)).unwrap_err();
+    assert!(err.contains("unexpected path in the index"), "{err}");
+}
+
+/// A split index: its shared part is read from a copy, so git never
+/// refreshes the repository's file (git does on every read).
+#[test]
+fn a_split_index_is_read_without_touching_it() {
+    let s = sample();
+    write(&s.agent.join("a.txt"), "bravo\n");
+    let unsplit = summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap());
+    setup_git(&s.agent, &["update-index", "--split-index"]);
+    let git_dir = PathBuf::from(setup_git(
+        &s.agent,
+        &["rev-parse", "--path-format=absolute", "--git-dir"],
+    ));
+    let shared: Vec<PathBuf> = fs::read_dir(&git_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("sharedindex.")
+        })
+        .collect();
+    assert_eq!(shared.len(), 1, "sanity: one shared index");
+    let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let set_old = || {
+        fs::File::options()
+            .write(true)
+            .open(&shared[0])
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    };
+    let modified = || fs::metadata(&shared[0]).unwrap().modified().unwrap();
+    set_old();
+
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), unsplit);
+    assert_eq!(modified(), old);
+
+    setup_git(&s.agent, &["ls-files"]);
+    assert_ne!(modified(), old, "sanity: git refreshes it");
+}
+
+/// A folder where a sparse (skip-worktree) file was: the file is gone, as
+/// `git status` says, not what the index says.
+#[test]
+fn a_folder_in_place_of_a_sparse_file_deletes_it() {
+    let s = sample();
+    let dir = sparse_worktree(&s);
+    fs::create_dir_all(dir.join("out/x.txt")).unwrap();
+    let files = changed_files(&s.repo, &rev("sparse"), &wt(&dir)).unwrap();
+    assert_eq!(summary(&files), ["Deleted out/x.txt"]);
+    // After the comparison: `git status` would update the index first.
+    let status = setup_git(&dir, &["--no-optional-locks", "status", "--porcelain"]);
+    assert!(status.contains("D out/x.txt"), "sanity: {status}");
+}
+
+/// A new file whose path git's index tool rejects (here `git~1`, which
+/// Windows reads as `.git`): git lists it, then leaves it out of an index
+/// with success. The comparison fails instead of hiding it.
+#[test]
+fn a_file_git_leaves_out_of_the_snapshot_fails_it() {
+    let s = sample();
+    write(&s.agent.join("sub/git~1/hook.sh"), "new\n");
+    let listed = setup_git(&s.agent, &["ls-files", "--others", "--exclude-standard"]);
+    assert!(listed.contains("sub/git~1/hook.sh"), "sanity: {listed}");
+    let err = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap_err();
+    assert!(err.contains("Ignoring path"), "{err}");
+}
+
+/// An index with an optional extension git doesn't know (written by another
+/// tool): git skips it with a note on stderr, and so does the comparison.
+#[test]
+fn an_unknown_optional_index_extension_is_skipped() {
+    let s = sample();
+    let before = summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap());
+    let index = PathBuf::from(setup_git(
+        &s.agent,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let mut bytes = fs::read(&index).unwrap();
+    let body = bytes.len() - 20;
+    bytes.truncate(body);
+    bytes.extend_from_slice(b"ZZZZ\0\0\0\0");
+    // A null checksum: git doesn't check the file (`index.skipHash`).
+    bytes.extend_from_slice(&[0; 20]);
+    fs::write(&index, bytes).unwrap();
+    let out = plain_git(&s.agent).args(["ls-files"]).output().unwrap();
+    let note = String::from_utf8_lossy(&out.stderr);
+    assert!(note.contains("ignoring ZZZZ extension"), "sanity: {note}");
+
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), before);
+}
+
+/// An old shared index that can't be copied (here a folder by that name)
+/// is not the one in use: the comparison doesn't depend on it.
+#[test]
+fn an_unusable_old_shared_index_is_skipped() {
+    let s = sample();
+    let before = summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap());
+    setup_git(&s.agent, &["update-index", "--split-index"]);
+    let git_dir = PathBuf::from(setup_git(
+        &s.agent,
+        &["rev-parse", "--path-format=absolute", "--git-dir"],
+    ));
+    fs::create_dir(git_dir.join(format!("sharedindex.{}", "0".repeat(40)))).unwrap();
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), before);
 }

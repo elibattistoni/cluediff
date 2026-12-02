@@ -128,6 +128,9 @@ pub(crate) struct Git {
     /// A deadline shared with other calls (e.g. one check of many).
     deadline: Option<Instant>,
     max_output: usize,
+    /// Any output on stderr fails the call (see [`Git::fail_on_stderr`]),
+    /// except lines this accepts.
+    fail_on_stderr: Option<fn(&str) -> bool>,
 }
 
 impl Git {
@@ -141,6 +144,7 @@ impl Git {
             timeout: DEFAULT_TIMEOUT,
             deadline: None,
             max_output: MAX_OUTPUT,
+            fail_on_stderr: None,
         }
     }
 
@@ -185,6 +189,21 @@ impl Git {
     /// A lower output cap than [`MAX_OUTPUT`] for this call.
     pub(crate) fn max_output(mut self, bytes: usize) -> Self {
         self.max_output = bytes;
+        self
+    }
+
+    /// Fails the call when git writes anything to stderr, even if it exits
+    /// with success: some git commands report a problem (e.g. an object they
+    /// couldn't read) and carry on with part of the result.
+    pub(crate) fn fail_on_stderr(mut self) -> Self {
+        self.fail_on_stderr = Some(|_| false);
+        self
+    }
+
+    /// Like [`Git::fail_on_stderr`], but stderr lines that `harmless`
+    /// accepts don't fail the call.
+    pub(crate) fn fail_on_stderr_except(mut self, harmless: fn(&str) -> bool) -> Self {
+        self.fail_on_stderr = Some(harmless);
         self
     }
 
@@ -309,7 +328,12 @@ impl Git {
                 self.max_output
             ));
         }
-        if !status.success() {
+        let complained = self.fail_on_stderr.is_some_and(|harmless| {
+            String::from_utf8_lossy(&stderr.bytes)
+                .lines()
+                .any(|line| !line.is_empty() && !harmless(line))
+        });
+        if !status.success() || complained {
             return Err(format!(
                 "git {name} failed: {}",
                 String::from_utf8_lossy(&stderr.bytes).trim()

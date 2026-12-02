@@ -154,13 +154,49 @@ Decisions:
   one git call hashes, so many new files cost one git process. Files too large to preview
   (over 5 MiB) are still hashed by path, and previews never show their content: the
   object git wrote must still be over 5 MiB, else the file changed while being read and
-  the comparison fails (so it can't be previewed as another file either). New objects go to a temporary
-  object directory, and a temporary index builds the tree there. Diffs read the repository plus that directory as an alternate, so every
-  A/B combination gets git's own rename detection. Sparse-checkout and submodule entries
-  come from the index. The snapshot follows the repository's `core.fileMode` and
+  the comparison fails (so it can't be previewed as another file either). New objects go
+  to a temporary object directory, and a temporary index builds the tree there.
+  Submodule entries and sparse-checkout (skip-worktree) files that aren't on disk come
+  from the index; a skip-worktree file on disk anyway is read from disk, as git does in
+  a sparse checkout, and one with a folder (or a special file) at its path is deleted, as
+  `git status` shows. The snapshot follows the repository's `core.fileMode` and
   `core.symlinks`, like `git status`: with `core.fileMode=false` a changed executable bit
   is not a change, and with `core.symlinks=false` a symlink checked out as a plain file
   stays a symlink. As in git, only the owner's execute bit counts.
+- **The file list never reads the repository's object store.** Git doesn't check that an
+  object's content matches its id when it reads it, an object store can hold two objects
+  under one id (e.g. one loose, one in a pack), and git looks in the repository's store
+  before the snapshot's. An agent knows the worktree, so it can work out the id the
+  snapshot will give a folder, or take a commit's folder id, and plant another tree under
+  it for as long as the review lasts: a changed file would drop out of the list. So the
+  list comes from `git diff --no-renames` in a private git folder that sees only the
+  snapshots and copies of the revision sides' trees (`pack-objects --filter=blob:none`
+  in the repository, `index-pack` in the private folder: a copy gets the id of the bytes
+  it holds, so a tree the repository serves under another id is missing and the
+  comparison fails). The copy is small (5,050 trees: 0.75 MB, about 50 ms). Rename
+  detection needs file contents, which mostly only the repository has, so a second diff
+  in the repository pairs renames, and only a deleted and an added file of the list with
+  the same mode and content on each side.
+- **The worktree's index is read from a copy, in a private git folder.** Read in the
+  repository, git turns the index into the form the repository's config asks for: a
+  sparse index (folders outside the sparse-checkout patterns kept as one tree id each) is
+  expanded from the repository's object store, and a full index is made sparse, which can
+  write trees into that store. So git reads a copy (and a split index's shared part,
+  which git would otherwise refresh) in a private git folder with no objects and its own
+  config: first as a full index; if it is sparse, git can't expand it, says so on stderr
+  and goes on without those folders (exiting with success), so it is read again as a
+  sparse index, which the private config (cone mode) keeps as it is. Anything git writes
+  to stderr fails the snapshot, except its note that it skipped an optional index
+  extension it doesn't know (e.g. written by another tool). Only the shared part in use
+  matters: an old one that can't be copied is skipped, and the read is tried once more
+  from a new copy if it fails (git may replace the index meanwhile). Writing a private
+  index fails on stderr output too: git leaves out a path its rules reject (e.g.
+  `git~1/x`), says `Ignoring path` and exits with success. Sparse folders' trees are copied and listed in the
+  snapshot's private folder, like the revision sides' trees. Untracked files are listed
+  against a private, full index of the files read (merge stages kept,
+  `index.sparse=false`). A path the index holds that git never checks out (e.g. `..` or
+  `.git`) fails the snapshot, and a file (or symlink) that replaced a folder known only
+  from the index wins over it.
 - **Previews come from the comparison that listed the files.** `changed_files` keeps the
   comparison (both trees and their snapshot folders) in Rust and returns an id with the
   list (`comparisons.rs`); `file_contents` takes that id and reads both sides from those
@@ -188,7 +224,13 @@ Decisions:
   already had them) come from the repository. A preview reads type, size and content in
   one `cat-file --batch` answer (never following a tag), at most 5 MiB, and hashes the
   content again: if it isn't the listed object, the preview says the file changed and
-  asks for a Refresh.
+  asks for a Refresh. For a worktree file, the repository's copy can be planted too
+  (before the comparison, so that the snapshot copies nothing, or after it; the agent
+  can also stage its change first): when it is too large or doesn't hash to the listed
+  id, the preview reads the file again from disk (with the checks below) and shows it
+  if it hashes to the listed id. Copying every worktree file privately instead was
+  measured about 20 times slower than hashing (20,000 small files, with git: 0.5 s to
+  10.7 s).
 - **One rule for "binary"**: a NUL byte in the first 8000 bytes, the check git itself
   makes, without the repository's attributes (`binary`, `-diff`): those are the
   repository's to set, and an agent could use them to keep a text change out of the diff.
@@ -260,8 +302,6 @@ Decisions:
 
 The git core is a prototype:
 
-- Reading a repository that uses a split index updates the timestamp of its shared index
-  file: git does this on every read. The content stays unchanged.
 - Each comparison hashes the whole worktree, so large worktrees are slow.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
@@ -280,8 +320,18 @@ The git core is a prototype:
 - A tracked file whose name on disk differs from git's other than by git's own macOS
   conversion (e.g. only in letter case: `README.md` to `Readme.md` on macOS) shows as
   deleted; `git status` shows it as unchanged.
-- For a branch or commit side, "too large" shows the size the repository reports for
-  the object; a repository could report a false one.
+- For a branch or commit side, and for a worktree file over 5 MiB whose content the
+  repository already had, "too large" shows the size the repository reports for the
+  object; a repository could report a false one.
+- A repository can make two unrelated files show as one rename (git scores renames by
+  content, which the repository can swap). The preview still shows both real files.
+- Comparisons copy the revision sides' trees (and a sparse index's folders) through
+  git's 64 MiB output limit: a repository whose trees take more than that can't be
+  compared.
+- In a sparse checkout, a `.gitignore` that isn't on disk doesn't apply to untracked
+  files.
+- Ignore rules are the repository's own (`.gitignore`, `.git/info/exclude`,
+  `core.excludesFile`): an agent can hide a new file from the list with them.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:

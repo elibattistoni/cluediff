@@ -9,9 +9,10 @@
 //! files are left out, like `git status`). A worktree is turned into a git
 //! tree without touching the repository: its files are hashed, the objects
 //! git doesn't already have go to a temporary object directory, and a
-//! temporary index builds the tree there. Diffs then read the repository
-//! plus that directory (as an alternate), so both sides are plain trees and
-//! git's own rename detection works for every combination.
+//! temporary index builds the tree there. Both sides are then plain trees.
+//! The repository's object store is untrusted too: the file list comes
+//! from a diff in a private git folder that never reads it, and a second
+//! diff in the repository only pairs renames (see `changes`).
 //!
 //! Worktree files are read only if git lists them (tracked, or untracked
 //! and not ignored), never through a symlink, never from a FIFO or device,
@@ -679,16 +680,7 @@ pub fn compare(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
     let a = resolve(repo, a)?;
     let b = resolve(repo, b)?;
     let alternates = alternates(&[&a, &b])?;
-    let trees = [a.tree.as_str(), b.tree.as_str()];
-
-    // `--raw` gives each file's mode and object id on both sides: previews
-    // read those objects, and never hand a path back to git.
-    let raw = diff(
-        repo,
-        &alternates,
-        &[&["--raw", "-z", "--no-abbrev", "-M"][..], &trees].concat(),
-    )?;
-    let files = parse_raw(&raw)?;
+    let files = changes(repo, &a, &b, &alternates)?;
     Ok(Comparison {
         repo: repo.to_path_buf(),
         a,
@@ -760,9 +752,40 @@ impl Comparison {
             store = Some(dir.as_path());
             info = Some(found);
         }
+        let from_repository = store.is_none();
+        let outcome = self.read_object(side, store, info, blob, path);
+        // The repository's copy of a worktree file's object: the repository
+        // can put other bytes, or another size, under that id (also after
+        // the comparison). The file on disk is still the one the snapshot
+        // hashed if it hashes to the listed id.
+        let found = side
+            .disk
+            .as_ref()
+            .filter(|_| from_repository)
+            .and_then(|disk| Some((disk, disk.files.get(path)?)));
+        match (outcome, found) {
+            (Ok(FileContent::TooLarge { .. }) | Err(_), Some((disk, found))) => {
+                self.read_again(disk, found, &blob.oid, path)
+            }
+            (outcome, _) => outcome,
+        }
+    }
+
+    /// [`read`](Self::read) from `store` (see [`object_info`]), where git
+    /// found `info`, if already asked.
+    ///
+    /// [`object_info`]: Self::object_info
+    fn read_object(
+        &self,
+        side: &Resolved,
+        store: Option<&Path>,
+        info: Option<Info>,
+        blob: &Blob,
+        path: &[u8],
+    ) -> Result<FileContent, String> {
         let info = match info {
             Some(info) => info,
-            None => self.object_info(None, &blob.oid)?,
+            None => self.object_info(store, &blob.oid)?,
         };
         let size = match info {
             Info::Blob(size) => size,
@@ -782,6 +805,37 @@ impl Comparison {
             Answer::Blob(bytes) => Ok(classify(bytes)),
             Answer::Missing => Err(not_available(path)),
             Answer::Invalid => Err(changed()),
+        }
+    }
+
+    /// The worktree file `found` read again from disk, with the checks of
+    /// [`read_checked`], if it is still object `oid`; else an error that
+    /// asks for a Refresh. `found` was small enough to preview when it was
+    /// listed, so a file now too large changed too: its size is never taken
+    /// from the repository.
+    fn read_again(
+        &self,
+        disk: &Disk,
+        found: &OnDisk,
+        oid: &str,
+        path: &[u8],
+    ) -> Result<FileContent, String> {
+        let changed = || format!("{} changed while being read; press Refresh", label(path));
+        let full = disk.worktree.join(&found.native);
+        let bytes = read_checked(&disk.worktree, &full, &found.meta, MAX_FILE_SIZE)
+            .map_err(|_| changed())?;
+        if bytes.len() as u64 > MAX_FILE_SIZE {
+            return Err(changed());
+        }
+        let hashed = self
+            .git()
+            .args(["hash-object", "--no-filters", "--stdin"])
+            .stdin(bytes.clone())
+            .run()?;
+        if output_line(&hashed) == oid {
+            Ok(classify(bytes))
+        } else {
+            Err(changed())
         }
     }
 
@@ -904,6 +958,163 @@ fn parse_batch(out: &[u8], oid: &str) -> Answer {
     }
 }
 
+/// `--raw` gives each file's mode and object id on both sides: previews
+/// read those objects, and never hand a path back to git.
+const RAW: &[&str] = &["--raw", "-z", "--no-abbrev"];
+
+/// The files that differ between A and B, with git's rename detection.
+///
+/// Git doesn't check that an object's content matches its id when it reads
+/// it, and an object store can hold two objects under one id (e.g. one
+/// loose, one in a pack): git reads one of them, and the repository's
+/// store comes before the snapshots'. An agent can work out a snapshot
+/// tree's id in advance (it knows the worktree), or take a commit's tree
+/// id, and plant another tree under it for as long as the review lasts:
+/// files would drop out of the list or be swapped. So the list comes from
+/// a diff that can't see the repository's store (see [`private_diff`]).
+/// Rename detection reads file contents, most of which only the repository
+/// has: a second diff, in the repository, only pairs renames (see
+/// [`with_renames`]).
+fn changes(
+    repo: &Path,
+    a: &Resolved,
+    b: &Resolved,
+    alternates: &Option<OsString>,
+) -> Result<Vec<ChangedFile>, String> {
+    let listed = parse_raw(&private_diff(repo, [a, b], alternates.as_ref())?)?;
+    let has = |kind| listed.iter().any(|f| f.kind == kind);
+    if !(has(ChangeKind::Added) && has(ChangeKind::Deleted)) {
+        return Ok(listed); // Nothing to pair.
+    }
+    let trees = [a.tree.as_str(), b.tree.as_str()];
+    let hints = diff(repo, alternates, &[RAW, &["-M"], &trees].concat())?;
+    Ok(with_renames(listed, parse_raw(&hints)?))
+}
+
+/// `git diff --raw --no-renames` of two sides in a private git folder that
+/// never reads the repository's object store: it holds checked copies of
+/// the revision sides' trees (see [`copy_trees`]) and reads the
+/// `snapshots` object folders, if any. Without rename detection, the diff
+/// reads trees only.
+fn private_diff(
+    repo: &Path,
+    sides: [&Resolved; 2],
+    snapshots: Option<&OsString>,
+) -> Result<Vec<u8>, String> {
+    let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
+        .map_err(|e| format!("temporary folder: {e}"))?;
+    let git_dir = private_git_dir(repo, tmp.path(), "git")?;
+    let revs: Vec<&str> = sides
+        .iter()
+        .filter(|side| side.snapshot.is_none())
+        .map(|side| side.tree.as_str())
+        .collect();
+    copy_trees(repo, &git_dir, &revs)?;
+    let mut git = Git::new(tmp.path()).env("GIT_DIR", &git_dir);
+    if let Some(snapshots) = snapshots {
+        git = git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", snapshots);
+    }
+    git.arg("diff")
+        .args(DIFF_FLAGS)
+        .args(RAW)
+        .args(["--no-renames", &sides[0].tree, &sides[1].tree])
+        .run()
+}
+
+/// Copies every tree under the trees `trees` of the repository at `repo`
+/// (no file content) into the private git folder `git_dir`. Git makes the
+/// copy from the repository's objects, and each copied object gets the id
+/// of the bytes it holds: a tree the repository holds under another id is
+/// missing from the copy, so reading it there fails instead of listing
+/// other files.
+fn copy_trees(repo: &Path, git_dir: &Path, trees: &[&str]) -> Result<(), String> {
+    if trees.is_empty() {
+        return Ok(());
+    }
+    if let Some(bad) = trees.iter().find(|t| !is_oid(t)) {
+        return Err(format!("unexpected tree id: {bad:?}"));
+    }
+    let revs: String = trees.iter().map(|tree| format!("{tree}\n")).collect();
+    let pack = Git::new(repo)
+        .args([
+            "pack-objects",
+            "-q",
+            "--stdout",
+            "--revs",
+            "--filter=blob:none",
+        ])
+        .stdin(revs.into_bytes())
+        .timeout(SNAPSHOT_TIMEOUT)
+        .run()?;
+    Git::new(git_dir)
+        .env("GIT_DIR", git_dir)
+        .args(["index-pack", "--stdin"])
+        .stdin(pack)
+        .timeout(SNAPSHOT_TIMEOUT)
+        .run()?;
+    Ok(())
+}
+
+/// `listed` (from [`private_diff`]), with the renames that `hints` (the
+/// repository's diff with rename detection) pair. The repository can make
+/// its diff list anything, so a hint only joins a deleted and an added file
+/// of `listed` that have the same mode and content on each side as the
+/// hint; every other hint is ignored, and every file of `listed` stays, in
+/// its order. Git scores a rename by the files' contents, which the
+/// repository can also swap: a pairing can still be wrong (two unrelated
+/// files shown as one rename), but a preview always shows both real files.
+fn with_renames(listed: Vec<ChangedFile>, hints: Vec<ChangedFile>) -> Vec<ChangedFile> {
+    let at: HashMap<String, usize> = listed
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.id(), i))
+        .collect();
+    let mut kept: Vec<Option<ChangedFile>> = listed.into_iter().map(Some).collect();
+    for hint in hints {
+        if hint.kind != ChangeKind::Renamed {
+            continue;
+        }
+        let Some(old_path) = &hint.old_path else {
+            continue;
+        };
+        let find = |path: &[u8], kind| {
+            at.get(&file_id(None, path))
+                .copied()
+                .filter(|&i| kept[i].as_ref().is_some_and(|f| f.kind == kind))
+        };
+        let (Some(deleted), Some(added)) = (
+            find(old_path, ChangeKind::Deleted),
+            find(&hint.path, ChangeKind::Added),
+        ) else {
+            continue;
+        };
+        let same = kept[deleted].as_ref().is_some_and(|f| f.old == hint.old)
+            && kept[added].as_ref().is_some_and(|f| f.new == hint.new);
+        if same {
+            // Where git lists a rename: at its new path.
+            kept[deleted] = None;
+            kept[added] = Some(hint);
+        }
+    }
+    kept.into_iter().flatten().collect()
+}
+
+/// A new, empty git folder at `<tmp>/<name>`, with the object format of
+/// `dir`'s repository, created without a template (so without hooks).
+/// Git run with it as `GIT_DIR` never reads the repository's config.
+fn private_git_dir(dir: &Path, tmp: &Path, name: &str) -> Result<PathBuf, String> {
+    let format = Git::new(dir)
+        .args(["rev-parse", "--show-object-format"])
+        .run()?;
+    let git_dir = tmp.join(name);
+    Git::new(tmp)
+        .args(["init", "--bare", "--quiet", "--template="])
+        .arg(format!("--object-format={}", output_line(&format)))
+        .arg(&git_dir)
+        .run()?;
+    Ok(git_dir)
+}
+
 /// `git diff` with the hardened diff flags, reading extra object directories.
 fn diff(repo: &Path, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut git = Git::new(repo).arg("diff").args(DIFF_FLAGS).args(args);
@@ -921,6 +1132,19 @@ struct Resolved {
     /// Worktree files written without Whylens' checks because they were too
     /// large to preview (see [`hash_entries`]): previews never show them.
     unchecked: HashSet<Vec<u8>>,
+    /// A worktree side's files, as the snapshot found them on disk.
+    disk: Option<Disk>,
+}
+
+/// The files of a worktree side that are small enough to preview, as the
+/// snapshot found them on disk: a preview reads one again when the
+/// repository's copy of its object can't be used (see
+/// [`Comparison::read`]).
+struct Disk {
+    /// The worktree, canonical.
+    worktree: PathBuf,
+    /// By path, as git stores it.
+    files: HashMap<Vec<u8>, OnDisk>,
 }
 
 impl Resolved {
@@ -962,6 +1186,7 @@ fn resolve(repo: &Path, side: &Side) -> Result<Resolved, String> {
                 tree: String::from_utf8_lossy(&out).trim().to_string(),
                 snapshot: None,
                 unchecked: HashSet::new(),
+                disk: None,
             })
         }
         Side::Worktree { path } => {
@@ -1057,6 +1282,7 @@ struct IndexEntry<'a> {
     tag: &'a str,
     mode: &'a str,
     oid: &'a str,
+    stage: &'a str,
     path: &'a [u8],
 }
 
@@ -1066,13 +1292,17 @@ fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
     let (meta, path) = (&record[..tab], &record[tab + 1..]);
     let meta = std::str::from_utf8(meta).map_err(|_| bad())?;
     let fields: Vec<&str> = meta.split(' ').collect();
-    let [tag, mode, oid, _stage] = fields[..] else {
+    let [tag, mode, oid, stage] = fields[..] else {
         return Err(bad());
     };
+    if !matches!(stage, "0" | "1" | "2" | "3") {
+        return Err(bad());
+    }
     Ok(IndexEntry {
         tag,
         mode,
         oid,
+        stage,
         path,
     })
 }
@@ -1088,15 +1318,7 @@ fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
 fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
-    let format = Git::new(worktree)
-        .args(["rev-parse", "--show-object-format"])
-        .run()?;
-    let git_dir = tmp.path().join("git");
-    Git::new(tmp.path())
-        .args(["init", "--bare", "--quiet", "--template="])
-        .arg(format!("--object-format={}", output_line(&format)))
-        .arg(&git_dir)
-        .run()?;
+    let git_dir = private_git_dir(worktree, tmp.path(), "git")?;
     let objects = git_dir.join("objects");
     let index = tmp.path().join("index");
 
@@ -1104,43 +1326,87 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     let mut entries = Entries::new();
     let mut lookups = Lookups::default();
 
-    let cached = Git::new(worktree)
-        .args(["ls-files", "-z", "-s", "-t"])
-        .run()?;
+    let cached = read_index(worktree, tmp.path())?;
+    let mut tracked = Vec::new();
+    let mut sparse_dirs = Vec::new();
     for record in split_nul(&cached) {
         let entry = parse_index_entry(record)?;
-        if entries.contains_key(entry.path) {
+        if entry.mode == "040000" {
+            sparse_dirs.push((entry.path.to_vec(), entry.oid.to_string()));
+        } else {
+            tracked.push(Tracked {
+                path: entry.path.to_vec(),
+                mode: entry.mode.to_string(),
+                oid: entry.oid.to_string(),
+                stage: entry.stage.to_string(),
+                skip_worktree: entry.tag == "S",
+            });
+        }
+    }
+    tracked.extend(expand_sparse(worktree, &git_dir, &sparse_dirs)?);
+    for entry in &tracked {
+        // A tree, or a crafted index, can hold names git never checks out
+        // (e.g. `..` or `.git`), which git's index tool would leave out:
+        // fail instead.
+        if !is_checkout_path(&entry.path) {
+            return Err(format!(
+                "unexpected path in the index: {:?}",
+                label(&entry.path)
+            ));
+        }
+        if entries.contains_key(&entry.path) {
             continue; // Unmerged paths have one entry per stage.
         }
-        // Submodules and sparse entries: what the index says.
-        if entry.mode == "160000" || entry.tag == "S" {
+        // A skip-worktree file present on disk anyway is read from disk,
+        // as git does in a sparse checkout.
+        let mut present = false;
+        if entry.mode != "160000" {
+            present = add_from_disk(
+                worktree,
+                &entry.path,
+                Some(index_mode(&entry.mode)),
+                checkout,
+                &mut entries,
+                &mut lookups,
+            )?;
+        }
+        // Submodules, and skip-worktree files with nothing at their path:
+        // what the index says. Something else there (e.g. a folder) means
+        // the file is gone, as git sees it.
+        if (entry.mode == "160000" || entry.skip_worktree) && !present {
             let mode = if entry.mode == "160000" {
                 "160000"
             } else {
-                index_mode(entry.mode)
+                index_mode(&entry.mode)
             };
             entries.insert(
-                entry.path.to_vec(),
+                entry.path.clone(),
                 Entry {
                     mode,
-                    source: Source::Oid(entry.oid.to_string()),
+                    source: Source::Oid(entry.oid.clone()),
                 },
             );
-            continue;
         }
-        add_from_disk(
-            worktree,
-            entry.path,
-            Some(index_mode(entry.mode)),
-            checkout,
-            &mut entries,
-            &mut lookups,
-        )?;
     }
 
     // Untracked files, without ignored ones. Nested repositories show up as
-    // "dir/" and are left out.
+    // "dir/" and are left out. Git would read the repository's index again
+    // to know which files are tracked, with the same risks as above (see
+    // `read_index`): it reads a private, full index of the files just read
+    // instead (merge stages kept), and `index.sparse=false` keeps git from
+    // making it sparse (which can write trees to the object store).
+    let full = tmp.path().join("tracked-index");
+    let mut info = Vec::new();
+    for entry in &tracked {
+        let record = format!("{} {} {}\t", entry.mode, entry.oid, entry.stage);
+        info.extend_from_slice(record.as_bytes());
+        info.extend_from_slice(&entry.path);
+        info.push(0);
+    }
+    write_index(tmp.path(), &git_dir, &full, info)?;
     let others = Git::new(worktree)
+        .env("GIT_INDEX_FILE", full)
+        .args(["-c", "index.sparse=false"])
         .args(["ls-files", "-z", "--others", "--exclude-standard"])
         .run()?;
     for path in split_nul(&others) {
@@ -1149,6 +1415,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         }
         add_from_disk(worktree, path, None, checkout, &mut entries, &mut lookups)?;
     }
+    drop_shadowed(&mut entries)?;
 
     let (oids, unchecked) = hash_entries(worktree, &objects, &entries)?;
 
@@ -1161,14 +1428,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         info.extend_from_slice(path);
         info.push(0);
     }
-    // In the private git folder only: the repository's config is not read.
-    Git::new(tmp.path())
-        .args(["update-index", "-z", "--index-info"])
-        .env("GIT_DIR", &git_dir)
-        .env("GIT_INDEX_FILE", &index)
-        .stdin(info)
-        .timeout(SNAPSHOT_TIMEOUT)
-        .run()?;
+    write_index(tmp.path(), &git_dir, &index, info)?;
     // `--missing-ok`: blobs the repository already has aren't in the
     // private folder, and git must not look for them in (and touch) the
     // repository's object store while writing.
@@ -1178,11 +1438,237 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         .env("GIT_INDEX_FILE", &index)
         .run()?;
 
+    let files = entries
+        .into_iter()
+        .filter_map(|(path, entry)| match entry.source {
+            Source::File(found) | Source::Checked(found) if found.meta.len() <= MAX_FILE_SIZE => {
+                Some((path, found))
+            }
+            _ => None,
+        })
+        .collect();
     Ok(Resolved {
         tree: String::from_utf8_lossy(&tree).trim().to_string(),
         snapshot: Some(tmp),
         unchecked,
+        disk: Some(Disk {
+            worktree: worktree.to_path_buf(),
+            files,
+        }),
     })
+}
+
+/// The worktree's index as `git ls-files -z -s -t --sparse` lists it, read
+/// from a copy in a private git folder that has no objects and its own
+/// config.
+///
+/// Read in the repository, the index can be turned into another form on
+/// the way, as the repository's config asks: a sparse index (folders kept
+/// as one tree id each) is expanded from the repository's object store,
+/// which can hold another tree under that id, and a full index is made
+/// sparse, which can write trees to that store. In the private folder,
+/// git can do neither: it is first read as a full index; if it is sparse,
+/// git can't expand it, says so on stderr (and goes on without those
+/// folders, exiting with success), and it is read again as a sparse index,
+/// which the private config allows (cone mode, one top-level pattern), so
+/// git keeps it as it is. Its sparse folders are expanded from checked
+/// copies (see [`expand_sparse`]). Anything git writes to stderr fails the
+/// read. A split index's shared part is copied next to it, so the
+/// repository's copy is never touched.
+fn read_index(worktree: &Path, tmp: &Path) -> Result<Vec<u8>, String> {
+    // Git may replace the index and remove an old shared part while it is
+    // copied: one more try, from a new copy.
+    read_index_copy(worktree, tmp, "index-git")
+        .or_else(|_| read_index_copy(worktree, tmp, "index-git-2"))
+}
+
+/// One try of [`read_index`], in the private git folder `<tmp>/<name>`.
+fn read_index_copy(worktree: &Path, tmp: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let out = Git::new(worktree)
+        .args(["rev-parse", "--path-format=absolute", "--git-path", "index"])
+        .run()?;
+    let index = PathBuf::from(output_line(&out));
+    let git_dir = private_git_dir(worktree, tmp, name)?;
+    copy_regular(&index, &git_dir.join("index"))?;
+    if let Some(folder) = index.parent() {
+        let listing = fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        for found in listing {
+            let name = found
+                .map_err(|e| format!("{}: {e}", folder.display()))?
+                .file_name();
+            let shared = name.to_str().and_then(|n| n.strip_prefix("sharedindex."));
+            // Only one shared part is in use; an old one that can't be
+            // copied doesn't matter (git fails if it needed it).
+            if shared.is_some_and(is_oid) {
+                let copy = git_dir.join(&name);
+                if copy_regular(&folder.join(&name), &copy).is_err() {
+                    let _ = fs::remove_file(&copy);
+                }
+            }
+        }
+    }
+    let info = git_dir.join("info");
+    fs::create_dir(&info).map_err(|e| format!("{}: {e}", info.display()))?;
+    fs::write(info.join("sparse-checkout"), "/*\n!/*/\n")
+        .map_err(|e| format!("{}: {e}", info.display()))?;
+    let read = |sparse: &str| {
+        Git::new(tmp)
+            .env("GIT_DIR", &git_dir)
+            .args([
+                "-c",
+                "core.sparseCheckout=true",
+                "-c",
+                "core.sparseCheckoutCone=true",
+                "-c",
+                "sparse.expectFilesOutsideOfPatterns=true",
+                "-c",
+                "advice.sparseIndexExpanded=false",
+                "-c",
+            ])
+            .arg(format!("index.sparse={sparse}"))
+            .args(["ls-files", "-z", "-s", "-t", "--sparse"])
+            .timeout(SNAPSHOT_TIMEOUT)
+            .fail_on_stderr_except(skipped_optional_extension)
+            .run()
+    };
+    read("false").or_else(|_| read("true"))
+}
+
+/// Git's note that it skipped an index extension it doesn't know whose
+/// name starts with a capital letter: such extensions are optional (see
+/// git's `gitformat-index`), e.g. written by another git version or tool.
+fn skipped_optional_extension(line: &str) -> bool {
+    line.strip_prefix("ignoring ")
+        .and_then(|rest| rest.strip_suffix(" extension"))
+        .is_some_and(|name| name.len() == 4 && name.starts_with(|c: char| c.is_ascii_uppercase()))
+}
+
+/// Copies the regular file `from` to `to` (a new file), without following
+/// a symlink or waiting on a pipe. A missing `from` copies nothing.
+fn copy_regular(from: &Path, to: &Path) -> Result<(), String> {
+    let failed = |e: io::Error| format!("{}: {e}", from.display());
+    match fs::symlink_metadata(from) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(format!("{}: not a regular file", from.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(failed(e)),
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut file = options.open(from).map_err(failed)?;
+    if !file.metadata().map_err(failed)?.is_file() {
+        return Err(format!("{}: not a regular file", from.display()));
+    }
+    let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    io::copy(&mut file, &mut copy).map_err(failed)?;
+    Ok(())
+}
+
+/// A path can't be both a file and a folder in a tree, and git's index
+/// tool silently keeps only one of them. The worktree wins: an entry known
+/// only from the index (a skip-worktree file not on disk, or a submodule)
+/// gives way to what was found on disk, e.g. a file `out` that replaced the
+/// sparse folder `out/`. Any other such conflict is an error.
+fn drop_shadowed(entries: &mut Entries) -> Result<(), String> {
+    let from_index = |entry: &Entry| matches!(entry.source, Source::Oid(_));
+    let mut shadowed = Vec::new();
+    for (path, entry) in entries.iter() {
+        for (at, byte) in path.iter().enumerate() {
+            let Some(parent) = (*byte == b'/').then(|| &path[..at]) else {
+                continue;
+            };
+            let Some(parent_entry) = entries.get(parent) else {
+                continue;
+            };
+            match (from_index(parent_entry), from_index(entry)) {
+                (false, true) => shadowed.push(path.clone()),
+                (true, false) => shadowed.push(parent.to_vec()),
+                _ => {
+                    return Err(format!("{} is both a file and a folder", label(parent)));
+                }
+            }
+        }
+    }
+    for path in shadowed {
+        entries.remove(&path);
+    }
+    Ok(())
+}
+
+/// A tracked file, as the index (or a sparse folder of it) lists it.
+struct Tracked {
+    path: Vec<u8>,
+    mode: String,
+    oid: String,
+    /// The merge stage: "0", or "1" to "3" for a conflicted file.
+    stage: String,
+    /// Not expected on disk: outside the sparse-checkout patterns.
+    skip_worktree: bool,
+}
+
+/// The files of a sparse index's sparse folders `dirs` (path ending in `/`,
+/// tree id). The trees are copied from the repository into the snapshot's
+/// private git folder `git_dir` (see [`copy_trees`]) and listed there, so a
+/// tree the repository holds under another id makes the snapshot fail
+/// instead of listing other files.
+fn expand_sparse(
+    worktree: &Path,
+    git_dir: &Path,
+    dirs: &[(Vec<u8>, String)],
+) -> Result<Vec<Tracked>, String> {
+    let trees: Vec<&str> = dirs.iter().map(|(_, tree)| tree.as_str()).collect();
+    copy_trees(worktree, git_dir, &trees)?;
+    let mut files = Vec::new();
+    for (dir, tree) in dirs {
+        let out = Git::new(git_dir)
+            .env("GIT_DIR", git_dir)
+            .args(["ls-tree", "-r", "-z", "--end-of-options", tree])
+            .run()?;
+        // "<mode> <type> <oid>\t<path>"
+        for record in split_nul(&out) {
+            let bad = || format!("unexpected git ls-tree output: {:?}", label(record));
+            let tab = record.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
+            let meta = std::str::from_utf8(&record[..tab]).map_err(|_| bad())?;
+            let [mode, _kind, oid] = meta.split(' ').collect::<Vec<_>>()[..] else {
+                return Err(bad());
+            };
+            let mut path = dir.clone();
+            if !path.ends_with(b"/") {
+                path.push(b'/');
+            }
+            path.extend_from_slice(&record[tab + 1..]);
+            files.push(Tracked {
+                path,
+                mode: mode.to_string(),
+                oid: oid.to_string(),
+                stage: "0".to_string(),
+                skip_worktree: true,
+            });
+        }
+    }
+    Ok(files)
+}
+
+/// Writes the index `index` with the entries `info` (`update-index
+/// --index-info -z` records) in the private git folder `git_dir`, where the
+/// repository's config (and its hooks) is never read. Git leaves out a path
+/// its rules reject (e.g. `git~1/x`, which Windows reads as `.git/x`),
+/// says so on stderr and exits with success: that fails the call instead.
+fn write_index(tmp: &Path, git_dir: &Path, index: &Path, info: Vec<u8>) -> Result<(), String> {
+    Git::new(tmp)
+        .args(["update-index", "-z", "--index-info"])
+        .env("GIT_DIR", git_dir)
+        .env("GIT_INDEX_FILE", index)
+        .stdin(info)
+        .timeout(SNAPSHOT_TIMEOUT)
+        .fail_on_stderr()
+        .run()?;
+    Ok(())
 }
 
 /// How the worktree's checkout stores what the file system may not support,
@@ -1238,6 +1724,7 @@ fn index_mode(mode: &str) -> &'static str {
 /// Adds the file at `path` as it is on disk. Deleted files, directories,
 /// special files and files under a symlinked directory (outside the
 /// worktree) are skipped. `tracked_mode` is the index's mode, if tracked.
+/// True when something is at `path` (added or not).
 fn add_from_disk(
     worktree: &Path,
     path: &[u8],
@@ -1245,16 +1732,16 @@ fn add_from_disk(
     checkout: Checkout,
     entries: &mut Entries,
     lookups: &mut Lookups,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if !is_plain_git_path(path) {
-        return Ok(());
+        return Ok(false);
     }
     // A name this system can't have on disk isn't there, like a deleted file.
     let Some(relative) = disk_path(path) else {
-        return Ok(());
+        return Ok(false);
     };
     if !is_safe_relative(&relative) {
-        return Ok(());
+        return Ok(false);
     }
     let convert: Option<&GitSpelling> = if checkout.precompose {
         Some(&git_precompose)
@@ -1262,13 +1749,13 @@ fn add_from_disk(
         None
     };
     let Some(native) = on_disk(worktree, &relative, convert, lookups)? else {
-        return Ok(());
+        return Ok(false);
     };
     let full = worktree.join(&native);
     let shown = || label(path);
     let meta = match fs::symlink_metadata(&full) {
         Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(format!("{}: {e}", shown())),
     };
     let entry = if meta.file_type().is_symlink() {
@@ -1287,10 +1774,10 @@ fn add_from_disk(
         };
         Entry { mode, source }
     } else {
-        return Ok(());
+        return Ok(true); // A folder or a special file.
     };
     entries.insert(path.to_vec(), entry);
-    Ok(())
+    Ok(true)
 }
 
 /// What the snapshot learned about the worktree's folders (see
@@ -1974,6 +2461,15 @@ fn check_rev(rev: &str) -> Result<(), String> {
 fn is_plain_git_path(path: &[u8]) -> bool {
     path.split(|b| *b == b'/')
         .all(|part| !matches!(part, b"" | b"." | b".."))
+}
+
+/// A path git would check out: plain (see [`is_plain_git_path`]), and no
+/// `.git` part in any letter case.
+fn is_checkout_path(path: &[u8]) -> bool {
+    is_plain_git_path(path)
+        && !path
+            .split(|b| *b == b'/')
+            .any(|part| part.eq_ignore_ascii_case(b".git"))
 }
 
 /// A relative path inside the repository: no `..`, no absolute path. (Git
