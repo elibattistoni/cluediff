@@ -9,9 +9,10 @@
 //! files are left out, like `git status`). A worktree is turned into a git
 //! tree without touching the repository: its files are hashed, the objects
 //! git doesn't already have go to a temporary object directory, and a
-//! temporary index builds the tree there. Diffs then read the repository
-//! plus that directory (as an alternate), so both sides are plain trees and
-//! git's own rename detection works for every combination.
+//! temporary index builds the tree there. Both sides are then plain trees.
+//! The repository's object store is untrusted too: the file list comes
+//! from a diff in a private git folder that never reads it, and a second
+//! diff in the repository only pairs renames (see `changes`).
 //!
 //! Worktree files are read only if git lists them (tracked, or untracked
 //! and not ignored), never through a symlink, never from a FIFO or device,
@@ -679,16 +680,7 @@ pub fn compare(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
     let a = resolve(repo, a)?;
     let b = resolve(repo, b)?;
     let alternates = alternates(&[&a, &b])?;
-    let trees = [a.tree.as_str(), b.tree.as_str()];
-
-    // `--raw` gives each file's mode and object id on both sides: previews
-    // read those objects, and never hand a path back to git.
-    let raw = diff(
-        repo,
-        &alternates,
-        &[&["--raw", "-z", "--no-abbrev", "-M"][..], &trees].concat(),
-    )?;
-    let files = parse_raw(&raw)?;
+    let files = changes(repo, &a, &b, &alternates)?;
     Ok(Comparison {
         repo: repo.to_path_buf(),
         a,
@@ -904,6 +896,150 @@ fn parse_batch(out: &[u8], oid: &str) -> Answer {
     }
 }
 
+/// `--raw` gives each file's mode and object id on both sides: previews
+/// read those objects, and never hand a path back to git.
+const RAW: &[&str] = &["--raw", "-z", "--no-abbrev"];
+
+/// The files that differ between A and B, with git's rename detection.
+///
+/// Two revisions are the repository's own trees: one diff in the
+/// repository. A worktree side's trees are the snapshot's, and git reads
+/// the repository's object store before the snapshot's: an agent can work
+/// out a snapshot tree's id in advance (it knows the worktree) and plant
+/// another tree under it, loose or in a pack, which would drop or swap
+/// files. So the list comes from a diff that can't see the repository's
+/// store (see [`private_diff`]). Rename detection reads file contents,
+/// most of which only the repository has: a second diff, in the
+/// repository, only pairs renames (see [`with_renames`]).
+fn changes(
+    repo: &Path,
+    a: &Resolved,
+    b: &Resolved,
+    alternates: &Option<OsString>,
+) -> Result<Vec<ChangedFile>, String> {
+    let trees = [a.tree.as_str(), b.tree.as_str()];
+    let in_repo = |flag: &str| diff(repo, alternates, &[RAW, &[flag], &trees].concat());
+    let Some(snapshots) = alternates else {
+        return parse_raw(&in_repo("-M")?);
+    };
+    let listed = parse_raw(&private_diff(repo, [a, b], snapshots)?)?;
+    let has = |kind| listed.iter().any(|f| f.kind == kind);
+    if !(has(ChangeKind::Added) && has(ChangeKind::Deleted)) {
+        return Ok(listed); // Nothing to pair.
+    }
+    Ok(with_renames(listed, parse_raw(&in_repo("-M")?)?))
+}
+
+/// `git diff --raw --no-renames` of two sides, at least one of them a
+/// worktree, in a private git folder that never reads the repository's
+/// object store: it holds copies of the revision sides' trees, and reads
+/// the `snapshots` object folders. Each copy is made by git from the
+/// repository's objects and gets the id of the bytes it holds, so a tree
+/// the repository holds under another id is missing from the copy, and
+/// the diff fails instead of listing it. Without rename detection, the diff
+/// reads trees only.
+fn private_diff(
+    repo: &Path,
+    sides: [&Resolved; 2],
+    snapshots: &OsString,
+) -> Result<Vec<u8>, String> {
+    let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
+        .map_err(|e| format!("temporary folder: {e}"))?;
+    let git_dir = private_git_dir(repo, tmp.path())?;
+    let in_private = || Git::new(tmp.path()).env("GIT_DIR", &git_dir);
+    let revs: String = sides
+        .iter()
+        .filter(|side| side.snapshot.is_none())
+        .map(|side| format!("{}\n", side.tree))
+        .collect();
+    if !revs.is_empty() {
+        // Every tree of those revisions, no file content.
+        let pack = Git::new(repo)
+            .args([
+                "pack-objects",
+                "-q",
+                "--stdout",
+                "--revs",
+                "--filter=blob:none",
+            ])
+            .stdin(revs.into_bytes())
+            .timeout(SNAPSHOT_TIMEOUT)
+            .run()?;
+        in_private()
+            .args(["index-pack", "--stdin"])
+            .stdin(pack)
+            .timeout(SNAPSHOT_TIMEOUT)
+            .run()?;
+    }
+    in_private()
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", snapshots)
+        .arg("diff")
+        .args(DIFF_FLAGS)
+        .args(RAW)
+        .args(["--no-renames", &sides[0].tree, &sides[1].tree])
+        .run()
+}
+
+/// `listed` (from [`private_diff`]), with the renames that `hints` (the
+/// repository's diff with rename detection) pair. The repository can
+/// make its diff list anything, so a hint only joins a deleted and an
+/// added file of `listed` that have the same mode and content on each
+/// side as the hint; every other hint is ignored, and every file of
+/// `listed` stays.
+fn with_renames(listed: Vec<ChangedFile>, hints: Vec<ChangedFile>) -> Vec<ChangedFile> {
+    let at: HashMap<String, usize> = listed
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.id(), i))
+        .collect();
+    let mut kept: Vec<Option<ChangedFile>> = listed.into_iter().map(Some).collect();
+    let mut files = Vec::new();
+    for hint in hints {
+        if hint.kind != ChangeKind::Renamed {
+            continue;
+        }
+        let Some(old_path) = &hint.old_path else {
+            continue;
+        };
+        let find = |path: &[u8], kind| {
+            at.get(&file_id(None, path))
+                .copied()
+                .filter(|&i| kept[i].as_ref().is_some_and(|f| f.kind == kind))
+        };
+        let (Some(deleted), Some(added)) = (
+            find(old_path, ChangeKind::Deleted),
+            find(&hint.path, ChangeKind::Added),
+        ) else {
+            continue;
+        };
+        let same = kept[deleted].as_ref().is_some_and(|f| f.old == hint.old)
+            && kept[added].as_ref().is_some_and(|f| f.new == hint.new);
+        if same {
+            kept[deleted] = None;
+            kept[added] = None;
+            files.push(hint);
+        }
+    }
+    files.extend(kept.into_iter().flatten());
+    files
+}
+
+/// A new, empty git folder at `<tmp>/git`, with the object format of
+/// `dir`'s repository, created without a template (so without hooks).
+/// Git run with it as `GIT_DIR` never reads the repository's config.
+fn private_git_dir(dir: &Path, tmp: &Path) -> Result<PathBuf, String> {
+    let format = Git::new(dir)
+        .args(["rev-parse", "--show-object-format"])
+        .run()?;
+    let git_dir = tmp.join("git");
+    Git::new(tmp)
+        .args(["init", "--bare", "--quiet", "--template="])
+        .arg(format!("--object-format={}", output_line(&format)))
+        .arg(&git_dir)
+        .run()?;
+    Ok(git_dir)
+}
+
 /// `git diff` with the hardened diff flags, reading extra object directories.
 fn diff(repo: &Path, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut git = Git::new(repo).arg("diff").args(DIFF_FLAGS).args(args);
@@ -1088,15 +1224,7 @@ fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
 fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
-    let format = Git::new(worktree)
-        .args(["rev-parse", "--show-object-format"])
-        .run()?;
-    let git_dir = tmp.path().join("git");
-    Git::new(tmp.path())
-        .args(["init", "--bare", "--quiet", "--template="])
-        .arg(format!("--object-format={}", output_line(&format)))
-        .arg(&git_dir)
-        .run()?;
+    let git_dir = private_git_dir(worktree, tmp.path())?;
     let objects = git_dir.join("objects");
     let index = tmp.path().join("index");
 

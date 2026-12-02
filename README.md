@@ -154,13 +154,27 @@ Decisions:
   one git call hashes, so many new files cost one git process. Files too large to preview
   (over 5 MiB) are still hashed by path, and previews never show their content: the
   object git wrote must still be over 5 MiB, else the file changed while being read and
-  the comparison fails (so it can't be previewed as another file either). New objects go to a temporary
-  object directory, and a temporary index builds the tree there. Diffs read the repository plus that directory as an alternate, so every
-  A/B combination gets git's own rename detection. Sparse-checkout and submodule entries
+  the comparison fails (so it can't be previewed as another file either). New objects go
+  to a temporary object directory, and a temporary index builds the tree there.
+  Sparse-checkout and submodule entries
   come from the index. The snapshot follows the repository's `core.fileMode` and
   `core.symlinks`, like `git status`: with `core.fileMode=false` a changed executable bit
   is not a change, and with `core.symlinks=false` a symlink checked out as a plain file
   stays a symlink. As in git, only the owner's execute bit counts.
+- **The file list never reads the repository's object store.** Git doesn't check that an
+  object's content matches its id when it reads it, and it looks in the repository's
+  store before the snapshot's. An agent knows the worktree, so it can work out the id
+  the snapshot will give a folder and plant another tree under it (loose or in a pack):
+  a changed file would drop out of the list. So when a side is a worktree, the list
+  comes from `git diff --no-renames` in a private git folder that sees only the
+  snapshots and copies of the other side's trees (`pack-objects --filter=blob:none`
+  in the repository, `index-pack` in the private folder: a copy gets the id of the bytes
+  it holds, so a tree the repository serves under another id is missing and the diff
+  fails). The copy is small (5,050 trees: 0.75 MB, about 50 ms). Rename detection needs
+  file contents, which mostly only the repository has, so a second diff in the
+  repository pairs renames, and only a deleted and an added file of the list with the
+  same mode and content on each side. Two revisions are the repository's own trees:
+  one diff in the repository.
 - **Previews come from the comparison that listed the files.** `changed_files` keeps the
   comparison (both trees and their snapshot folders) in Rust and returns an id with the
   list (`comparisons.rs`); `file_contents` takes that id and reads both sides from those

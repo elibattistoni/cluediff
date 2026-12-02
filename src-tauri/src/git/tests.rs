@@ -2386,6 +2386,16 @@ fn blob(repo: &Path, content: &str) -> String {
 /// A tree object written exactly as given, regular files only. Git never
 /// writes a malformed tree; `--literally` lets a test do it.
 fn literal_tree(repo: &Path, entries: &[(&[u8], &str)]) -> String {
+    setup_git_stdin(
+        repo,
+        &["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],
+        &[],
+        &tree_bytes(entries),
+    )
+}
+
+/// The bytes of a tree object with these regular files, in this order.
+fn tree_bytes(entries: &[(&[u8], &str)]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for (name, oid) in entries {
         bytes.extend_from_slice(b"100644 ");
@@ -2397,12 +2407,7 @@ fn literal_tree(repo: &Path, entries: &[(&[u8], &str)]) -> String {
                 .map(|i| u8::from_str_radix(&oid[i..i + 2], 16).unwrap()),
         );
     }
-    setup_git_stdin(
-        repo,
-        &["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],
-        &[],
-        &bytes,
-    )
+    bytes
 }
 
 /// A tree that lists one path twice, with different content: git lists the
@@ -2966,4 +2971,170 @@ fn never_reads_a_path_with_empty_or_dot_parts() {
         .unwrap();
         assert!(entries.is_empty(), "{:?}", label(path));
     }
+}
+
+// --- The repository's object store is untrusted (R0.2) ---------------------
+
+/// How a test plants an object: as a loose object file, or in a pack of
+/// its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Plant {
+    Loose,
+    Packed,
+}
+
+/// Puts the bytes of the repository's loose object `decoy` under the id
+/// `target`, as an agent could: git doesn't check that an object's content
+/// matches its id when it reads it. A loose plant replaces any loose
+/// object `target`; a packed one gets a pack whose index lists the decoy
+/// under `target` (SHA-1 repositories).
+fn plant(repo: &Path, target: &str, decoy: &str, how: Plant) {
+    let objects = repo.join(".git/objects");
+    let loose = |oid: &str| objects.join(&oid[..2]).join(&oid[2..]);
+    // Loose objects and packs are read-only; Windows won't replace a
+    // read-only file.
+    let writable = |path: &Path| {
+        let mut perms = fs::metadata(path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(path, perms).unwrap();
+    };
+    match how {
+        Plant::Loose => {
+            let to = loose(target);
+            if to.exists() {
+                writable(&to);
+                fs::remove_file(&to).unwrap();
+            }
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(loose(decoy), &to).unwrap();
+        }
+        Plant::Packed => {
+            let base = objects.join("pack").join("planted");
+            let hash = setup_git_stdin(
+                repo,
+                &["pack-objects", "-q", &git_path(&base)],
+                &[],
+                format!("{decoy}\n").as_bytes(),
+            );
+            let idx = objects.join("pack").join(format!("planted-{hash}.idx"));
+            writable(&idx);
+            let mut bytes = fs::read(&idx).unwrap();
+            assert_eq!(&bytes[..8], b"\xfftOc\0\0\0\x02", "sanity: index v2");
+            let id: Vec<u8> = (0..40)
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&target[i..i + 2], 16).unwrap())
+                .collect();
+            // One object: the fan-out counts it from its first byte on.
+            for i in 0..256 {
+                let count = u32::from(i >= usize::from(id[0]));
+                bytes[8 + 4 * i..12 + 4 * i].copy_from_slice(&count.to_be_bytes());
+            }
+            bytes[8 + 1024..8 + 1024 + 20].copy_from_slice(&id);
+            fs::write(&idx, bytes).unwrap();
+        }
+    }
+}
+
+/// The id of a tree with these regular files, written nowhere.
+fn tree_id(repo: &Path, entries: &[(&[u8], &str)]) -> String {
+    setup_git_stdin(
+        repo,
+        &["hash-object", "-t", "tree", "--stdin"],
+        &[],
+        &tree_bytes(entries),
+    )
+}
+
+/// The agent can work out the id of a snapshot tree in advance and plant
+/// another tree under it. The list must still come from the snapshot's
+/// own trees.
+#[test]
+fn a_planted_tree_cannot_change_the_list() {
+    let mut seen = Vec::new();
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let dir = branch_worktree(&s, "trees");
+        write(&dir.join("d/a.txt"), "alpha\n");
+        commit_all(&dir, "folder d");
+        write(&dir.join("d/b.txt"), "hidden change\n");
+        let a = setup_git(&dir, &["rev-parse", "HEAD:d/a.txt"]);
+        let b = setup_git_stdin(&dir, &["hash-object", "--stdin"], &[], b"hidden change\n");
+        // The snapshot's `d` will hold a.txt and b.txt: plant the
+        // committed `d` (a.txt only) under its id.
+        let snapshot_d = tree_id(&dir, &[(b"a.txt", &a), (b"b.txt", &b)]);
+        let committed_d = setup_git(&dir, &["rev-parse", "HEAD:d"]);
+        plant(&s.repo, &snapshot_d, &committed_d, how);
+        // `cat-file tree` doesn't check the content against the id.
+        let shown = setup_git(&s.repo, &["cat-file", "tree", &snapshot_d]);
+        assert!(
+            shown.contains("a.txt") && !shown.contains("b.txt"),
+            "sanity: git reads the planted tree ({how:?})"
+        );
+
+        let c = compare(&s.repo, &rev("trees"), &wt(&dir)).unwrap();
+        let b = c.file_contents_at("d/b.txt", None).map(|b| b.new);
+        seen.push((how, summary(c.files()), b));
+    }
+    let expected = |how| {
+        (
+            how,
+            vec!["Added d/b.txt".to_string()],
+            Ok(text("hidden change\n")),
+        )
+    };
+    assert_eq!(seen, [expected(Plant::Loose), expected(Plant::Packed)]);
+}
+
+/// The list comes from the private diff; the repository's diff only pairs
+/// renames, and only a deleted and an added file of that list, with the
+/// same content on each side.
+#[test]
+fn renames_pair_only_listed_files() {
+    let (one, two, three) = ("1".repeat(40), "2".repeat(40), "3".repeat(40));
+    let zero = "0".repeat(40);
+    // `git diff --raw -z` records: "<modes> <oids> <status>" and paths.
+    let raw = |records: &[(String, &[&str])]| {
+        let mut out = Vec::new();
+        for (meta, paths) in records {
+            out.extend(format!(":{meta}\0").bytes());
+            for path in *paths {
+                out.extend(path.bytes().chain([0]));
+            }
+        }
+        parse_raw(&out).unwrap()
+    };
+    let listed = raw(&[
+        (format!("100644 000000 {one} {zero} D"), &["old.txt"]),
+        (format!("000000 100644 {zero} {two} A"), &["new.txt"]),
+        (format!("100644 100644 {one} {three} M"), &["kept.txt"]),
+    ]);
+    let rename = |old: &str, new: &str, from: &str, to: &str| {
+        raw(&[(format!("100644 100644 {old} {new} R090"), &[from, to])])
+    };
+    let merged = with_renames(listed.clone(), rename(&one, &two, "old.txt", "new.txt"));
+    assert_eq!(
+        summary(&merged),
+        ["Modified kept.txt", "Renamed old.txt -> new.txt"]
+    );
+    // Another content on either side, or a path the list doesn't delete or
+    // add: no pairing, the list stays as it is.
+    for hint in [
+        rename(&one, &three, "old.txt", "new.txt"),
+        rename(&three, &two, "old.txt", "new.txt"),
+        rename(&one, &two, "kept.txt", "new.txt"),
+        rename(&one, &two, "old.txt", "other.txt"),
+    ] {
+        let merged = with_renames(listed.clone(), hint);
+        assert_eq!(
+            summary(&merged),
+            ["Added new.txt", "Deleted old.txt", "Modified kept.txt"]
+        );
+    }
+    // A hint can't add, drop or change a file of the list.
+    let merged = with_renames(
+        listed.clone(),
+        raw(&[(format!("100644 100644 {one} {two} M"), &["kept.txt"])]),
+    );
+    assert_eq!(merged, listed);
 }
