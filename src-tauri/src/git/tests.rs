@@ -2710,7 +2710,7 @@ fn never_lists_a_folder_outside_the_worktree() {
     std::os::unix::fs::symlink(&outside, s.agent.join("linked")).unwrap();
     let worktree = fs::canonicalize(&s.agent).unwrap();
     let mut lookups = Lookups::default();
-    let found = on_disk(&worktree, Path::new("linked/file.txt"), false, &mut lookups).unwrap();
+    let found = on_disk(&worktree, Path::new("linked/file.txt"), None, &mut lookups).unwrap();
     assert_eq!(found, None);
     // Only the worktree itself was listed; the symlink is known, not listed.
     let listed: Vec<&PathBuf> = lookups
@@ -2795,14 +2795,29 @@ fn windows_names_that_open_another_file_or_a_device() {
 
 // --- Review round 4 of PR #8 ----------------------------------------------------
 
+/// Git's conversion on this system, as the snapshot uses it.
+fn git_spelling() -> Option<&'static GitSpelling> {
+    cfg!(target_os = "macos").then_some(&git_precompose as &GitSpelling)
+}
+
 /// A tracked name spelled decomposed (git keeps it as it is) doesn't open
-/// the ignored file spelled composed, even when git composes names it reads
+/// the ignored file spelled composed, even when git converts names it reads
 /// from disk: macOS would open either spelling.
 #[test]
 fn a_decomposed_git_name_never_opens_a_composed_file() {
     let s = sample();
     setup_git(&s.repo, &["config", "core.precomposeUnicode", "true"]);
     write(&s.agent.join("caf\u{e9}.log"), "ignored accent\n");
+    let on_disk_names: Vec<Vec<u8>> = fs::read_dir(&s.agent)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_encoded_bytes())
+        .filter(|n| n.starts_with(b"caf"))
+        .collect();
+    assert_eq!(
+        on_disk_names,
+        ["caf\u{e9}.log".as_bytes()],
+        "sanity: the disk keeps the composed spelling"
+    );
     track_without_file(&s.agent, "cafe\u{301}.log", "tracked\n");
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     for f in c.files() {
@@ -2811,10 +2826,11 @@ fn a_decomposed_git_name_never_opens_a_composed_file() {
     }
 }
 
-/// Names that only Unicode compatibility makes equal (ohm sign and Greek
-/// omega: git keeps them apart, macOS opens either) never match.
+/// The ohm sign and the Greek omega are canonically equivalent: macOS opens
+/// either spelling, but git keeps them apart (its conversion keeps the ohm
+/// sign), so they never match.
 #[test]
-fn compatibility_equal_names_never_match() {
+fn canonically_equal_names_git_keeps_apart_never_match() {
     let s = sample();
     setup_git(&s.repo, &["config", "core.precomposeUnicode", "true"]);
     write(&s.agent.join("\u{2126}.log"), "ignored ohm\n");
@@ -2835,17 +2851,87 @@ fn uses_the_spelling_found_on_disk() {
     let worktree = fs::canonicalize(&s.agent).unwrap();
     let mut lookups = Lookups::default();
     let git_name = Path::new("dir-\u{e9}/caf\u{e9}.txt");
-    let found = on_disk(&worktree, git_name, true, &mut lookups).unwrap();
+    let found = on_disk(&worktree, git_name, git_spelling(), &mut lookups).unwrap();
     if cfg!(target_os = "macos") {
         assert_eq!(found, Some(PathBuf::from("dir-e\u{301}/cafe\u{301}.txt")));
     } else {
-        // Elsewhere git doesn't compose: the composed name isn't there.
+        // Elsewhere git doesn't convert: the composed name isn't there.
         assert_eq!(found, None);
     }
-    // Without composing, only the exact spelling matches.
+    // Without git's conversion, only the exact spelling matches.
     let mut lookups = Lookups::default();
     assert_eq!(
-        on_disk(&worktree, git_name, false, &mut lookups).unwrap(),
+        on_disk(&worktree, git_name, None, &mut lookups).unwrap(),
         None
     );
+}
+
+// --- Review round 5 of PR #8 ----------------------------------------------------
+
+/// Git's conversion on macOS composes every decomposed accent, also in a
+/// name that mixes both forms, and keeps the ohm sign.
+#[cfg(target_os = "macos")]
+#[test]
+fn converts_names_like_git_on_macos() {
+    let git =
+        |name: &str| git_precompose(std::ffi::OsStr::new(name)).map(|n| n.into_string().unwrap());
+    assert_eq!(git("cafe\u{301}"), Some("caf\u{e9}".to_owned()));
+    assert_eq!(
+        git("caf\u{e9}-e\u{301}"),
+        Some("caf\u{e9}-\u{e9}".to_owned())
+    );
+    assert_eq!(git("caf\u{e9}"), None, "already composed");
+    assert_eq!(git("\u{2126}"), None, "the ohm sign stays");
+    assert_eq!(git("plain.txt"), None);
+}
+
+/// A name that mixes composed and decomposed accents is read: git reports
+/// it fully composed on macOS.
+#[test]
+fn reads_a_name_that_mixes_accent_forms() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "core.precomposeUnicode", "true"]);
+    write(&s.agent.join("caf\u{e9}-e\u{301}.txt"), "mixed\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let file = c
+        .files()
+        .iter()
+        .find(|f| label(&f.path).starts_with("caf"))
+        .unwrap_or_else(|| panic!("listed: {:?}", summary(c.files())));
+    assert_eq!(c.file_contents(&file.id()).unwrap().new, text("mixed\n"));
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            file.path,
+            "caf\u{e9}-\u{e9}.txt".as_bytes(),
+            "git's spelling"
+        );
+    }
+}
+
+/// A converted match must open the very entry it matched, as git checks a
+/// tracked file: on a file system that keeps the two spellings apart (here
+/// Linux or Windows, with a stand-in for git's conversion), git's spelling
+/// doesn't exist and the decomposed file is not read in its place.
+#[test]
+fn a_converted_match_must_be_the_same_file() {
+    let s = sample();
+    write(&s.agent.join("cafe\u{301}.log"), "ignored accent\n");
+    let worktree = fs::canonicalize(&s.agent).unwrap();
+    let compose = |name: &std::ffi::OsStr| {
+        (name == "cafe\u{301}.log").then(|| OsString::from("caf\u{e9}.log"))
+    };
+    let mut lookups = Lookups::default();
+    let found = on_disk(
+        &worktree,
+        Path::new("caf\u{e9}.log"),
+        Some(&compose),
+        &mut lookups,
+    )
+    .unwrap();
+    if worktree.join("caf\u{e9}.log").exists() {
+        // One name for both spellings (macOS): it is that file.
+        assert_eq!(found, Some(PathBuf::from("cafe\u{301}.log")));
+    } else {
+        assert_eq!(found, None);
+    }
 }

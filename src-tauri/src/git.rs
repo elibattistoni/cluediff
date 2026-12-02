@@ -1195,9 +1195,9 @@ struct Checkout {
     /// `core.symlinks`: when false, git checks a symlink out as a plain file
     /// holding its target, and still counts it as a symlink.
     symlinks: bool,
-    /// `core.precomposeUnicode` (macOS): git names files in composed Unicode
-    /// (NFC) whatever form the disk keeps. When false, git keeps each
-    /// spelling as it is (see [`on_disk`]).
+    /// `core.precomposeUnicode` (macOS): git converts the names it reads
+    /// from disk to composed Unicode (see [`git_precompose`]). When false,
+    /// git keeps each spelling as it is (see [`on_disk`]).
     precompose: bool,
 }
 
@@ -1253,7 +1253,12 @@ fn add_from_disk(
     if !is_safe_relative(&relative) {
         return Ok(());
     }
-    let Some(native) = on_disk(worktree, &relative, checkout.precompose, lookups)? else {
+    let convert: Option<&GitSpelling> = if checkout.precompose {
+        Some(&git_precompose)
+    } else {
+        None
+    };
+    let Some(native) = on_disk(worktree, &relative, convert, lookups)? else {
         return Ok(());
     };
     let full = worktree.join(&native);
@@ -1285,13 +1290,21 @@ fn add_from_disk(
     Ok(())
 }
 
-/// The worktree's folders the snapshot listed, each once (see [`on_disk`]):
-/// `None` for a path that isn't a folder of the worktree (missing, a file,
-/// or a symlink).
+/// What the snapshot learned about the worktree's folders (see
+/// [`on_disk`]), each looked up once.
 #[derive(Default)]
 struct Lookups {
+    /// Each folder's listing: `None` for a path that isn't a folder of the
+    /// worktree (missing, a file, or a symlink).
     listings: HashMap<PathBuf, Option<HashSet<OsString>>>,
+    /// For a folder whose entries git converts (macOS), the entries by the
+    /// name git gives them.
+    by_git_name: HashMap<PathBuf, HashMap<OsString, Vec<OsString>>>,
 }
+
+/// How git spells a name it reads from disk, when that differs from the
+/// name itself (see [`git_precompose`]).
+type GitSpelling = dyn Fn(&std::ffi::OsStr) -> Option<OsString>;
 
 /// The path of `relative` (git's spelling) as the worktree's folders spell
 /// it, or `None` when it isn't on disk under its own name.
@@ -1301,13 +1314,12 @@ struct Lookups {
 /// `secret.log`, and Windows also opens a file by its 8.3 short name
 /// (`LONGFI~1.TXT`), without trailing dots or spaces, or a device (`CON`).
 /// So each part must be an entry of its folder's listing, spelled exactly
-/// as git names it. One exception, with `precompose` (macOS,
-/// `core.precomposeUnicode`): git names files in composed Unicode (NFC)
-/// while the disk may keep the decomposed form (`e` + accent), so a part in
-/// composed form also matches the entry spelled as its exact decomposition
-/// (NFD). Git's name is never composed for it (git keeps a decomposed
-/// tracked name as it is), and names that only Unicode compatibility makes
-/// equal (`Ω` ohm sign, `Ω` omega) never match.
+/// as git names it. One exception: when git converts the names it reads
+/// from disk (`convert`: macOS with `core.precomposeUnicode`, where the
+/// disk may keep an accent decomposed), a part also matches the one entry
+/// that git's conversion turns into exactly that part, and only if git's
+/// spelling opens that very entry, as git checks a tracked file. Git's own
+/// name is never converted.
 ///
 /// The caller then uses the returned spelling for every disk access, so the
 /// file system is never asked to resolve a name. Each folder is checked not
@@ -1317,33 +1329,60 @@ struct Lookups {
 fn on_disk(
     worktree: &Path,
     relative: &Path,
-    precompose: bool,
+    convert: Option<&GitSpelling>,
     lookups: &mut Lookups,
 ) -> Result<Option<PathBuf>, String> {
+    let Lookups {
+        listings,
+        by_git_name,
+    } = lookups;
     let mut native = PathBuf::new();
     for component in relative.components() {
         let Component::Normal(name) = component else {
             return Ok(None);
         };
         let dir = worktree.join(&native);
-        if !lookups.listings.contains_key(&dir) {
+        if !listings.contains_key(&dir) {
             let listing = list_folder(&dir, dir == worktree)?;
-            lookups.listings.insert(dir.clone(), listing);
+            listings.insert(dir.clone(), listing);
         }
-        let Some(names) = &lookups.listings[&dir] else {
+        let Some(names) = &listings[&dir] else {
             return Ok(None);
         };
         let found = if names.contains(name) {
             name.to_owned()
         } else {
-            match decomposed(name).filter(|_| precompose) {
-                Some(entry) if names.contains(&entry) => entry,
-                _ => return Ok(None),
+            let Some(convert) = convert else {
+                return Ok(None);
+            };
+            let converted = by_git_name.entry(dir.clone()).or_insert_with(|| {
+                let mut map: HashMap<OsString, Vec<OsString>> = HashMap::new();
+                for entry in names {
+                    if let Some(git_name) = convert(entry) {
+                        map.entry(git_name).or_default().push(entry.clone());
+                    }
+                }
+                map
+            });
+            let [entry] = converted.get(name).map(Vec::as_slice).unwrap_or_default() else {
+                return Ok(None);
+            };
+            if !same_entry(&dir.join(name), &dir.join(entry)) {
+                return Ok(None);
             }
+            entry.clone()
         };
         native.push(found);
     }
     Ok(Some(native))
+}
+
+/// True when both paths (not following a final symlink) are the same file.
+fn same_entry(a: &Path, b: &Path) -> bool {
+    match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+        (Ok(a), Ok(b)) => same_file(&a, &b),
+        _ => false,
+    }
 }
 
 /// The complete listing of folder `dir`; `None` when it doesn't exist, isn't
@@ -1377,22 +1416,73 @@ fn list_folder(dir: &Path, is_worktree: bool) -> Result<Option<HashSet<OsString>
         .map(Some)
 }
 
-/// `name`'s exact decomposition (NFD), when `name` is in composed form
-/// (NFC) and differs from it: the other spelling macOS may keep on disk for
-/// the name git reports. `None` otherwise, and on other systems.
+/// The name git gives a file it reads from disk, when it differs from the
+/// file's own name: git on macOS with `core.precomposeUnicode` converts a
+/// non-ASCII name with `iconv` from "UTF-8-MAC" to "UTF-8" (composing
+/// decomposed accents, but keeping e.g. the ohm sign), and keeps the name as
+/// it is when that fails (git's `compat/precompose_utf8.c`). The same
+/// system `iconv` git links, so the same result.
 #[cfg(target_os = "macos")]
-fn decomposed(name: &std::ffi::OsStr) -> Option<OsString> {
-    let name = name.to_str()?;
-    let composed = icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(name);
-    if composed != name {
+fn git_precompose(name: &std::ffi::OsStr) -> Option<OsString> {
+    use std::ffi::{c_char, c_int, c_void};
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    #[link(name = "iconv")]
+    unsafe extern "C" {
+        fn iconv_open(tocode: *const c_char, fromcode: *const c_char) -> *mut c_void;
+        fn iconv(
+            cd: *mut c_void,
+            inbuf: *mut *mut c_char,
+            inbytesleft: *mut usize,
+            outbuf: *mut *mut c_char,
+            outbytesleft: *mut usize,
+        ) -> usize;
+        fn iconv_close(cd: *mut c_void) -> c_int;
+    }
+
+    let bytes = name.as_bytes();
+    if bytes.is_ascii() {
         return None;
     }
-    let decomposed = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd().normalize(name);
-    (decomposed != name).then(|| decomposed.into_owned().into())
+    // SAFETY: both arguments are NUL-terminated string literals.
+    let cd = unsafe { iconv_open(c"UTF-8".as_ptr(), c"UTF-8-MAC".as_ptr()) };
+    if cd as usize == usize::MAX {
+        return None;
+    }
+    let mut input = bytes.to_vec();
+    // Composing never makes a name longer; room to spare all the same.
+    let mut output = vec![0u8; bytes.len() * 4 + 16];
+    let mut in_ptr = input.as_mut_ptr().cast::<c_char>();
+    let mut in_left = input.len();
+    let mut out_ptr = output.as_mut_ptr().cast::<c_char>();
+    let mut out_left = output.len();
+    // SAFETY: `cd` is an open descriptor. The pointers and counts describe
+    // `input` and `output`, which live until after the calls, and iconv
+    // writes at most `out_left` bytes. The second call (no input) writes any
+    // pending output into the same buffer. `cd` is closed once, after use.
+    let converted = unsafe {
+        let ok = iconv(cd, &mut in_ptr, &mut in_left, &mut out_ptr, &mut out_left) != usize::MAX
+            && iconv(
+                cd,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut out_ptr,
+                &mut out_left,
+            ) != usize::MAX;
+        iconv_close(cd);
+        ok
+    };
+    if !converted || in_left != 0 {
+        // Git keeps the name as it is.
+        return None;
+    }
+    output.truncate(output.len() - out_left);
+    (output != bytes).then(|| OsString::from_vec(output))
 }
 
+/// Git converts names only on macOS.
 #[cfg(not(target_os = "macos"))]
-fn decomposed(_name: &std::ffi::OsStr) -> Option<OsString> {
+fn git_precompose(_name: &std::ffi::OsStr) -> Option<OsString> {
     None
 }
 

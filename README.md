@@ -208,11 +208,12 @@ Decisions:
   finds a file by another name: on a case-insensitive file system (macOS and Windows by
   default) a tracked `SECRET.LOG` opens an ignored `secret.log`, and Windows also opens a
   file by its 8.3 short name, without trailing dots or spaces, or a device (`CON`). On
-  macOS, when git composes names (`core.precomposeUnicode`, its default there), a name
-  in composed form (NFC) also matches the entry spelled as its exact decomposition (NFD),
-  because the disk may keep that form; git's name is never composed for it, and names
-  only Unicode compatibility makes equal (`Ω` ohm sign, `Ω` omega) never match. Every
-  disk access (metadata, reads, git's hashing by path) then uses the spelling the folder
+  macOS, git converts the names it reads from disk (`core.precomposeUnicode`, its
+  default there: `iconv` from "UTF-8-MAC" to "UTF-8", which composes decomposed accents
+  but keeps e.g. the ohm sign `Ω`), because the disk may keep a decomposed form; then a
+  name also matches the one entry that the same conversion, with the same system
+  `iconv`, turns into exactly that name, and only if git's spelling opens that very
+  file, as git checks a tracked file. Git's own name is never converted. Every disk access (metadata, reads, git's hashing by path) then uses the spelling the folder
   lists, never git's, so the file system never resolves a name to another file. Each
   folder is checked not to be a symlink before it is listed, so no folder outside the
   worktree is listed, and a folder that can't be listed is an error, not a folder of
@@ -267,13 +268,12 @@ The git core is a prototype:
 - On Windows, a file committed on Linux with a name that isn't UTF-8, with `\` or `:`
   in its name, ending in a dot or space, or named like a device (`CON`, `nul.txt`),
   can't exist on disk under that name, so a worktree side shows it as deleted.
-- On macOS, a file whose name the disk keeps in Apple's older HFS+ decomposition (which
-  leaves a few symbol ranges composed) rather than plain NFD shows as deleted.
 - A worktree folder that holds listed files but can't be listed (e.g. execute-only
   permissions) makes the comparison fail with an error.
 - A submodule moved to another commit without staging it shows as unchanged.
-- A tracked file whose name changed only in letter case on disk (e.g. `README.md` to
-  `Readme.md` on macOS) shows as deleted; `git status` shows it as unchanged.
+- A tracked file whose name on disk differs from git's other than by git's own macOS
+  conversion (e.g. only in letter case: `README.md` to `Readme.md` on macOS) shows as
+  deleted; `git status` shows it as unchanged.
 - For a branch or commit side, "too large" shows the size the repository reports for
   the object; a repository could report a false one.
 - Some further hardening is still open and tracked in the project's task list.
