@@ -3468,3 +3468,17 @@ fn a_split_index_is_read_without_touching_it() {
     setup_git(&s.agent, &["ls-files"]);
     assert_ne!(modified(), old, "sanity: git refreshes it");
 }
+
+/// A folder where a sparse (skip-worktree) file was: the file is gone, as
+/// `git status` says, not what the index says.
+#[test]
+fn a_folder_in_place_of_a_sparse_file_deletes_it() {
+    let s = sample();
+    let dir = sparse_worktree(&s);
+    fs::create_dir_all(dir.join("out/x.txt")).unwrap();
+    let files = changed_files(&s.repo, &rev("sparse"), &wt(&dir)).unwrap();
+    assert_eq!(summary(&files), ["Deleted out/x.txt"]);
+    // After the comparison: `git status` would update the index first.
+    let status = setup_git(&dir, &["--no-optional-locks", "status", "--porcelain"]);
+    assert!(status.contains("D out/x.txt"), "sanity: {status}");
+}

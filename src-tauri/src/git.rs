@@ -1359,8 +1359,9 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         }
         // A skip-worktree file present on disk anyway is read from disk,
         // as git does in a sparse checkout.
+        let mut present = false;
         if entry.mode != "160000" {
-            add_from_disk(
+            present = add_from_disk(
                 worktree,
                 &entry.path,
                 Some(index_mode(&entry.mode)),
@@ -1369,9 +1370,10 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
                 &mut lookups,
             )?;
         }
-        // Submodules and skip-worktree files not on disk: what the index
-        // says.
-        if (entry.mode == "160000" || entry.skip_worktree) && !entries.contains_key(&entry.path) {
+        // Submodules, and skip-worktree files with nothing at their path:
+        // what the index says. Something else there (e.g. a folder) means
+        // the file is gone, as git sees it.
+        if (entry.mode == "160000" || entry.skip_worktree) && !present {
             let mode = if entry.mode == "160000" {
                 "160000"
             } else {
@@ -1697,6 +1699,7 @@ fn index_mode(mode: &str) -> &'static str {
 /// Adds the file at `path` as it is on disk. Deleted files, directories,
 /// special files and files under a symlinked directory (outside the
 /// worktree) are skipped. `tracked_mode` is the index's mode, if tracked.
+/// True when something is at `path` (added or not).
 fn add_from_disk(
     worktree: &Path,
     path: &[u8],
@@ -1704,16 +1707,16 @@ fn add_from_disk(
     checkout: Checkout,
     entries: &mut Entries,
     lookups: &mut Lookups,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if !is_plain_git_path(path) {
-        return Ok(());
+        return Ok(false);
     }
     // A name this system can't have on disk isn't there, like a deleted file.
     let Some(relative) = disk_path(path) else {
-        return Ok(());
+        return Ok(false);
     };
     if !is_safe_relative(&relative) {
-        return Ok(());
+        return Ok(false);
     }
     let convert: Option<&GitSpelling> = if checkout.precompose {
         Some(&git_precompose)
@@ -1721,13 +1724,13 @@ fn add_from_disk(
         None
     };
     let Some(native) = on_disk(worktree, &relative, convert, lookups)? else {
-        return Ok(());
+        return Ok(false);
     };
     let full = worktree.join(&native);
     let shown = || label(path);
     let meta = match fs::symlink_metadata(&full) {
         Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(format!("{}: {e}", shown())),
     };
     let entry = if meta.file_type().is_symlink() {
@@ -1746,10 +1749,10 @@ fn add_from_disk(
         };
         Entry { mode, source }
     } else {
-        return Ok(());
+        return Ok(true); // A folder or a special file.
     };
     entries.insert(path.to_vec(), entry);
-    Ok(())
+    Ok(true)
 }
 
 /// What the snapshot learned about the worktree's folders (see
