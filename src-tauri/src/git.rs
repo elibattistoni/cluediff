@@ -1476,11 +1476,19 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
 /// read. A split index's shared part is copied next to it, so the
 /// repository's copy is never touched.
 fn read_index(worktree: &Path, tmp: &Path) -> Result<Vec<u8>, String> {
+    // Git may replace the index and remove an old shared part while it is
+    // copied: one more try, from a new copy.
+    read_index_copy(worktree, tmp, "index-git")
+        .or_else(|_| read_index_copy(worktree, tmp, "index-git-2"))
+}
+
+/// One try of [`read_index`], in the private git folder `<tmp>/<name>`.
+fn read_index_copy(worktree: &Path, tmp: &Path, name: &str) -> Result<Vec<u8>, String> {
     let out = Git::new(worktree)
         .args(["rev-parse", "--path-format=absolute", "--git-path", "index"])
         .run()?;
     let index = PathBuf::from(output_line(&out));
-    let git_dir = private_git_dir(worktree, tmp, "index-git")?;
+    let git_dir = private_git_dir(worktree, tmp, name)?;
     copy_regular(&index, &git_dir.join("index"))?;
     if let Some(folder) = index.parent() {
         let listing = fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -1489,8 +1497,13 @@ fn read_index(worktree: &Path, tmp: &Path) -> Result<Vec<u8>, String> {
                 .map_err(|e| format!("{}: {e}", folder.display()))?
                 .file_name();
             let shared = name.to_str().and_then(|n| n.strip_prefix("sharedindex."));
+            // Only one shared part is in use; an old one that can't be
+            // copied doesn't matter (git fails if it needed it).
             if shared.is_some_and(is_oid) {
-                copy_regular(&folder.join(&name), &git_dir.join(&name))?;
+                let copy = git_dir.join(&name);
+                if copy_regular(&folder.join(&name), &copy).is_err() {
+                    let _ = fs::remove_file(&copy);
+                }
             }
         }
     }

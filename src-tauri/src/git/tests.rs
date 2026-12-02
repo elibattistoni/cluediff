@@ -3520,3 +3520,19 @@ fn an_unknown_optional_index_extension_is_skipped() {
     let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     assert_eq!(summary(&files), before);
 }
+
+/// An old shared index that can't be copied (here a folder by that name)
+/// is not the one in use: the comparison doesn't depend on it.
+#[test]
+fn an_unusable_old_shared_index_is_skipped() {
+    let s = sample();
+    let before = summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap());
+    setup_git(&s.agent, &["update-index", "--split-index"]);
+    let git_dir = PathBuf::from(setup_git(
+        &s.agent,
+        &["rev-parse", "--path-format=absolute", "--git-dir"],
+    ));
+    fs::create_dir(git_dir.join(format!("sharedindex.{}", "0".repeat(40)))).unwrap();
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), before);
+}
