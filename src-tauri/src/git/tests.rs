@@ -3185,3 +3185,31 @@ fn renames_pair_only_listed_files() {
     );
     assert_eq!(merged, listed);
 }
+
+/// A commit's tree can be swapped too, for as long as the review lasts: a
+/// second object under a subtree's id (a pack is read before a loose
+/// object, and a loose object can be overwritten and put back later).
+/// Two revisions must never list a swapped tree.
+#[test]
+fn a_planted_tree_cannot_change_a_list_between_revisions() {
+    let mut seen = Vec::new();
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let dir = branch_worktree(&s, "trees");
+        write(&dir.join("d/a.txt"), "alpha\n");
+        commit_all(&dir, "folder d");
+        setup_git(&dir, &["branch", "before"]);
+        write(&dir.join("d/b.txt"), "hidden change\n");
+        commit_all(&dir, "hidden change");
+        let real = setup_git(&dir, &["rev-parse", "HEAD:d"]);
+        let before = setup_git(&dir, &["rev-parse", "before:d"]);
+        plant(&s.repo, &real, &before, how);
+        let raw = setup_git(&s.repo, &["diff", "--raw", "before", "trees"]);
+        assert_eq!(raw, "", "sanity: git lists no change ({how:?})");
+
+        let listed = changed_files(&s.repo, &rev("before"), &rev("trees")).map(|f| summary(&f));
+        seen.push((how, listed.is_err()));
+    }
+    // The copy of the swapped tree gets another id: an error, never a list.
+    assert_eq!(seen, [(Plant::Loose, true), (Plant::Packed, true)]);
+}

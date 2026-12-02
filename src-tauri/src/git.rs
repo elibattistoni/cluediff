@@ -964,90 +964,105 @@ const RAW: &[&str] = &["--raw", "-z", "--no-abbrev"];
 
 /// The files that differ between A and B, with git's rename detection.
 ///
-/// Two revisions are the repository's own trees: one diff in the
-/// repository. A worktree side's trees are the snapshot's, and git reads
-/// the repository's object store before the snapshot's: an agent can work
-/// out a snapshot tree's id in advance (it knows the worktree) and plant
-/// another tree under it, loose or in a pack, which would drop or swap
-/// files. So the list comes from a diff that can't see the repository's
-/// store (see [`private_diff`]). Rename detection reads file contents,
-/// most of which only the repository has: a second diff, in the
-/// repository, only pairs renames (see [`with_renames`]).
+/// Git doesn't check that an object's content matches its id when it reads
+/// it, and an object store can hold two objects under one id (e.g. one
+/// loose, one in a pack): git reads one of them, and the repository's
+/// store comes before the snapshots'. An agent can work out a snapshot
+/// tree's id in advance (it knows the worktree), or take a commit's tree
+/// id, and plant another tree under it for as long as the review lasts:
+/// files would drop out of the list or be swapped. So the list comes from
+/// a diff that can't see the repository's store (see [`private_diff`]).
+/// Rename detection reads file contents, most of which only the repository
+/// has: a second diff, in the repository, only pairs renames (see
+/// [`with_renames`]).
 fn changes(
     repo: &Path,
     a: &Resolved,
     b: &Resolved,
     alternates: &Option<OsString>,
 ) -> Result<Vec<ChangedFile>, String> {
-    let trees = [a.tree.as_str(), b.tree.as_str()];
-    let in_repo = |flag: &str| diff(repo, alternates, &[RAW, &[flag], &trees].concat());
-    let Some(snapshots) = alternates else {
-        return parse_raw(&in_repo("-M")?);
-    };
-    let listed = parse_raw(&private_diff(repo, [a, b], snapshots)?)?;
+    let listed = parse_raw(&private_diff(repo, [a, b], alternates.as_ref())?)?;
     let has = |kind| listed.iter().any(|f| f.kind == kind);
     if !(has(ChangeKind::Added) && has(ChangeKind::Deleted)) {
         return Ok(listed); // Nothing to pair.
     }
-    Ok(with_renames(listed, parse_raw(&in_repo("-M")?)?))
+    let trees = [a.tree.as_str(), b.tree.as_str()];
+    let hints = diff(repo, alternates, &[RAW, &["-M"], &trees].concat())?;
+    Ok(with_renames(listed, parse_raw(&hints)?))
 }
 
-/// `git diff --raw --no-renames` of two sides, at least one of them a
-/// worktree, in a private git folder that never reads the repository's
-/// object store: it holds copies of the revision sides' trees, and reads
-/// the `snapshots` object folders. Each copy is made by git from the
-/// repository's objects and gets the id of the bytes it holds, so a tree
-/// the repository holds under another id is missing from the copy, and
-/// the diff fails instead of listing it. Without rename detection, the diff
+/// `git diff --raw --no-renames` of two sides in a private git folder that
+/// never reads the repository's object store: it holds checked copies of
+/// the revision sides' trees (see [`copy_trees`]) and reads the
+/// `snapshots` object folders, if any. Without rename detection, the diff
 /// reads trees only.
 fn private_diff(
     repo: &Path,
     sides: [&Resolved; 2],
-    snapshots: &OsString,
+    snapshots: Option<&OsString>,
 ) -> Result<Vec<u8>, String> {
     let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
     let git_dir = private_git_dir(repo, tmp.path())?;
-    let in_private = || Git::new(tmp.path()).env("GIT_DIR", &git_dir);
-    let revs: String = sides
+    let revs: Vec<&str> = sides
         .iter()
         .filter(|side| side.snapshot.is_none())
-        .map(|side| format!("{}\n", side.tree))
+        .map(|side| side.tree.as_str())
         .collect();
-    if !revs.is_empty() {
-        // Every tree of those revisions, no file content.
-        let pack = Git::new(repo)
-            .args([
-                "pack-objects",
-                "-q",
-                "--stdout",
-                "--revs",
-                "--filter=blob:none",
-            ])
-            .stdin(revs.into_bytes())
-            .timeout(SNAPSHOT_TIMEOUT)
-            .run()?;
-        in_private()
-            .args(["index-pack", "--stdin"])
-            .stdin(pack)
-            .timeout(SNAPSHOT_TIMEOUT)
-            .run()?;
+    copy_trees(repo, &git_dir, &revs)?;
+    let mut git = Git::new(tmp.path()).env("GIT_DIR", &git_dir);
+    if let Some(snapshots) = snapshots {
+        git = git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", snapshots);
     }
-    in_private()
-        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", snapshots)
-        .arg("diff")
+    git.arg("diff")
         .args(DIFF_FLAGS)
         .args(RAW)
         .args(["--no-renames", &sides[0].tree, &sides[1].tree])
         .run()
 }
 
+/// Copies every tree under the trees `trees` of the repository at `repo`
+/// (no file content) into the private git folder `git_dir`. Git makes the
+/// copy from the repository's objects, and each copied object gets the id
+/// of the bytes it holds: a tree the repository holds under another id is
+/// missing from the copy, so reading it there fails instead of listing
+/// other files.
+fn copy_trees(repo: &Path, git_dir: &Path, trees: &[&str]) -> Result<(), String> {
+    if trees.is_empty() {
+        return Ok(());
+    }
+    if let Some(bad) = trees.iter().find(|t| !is_oid(t)) {
+        return Err(format!("unexpected tree id: {bad:?}"));
+    }
+    let revs: String = trees.iter().map(|tree| format!("{tree}\n")).collect();
+    let pack = Git::new(repo)
+        .args([
+            "pack-objects",
+            "-q",
+            "--stdout",
+            "--revs",
+            "--filter=blob:none",
+        ])
+        .stdin(revs.into_bytes())
+        .timeout(SNAPSHOT_TIMEOUT)
+        .run()?;
+    Git::new(git_dir)
+        .env("GIT_DIR", git_dir)
+        .args(["index-pack", "--stdin"])
+        .stdin(pack)
+        .timeout(SNAPSHOT_TIMEOUT)
+        .run()?;
+    Ok(())
+}
+
 /// `listed` (from [`private_diff`]), with the renames that `hints` (the
-/// repository's diff with rename detection) pair. The repository can
-/// make its diff list anything, so a hint only joins a deleted and an
-/// added file of `listed` that have the same mode and content on each
-/// side as the hint; every other hint is ignored, and every file of
-/// `listed` stays.
+/// repository's diff with rename detection) pair. The repository can make
+/// its diff list anything, so a hint only joins a deleted and an added file
+/// of `listed` that have the same mode and content on each side as the
+/// hint; every other hint is ignored, and every file of `listed` stays, in
+/// its order. Git scores a rename by the files' contents, which the
+/// repository can also swap: a pairing can still be wrong (two unrelated
+/// files shown as one rename), but a preview always shows both real files.
 fn with_renames(listed: Vec<ChangedFile>, hints: Vec<ChangedFile>) -> Vec<ChangedFile> {
     let at: HashMap<String, usize> = listed
         .iter()
@@ -1055,7 +1070,6 @@ fn with_renames(listed: Vec<ChangedFile>, hints: Vec<ChangedFile>) -> Vec<Change
         .map(|(i, f)| (f.id(), i))
         .collect();
     let mut kept: Vec<Option<ChangedFile>> = listed.into_iter().map(Some).collect();
-    let mut files = Vec::new();
     for hint in hints {
         if hint.kind != ChangeKind::Renamed {
             continue;
@@ -1077,13 +1091,12 @@ fn with_renames(listed: Vec<ChangedFile>, hints: Vec<ChangedFile>) -> Vec<Change
         let same = kept[deleted].as_ref().is_some_and(|f| f.old == hint.old)
             && kept[added].as_ref().is_some_and(|f| f.new == hint.new);
         if same {
+            // Where git lists a rename: at its new path.
             kept[deleted] = None;
-            kept[added] = None;
-            files.push(hint);
+            kept[added] = Some(hint);
         }
     }
-    files.extend(kept.into_iter().flatten());
-    files
+    kept.into_iter().flatten().collect()
 }
 
 /// A new, empty git folder at `<tmp>/git`, with the object format of
