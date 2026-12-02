@@ -461,9 +461,9 @@ impl Settings {
         };
         let version = match last(&common, "core.repositoryformatversion") {
             None => 0,
-            Some(v) => match v.as_deref().map(str::trim) {
-                Some("0") => 0,
-                Some("1") => 1,
+            Some(v) => match v.as_deref().and_then(parse_git_int) {
+                Some(0) => 0,
+                Some(1) => 1,
                 _ => {
                     return Err(format!(
                         "unsupported repository format version {:?}",
@@ -475,6 +475,29 @@ impl Settings {
         let extension = |name: &str| last(&common, &format!("extensions.{name}"));
         let mut object_format = "sha1";
         let mut reftable = false;
+        if version == 0 {
+            // Git ignores unknown extensions in version 0, but refuses one
+            // that only version 1 defines: it would change how the
+            // repository is read.
+            for (key, _) in &common {
+                let Some(name) = key.strip_prefix("extensions.") else {
+                    continue;
+                };
+                if matches!(
+                    name,
+                    "objectformat"
+                        | "compatobjectformat"
+                        | "refstorage"
+                        | "relativeworktrees"
+                        | "noop-v1"
+                ) {
+                    return Err(format!(
+                        "this repository sets the git extension {name:?} but has repository \
+                         format version 0; git refuses it too"
+                    ));
+                }
+            }
+        }
         if version == 1 {
             // Every extension git knows: an unknown one means a repository
             // ClueDiff can't read correctly (git refuses it too).
@@ -566,20 +589,61 @@ impl Settings {
     }
 }
 
-/// A git boolean: `true`/`yes`/`on`/`1` or `false`/`no`/`off`/`0`/empty,
-/// any letter case, or any integer; a bare key is true.
+/// A git boolean: `true`/`yes`/`on` or `false`/`no`/`off`/empty, any
+/// letter case, or a git integer (see [`parse_git_int`]); a bare key is
+/// true.
 fn parse_bool(name: &str, value: Option<&str>) -> Result<bool, String> {
     let Some(value) = value else {
         return Ok(true);
     };
-    match value.trim().to_ascii_lowercase().as_str() {
+    match value.to_ascii_lowercase().as_str() {
         "true" | "yes" | "on" => Ok(true),
         "false" | "no" | "off" | "" => Ok(false),
-        other => other
-            .parse::<i64>()
+        other => parse_git_int(other)
             .map(|n| n != 0)
-            .map_err(|_| format!("bad boolean value for {name}: {value:?}")),
+            .ok_or_else(|| format!("bad boolean value for {name}: {value:?}")),
     }
+}
+
+/// A config integer read as git reads it (`git_parse_signed`): C's
+/// `strtoimax` with base 0 (`0x1f` hex, `017` octal, `+`/`-` sign, leading
+/// whitespace), then an optional unit `k`, `m` or `g` (1024, 1024², 1024³),
+/// within the range of a C `int`. `None` where git reports an error.
+fn parse_git_int(value: &str) -> Option<i64> {
+    let text = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let (negative, text) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let hex = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_hexdigit()));
+    let (radix, digits) = match hex {
+        Some(rest) => (16, rest),
+        None if text.starts_with('0') => (8, text),
+        None => (10, text),
+    };
+    let end = digits
+        .find(|c: char| !c.is_digit(radix))
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return None;
+    }
+    let (digits, unit) = digits.split_at(end);
+    let factor: i128 = match unit {
+        "" => 1,
+        "k" | "K" => 1 << 10,
+        "m" | "M" => 1 << 20,
+        "g" | "G" => 1 << 30,
+        _ => return None,
+    };
+    let magnitude = i128::from_str_radix(digits, radix)
+        .ok()?
+        .checked_mul(factor)?;
+    let n = if negative { -magnitude } else { magnitude };
+    i32::try_from(n).ok().map(i64::from)
 }
 
 /// The entries of the config file at `path` (none if it doesn't exist).

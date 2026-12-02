@@ -3867,6 +3867,14 @@ fn refuses_repository_formats_it_doesnt_know() {
             "repository format version",
         ),
         ("[core]\n\tfileMode = maybe\n", "bad boolean"),
+        // Git reads `08` as octal and stops at the 8: an error.
+        ("[core]\n\tfileMode = 08\n", "bad boolean"),
+        // An extension only version 1 defines, in version 0: git refuses
+        // it, ClueDiff must not read the refs as plain files.
+        (
+            "[core]\n\trepositoryformatversion = 0\n[extensions]\n\trefStorage = reftable\n",
+            "format version 0",
+        ),
     ] {
         let s = sample();
         let config = s.repo.join(".git/config");
@@ -3932,6 +3940,27 @@ fn reads_settings_like_git() {
     let (_, agent) = locate_by(&s.agent, later).unwrap();
     let agent = Repo::at(agent, later).unwrap().settings;
     assert!(agent.file_mode && !agent.symlinks);
+}
+
+/// Numbers are read as git reads them: hex, octal and units.
+#[test]
+fn reads_numbers_like_git() {
+    let s = sample();
+    let config = s.repo.join(".git/config");
+    let text = fs::read_to_string(&config).unwrap()
+        + "[core]\n\trepositoryformatversion = 0x1\n\tfileMode = 0x0\n\tsymlinks = 1k\n\
+           \tignoreCase = 010\n";
+    fs::write(&config, text).unwrap();
+    // Git agrees: it opens the repository.
+    let out = plain_git(&s.repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "sanity: git reads 0x1 as version 1");
+    let (_, location) = locate_by(&s.repo, far_deadline()).unwrap();
+    let settings = Repo::at(location, far_deadline()).unwrap().settings;
+    assert_eq!(settings.version, 1);
+    assert!(!settings.file_mode && settings.symlinks && settings.ignore_case);
 }
 
 /// The paths to plant a trap from `dir`: enough `..` to reach the root,
