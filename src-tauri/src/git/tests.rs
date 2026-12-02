@@ -4043,11 +4043,22 @@ fn the_object_store_holds_only_plain_files() {
     fs::copy(&loose, &copy).unwrap();
     fs::remove_file(&loose).unwrap();
     std::os::unix::fs::symlink(&copy, &loose).unwrap();
+    let oid = format!(
+        "{}{}",
+        loose
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        loose.file_name().unwrap().to_str().unwrap()
+    );
     let out = plain_git(&s.repo)
-        .args(["log", "--oneline"])
+        .args(["cat-file", "-p", &oid])
         .output()
         .unwrap();
-    assert!(out.status.success(), "sanity: git follows the link");
+    assert!(out.status.success(), "sanity: git reads the linked object");
 
     let err = list_branches(&s.repo).unwrap_err();
     assert!(err.contains("plain files"), "{err}");
@@ -4179,5 +4190,123 @@ fn worktree_records_on_another_computer_are_never_resolved() {
                 .is_none()
         );
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+}
+
+/// A repository whose packs were all made by one `git repack -ad`, so its
+/// objects are in a single pack.
+fn packed_sample() -> Sample {
+    let s = sample();
+    setup_git(&s.repo, &["repack", "-adq"]);
+    s
+}
+
+/// The multi-pack index names packs that git opens relative to the `pack`
+/// folder: the view turns it off, so a name leading outside is never
+/// opened, and git still finds the packs itself.
+#[cfg(unix)]
+#[test]
+fn a_multi_pack_index_cannot_name_files_outside() {
+    let s = packed_sample();
+    setup_git(&s.repo, &["multi-pack-index", "write"]);
+    let midx = s.repo.join(".git/objects/pack/multi-pack-index");
+    let mut bytes = fs::read(&midx).unwrap();
+    // The pack's name, `pack-<id>.idx`, becomes `../../../aaa….idx` (the
+    // same length): from `.git/objects/pack`, a file in the main worktree.
+    let start = bytes
+        .windows(5)
+        .position(|w| w == b"pack-")
+        .expect("a pack name");
+    let len = bytes[start..].iter().position(|b| *b == 0).unwrap();
+    let name = format!("{}.idx", "a".repeat(len - 9 - 4));
+    let outside = format!("../../../{name}");
+    bytes[start..start + len].copy_from_slice(outside.as_bytes());
+    fs::write(&midx, bytes).unwrap();
+    // Git only opens an index whose pack exists.
+    let pack = fs::read_dir(s.repo.join(".git/objects/pack"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension() == Some(OsStr::new("pack")))
+        .unwrap();
+    fs::copy(&pack, s.repo.join(name.replace(".idx", ".pack"))).unwrap();
+    let trap = Tripwire::new(s.repo.join(&name));
+    let _ = plain_git(&s.repo)
+        .args(["cat-file", "-p", &s.base])
+        .output();
+    assert!(trap.take(), "sanity: plain git opens the named index");
+
+    run_everything(&s);
+    assert!(
+        !trap.take(),
+        "git opened the file the multi-pack index names"
+    );
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_AGENT);
+    trap.release();
+}
+
+/// An incremental multi-pack index keeps its layers in a folder inside
+/// `pack`: a real folder of regular files is accepted.
+#[test]
+fn an_incremental_multi_pack_index_is_accepted() {
+    let s = packed_sample();
+    let made_by_git = plain_git(&s.repo)
+        .args(["multi-pack-index", "write", "--incremental"])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    let layers = s.repo.join(".git/objects/pack/multi-pack-index.d");
+    if !made_by_git {
+        // Older git: the same layout, by hand.
+        write(&layers.join("multi-pack-index-chain"), "");
+    }
+    assert!(layers.is_dir(), "sanity: the folder exists");
+    run_everything(&s);
+}
+
+/// On a volume that ignores letter case, git opens `pack` through a link
+/// named `Pack`: the check looks up the name git opens.
+#[cfg(unix)]
+#[test]
+fn a_pack_folder_link_in_another_letter_case_is_found() {
+    let s = packed_sample();
+    let objects = s.repo.join(".git/objects");
+    let moved = s.tmp.path().join("elsewhere");
+    fs::rename(objects.join("pack"), &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, objects.join("Pack")).unwrap();
+    if !objects.join("pack").exists() {
+        // This volume keeps letter case apart: git wouldn't use `Pack`.
+        return;
+    }
+    let err = list_branches(&s.repo).unwrap_err();
+    assert!(err.contains("doesn't follow it"), "{err}");
+}
+
+/// The deadline is checked during the copy, not only before it.
+#[test]
+fn the_view_copy_stops_at_the_deadline_midway() {
+    let s = sample();
+    let many = s.repo.join(".git/refs/heads/many");
+    fs::create_dir(&many).unwrap();
+    for n in 0..30_000 {
+        write(&many.join(format!("r{n}")), format!("{}\n", s.base));
+    }
+    let (repo, _) = open(&s.repo).unwrap();
+    let budget = Budget::new(Instant::now() + Duration::from_millis(200));
+    let err = View::of(&repo, budget).err().expect("past the deadline");
+    assert!(err.contains("took too long"), "{err}");
+    assert!(err.contains("many"), "stopped among the refs: {err}");
+}
+
+/// Git in the view ignores the object store's caches, which the repository
+/// controls: the multi-pack index and the commit-graph.
+#[test]
+fn the_view_turns_off_the_object_store_caches() {
+    let s = sample();
+    let (_, view) = open(&s.repo).unwrap();
+    for key in ["core.multiPackIndex", "core.commitGraph"] {
+        let value = view.git().args(["config", "--bool", key]).run().unwrap();
+        assert_eq!(output_line(&value), "false", "{key}");
     }
 }

@@ -574,9 +574,16 @@ impl Settings {
 
     /// The config of the private git folder: these settings only, the
     /// folder bare (a worktree is always passed explicitly).
+    ///
+    /// Git also reads two files of the object store that it would otherwise
+    /// trust: the multi-pack index, whose pack names git opens relative to
+    /// the `pack` folder (so `../x` leads outside), and the commit-graph
+    /// (read in place on Windows), which can claim other parents for a
+    /// commit. Both are only caches: without them git lists the packs
+    /// itself and reads each commit.
     fn private_config(&self) -> String {
         let mut text = format!(
-            "[core]\n\trepositoryformatversion = {}\n\tbare = true\n\tignorecase = {}\n\tprecomposeunicode = {}\n",
+            "[core]\n\trepositoryformatversion = {}\n\tbare = true\n\tignorecase = {}\n\tprecomposeunicode = {}\n\tmultiPackIndex = false\n\tcommitGraph = false\n",
             self.version, self.ignore_case, self.precompose
         );
         if self.version == 1 {
@@ -771,7 +778,7 @@ impl View {
                 &mut budget,
             )?;
         }
-        let objects = objects_folder(&location.common)?;
+        let objects = objects_folder(&location.common, &budget)?;
         let folders = object_folders(&objects, &budget)?;
         create_dir(&common.join("objects"))?;
         create_dir(&common.join("objects").join("info"))?;
@@ -884,7 +891,7 @@ impl View {
 
 /// The repository's object folder, checked: a real folder (not a symlink),
 /// borrowing no objects from another store.
-fn objects_folder(common: &Path) -> Result<PathBuf, String> {
+fn objects_folder(common: &Path, budget: &Budget) -> Result<PathBuf, String> {
     let objects = common.join("objects");
     match fs::symlink_metadata(&objects) {
         Ok(meta) if meta.is_dir() => {}
@@ -897,7 +904,9 @@ fn objects_folder(common: &Path) -> Result<PathBuf, String> {
         return Ok(objects);
     }
     #[cfg(not(unix))]
-    check_plain(&objects.join("info"), 1)?;
+    check_plain(&objects.join("info"), 1, budget)?;
+    #[cfg(unix)]
+    let _ = budget;
     let alternates = objects.join("info").join("alternates");
     let listed = read_small(&alternates, false)
         .map_err(|e| format!("{e}"))?
@@ -917,30 +926,25 @@ fn objects_folder(common: &Path) -> Result<PathBuf, String> {
 }
 
 /// The repository's object folders (`00`…`ff` and `pack`), checked: each
-/// a real folder holding only regular files. A link, there or inside, would
-/// make git open a file outside the store (a FIFO stalls it, another
-/// repository's objects appear). On Unix the view links these folders; on
-/// Windows git reads them in place. (A folder swapped for a link right
-/// after this check is the parent-folder race of reading files.)
-fn object_folders(objects: &Path, budget: &Budget) -> Result<Vec<OsString>, String> {
-    let listing = fs::read_dir(objects).map_err(|e| format!("{}: {e}", objects.display()))?;
+/// a real folder holding only regular files (and in `pack`, real folders of
+/// them, e.g. `multi-pack-index.d`). A link, there or inside, would make
+/// git open a file outside the store (a FIFO stalls it, another
+/// repository's objects appear). Each is looked up by the exact name git
+/// opens, so on a volume that ignores letter case a `Pack` link is found
+/// too. On Unix the view links these folders; on Windows git reads them in
+/// place. (A file swapped for a link after this check is the race of
+/// reading files folder by folder, see the README.)
+fn object_folders(objects: &Path, budget: &Budget) -> Result<Vec<String>, String> {
+    let names = std::iter::once("pack".to_owned()).chain((0..=255u8).map(|n| format!("{n:02x}")));
     let mut folders = Vec::new();
-    for entry in listing {
-        let name = entry
-            .map_err(|e| format!("{}: {e}", objects.display()))?
-            .file_name();
-        let wanted = name.to_str().is_some_and(|n| {
-            n == "pack" || (n.len() == 2 && n.bytes().all(|b| b.is_ascii_hexdigit()))
-        });
-        if !wanted {
-            continue;
-        }
+    for name in names {
         let folder = objects.join(&name);
+        budget.in_time(&folder)?;
         if !real_dir(&folder)? {
             continue;
         }
-        budget.in_time(&folder)?;
-        check_plain(&folder, 0)?;
+        let depth = if name == "pack" { 1 } else { 0 };
+        check_plain(&folder, depth, budget)?;
         folders.push(name);
     }
     Ok(folders)
@@ -948,11 +952,12 @@ fn object_folders(objects: &Path, budget: &Budget) -> Result<Vec<OsString>, Stri
 
 /// Checks that the folder `dir` holds only regular files and, `depth`
 /// levels down, real folders holding the same: no link, no special file.
-fn check_plain(dir: &Path, depth: usize) -> Result<(), String> {
+fn check_plain(dir: &Path, depth: usize, budget: &Budget) -> Result<(), String> {
     let listing = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for entry in listing {
         let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = entry.path();
+        budget.in_time(&path)?;
         // Not followed: a link is reported as a link.
         let kind = entry
             .file_type()
@@ -961,7 +966,7 @@ fn check_plain(dir: &Path, depth: usize) -> Result<(), String> {
             continue;
         }
         if kind.is_dir() && depth > 0 && real_dir(&path)? {
-            check_plain(&path, depth - 1)?;
+            check_plain(&path, depth - 1, budget)?;
             continue;
         }
         return Err(format!(
