@@ -1634,7 +1634,9 @@ fn expand_sparse(
 
 /// Writes the index `index` with the entries `info` (`update-index
 /// --index-info -z` records) in the private git folder `git_dir`, where the
-/// repository's config (and its hooks) is never read.
+/// repository's config (and its hooks) is never read. Git leaves out a path
+/// its rules reject (e.g. `git~1/x`, which Windows reads as `.git/x`),
+/// says so on stderr and exits with success: that fails the call instead.
 fn write_index(tmp: &Path, git_dir: &Path, index: &Path, info: Vec<u8>) -> Result<(), String> {
     Git::new(tmp)
         .args(["update-index", "-z", "--index-info"])
@@ -1642,6 +1644,7 @@ fn write_index(tmp: &Path, git_dir: &Path, index: &Path, info: Vec<u8>) -> Resul
         .env("GIT_INDEX_FILE", index)
         .stdin(info)
         .timeout(SNAPSHOT_TIMEOUT)
+        .fail_on_stderr()
         .run()?;
     Ok(())
 }

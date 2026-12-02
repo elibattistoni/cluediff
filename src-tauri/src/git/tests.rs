@@ -3482,3 +3482,16 @@ fn a_folder_in_place_of_a_sparse_file_deletes_it() {
     let status = setup_git(&dir, &["--no-optional-locks", "status", "--porcelain"]);
     assert!(status.contains("D out/x.txt"), "sanity: {status}");
 }
+
+/// A new file whose path git's index tool rejects (here `git~1`, which
+/// Windows reads as `.git`): git lists it, then leaves it out of an index
+/// with success. The comparison fails instead of hiding it.
+#[test]
+fn a_file_git_leaves_out_of_the_snapshot_fails_it() {
+    let s = sample();
+    write(&s.agent.join("sub/git~1/hook.sh"), "new\n");
+    let listed = setup_git(&s.agent, &["ls-files", "--others", "--exclude-standard"]);
+    assert!(listed.contains("sub/git~1/hook.sh"), "sanity: {listed}");
+    let err = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap_err();
+    assert!(err.contains("Ignoring path"), "{err}");
+}
