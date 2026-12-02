@@ -1537,11 +1537,17 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
         info.push(0);
     }
     write_index(tmp.path(), &git_dir, &full, info)?;
+    // The view's config holds the opened worktree's settings; file names
+    // are read with this worktree's own (`config.worktree` can differ).
     let others = view
         .git_in(worktree)
         .env("GIT_WORK_TREE", git_arg(worktree))
         .env("GIT_INDEX_FILE", full)
         .args(["-c", "index.sparse=false"])
+        .arg("-c")
+        .arg(format!("core.precomposeUnicode={}", wt.settings.precompose))
+        .arg("-c")
+        .arg(format!("core.ignoreCase={}", wt.settings.ignore_case))
         .args(["ls-files", "-z", "--others", "--exclude-standard"])
         .run()?;
     for path in split_nul(&others) {

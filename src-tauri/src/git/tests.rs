@@ -4085,6 +4085,47 @@ fn the_view_copy_has_a_deadline() {
     assert!(err.contains("took too long"), "{err}");
 }
 
+/// Untracked files of a worktree are named with that worktree's own
+/// Unicode setting (`config.worktree`), not the opened worktree's.
+#[cfg(target_os = "macos")]
+#[test]
+fn untracked_names_follow_the_compared_worktrees_settings() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "extensions.worktreeConfig", "true"]);
+    write(
+        &s.repo.join(".git/config.worktree"),
+        "[core]\n\tprecomposeUnicode = false\n",
+    );
+    write(
+        &s.repo.join(".git/worktrees/agent/config.worktree"),
+        "[core]\n\tprecomposeUnicode = true\n",
+    );
+    write(&s.agent.join("cafe\u{301}.txt"), "new\n");
+    let out = plain_git(&s.agent)
+        .args([
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "caf*",
+        ])
+        .output()
+        .unwrap();
+    let name = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        name, "caf\u{e9}.txt\0",
+        "sanity: git composes the name here"
+    );
+
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        summary(&files).contains(&"Added caf\u{e9}.txt".to_owned()),
+        "{:?}",
+        summary(&files)
+    );
+}
+
 /// Windows: a worktree record naming another computer is never resolved
 /// (resolving connects to it). Elsewhere `//x` is a local path.
 #[test]
