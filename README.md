@@ -3,10 +3,10 @@
 Read-only desktop app to review what coding agents change in git repos, and ask them why.
 
 Whylens never writes to a repository: no edit, stage, commit, checkout or merge, and not
-even the index (one known exception: see "Known limits"). Files come from git objects
-(`git cat-file`) or from the worktree on disk.
+even the index. Files come from git objects (`git cat-file`) or from the worktree on disk.
 
-Status: early development (R0.1). macOS only, run from source.
+Status: early development (R0.1). macOS only, run from source or as a local, unsigned
+build (see "Build the macOS app").
 
 ## Setup (macOS)
 
@@ -47,7 +47,7 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | --- | --- |
 | `npm run tauri dev` | Desktop app with hot reload, real git. |
 | `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend). |
-| `npm run tauri build -- --bundles app` | Builds `src-tauri/target/release/bundle/macos/Whylens.app`. |
+| `npm run tauri build` | Builds the macOS app and disk image (see "Build the macOS app"). |
 
 In the app: **Open repository…** picks a folder (any worktree of the repository). A
 defaults to the `main` branch (else `master`) and B to the worktree you opened, with its
@@ -59,6 +59,37 @@ long lines instead of scrolling each side sideways; the app remembers the choice
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start
 `src-tauri/target/debug/whylens`: unlike `tauri dev`, it uses the production `csp`.
+
+## Build the macOS app
+
+```sh
+npm run tauri build
+```
+
+It writes two files under `src-tauri/target/release/bundle/` (about 1.5 minutes on an
+Apple Silicon Mac):
+
+- `macos/Whylens.app` (about 4.3 MB): the app; drag it to Applications.
+- `dmg/Whylens_<version>_aarch64.dmg` (about 2.1 MB): a disk image with the app.
+  `npm run tauri build -- --bundles app` builds only the app.
+
+The build is **unsigned** (signing needs a paid Apple developer account; it belongs to
+R1.0). A build made on your own Mac opens normally. A copy downloaded or sent from
+another Mac is blocked the first time: right-click the app → **Open** → **Open**, or
+allow it in System Settings → Privacy & Security.
+
+### Tested build (R0.1)
+
+Built and checked by hand on 2 Dec 2026, on macOS 27.2.1 (Apple Silicon, arm64) with
+git 2.54.0, from commit `62030f7` plus this build's changes:
+
+- Comparisons of a branch with a worktree, a worktree with a branch and two branches:
+  the expected changed and untracked files, and the expected side-by-side diffs.
+- Keyboard only (macOS "Keyboard navigation" on): every control and every file of the
+  list is reached with Tab and works with Space, Enter and the arrow keys.
+- No writes: the size, modification time and content hash of every file of the test
+  repository and its worktree were the same before and after.
+- Quitting deletes the snapshot folders of the kept comparisons.
 
 ## Test
 
