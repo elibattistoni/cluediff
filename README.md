@@ -174,7 +174,8 @@ Decisions:
   `core.bare`, `core.worktree`, `core.fileMode`, `core.symlinks`,
   `core.precomposeUnicode`, `core.ignoreCase`). Every git call then runs with a private
   git folder: a config ClueDiff writes from those settings, copies of `HEAD`, the refs
-  (loose, packed or reftable), `shallow` and `info/exclude`, and on Unix links to the
+  (loose, packed or reftable), the reflogs (for `HEAD@{1}`), `shallow` and
+  `info/exclude`, and on Unix links to the
   repository's object folders (`00`…`ff`, `pack`), so git never reads its
   `info/alternates`. Windows has no links without admin rights: git reads the object folder
   itself, checked just before. A repository that borrows objects through alternates is
@@ -185,7 +186,12 @@ Decisions:
   (`tables.list`) may name only plain table files (git opens each name relative to the
   folder, so `../x` would lead outside), and the view writes its own; every entry of the
   object folders must be a regular file (git would open a linked loose object or pack
-  wherever it points). The copies share one budget per request: 200,000 files, 256 MiB
+  wherever it points), each folder looked up by the exact name git opens (on a volume
+  that ignores letter case, `Pack` is `pack`). The private config turns off the object
+  store's caches, which the repository controls: the multi-pack index (git opens the
+  pack names it lists relative to `pack`, so `../x` leads outside) and the commit-graph
+  (it can claim other parents for a commit); git lists the packs and reads each commit
+  itself. At most 10,000 worktree records are read. The copies share one budget per request: 200,000 files, 256 MiB
   and the request's deadline. The runner refuses any call that doesn't name a private git
   folder (`GIT_DIR`), except `git --version` and `git init`. Git still reads the user's
   own global config; its `includeIf "gitdir:…"` rules no longer match, since git sees the
@@ -194,7 +200,10 @@ Decisions:
   `core.precomposeUnicode` and `core.ignoreCase`. Still open: while listing untracked
   files, git looks inside a nested `.git` file's target to tell whether the folder is a
   nested repository (no setting turns this off); handled with the folder-by-folder reading
-  of worktrees (S3).
+  of worktrees (S3). Also open: a checked loose object or pack that an agent swaps for a
+  link while the review runs (git follows links in the live object store), and a drive
+  that stops answering in the middle of a copy (a system call that never returns
+  outlives the deadline).
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
