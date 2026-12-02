@@ -158,7 +158,8 @@ Decisions:
   to a temporary object directory, and a temporary index builds the tree there.
   Submodule entries and sparse-checkout (skip-worktree) files that aren't on disk come
   from the index; a skip-worktree file on disk anyway is read from disk, as git does in
-  a sparse checkout. The snapshot follows the repository's `core.fileMode` and
+  a sparse checkout, and one with a folder (or a special file) at its path is deleted, as
+  `git status` shows. The snapshot follows the repository's `core.fileMode` and
   `core.symlinks`, like `git status`: with `core.fileMode=false` a changed executable bit
   is not a change, and with `core.symlinks=false` a symlink checked out as a plain file
   stays a symlink. As in git, only the owner's execute bit counts.
@@ -185,7 +186,12 @@ Decisions:
   config: first as a full index; if it is sparse, git can't expand it, says so on stderr
   and goes on without those folders (exiting with success), so it is read again as a
   sparse index, which the private config (cone mode) keeps as it is. Anything git writes
-  to stderr fails the snapshot. Sparse folders' trees are copied and listed in the
+  to stderr fails the snapshot, except its note that it skipped an optional index
+  extension it doesn't know (e.g. written by another tool). Only the shared part in use
+  matters: an old one that can't be copied is skipped, and the read is tried once more
+  from a new copy if it fails (git may replace the index meanwhile). Writing a private
+  index fails on stderr output too: git leaves out a path its rules reject (e.g.
+  `git~1/x`), says `Ignoring path` and exits with success. Sparse folders' trees are copied and listed in the
   snapshot's private folder, like the revision sides' trees. Untracked files are listed
   against a private, full index of the files read (merge stages kept,
   `index.sparse=false`). A path the index holds that git never checks out (e.g. `..` or
