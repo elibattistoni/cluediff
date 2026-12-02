@@ -274,6 +274,9 @@ The git core is a prototype:
 - A worktree folder that holds listed files but can't be listed (e.g. execute-only
   permissions) makes the comparison fail with an error.
 - A submodule moved to another commit without staging it shows as unchanged.
+- On macOS, with `core.precomposeUnicode=true` left on for a volume that keeps Unicode
+  forms apart (e.g. a repository moved there), an untracked file whose name the disk
+  keeps decomposed isn't listed.
 - A tracked file whose name on disk differs from git's other than by git's own macOS
   conversion (e.g. only in letter case: `README.md` to `Readme.md` on macOS) shows as
   deleted; `git status` shows it as unchanged.
