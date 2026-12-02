@@ -156,25 +156,31 @@ Decisions:
   object git wrote must still be over 5 MiB, else the file changed while being read and
   the comparison fails (so it can't be previewed as another file either). New objects go
   to a temporary object directory, and a temporary index builds the tree there.
-  Sparse-checkout and submodule entries
-  come from the index. The snapshot follows the repository's `core.fileMode` and
+  Submodule entries and sparse-checkout (skip-worktree) files that aren't on disk come
+  from the index; a skip-worktree file on disk anyway is read from disk, as git does in
+  a sparse checkout. The snapshot follows the repository's `core.fileMode` and
   `core.symlinks`, like `git status`: with `core.fileMode=false` a changed executable bit
   is not a change, and with `core.symlinks=false` a symlink checked out as a plain file
   stays a symlink. As in git, only the owner's execute bit counts.
 - **The file list never reads the repository's object store.** Git doesn't check that an
-  object's content matches its id when it reads it, and it looks in the repository's
-  store before the snapshot's. An agent knows the worktree, so it can work out the id
-  the snapshot will give a folder and plant another tree under it (loose or in a pack):
-  a changed file would drop out of the list. So when a side is a worktree, the list
-  comes from `git diff --no-renames` in a private git folder that sees only the
-  snapshots and copies of the other side's trees (`pack-objects --filter=blob:none`
+  object's content matches its id when it reads it, an object store can hold two objects
+  under one id (e.g. one loose, one in a pack), and git looks in the repository's store
+  before the snapshot's. An agent knows the worktree, so it can work out the id the
+  snapshot will give a folder, or take a commit's folder id, and plant another tree under
+  it for as long as the review lasts: a changed file would drop out of the list. So the
+  list comes from `git diff --no-renames` in a private git folder that sees only the
+  snapshots and copies of the revision sides' trees (`pack-objects --filter=blob:none`
   in the repository, `index-pack` in the private folder: a copy gets the id of the bytes
-  it holds, so a tree the repository serves under another id is missing and the diff
-  fails). The copy is small (5,050 trees: 0.75 MB, about 50 ms). Rename detection needs
-  file contents, which mostly only the repository has, so a second diff in the
-  repository pairs renames, and only a deleted and an added file of the list with the
-  same mode and content on each side. Two revisions are the repository's own trees:
-  one diff in the repository.
+  it holds, so a tree the repository serves under another id is missing and the
+  comparison fails). The copy is small (5,050 trees: 0.75 MB, about 50 ms). Rename
+  detection needs file contents, which mostly only the repository has, so a second diff
+  in the repository pairs renames, and only a deleted and an added file of the list with
+  the same mode and content on each side. A sparse index (`index.sparse`) is read the
+  same way: its folders outside the sparse-checkout patterns are kept as folders
+  (`ls-files --sparse`, with `sparse.expectFilesOutsideOfPatterns=true`, else git expands
+  them when such a folder is on disk), their trees are copied and listed in the snapshot's
+  private folder, and untracked files are listed against a private, full index of the
+  same files (with `index.sparse=false`: making it sparse again can write trees).
 - **Previews come from the comparison that listed the files.** `changed_files` keeps the
   comparison (both trees and their snapshot folders) in Rust and returns an id with the
   list (`comparisons.rs`); `file_contents` takes that id and reads both sides from those
@@ -300,8 +306,16 @@ The git core is a prototype:
 - A tracked file whose name on disk differs from git's other than by git's own macOS
   conversion (e.g. only in letter case: `README.md` to `Readme.md` on macOS) shows as
   deleted; `git status` shows it as unchanged.
-- For a branch or commit side, "too large" shows the size the repository reports for
-  the object; a repository could report a false one.
+- For a branch or commit side, and for a worktree file over 5 MiB whose content the
+  repository already had, "too large" shows the size the repository reports for the
+  object; a repository could report a false one.
+- A repository can make two unrelated files show as one rename (git scores renames by
+  content, which the repository can swap). The preview still shows both real files.
+- Comparisons copy the revision sides' trees (and a sparse index's folders) through
+  git's 64 MiB output limit: a repository whose trees take more than that can't be
+  compared.
+- With a sparse index, a `.gitignore` outside the sparse-checkout patterns and not on
+  disk doesn't apply to untracked files.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
