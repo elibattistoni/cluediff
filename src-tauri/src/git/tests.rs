@@ -8,6 +8,7 @@
 use super::runner::*;
 use super::temp::*;
 use super::*;
+use std::ffi::OsStr;
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Instant, SystemTime};
@@ -153,16 +154,16 @@ fn wt(path: &Path) -> Side {
     }
 }
 
-/// Changed files as sorted "<kind> <old> -> <path>" lines.
+/// Changed files as sorted "<kind> <old> -> <path>" lines (display labels).
 fn summary(files: &[ChangedFile]) -> Vec<String> {
     let mut lines: Vec<String> = files
         .iter()
         .map(|f| {
             let mut s = format!("{:?} ", f.kind);
             if let Some(old) = &f.old_path {
-                s += &format!("{old} -> ");
+                s += &format!("{} -> ", label(old));
             }
-            s += &f.path;
+            s += &label(&f.path);
             s
         })
         .collect();
@@ -189,7 +190,15 @@ fn file_contents(
     path: &str,
     old_path: Option<&str>,
 ) -> Result<FileContents, String> {
-    compare(repo, a, b)?.file_contents(path, old_path)
+    compare(repo, a, b)?.file_contents_at(path, old_path)
+}
+
+impl Comparison {
+    /// Test shorthand: the contents of the listed file with these (UTF-8)
+    /// paths, by its id.
+    fn file_contents_at(&self, path: &str, old_path: Option<&str>) -> Result<FileContents, String> {
+        self.file_contents(&file_id(old_path.map(str::as_bytes), path.as_bytes()))
+    }
 }
 
 // --- Runner ---------------------------------------------------------------
@@ -620,16 +629,16 @@ fn binary_follows_the_content_not_the_attributes() {
     }
     write(&s.agent.join("img.bin"), [0u8, 7, 7, 0, 255]);
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
-    let a = c.file_contents("a.txt", None).unwrap();
+    let a = c.file_contents_at("a.txt", None).unwrap();
     assert_eq!(a.new, text("alpha from agent\n"));
-    let img = c.file_contents("img.bin", None).unwrap();
+    let img = c.file_contents_at("img.bin", None).unwrap();
     assert_eq!(img.new, FileContent::Binary { size: 5 });
     // The list carries no flag of its own that could disagree.
     let listed = serde_json::to_value(c.files()).unwrap();
     for file in listed.as_array().unwrap() {
         assert_eq!(
             file.as_object().unwrap().keys().collect::<Vec<_>>(),
-            ["kind", "oldPath", "path"]
+            ["id", "kind", "oldPath", "path"]
         );
     }
 }
@@ -679,14 +688,14 @@ fn never_reads_ignored_files() {
 fn reads_only_files_the_comparison_listed() {
     let s = sample();
     let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
-    assert!(c.file_contents("new.txt", Some("old.txt")).is_ok());
+    assert!(c.file_contents_at("new.txt", Some("old.txt")).is_ok());
     for (path, old_path) in [
         ("old.txt", None),          // unchanged on one side, not listed
         ("new.txt", None),          // listed only with its old path
         ("new.txt", Some("a.txt")), // another old path
         ("img.bin", Some("old.txt")),
     ] {
-        let err = c.file_contents(path, old_path).unwrap_err();
+        let err = c.file_contents_at(path, old_path).unwrap_err();
         assert!(
             err.contains("not a changed file"),
             "{path} {old_path:?}: {err}"
@@ -702,9 +711,9 @@ fn previews_show_the_listed_state_of_a_worktree() {
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     write(&s.agent.join("a.txt"), "changed after the list\n");
     fs::remove_file(s.agent.join("untracked.txt")).unwrap();
-    let a = c.file_contents("a.txt", None).unwrap();
+    let a = c.file_contents_at("a.txt", None).unwrap();
     assert_eq!(a.new, text("alpha from agent\n"));
-    let untracked = c.file_contents("untracked.txt", None).unwrap();
+    let untracked = c.file_contents_at("untracked.txt", None).unwrap();
     assert_eq!(untracked.new, text("untracked\n"));
 }
 
@@ -716,7 +725,7 @@ fn a_kept_snapshot_is_marked_in_use_and_its_loss_is_reported() {
     let s = sample();
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     let dir = c.b.snapshot.as_ref().unwrap().path().to_path_buf();
-    c.file_contents("a.txt", None).unwrap();
+    c.file_contents_at("a.txt", None).unwrap();
     let mark = dir.join("in-use");
     // An hour-old mark (no need for fine timestamps): a preview renews it.
     let hour_ago = SystemTime::now() - Duration::from_secs(3600);
@@ -726,7 +735,7 @@ fn a_kept_snapshot_is_marked_in_use_and_its_loss_is_reported() {
         .unwrap()
         .set_modified(hour_ago)
         .unwrap();
-    c.file_contents("a.txt", None).unwrap();
+    c.file_contents_at("a.txt", None).unwrap();
     let renewed = fs::metadata(&mark).unwrap().modified().unwrap();
     assert!(
         renewed > hour_ago + Duration::from_secs(1800),
@@ -735,11 +744,11 @@ fn a_kept_snapshot_is_marked_in_use_and_its_loss_is_reported() {
 
     // Objects gone while the folder is still there: git fails mid-read.
     fs::remove_dir_all(dir.join("git").join("objects")).unwrap();
-    let err = c.file_contents("a.txt", None).unwrap_err();
+    let err = c.file_contents_at("a.txt", None).unwrap_err();
     assert!(err.contains("press Refresh"), "{err}");
     // The whole folder gone.
     fs::remove_dir_all(&dir).unwrap();
-    let err = c.file_contents("a.txt", None).unwrap_err();
+    let err = c.file_contents_at("a.txt", None).unwrap_err();
     assert!(err.contains("press Refresh"), "{err}");
 }
 
@@ -902,9 +911,9 @@ fn run_everything(s: &Sample) {
     list_worktrees(&s.repo).unwrap();
     for a in &sides {
         for b in &sides {
-            let files = changed_files(&s.repo, a, b).unwrap();
-            for f in files {
-                file_contents(&s.repo, a, b, &f.path, f.old_path.as_deref()).unwrap();
+            let c = compare(&s.repo, a, b).unwrap();
+            for f in c.files() {
+                c.file_contents(&f.id()).unwrap();
             }
         }
     }
@@ -1223,6 +1232,11 @@ fn never_fetches_missing_objects() {
         snapshot: None,
         unchecked: HashSet::new(),
     };
+    let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+    let blob = || Blob {
+        mode: "100644".into(),
+        oid: oid.clone(),
+    };
     let comparison = Comparison {
         repo: partial.clone(),
         a: side(),
@@ -1230,17 +1244,18 @@ fn never_fetches_missing_objects() {
         alternates: None,
         files: vec![ChangedFile {
             kind: ChangeKind::Modified,
-            path: "a.txt".into(),
+            path: b"a.txt".to_vec(),
             old_path: None,
+            old: blob(),
+            new: blob(),
         }],
     };
-    let err = comparison.file_contents("a.txt", None).unwrap_err();
+    let err = comparison.file_contents_at("a.txt", None).unwrap_err();
     assert!(err.contains("isn't available locally"), "{err}");
     assert_eq!(object_files(&partial.join(".git")), before);
 
     // Still nothing with the lazy-fetch variable off: the runner's
     // `--no-lazy-fetch` flag and the protocol allowlist both stand.
-    let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
     let err = Git::new(&partial)
         .args(["cat-file", "blob", &oid])
         .env("GIT_NO_LAZY_FETCH", "0")
@@ -1697,7 +1712,10 @@ fn replacement_objects_are_ignored() {
         "sanity: plain git shows the replacement"
     );
     let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
-    assert_eq!(c.file_contents("a.txt", None).unwrap().old, text("alpha\n"));
+    assert_eq!(
+        c.file_contents_at("a.txt", None).unwrap().old,
+        text("alpha\n")
+    );
 
     // A whole commit replaced: `feature` would look the same as `main`.
     let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
@@ -1735,7 +1753,7 @@ fn lists_paths_from_the_top_even_with_diff_relative() {
         summary(c.files()),
         ["Modified a.txt", "Modified sub/notes.txt"]
     );
-    let notes = c.file_contents("sub/notes.txt", None).unwrap();
+    let notes = c.file_contents_at("sub/notes.txt", None).unwrap();
     assert_eq!(notes.new, text("sub notes v2\n"));
 }
 
@@ -1788,10 +1806,13 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
         fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink(&outside, &file).unwrap();
         BTreeMap::from([(
-            name.to_string(),
+            name.as_bytes().to_vec(),
             Entry {
                 mode: "100644",
-                source: Source::File(meta),
+                source: Source::File(OnDisk {
+                    native: PathBuf::from(name),
+                    meta,
+                }),
             },
         )])
     };
@@ -1801,11 +1822,28 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
     assert!(err.contains("changed while being read"), "{err}");
     assert!(tree_state(&objects).is_empty(), "nothing was written");
 
-    // Too large to preview: hashed by path, but marked as unchecked.
+    // Too large to preview, so hashed by path: what git read is small, so
+    // the file changed (here: swapped for a symlink to a small file).
     let big = vec![b'x'; MAX_FILE_SIZE as usize + 1];
     let entries = checked_then_swapped("big.bin", big);
+    let err = hash_entries(&s.agent, &objects, &entries).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+
+    // Still large when hashed: written by path, marked as unchecked.
+    let big = s.agent.join("still-big.bin");
+    write(&big, vec![b'y'; MAX_FILE_SIZE as usize + 1]);
+    let entries = BTreeMap::from([(
+        b"still-big.bin".to_vec(),
+        Entry {
+            mode: "100644",
+            source: Source::File(OnDisk {
+                native: PathBuf::from("still-big.bin"),
+                meta: fs::symlink_metadata(&big).unwrap(),
+            }),
+        },
+    )]);
     let (_, unchecked) = hash_entries(&s.agent, &objects, &entries).unwrap();
-    assert!(unchecked.contains("big.bin"));
+    assert!(unchecked.contains(b"still-big.bin".as_slice()));
 }
 
 /// A preview never shows the content of an unchecked file.
@@ -1823,14 +1861,14 @@ fn previews_refuse_unchecked_content() {
         b: Resolved {
             tree: tree("feature"),
             snapshot: None,
-            unchecked: HashSet::from(["a.txt".to_string()]),
+            unchecked: HashSet::from([b"a.txt".to_vec()]),
         },
         alternates: None,
         files: compare(&s.repo, &rev("main"), &rev("feature"))
             .unwrap()
             .files,
     };
-    let err = comparison.file_contents("a.txt", None).unwrap_err();
+    let err = comparison.file_contents_at("a.txt", None).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
 }
 
@@ -1946,7 +1984,7 @@ fn the_repository_cannot_reorder_or_break_the_list() {
     let order = s.tmp.path().join("order");
     write(&order, "new.txt\n");
     setup_git(&s.repo, &["config", "diff.orderFile", &git_path(&order)]);
-    let first = |files: &[ChangedFile]| files[0].path.clone();
+    let first = |files: &[ChangedFile]| label(&files[0].path);
     assert_eq!(
         setup_git(&s.repo, &["diff", "--name-only", "main", "feature"])
             .lines()
@@ -1987,12 +2025,12 @@ fn many_new_files_keep_their_own_content() {
     let added = c
         .files()
         .iter()
-        .filter(|f| f.path.starts_with("new/"))
+        .filter(|f| f.path.starts_with(b"new/"))
         .count();
     assert_eq!(added, 300);
     for n in [0, 137, 299] {
         let path = format!("new/{n:03}.txt");
-        let new = c.file_contents(&path, None).unwrap().new;
+        let new = c.file_contents_at(&path, None).unwrap().new;
         assert_eq!(new, text(&format!("file {n}\n")));
     }
 }
@@ -2003,12 +2041,12 @@ fn a_partly_removed_snapshot_says_to_refresh() {
     let s = sample();
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     let objects = c.b.objects_dir().unwrap();
-    let untracked = c.file_contents("untracked.txt", None).unwrap();
+    let untracked = c.file_contents_at("untracked.txt", None).unwrap();
     assert_eq!(untracked.new, text("untracked\n"));
     for file in tree_state(&objects).keys() {
         fs::remove_file(file).unwrap();
     }
-    let err = c.file_contents("untracked.txt", None).unwrap_err();
+    let err = c.file_contents_at("untracked.txt", None).unwrap_err();
     assert!(err.contains("press Refresh"), "{err}");
 }
 
@@ -2041,4 +2079,891 @@ fn windows_keeps_the_index_executable_bit() {
         snapshot_modes(&s.agent, &["img.bin", "new.sh"]),
         ["100755 img.bin", "100644 new.sh"]
     );
+}
+
+// --- File names that aren't UTF-8 ---------------------------------------------
+//
+// Linux allows any bytes but `/` and NUL in a file name; git stores them as
+// they are. macOS refuses such names on disk (APFS: "Illegal byte
+// sequence"), so the tests that need them on disk run on Linux only; the
+// others build git trees directly, which works everywhere.
+
+/// Runs plain git with `stdin`; its trimmed output.
+fn setup_git_stdin(dir: &Path, args: &[&str], env: &[(&str, &OsStr)], stdin: &[u8]) -> String {
+    use std::io::Write;
+    let mut child = plain_git(dir)
+        .args(args)
+        .envs(env.iter().copied())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("git runs");
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Commits on top of `parent` a tree where `remove` is gone and `add` is
+/// added (path bytes, content), without touching any worktree or index, and
+/// points branch `branch` at it.
+fn commit_names(repo: &Path, parent: &str, branch: &str, remove: &[&[u8]], add: &[(&[u8], &str)]) {
+    let index = repo.parent().unwrap().join(format!("{branch}.index"));
+    // As git reads it: on Windows, without the `\\?\` prefix.
+    let index_path = git_path(&index);
+    // Git for Windows refuses names with `\` by default (`core.protectNTFS`):
+    // `read-tree` fails and `update-index` skips them silently. A test may
+    // need them, so the setting is off for every call that handles names.
+    let env = [
+        ("GIT_INDEX_FILE", OsStr::new(&index_path)),
+        ("GIT_CONFIG_COUNT", OsStr::new("1")),
+        ("GIT_CONFIG_KEY_0", OsStr::new("core.protectNTFS")),
+        ("GIT_CONFIG_VALUE_0", OsStr::new("false")),
+    ];
+    setup_git_stdin(repo, &["read-tree", parent], &env, b"");
+    let mut info = Vec::new();
+    for path in remove {
+        // Mode 0 removes the entry.
+        info.extend_from_slice(b"0 0000000000000000000000000000000000000000\t");
+        info.extend_from_slice(path);
+        info.push(0);
+    }
+    for (path, content) in add {
+        let oid = setup_git_stdin(
+            repo,
+            &["hash-object", "-w", "--stdin"],
+            &[],
+            content.as_bytes(),
+        );
+        info.extend_from_slice(format!("100644 {oid}\t").as_bytes());
+        info.extend_from_slice(path);
+        info.push(0);
+    }
+    setup_git_stdin(repo, &["update-index", "-z", "--index-info"], &env, &info);
+    let listed = setup_git_stdin(repo, &["ls-files", "-z"], &env, b"");
+    for (path, _) in add {
+        let wanted = String::from_utf8_lossy(path);
+        assert!(
+            listed.split('\0').any(|p| p == wanted),
+            "{wanted:?} not committed"
+        );
+    }
+    let tree = setup_git_stdin(repo, &["write-tree"], &env, b"");
+    let commit = setup_git(repo, &["commit-tree", &tree, "-p", parent, "-m", branch]);
+    setup_git(
+        repo,
+        &["update-ref", &format!("refs/heads/{branch}"), &commit],
+    );
+    fs::remove_file(&index).unwrap();
+}
+
+#[test]
+fn labels_show_bytes_that_are_not_utf8() {
+    assert_eq!(label(b"src/main.rs"), "src/main.rs");
+    assert_eq!(label(b"a\xffb\xfe/c"), r"a\xFFb\xFE/c");
+    assert_eq!(label("caf\u{e9}".as_bytes()), "caf\u{e9}");
+    // A cut UTF-8 sequence: its bytes, not a replacement character.
+    assert_eq!(label(b"caf\xc3"), r"caf\xC3");
+    assert_eq!(label(br"team\agent"), r"team\agent");
+}
+
+/// Every pair of different paths gets a different id, including paths
+/// whose labels are the same.
+#[test]
+fn file_ids_never_collide() {
+    let paths: [&[u8]; 7] = [
+        b"a\xff",
+        br"a\xFF",
+        br"a\\xFF",
+        "a\u{fffd}".as_bytes(),
+        b"a",
+        b"b",
+        br"a\",
+    ];
+    let mut ids = HashSet::new();
+    for path in paths {
+        assert!(ids.insert(file_id(None, path)), "{:?}", label(path));
+        for old in paths {
+            assert!(
+                ids.insert(file_id(Some(old), path)),
+                "{:?} -> {:?}",
+                label(old),
+                label(path)
+            );
+        }
+    }
+    // A plain path is its own id, so it stays readable.
+    assert_eq!(file_id(None, b"src/main.rs"), "src/main.rs");
+}
+
+/// Two names that differ only in bytes that aren't UTF-8 (one of them in
+/// the replacement character's place) are two files, each with its own
+/// content, also when renamed.
+#[test]
+fn tells_apart_file_names_that_are_not_utf8() {
+    let s = sample();
+    commit_names(
+        &s.repo,
+        "main",
+        "names",
+        &[],
+        &[
+            (b"name-\xff.txt", "invalid byte\n"),
+            ("name-\u{fffd}.txt".as_bytes(), "replacement character\n"),
+            (b"dir-\xfe/inner.txt", "in a folder\n"),
+        ],
+    );
+    let c = compare(&s.repo, &rev("main"), &rev("names")).unwrap();
+    assert_eq!(
+        summary(c.files()),
+        [
+            r"Added dir-\xFE/inner.txt",
+            r"Added name-\xFF.txt",
+            "Added name-\u{fffd}.txt",
+        ]
+    );
+    let new = |path: &[u8]| c.file_contents(&file_id(None, path)).unwrap().new;
+    assert_eq!(new(b"name-\xff.txt"), text("invalid byte\n"));
+    assert_eq!(
+        new("name-\u{fffd}.txt".as_bytes()),
+        text("replacement character\n")
+    );
+    assert_eq!(new(b"dir-\xfe/inner.txt"), text("in a folder\n"));
+
+    commit_names(
+        &s.repo,
+        "names",
+        "renamed",
+        &[b"name-\xff.txt"],
+        &[(b"moved-\xfd.txt", "invalid byte\n")],
+    );
+    let c = compare(&s.repo, &rev("names"), &rev("renamed")).unwrap();
+    assert_eq!(
+        summary(c.files()),
+        [r"Renamed name-\xFF.txt -> moved-\xFD.txt"]
+    );
+    let contents = c.file_contents(&c.files()[0].id()).unwrap();
+    assert_eq!(contents.old, text("invalid byte\n"));
+    assert_eq!(contents.new, text("invalid byte\n"));
+}
+
+/// A worktree snapshot keeps the exact name of an entry taken from the
+/// index (here a sparse one, not on disk): comparing it with its own commit
+/// shows nothing.
+#[test]
+fn a_worktree_snapshot_keeps_names_that_are_not_utf8() {
+    let s = sample();
+    let name: &[u8] = b"sparse-\xff.txt";
+    commit_names(&s.repo, "main", "with-name", &[], &[(name, "sparse\n")]);
+    // A worktree at that commit, without the file on disk (macOS couldn't
+    // write it): the entry is marked skip-worktree, like a sparse checkout.
+    let root = s.repo.parent().unwrap();
+    setup_git(
+        &s.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--no-checkout",
+            "../sparse",
+            "with-name",
+        ],
+    );
+    let sparse = root.join("sparse");
+    setup_git(&sparse, &["read-tree", "HEAD"]);
+    let mut stdin = name.to_vec();
+    stdin.push(0);
+    setup_git_stdin(
+        &sparse,
+        &["update-index", "-z", "--skip-worktree", "--stdin"],
+        &[],
+        &stdin,
+    );
+    setup_git(&sparse, &["checkout-index", "-a"]);
+
+    let files = changed_files(&s.repo, &rev("with-name"), &wt(&sparse)).unwrap();
+    assert_eq!(summary(&files), Vec::<String>::new());
+}
+
+/// Real files with such names, tracked and untracked, next to files whose
+/// names would decode to the same text.
+#[cfg(target_os = "linux")]
+#[test]
+fn worktree_files_with_names_that_are_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = sample();
+    let on_disk = |path: &[u8]| s.agent.join(OsStr::from_bytes(path));
+    commit_names(
+        &s.repo,
+        "main",
+        "tracked-name",
+        &[],
+        &[(b"tracked-\xff.txt", "committed\n")],
+    );
+    setup_git(&s.agent, &["reset", "-q", "--keep", "tracked-name"]);
+    write(&on_disk(b"tracked-\xff.txt"), "edited\n");
+    write(&on_disk(b"new-\xff.txt"), "invalid byte\n");
+    write(
+        &on_disk("new-\u{fffd}.txt".as_bytes()),
+        "replacement character\n",
+    );
+    write(&on_disk(b"dir-\xfe/inner.txt"), "in a folder\n");
+
+    let c = compare(&s.repo, &rev("tracked-name"), &wt(&s.agent)).unwrap();
+    let listed = summary(c.files());
+    for expected in [
+        r"Modified tracked-\xFF.txt",
+        r"Added new-\xFF.txt",
+        "Added new-\u{fffd}.txt",
+        r"Added dir-\xFE/inner.txt",
+    ] {
+        assert!(
+            listed.iter().any(|l| l == expected),
+            "{expected} in {listed:?}"
+        );
+    }
+    let contents = |path: &[u8]| c.file_contents(&file_id(None, path)).unwrap();
+    let tracked = contents(b"tracked-\xff.txt");
+    assert_eq!(
+        (tracked.old, tracked.new),
+        (text("committed\n"), text("edited\n"))
+    );
+    assert_eq!(contents(b"new-\xff.txt").new, text("invalid byte\n"));
+    assert_eq!(
+        contents("new-\u{fffd}.txt".as_bytes()).new,
+        text("replacement character\n")
+    );
+    assert_eq!(contents(b"dir-\xfe/inner.txt").new, text("in a folder\n"));
+}
+
+/// A branch whose name isn't UTF-8 is left out: its lossy name could
+/// resolve to another branch (here one with the replacement character).
+#[test]
+fn leaves_out_branch_names_that_are_not_utf8() {
+    let s = sample();
+    let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+    // Written as packed refs: macOS can't create the loose ref file.
+    let mut packed = Vec::new();
+    packed.extend_from_slice(format!("{} refs/heads/br-", s.base).as_bytes());
+    packed.extend_from_slice(b"\xff\n");
+    packed.extend_from_slice(format!("{feature} refs/heads/br-\u{fffd}\n").as_bytes());
+    let file = s.repo.join(".git").join("packed-refs");
+    let mut all = fs::read(&file)
+        .unwrap_or_else(|_| b"# pack-refs with: peeled fully-peeled sorted \n".to_vec());
+    all.extend_from_slice(&packed);
+    fs::write(&file, all).unwrap();
+    assert!(
+        setup_git(&s.repo, &["for-each-ref", "refs/heads"]).contains("br-"),
+        "sanity: git lists the packed branches"
+    );
+
+    let names: Vec<String> = list_branches(&s.repo)
+        .unwrap()
+        .into_iter()
+        .filter(|b| b.name.starts_with("br-"))
+        .map(|b| format!("{} {}", b.name, b.commit))
+        .collect();
+    assert_eq!(names, [format!("br-\u{fffd} {feature}")]);
+}
+
+// --- Review round 1 of PR #8 ----------------------------------------------------
+
+/// A blob with `content` in `repo`; its id.
+fn blob(repo: &Path, content: &str) -> String {
+    setup_git_stdin(
+        repo,
+        &["hash-object", "-w", "--stdin"],
+        &[],
+        content.as_bytes(),
+    )
+}
+
+/// A tree object written exactly as given, regular files only. Git never
+/// writes a malformed tree; `--literally` lets a test do it.
+fn literal_tree(repo: &Path, entries: &[(&[u8], &str)]) -> String {
+    let mut bytes = Vec::new();
+    for (name, oid) in entries {
+        bytes.extend_from_slice(b"100644 ");
+        bytes.extend_from_slice(name);
+        bytes.push(0);
+        bytes.extend(
+            (0..oid.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&oid[i..i + 2], 16).unwrap()),
+        );
+    }
+    setup_git_stdin(
+        repo,
+        &["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],
+        &[],
+        &bytes,
+    )
+}
+
+/// A tree that lists one path twice, with different content: git lists the
+/// file twice, and a preview couldn't tell the two rows apart.
+#[test]
+fn refuses_a_tree_that_lists_a_path_twice() {
+    let s = sample();
+    let (first, second) = (blob(&s.repo, "first\n"), blob(&s.repo, "second\n"));
+    let tree = literal_tree(&s.repo, &[(b"x.txt", &first), (b"x.txt", &second)]);
+    let main = setup_git(&s.repo, &["rev-parse", "main^{tree}"]);
+    let raw = setup_git(&s.repo, &["diff", "--raw", "--no-abbrev", &main, &tree]);
+    assert_eq!(
+        raw.lines().filter(|l| l.ends_with("\tx.txt")).count(),
+        2,
+        "sanity: git lists the path twice"
+    );
+    let err = changed_files(&s.repo, &rev("main"), &rev(&tree)).unwrap_err();
+    assert!(err.contains("listed twice"), "{err}");
+}
+
+/// The repository can put other bytes under a listed object id (git doesn't
+/// check content against ids when reading): the preview refuses them.
+#[test]
+fn previews_refuse_content_that_does_not_match_its_object_id() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    let object = |oid: &str| s.repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+    let listed = setup_git(&s.repo, &["rev-parse", "feature:a.txt"]);
+    let forged = blob(&s.repo, "forged\n");
+    // Loose objects are read-only; Windows won't remove a read-only file.
+    let mut writable = fs::metadata(object(&listed)).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    writable.set_readonly(false);
+    fs::set_permissions(object(&listed), writable).unwrap();
+    fs::remove_file(object(&listed)).unwrap();
+    fs::copy(object(&forged), object(&listed)).unwrap();
+    assert_eq!(
+        setup_git(&s.repo, &["cat-file", "blob", &listed]),
+        "forged",
+        "sanity: git returns the forged content"
+    );
+
+    let err = c.file_contents_at("a.txt", None).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+}
+
+/// Only a complete answer for a blob of the expected id and an allowed size;
+/// "missing" is its own answer.
+#[test]
+fn reads_only_a_complete_blob_answer() {
+    let oid = "1".repeat(40);
+    let answer = |header: &str, content: &[u8]| {
+        let mut out = format!("{header}\n").into_bytes();
+        out.extend_from_slice(content);
+        out
+    };
+    let ok = answer(&format!("{oid} blob 3"), b"abc\n");
+    assert_eq!(parse_batch(&ok, &oid), Answer::Blob(b"abc".to_vec()));
+    let mut limit = vec![b'x'; MAX_FILE_SIZE as usize];
+    let exact = answer(
+        &format!("{oid} blob {MAX_FILE_SIZE}"),
+        &[&limit[..], b"\n"].concat(),
+    );
+    assert_eq!(parse_batch(&exact, &oid), Answer::Blob(limit.clone()));
+    assert_eq!(
+        parse_batch(&answer(&format!("{oid} missing"), b""), &oid),
+        Answer::Missing
+    );
+    limit.push(b'x');
+    let over = answer(
+        &format!("{oid} blob {}", MAX_FILE_SIZE + 1),
+        &[&limit[..], b"\n"].concat(),
+    );
+    for wrong in [
+        answer(&format!("{oid} tag 3"), b"abc\n"),
+        answer(&format!("{oid} blob 4"), b"abc\n"),
+        answer(&format!("{oid} blob 3"), b"abcd\n"),
+        answer(&format!("{oid} blob 3"), b"abc"),
+        answer(&format!("{} blob 3", "2".repeat(40)), b"abc\n"),
+        answer(&format!("{} missing", "2".repeat(40)), b""),
+        answer(&format!("{oid} blob {}", usize::MAX), b"abc\n"),
+        answer(&format!("{oid} blob 18446744073709551616"), b"abc\n"),
+        over,
+    ] {
+        assert_eq!(
+            parse_batch(&wrong, &oid),
+            Answer::Invalid,
+            "{:?}",
+            label(&wrong[..80.min(wrong.len())])
+        );
+    }
+}
+
+/// On Windows, `\` and `:` in a git path would name another file (a folder
+/// separator, an NTFS stream or a drive): such a path isn't on disk.
+#[cfg(windows)]
+#[test]
+fn windows_disk_paths_never_split_on_a_backslash_or_colon() {
+    assert_eq!(disk_path(b"dir/file"), Some(PathBuf::from("dir/file")));
+    for path in [
+        &b"dir\\file"[..],
+        b"file:stream",
+        b"C:file",
+        b"a\xff",
+        b"CON/file.txt",
+        b"dir./file.txt",
+        b"dir /file.txt",
+        b"src/nul.txt",
+    ] {
+        assert_eq!(disk_path(path), None, "{:?}", label(path));
+    }
+}
+
+/// The ids the page gets (the JSON, not `ChangedFile::id`) read their own
+/// file back, also for two files whose labels look the same and a rename.
+#[test]
+fn the_ids_sent_to_the_page_read_their_own_file() {
+    let s = sample();
+    commit_names(
+        &s.repo,
+        "main",
+        "look-alike",
+        &[],
+        &[
+            (b"same-\xff.txt", "invalid byte\n"),
+            (br"same-\xFF.txt", "literal escape\n"),
+        ],
+    );
+    commit_names(
+        &s.repo,
+        "look-alike",
+        "look-alike-moved",
+        &[b"same-\xff.txt"],
+        &[(b"moved-\xff.txt", "invalid byte\n")],
+    );
+    let for_page = |c: &Comparison| serde_json::to_value(c.files()).unwrap();
+    let id = |file: &serde_json::Value| file["id"].as_str().unwrap().to_owned();
+
+    let c = compare(&s.repo, &rev("main"), &rev("look-alike")).unwrap();
+    let files = for_page(&c);
+    let files = files.as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["path"], files[1]["path"], "sanity: same label");
+    let mut by_id: Vec<(String, FileContent)> = files
+        .iter()
+        .map(|f| (id(f), c.file_contents(&id(f)).unwrap().new))
+        .collect();
+    by_id.sort_by(|a, b| a.0.cmp(&b.0));
+    // The literal text doubles its `\`; the invalid byte is escaped once
+    // (sorted by id: `\` before `x`).
+    assert_eq!(
+        by_id,
+        [
+            (r"same-\\xFF.txt".to_owned(), text("literal escape\n")),
+            (r"same-\xFF.txt".to_owned(), text("invalid byte\n")),
+        ]
+    );
+
+    let c = compare(&s.repo, &rev("look-alike"), &rev("look-alike-moved")).unwrap();
+    let files = for_page(&c);
+    let renamed = &files.as_array().unwrap()[0];
+    assert_eq!(renamed["kind"], "renamed");
+    let contents = c.file_contents(&id(renamed)).unwrap();
+    assert_eq!(contents.old, text("invalid byte\n"));
+    assert_eq!(contents.new, text("invalid byte\n"));
+}
+
+// --- Review round 2 of PR #8 ----------------------------------------------------
+
+/// Adds a tracked entry `name` with `content` to the index of `worktree`,
+/// without writing the file.
+fn track_without_file(worktree: &Path, name: &str, content: &str) {
+    let oid = blob(worktree, content);
+    let mut info = format!("100644 {oid}\t{name}").into_bytes();
+    info.push(0);
+    setup_git_stdin(
+        worktree,
+        &["update-index", "-z", "--index-info"],
+        &[],
+        &info,
+    );
+}
+
+/// On a case-insensitive file system (macOS, Windows), the tracked name
+/// `SECRET.LOG` would open the ignored `secret.log`: it is not read.
+#[test]
+fn never_reads_a_file_under_another_spelling() {
+    let s = sample();
+    track_without_file(&s.agent, "SECRET.LOG", "tracked\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        !summary(c.files()).iter().any(|f| f.contains("SECRET.LOG")),
+        "{:?}",
+        summary(c.files())
+    );
+    for f in c.files() {
+        let contents = c.file_contents(&f.id()).unwrap();
+        assert_ne!(contents.new, text("ignored secret\n"), "{}", label(&f.path));
+    }
+}
+
+/// macOS may keep a name decomposed (`e` + accent) while git names it
+/// composed: still the file's own name, so it is read.
+#[test]
+fn reads_a_file_whose_name_the_disk_keeps_decomposed() {
+    let s = sample();
+    write(&s.agent.join("cafe\u{301}.txt"), "accent\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let file = c
+        .files()
+        .iter()
+        .find(|f| label(&f.path).starts_with("caf"))
+        .unwrap_or_else(|| panic!("listed: {:?}", summary(c.files())));
+    assert_eq!(c.file_contents(&file.id()).unwrap().new, text("accent\n"));
+    if cfg!(target_os = "macos") {
+        // What this test is about: git's spelling differs from the disk's.
+        let on_disk: Vec<Vec<u8>> = fs::read_dir(&s.agent)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_encoded_bytes())
+            .filter(|n| n.starts_with(b"caf"))
+            .collect();
+        assert_eq!(on_disk, ["cafe\u{301}.txt".as_bytes()]);
+        assert_eq!(file.path, "caf\u{e9}.txt".as_bytes());
+    }
+}
+
+/// Windows opens a file by its 8.3 short name too: a tracked name that is
+/// another file's short name is not read. (Only where the volume makes
+/// short names.)
+#[cfg(windows)]
+#[test]
+fn never_reads_a_file_by_its_short_name() {
+    let s = sample();
+    write(&s.agent.join("LongFileName.log"), "ignored long\n");
+    if fs::metadata(s.agent.join("LONGFI~1.LOG")).is_err() {
+        eprintln!("no 8.3 short names on this volume: nothing to check");
+        return;
+    }
+    track_without_file(&s.agent, "LONGFI~1.LOG", "tracked\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    for f in c.files() {
+        let contents = c.file_contents(&f.id()).unwrap();
+        assert_ne!(contents.new, text("ignored long\n"), "{}", label(&f.path));
+    }
+}
+
+/// A repository object under the id of a snapshot object (here a large
+/// one, so its size would hide the small file) doesn't replace it: a
+/// worktree side reads its own private copy first.
+#[test]
+fn a_worktree_side_reads_its_own_copy_first() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let listed = setup_git_stdin(&s.agent, &["hash-object", "--stdin"], &[], b"untracked\n");
+    let object = |oid: &str| s.repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+    assert!(
+        !object(&listed).exists(),
+        "sanity: only the snapshot has it"
+    );
+    let big = blob(&s.repo, &"x".repeat(MAX_FILE_SIZE as usize + 1));
+    fs::create_dir_all(object(&listed).parent().unwrap()).unwrap();
+    fs::copy(object(&big), object(&listed)).unwrap();
+
+    let untracked = c.file_contents_at("untracked.txt", None).unwrap();
+    assert_eq!(untracked.new, text("untracked\n"));
+}
+
+/// A file of exactly the preview limit is shown; one byte more is too large.
+#[test]
+fn previews_files_up_to_exactly_the_limit() {
+    let s = sample();
+    let limit = "x".repeat(MAX_FILE_SIZE as usize);
+    let over = "y".repeat(MAX_FILE_SIZE as usize + 1);
+    commit_names(
+        &s.repo,
+        "main",
+        "limits",
+        &[],
+        &[(b"limit.txt", &limit), (b"over.txt", &over)],
+    );
+    let c = compare(&s.repo, &rev("main"), &rev("limits")).unwrap();
+    assert_eq!(
+        c.file_contents_at("limit.txt", None).unwrap().new,
+        text(&limit)
+    );
+    assert_eq!(
+        c.file_contents_at("over.txt", None).unwrap().new,
+        FileContent::TooLarge {
+            size: MAX_FILE_SIZE + 1
+        }
+    );
+}
+
+// --- Review round 3 of PR #8 ----------------------------------------------------
+
+/// A folder is listed only after it was checked not to be a symlink: a
+/// tracked file under a symlinked folder never makes Whylens list the
+/// folder it points to.
+#[cfg(unix)]
+#[test]
+fn never_lists_a_folder_outside_the_worktree() {
+    let s = sample();
+    let outside = s.tmp.path().join("outside");
+    write(&outside.join("file.txt"), "outside\n");
+    std::os::unix::fs::symlink(&outside, s.agent.join("linked")).unwrap();
+    let worktree = fs::canonicalize(&s.agent).unwrap();
+    let mut lookups = Lookups::default();
+    let found = on_disk(&worktree, Path::new("linked/file.txt"), None, &mut lookups).unwrap();
+    assert_eq!(found, None);
+    // Only the worktree itself was listed; the symlink is known, not listed.
+    let listed: Vec<&PathBuf> = lookups
+        .listings
+        .iter()
+        .filter(|(_, names)| names.is_some())
+        .map(|(dir, _)| dir)
+        .collect();
+    assert_eq!(listed, [&worktree.join("")], "{listed:?}");
+    assert_eq!(lookups.listings[&worktree.join("linked")], None);
+}
+
+/// A folder whose files can be opened by name but that can't be listed is
+/// an error, not a folder of deleted files.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cant_be_listed_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sample();
+    write(&s.agent.join("locked/file.txt"), "locked\n");
+    setup_git(&s.agent, &["add", "locked/file.txt"]);
+    let locked = s.agent.join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o100)).unwrap();
+    let listable = fs::read_dir(&locked).is_ok();
+    let result = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    if listable {
+        eprintln!("running as root: every folder can be listed, nothing to check");
+        return;
+    }
+    let err = result.err().expect("an error, not a deleted file");
+    assert!(err.contains("can't list folder"), "{err}");
+}
+
+/// With `core.precomposeUnicode=false` git keeps each Unicode spelling as
+/// its own name: a tracked composed name doesn't open the ignored file
+/// spelled decomposed (macOS opens either spelling).
+#[test]
+fn keeps_unicode_spellings_apart_when_git_does() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "core.precomposeUnicode", "false"]);
+    write(&s.agent.join("cafe\u{301}.log"), "ignored accent\n");
+    track_without_file(&s.agent, "caf\u{e9}.log", "tracked\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    for f in c.files() {
+        let contents = c.file_contents(&f.id()).unwrap();
+        assert_ne!(contents.new, text("ignored accent\n"), "{}", label(&f.path));
+    }
+}
+
+/// Windows doesn't open these path parts under their own name.
+#[test]
+fn windows_names_that_open_another_file_or_a_device() {
+    for part in [
+        "report.txt.",
+        "report.txt ",
+        "CON",
+        "con.txt",
+        "Nul",
+        "aux.tar.gz",
+        "COM1",
+        "lpt9.log",
+        "COM\u{b9}",
+        "LPT\u{b2}.txt",
+        "CONIN$",
+        "NUL .txt",
+    ] {
+        assert!(opens_as_another_name(part), "{part:?}");
+    }
+    for part in [
+        "report.txt",
+        "console",
+        "COM10",
+        "LPT",
+        "nullable.rs",
+        ".gitignore",
+        "a.b.c",
+    ] {
+        assert!(!opens_as_another_name(part), "{part:?}");
+    }
+}
+
+// --- Review round 4 of PR #8 ----------------------------------------------------
+
+/// Git's conversion on this system, as the snapshot uses it.
+fn git_spelling() -> Option<&'static GitSpelling> {
+    cfg!(target_os = "macos").then_some(&git_precompose as &GitSpelling)
+}
+
+/// A tracked name spelled decomposed (git keeps it as it is) doesn't open
+/// the ignored file spelled composed, even when git converts names it reads
+/// from disk: macOS would open either spelling.
+#[test]
+fn a_decomposed_git_name_never_opens_a_composed_file() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "core.precomposeUnicode", "true"]);
+    write(&s.agent.join("caf\u{e9}.log"), "ignored accent\n");
+    let on_disk_names: Vec<Vec<u8>> = fs::read_dir(&s.agent)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_encoded_bytes())
+        .filter(|n| n.starts_with(b"caf"))
+        .collect();
+    if on_disk_names != ["caf\u{e9}.log".as_bytes()] {
+        // E.g. HFS+, which stores every name decomposed: the case this test
+        // is about can't exist there.
+        eprintln!("this volume rewrote the composed spelling: nothing to check");
+        return;
+    }
+    track_without_file(&s.agent, "cafe\u{301}.log", "tracked\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    for f in c.files() {
+        let contents = c.file_contents(&f.id()).unwrap();
+        assert_ne!(contents.new, text("ignored accent\n"), "{}", label(&f.path));
+    }
+}
+
+/// The ohm sign and the Greek omega are canonically equivalent: macOS opens
+/// either spelling, but git keeps them apart (its conversion keeps the ohm
+/// sign), so they never match.
+#[test]
+fn canonically_equal_names_git_keeps_apart_never_match() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "core.precomposeUnicode", "true"]);
+    write(&s.agent.join("\u{2126}.log"), "ignored ohm\n");
+    track_without_file(&s.agent, "\u{3a9}.log", "tracked\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    for f in c.files() {
+        let contents = c.file_contents(&f.id()).unwrap();
+        assert_ne!(contents.new, text("ignored ohm\n"), "{}", label(&f.path));
+    }
+}
+
+/// The path used on disk is the folders' spelling, not git's: on macOS a
+/// composed git name maps to the decomposed entry the disk keeps.
+#[test]
+fn uses_the_spelling_found_on_disk() {
+    let s = sample();
+    write(&s.agent.join("dir-e\u{301}/cafe\u{301}.txt"), "accent\n");
+    let worktree = fs::canonicalize(&s.agent).unwrap();
+    let mut lookups = Lookups::default();
+    let git_name = Path::new("dir-\u{e9}/caf\u{e9}.txt");
+    let found = on_disk(&worktree, git_name, git_spelling(), &mut lookups).unwrap();
+    if cfg!(target_os = "macos") {
+        assert_eq!(found, Some(PathBuf::from("dir-e\u{301}/cafe\u{301}.txt")));
+    } else {
+        // Elsewhere git doesn't convert: the composed name isn't there.
+        assert_eq!(found, None);
+    }
+    // Without git's conversion, only the exact spelling matches.
+    let mut lookups = Lookups::default();
+    assert_eq!(
+        on_disk(&worktree, git_name, None, &mut lookups).unwrap(),
+        None
+    );
+}
+
+// --- Review round 5 of PR #8 ----------------------------------------------------
+
+/// Git's conversion on macOS composes every decomposed accent, also in a
+/// name that mixes both forms, and keeps the ohm sign.
+#[cfg(target_os = "macos")]
+#[test]
+fn converts_names_like_git_on_macos() {
+    let git =
+        |name: &str| git_precompose(std::ffi::OsStr::new(name)).map(|n| n.into_string().unwrap());
+    assert_eq!(git("cafe\u{301}"), Some("caf\u{e9}".to_owned()));
+    assert_eq!(
+        git("caf\u{e9}-e\u{301}"),
+        Some("caf\u{e9}-\u{e9}".to_owned())
+    );
+    assert_eq!(git("caf\u{e9}"), None, "already composed");
+    assert_eq!(git("\u{2126}"), None, "the ohm sign stays");
+    assert_eq!(git("plain.txt"), None);
+}
+
+/// A name that mixes composed and decomposed accents is read: git reports
+/// it fully composed on macOS.
+#[test]
+fn reads_a_name_that_mixes_accent_forms() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "core.precomposeUnicode", "true"]);
+    write(&s.agent.join("caf\u{e9}-e\u{301}.txt"), "mixed\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let file = c
+        .files()
+        .iter()
+        .find(|f| label(&f.path).starts_with("caf"))
+        .unwrap_or_else(|| panic!("listed: {:?}", summary(c.files())));
+    assert_eq!(c.file_contents(&file.id()).unwrap().new, text("mixed\n"));
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            file.path,
+            "caf\u{e9}-\u{e9}.txt".as_bytes(),
+            "git's spelling"
+        );
+    }
+}
+
+/// A converted match must open the very entry it matched, as git checks a
+/// tracked file: on a file system that keeps the two spellings apart (here
+/// Linux or Windows, with a stand-in for git's conversion), git's spelling
+/// doesn't exist and the decomposed file is not read in its place.
+#[test]
+fn a_converted_match_must_be_the_same_file() {
+    let s = sample();
+    write(&s.agent.join("cafe\u{301}.log"), "ignored accent\n");
+    let worktree = fs::canonicalize(&s.agent).unwrap();
+    let compose = |name: &std::ffi::OsStr| {
+        (name == "cafe\u{301}.log").then(|| OsString::from("caf\u{e9}.log"))
+    };
+    let mut lookups = Lookups::default();
+    let found = on_disk(
+        &worktree,
+        Path::new("caf\u{e9}.log"),
+        Some(&compose),
+        &mut lookups,
+    )
+    .unwrap();
+    if worktree.join("caf\u{e9}.log").exists() {
+        // One name for both spellings (macOS): it is that file.
+        assert_eq!(found, Some(PathBuf::from("cafe\u{301}.log")));
+    } else {
+        assert_eq!(found, None);
+    }
+}
+
+/// An index entry whose path has an empty, `.` or `..` part names no file:
+/// building a path would drop the part and reach another file (here the
+/// ignored `secret.log`).
+#[test]
+fn never_reads_a_path_with_empty_or_dot_parts() {
+    let s = sample();
+    write(&s.agent.join("sub/secret.log"), "ignored\n");
+    let worktree = fs::canonicalize(&s.agent).unwrap();
+    let checkout = Checkout::of(&worktree).unwrap();
+    for path in [
+        &b"secret.log/"[..],
+        b"sub//secret.log",
+        b"sub/./secret.log",
+        b"/secret.log",
+        b"sub/../secret.log",
+    ] {
+        let mut entries = Entries::new();
+        let mut lookups = Lookups::default();
+        add_from_disk(
+            &worktree,
+            path,
+            Some("100644"),
+            checkout,
+            &mut entries,
+            &mut lookups,
+        )
+        .unwrap();
+        assert!(entries.is_empty(), "{:?}", label(path));
+    }
 }

@@ -152,7 +152,9 @@ Decisions:
   and handed to git as bytes: an agent swapping a file for a symlink mid-way can't get a
   file from outside the worktree in. The checked bytes go to private staging files that
   one git call hashes, so many new files cost one git process. Files too large to preview
-  (over 5 MiB) are still hashed by path, and previews never show their content. New objects go to a temporary
+  (over 5 MiB) are still hashed by path, and previews never show their content: the
+  object git wrote must still be over 5 MiB, else the file changed while being read and
+  the comparison fails (so it can't be previewed as another file either). New objects go to a temporary
   object directory, and a temporary index builds the tree there. Diffs read the repository plus that directory as an alternate, so every
   A/B combination gets git's own rename detection. Sparse-checkout and submodule entries
   come from the index. The snapshot follows the repository's `core.fileMode` and
@@ -168,6 +170,25 @@ Decisions:
   started last (not finished last: a slow, outdated comparison can't push out the one on
   screen); an older id gets "out of date; press Refresh", and so does a comparison that
   newer ones already pushed out by the time it finishes.
+- **File names are bytes, not text.** Linux allows any bytes but `/` and NUL in a file
+  name, and git stores them as they are. Whylens keeps every file path as git's bytes,
+  from `git ls-files` and `git diff` to the disk and back, so two names never merge
+  into one. The page gets, for each changed file, a display label (valid UTF-8 as it
+  is, every other byte as `\xFF`) and an `id` that names exactly that file: the same
+  escaping, plus `\` written as `\\`, and a rename's two paths joined by a NUL. Two
+  files can share a label, never an id. `file_contents` takes the id and reads the
+  object ids that `git diff --raw` listed for that file, so no path goes back to git.
+  A malformed tree that lists one path twice is an error (both rows would share an id).
+  macOS refuses such names on disk, so the tests with real files run on Linux (CI).
+- **A preview shows only the object the comparison listed.** Git doesn't check that an
+  object's content matches its id when it reads it, and it looks in the repository's
+  object store before the snapshot's, so a repository could put other bytes under a
+  listed id. A worktree side reads its objects from its private snapshot folder first,
+  without the repository's store; only objects the snapshot didn't copy (the repository
+  already had them) come from the repository. A preview reads type, size and content in
+  one `cat-file --batch` answer (never following a tag), at most 5 MiB, and hashes the
+  content again: if it isn't the listed object, the preview says the file changed and
+  asks for a Refresh.
 - **One rule for "binary"**: a NUL byte in the first 8000 bytes, the check git itself
   makes, without the repository's attributes (`binary`, `-diff`): those are the
   repository's to set, and an agent could use them to keep a text change out of the diff.
@@ -181,8 +202,27 @@ Decisions:
   its temp folder; Windows doesn't). If that removes the folder of a comparison another
   window still shows, its previews ask for a Refresh.
 - **A worktree file is read only if git lists it** (tracked or untracked, not ignored),
-  never through a symlink (at the end of the path or in a parent folder), and never from
-  a FIFO or device. On Unix, when Whylens reads a file itself, it also checks that the file
+  only under its own name, never through a symlink (at the end of the path or in a
+  parent folder), and never from a FIFO or device. "Its own name": every part of the
+  path must be spelled exactly as in its folder's listing, because opening a path also
+  finds a file by another name: on a case-insensitive file system (macOS and Windows by
+  default) a tracked `SECRET.LOG` opens an ignored `secret.log`, and Windows also opens a
+  file by its 8.3 short name, without trailing dots or spaces, or a device (`CON`). On
+  macOS, git converts the names it reads from disk (`core.precomposeUnicode`, its
+  default there: `iconv` from "UTF-8-MAC" to "UTF-8", which composes decomposed accents
+  but keeps e.g. the ohm sign `Ω`), because the disk may keep a decomposed form; then a
+  name also matches the one entry that the same conversion, with the same system
+  `iconv`, turns into exactly that name, and only if git's spelling opens that very
+  file, as git checks a tracked file. Git's own name is never converted. Before any path
+  is built, every `/`-separated part of git's path must be a name: not empty, `.` or
+  `..` (an index file can hold `a/`, `a//b` or `a/./b`, which a path would turn into
+  another file). Every disk access (metadata, reads, git's hashing by path) then uses the spelling the folder
+  lists, never git's, so the file system never resolves a name to another file. Each
+  folder is checked not to be a symlink before it is listed, so no folder outside the
+  worktree is listed, and a folder that can't be listed is an error, not a folder of
+  deleted files. On Windows a
+  name ending in a dot or space, or naming a device (`CON`, `nul.txt`, `COM1`), is never
+  opened: Windows would open another file or the device. On Unix, when Whylens reads a file itself, it also checks that the file
   it opened is the one it checked before (an agent may be changing files while Whylens
   reads). In a preview, files over 5 MiB come back as "too large", binary files as
   "binary".
@@ -225,8 +265,23 @@ The git core is a prototype:
 - Each comparison hashes the whole worktree, so large worktrees are slow.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
-- Non-UTF-8 file names are shown lossily.
+- Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,
+  and a worktree folder or branch whose name isn't is left out of the A/B lists. File
+  names inside a worktree can be any bytes (see "File names are bytes").
+- On Windows, a file committed on Linux with a name that isn't UTF-8, with `\` or `:`
+  in its name, ending in a dot or space, or named like a device (`CON`, `nul.txt`),
+  can't exist on disk under that name, so a worktree side shows it as deleted.
+- A worktree folder that holds listed files but can't be listed (e.g. execute-only
+  permissions) makes the comparison fail with an error.
 - A submodule moved to another commit without staging it shows as unchanged.
+- On macOS, with `core.precomposeUnicode=true` left on for a volume that keeps Unicode
+  forms apart (e.g. a repository moved there), an untracked file whose name the disk
+  keeps decomposed isn't listed.
+- A tracked file whose name on disk differs from git's other than by git's own macOS
+  conversion (e.g. only in letter case: `README.md` to `Readme.md` on macOS) shows as
+  deleted; `git status` shows it as unchanged.
+- For a branch or commit side, "too large" shows the size the repository reports for
+  the object; a repository could report a false one.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:

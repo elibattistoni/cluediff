@@ -34,15 +34,10 @@ export interface Backend {
   changedFiles(repo: RepoId, a: Side, b: Side): Promise<ChangedFiles>;
   /**
    * Old content (in A) and new content (in B) of one file of the
-   * comparison's list, with its `oldPath` for a renamed or copied file.
-   * Any other file is refused, and so is a comparison no longer kept
-   * (only the latest few are).
+   * comparison's list, named by its `id`. Any other file is refused, and so
+   * is a comparison no longer kept (only the latest few are).
    */
-  fileContents(
-    comparison: ComparisonId,
-    path: string,
-    oldPath?: string,
-  ): Promise<FileContents>;
+  fileContents(comparison: ComparisonId, file: FileId): Promise<FileContents>;
 }
 
 export type BackendKind = "tauri" | "demo";
@@ -52,6 +47,13 @@ export type RepoId = string & { readonly __brand: "RepoId" };
 
 /** Opaque handle for a comparison the backend keeps, e.g. "comparison-1". */
 export type ComparisonId = string & { readonly __brand: "ComparisonId" };
+
+/**
+ * Names one changed file exactly: two files never share an id, even when
+ * their labels look the same. It depends only on the file's paths, so it
+ * also finds the file again after a Refresh. Don't parse it.
+ */
+export type FileId = string & { readonly __brand: "FileId" };
 
 export interface PickedRepo {
   /** Pass it as `repo` to the other methods. */
@@ -111,9 +113,15 @@ export type ChangeKind =
 
 export interface ChangedFile {
   kind: ChangeKind;
-  /** Path in B (in A for a deleted file). */
+  /** Pass it to `fileContents`; also the file's key in lists. */
+  id: FileId;
+  /**
+   * Path in B (in A for a deleted file), for display only. A file name
+   * need not be UTF-8 (Linux allows any bytes): each byte that isn't shows
+   * as `\xFF`, so two files can share a label but never an `id`.
+   */
   path: string;
-  /** Path in A, for renamed and copied files. */
+  /** Path in A, for renamed and copied files; for display only, like `path`. */
   oldPath: string | null;
 }
 

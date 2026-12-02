@@ -1,10 +1,12 @@
 import type {
   Backend,
   Branch,
+  ChangeKind,
   ChangedFile,
   Commit,
   ComparisonId,
   FileContent,
+  FileId,
   PickedRepo,
   RepoId,
   Side,
@@ -131,6 +133,16 @@ function same(a: Snapshot[string], b: Snapshot[string]): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/**
+ * A changed file, with its id as the desktop app makes it for these demo
+ * paths (UTF-8, no `\\`): the path, or the old path and the path joined by a
+ * NUL.
+ */
+function changed(kind: ChangeKind, path: string, oldPath: string | null = null): ChangedFile {
+  const id = (oldPath === null ? path : `${oldPath}\u0000${path}`) as FileId;
+  return { kind, id, path, oldPath };
+}
+
 /** Like git: added, deleted, modified, and exact renames. */
 function diffSnapshots(a: Snapshot, b: Snapshot): ChangedFile[] {
   const deleted = Object.keys(a).filter((p) => !(p in b));
@@ -140,17 +152,17 @@ function diffSnapshots(a: Snapshot, b: Snapshot): ChangedFile[] {
     const from = deleted.find((old) => same(a[old], b[path]));
     if (from) {
       deleted.splice(deleted.indexOf(from), 1);
-      files.push({ kind: "renamed", path, oldPath: from });
+      files.push(changed("renamed", path, from));
     } else {
-      files.push({ kind: "added", path, oldPath: null });
+      files.push(changed("added", path));
     }
   }
   for (const path of deleted) {
-    files.push({ kind: "deleted", path, oldPath: null });
+    files.push(changed("deleted", path));
   }
   for (const path of Object.keys(b)) {
     if (path in a && !same(a[path], b[path])) {
-      files.push({ kind: "modified", path, oldPath: null });
+      files.push(changed("modified", path));
     }
   }
   return files.sort((x, y) => x.path.localeCompare(y.path));
@@ -209,16 +221,14 @@ export function createDemoBackend(): Backend {
       if (kept.length > KEPT) kept.shift();
       return { comparison: id, files };
     },
-    fileContents: async (comparison, path, oldPath) => {
+    fileContents: async (comparison, file) => {
       const found = kept.find((k) => k.id === comparison);
       if (!found) throw new Error("this comparison is out of date; press Refresh");
-      const listed = found.files.some(
-        (f) => f.path === path && (f.oldPath ?? undefined) === oldPath,
-      );
-      if (!listed) throw new Error(`"${path}" is not a changed file of this comparison`);
+      const listed = found.files.find((f) => f.id === file);
+      if (!listed) throw new Error(`"${file}" is not a changed file of this comparison`);
       return {
-        old: contentOf(found.a, oldPath ?? path),
-        new: contentOf(found.b, path),
+        old: contentOf(found.a, listed.oldPath ?? listed.path),
+        new: contentOf(found.b, listed.path),
       };
     },
   };

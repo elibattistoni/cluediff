@@ -1,5 +1,5 @@
 import type { Chunk } from "@codemirror/merge";
-import type { Branch, ChangeKind, ChangedFile, FileContent, Side, Worktree } from "./backend";
+import type { Branch, ChangeKind, FileContent, Side, Worktree } from "./backend";
 
 /**
  * Helpers for the comparison screen: the A/B choices, their defaults and
@@ -112,11 +112,6 @@ export const KIND_BADGE: Record<ChangeKind, string> = {
   copied: "C",
   typeChanged: "T",
 };
-
-/** Stable key of a changed file (a rename is keyed by both paths). */
-export function fileKey(file: ChangedFile): string {
-  return `${file.oldPath ?? ""}\u0000${file.path}`;
-}
 
 /** "2.0 KiB", "5.3 MiB". */
 export function formatSize(bytes: number): string {
