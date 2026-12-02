@@ -3495,3 +3495,28 @@ fn a_file_git_leaves_out_of_the_snapshot_fails_it() {
     let err = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap_err();
     assert!(err.contains("Ignoring path"), "{err}");
 }
+
+/// An index with an optional extension git doesn't know (written by another
+/// tool): git skips it with a note on stderr, and so does the comparison.
+#[test]
+fn an_unknown_optional_index_extension_is_skipped() {
+    let s = sample();
+    let before = summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap());
+    let index = PathBuf::from(setup_git(
+        &s.agent,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let mut bytes = fs::read(&index).unwrap();
+    let body = bytes.len() - 20;
+    bytes.truncate(body);
+    bytes.extend_from_slice(b"ZZZZ\0\0\0\0");
+    // A null checksum: git doesn't check the file (`index.skipHash`).
+    bytes.extend_from_slice(&[0; 20]);
+    fs::write(&index, bytes).unwrap();
+    let out = plain_git(&s.agent).args(["ls-files"]).output().unwrap();
+    let note = String::from_utf8_lossy(&out.stderr);
+    assert!(note.contains("ignoring ZZZZ extension"), "sanity: {note}");
+
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), before);
+}

@@ -1515,10 +1515,19 @@ fn read_index(worktree: &Path, tmp: &Path) -> Result<Vec<u8>, String> {
             .arg(format!("index.sparse={sparse}"))
             .args(["ls-files", "-z", "-s", "-t", "--sparse"])
             .timeout(SNAPSHOT_TIMEOUT)
-            .fail_on_stderr()
+            .fail_on_stderr_except(skipped_optional_extension)
             .run()
     };
     read("false").or_else(|_| read("true"))
+}
+
+/// Git's note that it skipped an index extension it doesn't know whose
+/// name starts with a capital letter: such extensions are optional (see
+/// git's `gitformat-index`), e.g. written by another git version or tool.
+fn skipped_optional_extension(line: &str) -> bool {
+    line.strip_prefix("ignoring ")
+        .and_then(|rest| rest.strip_suffix(" extension"))
+        .is_some_and(|name| name.len() == 4 && name.starts_with(|c: char| c.is_ascii_uppercase()))
 }
 
 /// Copies the regular file `from` to `to` (a new file), without following
