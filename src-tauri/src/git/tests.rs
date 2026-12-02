@@ -1231,6 +1231,7 @@ fn never_fetches_missing_objects() {
         tree: tree.clone(),
         snapshot: None,
         unchecked: HashSet::new(),
+        disk: None,
     };
     let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
     let blob = || Blob {
@@ -1857,11 +1858,13 @@ fn previews_refuse_unchecked_content() {
             tree: tree("main"),
             snapshot: None,
             unchecked: HashSet::new(),
+            disk: None,
         },
         b: Resolved {
             tree: tree("feature"),
             snapshot: None,
             unchecked: HashSet::from([b"a.txt".to_vec()]),
+            disk: None,
         },
         alternates: None,
         files: compare(&s.repo, &rev("main"), &rev("feature"))
@@ -2035,7 +2038,8 @@ fn many_new_files_keep_their_own_content() {
     }
 }
 
-/// Part of a snapshot gone (one object file): git's error, plus what to do.
+/// Part of a snapshot gone (its object files): the file is read again from
+/// disk while it is unchanged, else the preview says what to do.
 #[test]
 fn a_partly_removed_snapshot_says_to_refresh() {
     let s = sample();
@@ -2046,6 +2050,9 @@ fn a_partly_removed_snapshot_says_to_refresh() {
     for file in tree_state(&objects).keys() {
         fs::remove_file(file).unwrap();
     }
+    let untracked = c.file_contents_at("untracked.txt", None).unwrap();
+    assert_eq!(untracked.new, text("untracked\n"));
+    write(&s.agent.join("untracked.txt"), "edited\n");
     let err = c.file_contents_at("untracked.txt", None).unwrap_err();
     assert!(err.contains("press Refresh"), "{err}");
 }
@@ -3084,6 +3091,46 @@ fn a_planted_tree_cannot_change_the_list() {
         )
     };
     assert_eq!(seen, [expected(Plant::Loose), expected(Plant::Packed)]);
+}
+
+/// An object planted under a worktree file's id, before the comparison
+/// (the repository then seems to have the content) or after it, can make
+/// git report another size or return other bytes. The preview still shows
+/// the file: from the snapshot's copy, or read again from disk and checked
+/// against the listed id.
+#[test]
+fn a_planted_blob_cannot_hide_a_worktree_file() {
+    let big = "x".repeat(MAX_FILE_SIZE as usize + 1);
+    let mut seen = Vec::new();
+    let mut expected = Vec::new();
+    // Planted before the comparison, for a new file.
+    for how in [Plant::Loose, Plant::Packed] {
+        for decoy in [big.as_str(), "forgedxxx\n"] {
+            let s = sample();
+            let listed =
+                setup_git_stdin(&s.agent, &["hash-object", "--stdin"], &[], b"untracked\n");
+            plant(&s.repo, &listed, &blob(&s.repo, decoy), how);
+            let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+            let untracked = c.file_contents_at("untracked.txt", None).map(|f| f.new);
+            let case = format!("before, {how:?}, {} bytes", decoy.len());
+            seen.push((case.clone(), untracked));
+            expected.push((case, Ok(text("untracked\n"))));
+        }
+    }
+    // Planted after the comparison, over content the repository already
+    // had (the agent can stage its change first).
+    for decoy in [big.as_str(), "fake!\n"] {
+        let s = sample();
+        write(&s.agent.join("a.txt"), "bravo\n");
+        let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+        let bravo = setup_git(&s.repo, &["rev-parse", "main:b.txt"]);
+        plant(&s.repo, &bravo, &blob(&s.repo, decoy), Plant::Loose);
+        let a = c.file_contents_at("a.txt", None).map(|f| f.new);
+        let case = format!("after, {} bytes", decoy.len());
+        seen.push((case.clone(), a));
+        expected.push((case, Ok(text("bravo\n"))));
+    }
+    assert_eq!(seen, expected);
 }
 
 /// The list comes from the private diff; the repository's diff only pairs

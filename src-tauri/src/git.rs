@@ -752,9 +752,42 @@ impl Comparison {
             store = Some(dir.as_path());
             info = Some(found);
         }
+        let from_repository = store.is_none();
+        let outcome = self.read_object(side, store, info, blob, path);
+        // The repository's copy of a worktree file's object: the repository
+        // can put other bytes, or another size, under that id (also after
+        // the comparison). The file on disk is still the one the snapshot
+        // hashed if it hashes to the listed id.
+        let found = side
+            .disk
+            .as_ref()
+            .filter(|_| from_repository)
+            .and_then(|disk| Some((disk, disk.files.get(path)?)));
+        match (outcome, found) {
+            (Ok(FileContent::TooLarge { .. }) | Err(_), Some((disk, found)))
+                if let Some(content) = self.read_again(disk, found, &blob.oid, path)? =>
+            {
+                Ok(content)
+            }
+            (outcome, _) => outcome,
+        }
+    }
+
+    /// [`read`](Self::read) from `store` (see [`object_info`]), where git
+    /// found `info`, if already asked.
+    ///
+    /// [`object_info`]: Self::object_info
+    fn read_object(
+        &self,
+        side: &Resolved,
+        store: Option<&Path>,
+        info: Option<Info>,
+        blob: &Blob,
+        path: &[u8],
+    ) -> Result<FileContent, String> {
         let info = match info {
             Some(info) => info,
-            None => self.object_info(None, &blob.oid)?,
+            None => self.object_info(store, &blob.oid)?,
         };
         let size = match info {
             Info::Blob(size) => size,
@@ -774,6 +807,35 @@ impl Comparison {
             Answer::Blob(bytes) => Ok(classify(bytes)),
             Answer::Missing => Err(not_available(path)),
             Answer::Invalid => Err(changed()),
+        }
+    }
+
+    /// The worktree file `found` read again from disk, with the checks of
+    /// [`read_checked`], if it is still object `oid`: `None` when it is now
+    /// too large to preview, an error when it changed.
+    fn read_again(
+        &self,
+        disk: &Disk,
+        found: &OnDisk,
+        oid: &str,
+        path: &[u8],
+    ) -> Result<Option<FileContent>, String> {
+        let changed = || format!("{} changed while being read; press Refresh", label(path));
+        let full = disk.worktree.join(&found.native);
+        let bytes = read_checked(&disk.worktree, &full, &found.meta, MAX_FILE_SIZE)
+            .map_err(|_| changed())?;
+        if bytes.len() as u64 > MAX_FILE_SIZE {
+            return Ok(None);
+        }
+        let hashed = self
+            .git()
+            .args(["hash-object", "--no-filters", "--stdin"])
+            .stdin(bytes.clone())
+            .run()?;
+        if output_line(&hashed) == oid {
+            Ok(Some(classify(bytes)))
+        } else {
+            Err(changed())
         }
     }
 
@@ -1057,6 +1119,19 @@ struct Resolved {
     /// Worktree files written without Whylens' checks because they were too
     /// large to preview (see [`hash_entries`]): previews never show them.
     unchecked: HashSet<Vec<u8>>,
+    /// A worktree side's files, as the snapshot found them on disk.
+    disk: Option<Disk>,
+}
+
+/// The files of a worktree side that are small enough to preview, as the
+/// snapshot found them on disk: a preview reads one again when the
+/// repository's copy of its object can't be used (see
+/// [`Comparison::read`]).
+struct Disk {
+    /// The worktree, canonical.
+    worktree: PathBuf,
+    /// By path, as git stores it.
+    files: HashMap<Vec<u8>, OnDisk>,
 }
 
 impl Resolved {
@@ -1098,6 +1173,7 @@ fn resolve(repo: &Path, side: &Side) -> Result<Resolved, String> {
                 tree: String::from_utf8_lossy(&out).trim().to_string(),
                 snapshot: None,
                 unchecked: HashSet::new(),
+                disk: None,
             })
         }
         Side::Worktree { path } => {
@@ -1306,10 +1382,23 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         .env("GIT_INDEX_FILE", &index)
         .run()?;
 
+    let files = entries
+        .into_iter()
+        .filter_map(|(path, entry)| match entry.source {
+            Source::File(found) | Source::Checked(found) if found.meta.len() <= MAX_FILE_SIZE => {
+                Some((path, found))
+            }
+            _ => None,
+        })
+        .collect();
     Ok(Resolved {
         tree: String::from_utf8_lossy(&tree).trim().to_string(),
         snapshot: Some(tmp),
         unchecked,
+        disk: Some(Disk {
+            worktree: worktree.to_path_buf(),
+            files,
+        }),
     })
 }
 

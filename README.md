@@ -202,7 +202,13 @@ Decisions:
   already had them) come from the repository. A preview reads type, size and content in
   one `cat-file --batch` answer (never following a tag), at most 5 MiB, and hashes the
   content again: if it isn't the listed object, the preview says the file changed and
-  asks for a Refresh.
+  asks for a Refresh. For a worktree file, the repository's copy can be planted too
+  (before the comparison, so that the snapshot copies nothing, or after it; the agent
+  can also stage its change first): when it is too large or doesn't hash to the listed
+  id, the preview reads the file again from disk (with the checks below) and shows it
+  if it hashes to the listed id. Copying every worktree file privately instead was
+  measured about 20 times slower than hashing (20,000 small files, with git: 0.5 s to
+  10.7 s).
 - **One rule for "binary"**: a NUL byte in the first 8000 bytes, the check git itself
   makes, without the repository's attributes (`binary`, `-diff`): those are the
   repository's to set, and an agent could use them to keep a text change out of the diff.
