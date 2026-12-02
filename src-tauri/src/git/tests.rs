@@ -3380,6 +3380,25 @@ fn reading_the_index_writes_no_objects() {
     );
 }
 
+/// A file (or a symlink) that replaced a sparse folder: the folder's files
+/// are known only from the index, and the file on disk wins.
+#[test]
+fn a_file_replacing_a_sparse_folder_is_listed() {
+    let s = sample();
+    let dir = sparse_worktree(&s);
+    write(&dir.join("out"), "a file now\n");
+    let expected = ["Added out", "Deleted out/x.txt", "Deleted out/y.txt"];
+    let files = changed_files(&s.repo, &rev("sparse"), &wt(&dir)).unwrap();
+    assert_eq!(summary(&files), expected);
+    #[cfg(unix)]
+    {
+        fs::remove_file(dir.join("out")).unwrap();
+        std::os::unix::fs::symlink("in", dir.join("out")).unwrap();
+        let files = changed_files(&s.repo, &rev("sparse"), &wt(&dir)).unwrap();
+        assert_eq!(summary(&files), expected, "symlink");
+    }
+}
+
 /// A split index: its shared part is read from a copy, so git never
 /// refreshes the repository's file (git does on every read).
 #[test]

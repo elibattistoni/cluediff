@@ -1404,6 +1404,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         }
         add_from_disk(worktree, path, None, checkout, &mut entries, &mut lookups)?;
     }
+    drop_shadowed(&mut entries)?;
 
     let (oids, unchecked) = hash_entries(worktree, &objects, &entries)?;
 
@@ -1532,6 +1533,37 @@ fn copy_regular(from: &Path, to: &Path) -> Result<(), String> {
     }
     let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
     io::copy(&mut file, &mut copy).map_err(failed)?;
+    Ok(())
+}
+
+/// A path can't be both a file and a folder in a tree, and git's index
+/// tool silently keeps only one of them. The worktree wins: an entry known
+/// only from the index (a skip-worktree file not on disk, or a submodule)
+/// gives way to what was found on disk, e.g. a file `out` that replaced the
+/// sparse folder `out/`. Any other such conflict is an error.
+fn drop_shadowed(entries: &mut Entries) -> Result<(), String> {
+    let from_index = |entry: &Entry| matches!(entry.source, Source::Oid(_));
+    let mut shadowed = Vec::new();
+    for (path, entry) in entries.iter() {
+        for (at, byte) in path.iter().enumerate() {
+            let Some(parent) = (*byte == b'/').then(|| &path[..at]) else {
+                continue;
+            };
+            let Some(parent_entry) = entries.get(parent) else {
+                continue;
+            };
+            match (from_index(parent_entry), from_index(entry)) {
+                (false, true) => shadowed.push(path.clone()),
+                (true, false) => shadowed.push(parent.to_vec()),
+                _ => {
+                    return Err(format!("{} is both a file and a folder", label(parent)));
+                }
+            }
+        }
+    }
+    for path in shadowed {
+        entries.remove(&path);
+    }
     Ok(())
 }
 
