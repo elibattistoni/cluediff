@@ -1345,6 +1345,15 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     }
     tracked.extend(expand_sparse(worktree, &git_dir, &sparse_dirs)?);
     for entry in &tracked {
+        // A tree, or a crafted index, can hold names git never checks out
+        // (e.g. `..` or `.git`), which git's index tool would leave out:
+        // fail instead.
+        if !is_checkout_path(&entry.path) {
+            return Err(format!(
+                "unexpected path in the index: {:?}",
+                label(&entry.path)
+            ));
+        }
         if entries.contains_key(&entry.path) {
             continue; // Unmerged paths have one entry per stage.
         }
@@ -2424,6 +2433,15 @@ fn check_rev(rev: &str) -> Result<(), String> {
 fn is_plain_git_path(path: &[u8]) -> bool {
     path.split(|b| *b == b'/')
         .all(|part| !matches!(part, b"" | b"." | b".."))
+}
+
+/// A path git would check out: plain (see [`is_plain_git_path`]), and no
+/// `.git` part in any letter case.
+fn is_checkout_path(path: &[u8]) -> bool {
+    is_plain_git_path(path)
+        && !path
+            .split(|b| *b == b'/')
+            .any(|part| part.eq_ignore_ascii_case(b".git"))
 }
 
 /// A relative path inside the repository: no `..`, no absolute path. (Git

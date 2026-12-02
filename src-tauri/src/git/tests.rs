@@ -3399,6 +3399,33 @@ fn a_file_replacing_a_sparse_folder_is_listed() {
     }
 }
 
+/// An index can hold a path git never checks out (here `d/.git`, written
+/// into the index file directly): the comparison fails instead of leaving
+/// the file out.
+#[test]
+fn an_index_path_git_never_checks_out_is_refused() {
+    let s = sample();
+    let dir = branch_worktree(&s, "odd");
+    write(&dir.join("d/.gxt"), "renamed in the index\n");
+    commit_all(&dir, "odd name");
+    let index = PathBuf::from(setup_git(
+        &dir,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let mut bytes = fs::read(&index).unwrap();
+    let at = bytes.windows(6).position(|w| w == b"d/.gxt").unwrap();
+    bytes[at..at + 6].copy_from_slice(b"d/.git");
+    // A null checksum: git doesn't check the file (`index.skipHash`).
+    let len = bytes.len();
+    bytes[len - 20..].fill(0);
+    fs::write(&index, bytes).unwrap();
+    let listed = setup_git(&dir, &["ls-files"]);
+    assert!(listed.contains("d/.git"), "sanity: git reads it: {listed}");
+
+    let err = changed_files(&s.repo, &rev("main"), &wt(&dir)).unwrap_err();
+    assert!(err.contains("unexpected path in the index"), "{err}");
+}
+
 /// A split index: its shared part is read from a copy, so git never
 /// refreshes the repository's file (git does on every read).
 #[test]
