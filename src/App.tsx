@@ -170,7 +170,7 @@ function App() {
 }
 
 /** Remembered "Wrap lines" choice; off when storage is unavailable. */
-const WRAP_KEY = "whylens.wrapLines";
+const WRAP_KEY = "cluediff.wrapLines";
 
 function loadWrap(): boolean {
   try {

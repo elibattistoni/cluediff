@@ -93,7 +93,7 @@ fn file_url(path: &Path) -> String {
 }
 
 fn sample() -> Sample {
-    let tmp = TempDir::new("whylens-test").unwrap();
+    let tmp = TempDir::new("cluediff-test").unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
     let repo = root.join("repo");
     let agent = root.join("agent");
@@ -211,7 +211,7 @@ fn version_reports_git() {
 
 #[test]
 fn runner_kills_git_after_the_timeout() {
-    let tmp = TempDir::new("whylens-test").unwrap();
+    let tmp = TempDir::new("cluediff-test").unwrap();
     let start = Instant::now();
     let err = Git::new(tmp.path())
         .args(["-c", "alias.slow=!sleep 5", "slow"])
@@ -224,7 +224,7 @@ fn runner_kills_git_after_the_timeout() {
 
 #[test]
 fn runner_reports_git_errors() {
-    let tmp = TempDir::new("whylens-test").unwrap();
+    let tmp = TempDir::new("cluediff-test").unwrap();
     let err = Git::new(tmp.path())
         .args(["rev-parse", "HEAD"])
         .run()
@@ -823,28 +823,28 @@ fn accepts_only_worktree_paths_spelled_as_listed() {
 
 #[test]
 fn removes_only_stale_snapshot_folders() {
-    let tmp = TempDir::new("whylens-test").unwrap();
+    let tmp = TempDir::new("cluediff-test").unwrap();
     let base = tmp.path();
-    fs::create_dir(base.join("whylens-snapshot-1-2-3")).unwrap();
-    write(&base.join("whylens-snapshot-1-2-3/objects/ab"), "x");
-    write(&base.join("whylens-snapshot-file"), "not a folder");
+    fs::create_dir(base.join("cluediff-snapshot-1-2-3")).unwrap();
+    write(&base.join("cluediff-snapshot-1-2-3/objects/ab"), "x");
+    write(&base.join("cluediff-snapshot-file"), "not a folder");
     fs::create_dir(base.join("other-folder")).unwrap();
     let outside = base.join("outside");
     write(&outside.join("keep.txt"), "keep");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, base.join("whylens-snapshot-link")).unwrap();
+    std::os::unix::fs::symlink(&outside, base.join("cluediff-snapshot-link")).unwrap();
 
     let age = Duration::from_secs(3600);
     // Fresh folders (a comparison may be running) are kept.
     assert_eq!(
-        remove_stale_dirs(base, "whylens-snapshot", age, SystemTime::now()),
+        remove_stale_dirs(base, "cluediff-snapshot", age, SystemTime::now()),
         0
     );
-    assert!(base.join("whylens-snapshot-1-2-3").exists());
+    assert!(base.join("cluediff-snapshot-1-2-3").exists());
 
     // A folder made long ago but marked as used recently is kept: its
     // comparison is still open in a window.
-    let used = base.join("whylens-snapshot-4-5-6");
+    let used = base.join("cluediff-snapshot-4-5-6");
     fs::create_dir(&used).unwrap();
     let later = SystemTime::now() + Duration::from_secs(2 * 3600);
     write(&used.join("in-use"), "");
@@ -856,21 +856,21 @@ fn removes_only_stale_snapshot_folders() {
         .unwrap();
 
     // Two hours later the unused folder is a leftover; nothing else is touched.
-    assert_eq!(remove_stale_dirs(base, "whylens-snapshot", age, later), 1);
-    assert!(!base.join("whylens-snapshot-1-2-3").exists());
+    assert_eq!(remove_stale_dirs(base, "cluediff-snapshot", age, later), 1);
+    assert!(!base.join("cluediff-snapshot-1-2-3").exists());
     assert!(used.exists());
-    assert!(base.join("whylens-snapshot-file").exists());
+    assert!(base.join("cluediff-snapshot-file").exists());
     assert!(base.join("other-folder").exists());
     assert!(outside.join("keep.txt").exists());
 }
 
 #[test]
 fn a_missing_temp_folder_is_not_an_error() {
-    let missing = Path::new("/no/such/whylens/folder");
+    let missing = Path::new("/no/such/cluediff/folder");
     assert_eq!(
         remove_stale_dirs(
             missing,
-            "whylens-snapshot",
+            "cluediff-snapshot",
             Duration::ZERO,
             SystemTime::now()
         ),
@@ -1276,7 +1276,7 @@ fn never_fetches_missing_objects() {
 #[cfg(unix)]
 #[test]
 fn deadline_covers_children_that_keep_the_output_open() {
-    let tmp = TempDir::new("whylens-test").unwrap();
+    let tmp = TempDir::new("cluediff-test").unwrap();
     let start = Instant::now();
     // The shell exits at once, but `sleep` keeps git's stdout open.
     let pid_file = tmp.path().join("pid");
@@ -1362,7 +1362,7 @@ fn caps_the_output() {
 #[test]
 fn the_private_folder_must_belong_to_the_user_and_be_closed() {
     use std::os::unix::fs::PermissionsExt;
-    let tmp = TempDir::new("whylens-test").unwrap();
+    let tmp = TempDir::new("cluediff-test").unwrap();
 
     let fresh = tmp.path().join("fresh");
     ensure_private_dir(&fresh).unwrap();
@@ -1426,7 +1426,7 @@ fn a_failed_git_check_is_retried_and_a_success_remembered() {
 #[test]
 fn the_protocol_allowlist_is_unguessable_and_never_empty() {
     let name = allowed_protocol();
-    let random = name.strip_prefix("whylens_").expect("prefix");
+    let random = name.strip_prefix("cluediff_").expect("prefix");
     assert_eq!(random.len(), 32, "{name}");
     assert!(random.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
     assert!(!name.contains(':'), "a single, non-empty entry: {name}");
@@ -1627,7 +1627,7 @@ fn commit_fields_stay_in_place() {
 #[cfg(unix)]
 #[test]
 fn reads_only_the_file_that_was_checked() {
-    let tmp = TempDir::new("whylens-test").unwrap();
+    let tmp = TempDir::new("cluediff-test").unwrap();
     let dir = fs::canonicalize(tmp.path()).unwrap();
     let file = dir.join("f.txt");
     write(&file, "real\n");
@@ -1697,7 +1697,7 @@ fn snapshot_modes(worktree: &Path, paths: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// `git replace` can make a commit or a file show other content; Whylens
+/// `git replace` can make a commit or a file show other content; ClueDiff
 /// always shows the real objects.
 #[test]
 fn replacement_objects_are_ignored() {
@@ -1790,7 +1790,7 @@ fn changed_submodules_are_never_hidden() {
 }
 
 /// New content swapped for a symlink after the file was checked never
-/// enters the snapshot: Whylens reads it itself, with its checks.
+/// enters the snapshot: ClueDiff reads it itself, with its checks.
 #[cfg(unix)]
 #[test]
 fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
@@ -2711,7 +2711,7 @@ fn previews_files_up_to_exactly_the_limit() {
 // --- Review round 3 of PR #8 ----------------------------------------------------
 
 /// A folder is listed only after it was checked not to be a symlink: a
-/// tracked file under a symlinked folder never makes Whylens list the
+/// tracked file under a symlinked folder never makes ClueDiff list the
 /// folder it points to.
 #[cfg(unix)]
 #[test]

@@ -1,6 +1,6 @@
 //! Read-only access to git through the `git` command.
 //!
-//! Whylens never writes to a repository it inspects, and treats it as
+//! ClueDiff never writes to a repository it inspects, and treats it as
 //! untrusted. Every git call goes through the hardened runner in
 //! [`runner`]; its module comment lists each protection and why.
 //!
@@ -578,7 +578,7 @@ fn canonicalize_with(
     let path = path.to_path_buf();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
-        .name("whylens-canonicalize".into())
+        .name("cluediff-canonicalize".into())
         .spawn(move || {
             // Freed when the file system answers, not when the caller stops
             // waiting.
@@ -789,7 +789,7 @@ impl Comparison {
         };
         let size = match info {
             Info::Blob(size) => size,
-            // E.g. in a partial clone: Whylens never downloads it.
+            // E.g. in a partial clone: ClueDiff never downloads it.
             Info::Missing => return Err(not_available(path)),
             Info::Other(line) => return Err(format!("unexpected git cat-file output: {line:?}")),
         };
@@ -1129,7 +1129,7 @@ fn diff(repo: &Path, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec
 struct Resolved {
     tree: String,
     snapshot: Option<TempDir>,
-    /// Worktree files written without Whylens' checks because they were too
+    /// Worktree files written without ClueDiff's checks because they were too
     /// large to preview (see [`hash_entries`]): previews never show them.
     unchecked: HashSet<Vec<u8>>,
     /// A worktree side's files, as the snapshot found them on disk.
@@ -1149,7 +1149,7 @@ struct Disk {
 
 impl Resolved {
     /// Marks the snapshot folder as in use, so that cleanup at the start of
-    /// another Whylens window doesn't take it for a leftover; an error if it
+    /// another ClueDiff window doesn't take it for a leftover; an error if it
     /// was already removed.
     fn keep_snapshot(&self) -> Result<(), String> {
         match &self.snapshot {
@@ -1244,13 +1244,13 @@ enum Source {
     Oid(String),
     /// A regular file. Git hashes it from its path to learn whether the
     /// repository already has its content; content it doesn't have yet is
-    /// read by Whylens itself, with the checks of `read_checked` (see
+    /// read by ClueDiff itself, with the checks of `read_checked` (see
     /// [`hash_entries`]). Holds the metadata seen when the file was listed.
     File(OnDisk),
     /// A symlink: its target, as git stores it.
     Bytes(Vec<u8>),
     /// A regular file whose name git's `--stdin-paths` would change (a
-    /// newline or a carriage return in it): Whylens reads it itself, with
+    /// newline or a carriage return in it): ClueDiff reads it itself, with
     /// the checks of `read_checked`, when hashing. Holds the metadata seen
     /// when the file was listed.
     Checked(OnDisk),
@@ -2040,7 +2040,7 @@ fn opens_as_another_name(part: &str) -> bool {
 /// swap in after the file was checked. That first pass only tells which
 /// content the repository already has (its own objects, nothing new). New
 /// content, the only content that goes into the snapshot, is read by
-/// Whylens with the checks of `read_checked` and copied into private
+/// ClueDiff with the checks of `read_checked` and copied into private
 /// staging files next to `objects`, which one git call then hashes: a file
 /// from outside the worktree can't get in, and a thousand new files cost
 /// one git process, not a thousand. Files too large to preview are still
@@ -2209,7 +2209,7 @@ impl Staging {
         if self.files.is_empty() {
             return Ok(Vec::new());
         }
-        // Absolute paths inside Whylens' own private folder: they never
+        // Absolute paths inside ClueDiff's own private folder: they never
         // start with `"`, and hold no newline.
         let mut stdin = Vec::new();
         for file in &self.files {
@@ -2287,7 +2287,7 @@ fn hash_paths(
 
 fn not_available(path: &[u8]) -> String {
     format!(
-        "{}: the content isn't available locally (partial clone?); Whylens doesn't download it",
+        "{}: the content isn't available locally (partial clone?); ClueDiff doesn't download it",
         label(path)
     )
 }

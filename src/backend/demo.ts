@@ -14,9 +14,9 @@ import type {
 } from "./types";
 
 /** Path of the fake repository's main worktree. */
-export const DEMO_REPO = "/demo/whylens";
+export const DEMO_REPO = "/demo/cluediff";
 /** The agent's worktree: what "Open repository" picks in the demo. */
-export const AGENT_WORKTREE = "/demo/whylens-agent";
+export const AGENT_WORKTREE = "/demo/cluediff-agent";
 
 /** The demo's repository ids, like the ones `pick_repo` issues. */
 export const DEMO_REPO_ID = "repo-1" as RepoId;
@@ -39,7 +39,7 @@ function pickedPath(repo: RepoId): string {
 type Snapshot = Record<string, string | { binary: number }>;
 
 const MAIN: Snapshot = {
-  "README.md": "# Demo app\n\nA small app to try Whylens.\n",
+  "README.md": "# Demo app\n\nA small app to try ClueDiff.\n",
   "src/login.ts":
     'export function login(user: string) {\n  return fetch("/login", { body: user });\n}\n',
   "src/utils.ts": "export const add = (a: number, b: number) => a + b;\n",
