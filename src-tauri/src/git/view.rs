@@ -619,7 +619,7 @@ impl View {
     fn git_with(&self, dir: &Path, git_dir: &Path) -> Git {
         let git = Git::new(dir).env("GIT_DIR", git_dir);
         #[cfg(not(unix))]
-        let git = git.env("GIT_OBJECT_DIRECTORY", &self.objects);
+        let git = git.env("GIT_OBJECT_DIRECTORY", git_arg(&self.objects));
         git
     }
 
@@ -776,6 +776,17 @@ fn path_bytes(path: &Path) -> Vec<u8> {
 #[cfg(not(unix))]
 fn path_bytes(path: &Path) -> Vec<u8> {
     git_text(path).into_bytes()
+}
+
+/// `path` as an argument or variable for git: unchanged on Unix; on
+/// Windows as git writes it (see [`git_text`]), since git doesn't read the
+/// `\\?\` form of a canonical path.
+pub(crate) fn git_arg(path: &Path) -> OsString {
+    if cfg!(windows) {
+        OsString::from(git_text(path))
+    } else {
+        path.as_os_str().to_owned()
+    }
 }
 
 /// `path` as git writes a path. On Windows, `fs::canonicalize` returns

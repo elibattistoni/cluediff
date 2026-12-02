@@ -36,7 +36,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
-use view::{Location, Repo, View, copy_regular, git_text, read_small};
+use view::{Location, Repo, View, copy_regular, git_arg, git_text, read_small};
 
 /// Timeout for hashing a whole worktree.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -1522,7 +1522,7 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
     write_index(tmp.path(), &git_dir, &full, info)?;
     let others = view
         .git_in(worktree)
-        .env("GIT_WORK_TREE", worktree)
+        .env("GIT_WORK_TREE", git_arg(worktree))
         .env("GIT_INDEX_FILE", full)
         .args(["-c", "index.sparse=false"])
         .args(["ls-files", "-z", "--others", "--exclude-standard"])
