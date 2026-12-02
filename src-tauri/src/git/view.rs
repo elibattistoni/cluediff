@@ -1,0 +1,1111 @@
+//! A trusted view of a repository: git never reads the repository's config.
+//!
+//! A repository's config can make git read files it names, with the user's
+//! permissions: another config file (`include.path`, `includeIf`), another
+//! object store (`objects/info/alternates`), attribute and ignore files
+//! (`core.attributesFile`, `core.excludesFile`). A FIFO stalls git, a
+//! network path makes the system connect to a server (on Windows, sending
+//! the user's login hash), and another store can make another repository's
+//! objects appear. No command-line setting turns `include.path` off, and
+//! git follows it even while it only looks for the repository (`git
+//! rev-parse --git-common-dir`).
+//!
+//! So git never runs in the repository's own git folder:
+//!
+//! - ClueDiff finds the git folder itself ([`Location::find`]): the `.git`
+//!   folder or file, and `commondir`.
+//! - It reads the config file itself, without its includes (`git config
+//!   --file - --no-includes`, fed the file's bytes), and keeps only the
+//!   settings it needs ([`Settings`]).
+//! - Every git call runs with a private git folder ([`View`]): a config
+//!   ClueDiff writes from those settings, copies of `HEAD`, the refs,
+//!   `shallow` and `info/exclude`, and on Unix the objects through links to
+//!   the repository's object folders, so git never reads the repository's
+//!   `objects/info/alternates` (on Windows, which has no links without admin
+//!   rights, git reads the object folder itself, checked just before). A
+//!   repository that borrows objects through alternates is refused.
+//! - Nothing copied or linked leads outside the repository: the metadata
+//!   folders (`refs`, `reftable`, `info`, `objects/info`, `worktrees`) must
+//!   be real folders, not links; a reftable manifest (`tables.list`) may
+//!   name only plain table files, and the view gets a manifest of its own;
+//!   every entry of the object folders must be a regular file. The copies
+//!   share one budget per request (files, bytes, deadline).
+//!
+//! What git still reads: the user's own global and system config, the
+//! repository's objects and the worktree's files. The user's `includeIf
+//! "gitdir:…"` rules no longer match, since git sees the private folder.
+
+use super::runner::Git;
+use super::temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+/// Largest config, `.git` or `commondir` file read: real ones are tiny.
+const MAX_SMALL_FILE: u64 = 1024 * 1024;
+/// Most refs copied (loose ref files and folders), so a repository with
+/// millions of crafted ref files can't fill the disk or stall the copy.
+const MAX_REF_FILES: usize = 200_000;
+/// Deepest ref folder copied.
+const MAX_REF_DEPTH: usize = 64;
+/// Most bytes copied into one view (`HEAD`, refs, reftable tables,
+/// `shallow`, `info/exclude`), so one huge file can't fill the temporary
+/// folder. Real repositories with a million refs stay well under it.
+const MAX_COPY_BYTES: u64 = 256 * 1024 * 1024;
+
+/// What copying a repository's metadata may use, for one request: shared
+/// by the view and every worktree folder it adds.
+#[derive(Debug)]
+pub(crate) struct Budget {
+    pub max_files: usize,
+    pub max_bytes: u64,
+    pub deadline: Instant,
+    files: usize,
+    bytes: u64,
+}
+
+impl Budget {
+    pub(crate) fn new(deadline: Instant) -> Self {
+        Self {
+            max_files: MAX_REF_FILES,
+            max_bytes: MAX_COPY_BYTES,
+            deadline,
+            files: 0,
+            bytes: 0,
+        }
+    }
+
+    /// Counts one more file or folder at `path`; an error past the deadline
+    /// or the file limit.
+    fn file(&mut self, path: &Path) -> Result<(), String> {
+        self.in_time(path)?;
+        self.files += 1;
+        if self.files > self.max_files {
+            return Err(format!("{}: too many files to copy", path.display()));
+        }
+        Ok(())
+    }
+
+    fn in_time(&self, path: &Path) -> Result<(), String> {
+        if Instant::now() >= self.deadline {
+            return Err(format!("{}: took too long to copy", path.display()));
+        }
+        Ok(())
+    }
+
+    /// The bytes still allowed.
+    fn bytes_left(&self) -> u64 {
+        self.max_bytes.saturating_sub(self.bytes)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bytes_used(&self) -> u64 {
+        self.bytes
+    }
+
+    /// A budget with other limits, to test them.
+    #[cfg(test)]
+    pub(crate) fn limited(max_files: usize, max_bytes: u64, deadline: Instant) -> Self {
+        Self {
+            max_files,
+            max_bytes,
+            ..Self::new(deadline)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Finding the git folder
+// ---------------------------------------------------------------------------
+
+/// Where a repository's git folders are, as ClueDiff found them without
+/// git. All paths are canonical.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Location {
+    /// The worktree's top folder (the one that holds `.git`); `None` when
+    /// the folder is inside a git folder.
+    pub worktree: Option<PathBuf>,
+    /// The worktree's own git folder: the common one for the main
+    /// worktree, `<common>/worktrees/<id>` for a linked one.
+    pub git_dir: PathBuf,
+    /// The git folder shared by all worktrees (config, refs, objects).
+    pub common: PathBuf,
+}
+
+impl Location {
+    /// The repository that holds `dir`, found as git finds it: in `dir` and
+    /// then each folder above it, a `.git` folder, a `.git` file pointing to
+    /// one (`gitdir: <path>`), or the folder itself being a git folder.
+    /// Unlike git, `core.worktree` and environment variables play no part.
+    ///
+    /// Touches the disk: call it through a deadline (see `locate_by` in
+    /// `git.rs`).
+    pub(crate) fn find(dir: &Path) -> io::Result<Location> {
+        let dir = fs::canonicalize(dir)?;
+        for folder in dir.ancestors() {
+            let dot_git = folder.join(".git");
+            // Followed like git does: `.git` may be a symlink.
+            match fs::metadata(&dot_git) {
+                Ok(meta) if meta.is_dir() => {
+                    if let Some(found) = git_folder(&dot_git, Some(folder))? {
+                        return Ok(found);
+                    }
+                }
+                Ok(meta) if meta.is_file() => {
+                    let target = read_pointer(&dot_git, folder, "gitdir: ")?;
+                    return git_folder(&target, Some(folder))?.ok_or_else(|| {
+                        invalid(format!(
+                            "{} points to {}, which is not a git folder",
+                            dot_git.display(),
+                            target.display()
+                        ))
+                    });
+                }
+                Ok(_) => {}
+                Err(e) if is_absent(&e) => {}
+                Err(e) => return Err(e),
+            }
+            if let Some(found) = git_folder(folder, None)? {
+                return Ok(found);
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{}: not a git repository", dir.display()),
+        ))
+    }
+}
+
+/// `dir` as a git folder (with `worktree` as its worktree), or `None` when
+/// it isn't one: no `HEAD` file, or no `objects` and `refs` folders in its
+/// common folder.
+fn git_folder(dir: &Path, worktree: Option<&Path>) -> io::Result<Option<Location>> {
+    let git_dir = match fs::canonicalize(dir) {
+        Ok(path) => path,
+        Err(e) if is_absent(&e) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !is_file(&git_dir.join("HEAD"))? {
+        return Ok(None);
+    }
+    let common = if is_file(&git_dir.join("commondir"))? {
+        let target = read_pointer(&git_dir.join("commondir"), &git_dir, "")?;
+        fs::canonicalize(&target)?
+    } else {
+        git_dir.clone()
+    };
+    if !is_dir(&common.join("objects"))? || !is_dir(&common.join("refs"))? {
+        return Ok(None);
+    }
+    Ok(Some(Location {
+        worktree: worktree.map(Path::to_path_buf),
+        git_dir,
+        common,
+    }))
+}
+
+/// The path in a pointer file (`.git`: `gitdir: <path>`; `commondir`:
+/// `<path>`), relative to `base` unless absolute. Like git, trailing line
+/// endings are removed.
+fn read_pointer(file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
+    let bytes = read_small(file, true)?.unwrap_or_default();
+    let mut text = bytes.as_slice();
+    while let [rest @ .., b'\n' | b'\r'] = text {
+        text = rest;
+    }
+    let path = text
+        .strip_prefix(prefix.as_bytes())
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| invalid(format!("{}: unexpected content", file.display())))?;
+    let path = bytes_path(path).ok_or_else(|| invalid(format!("{}: bad path", file.display())))?;
+    refuse_network_path(&path, file)?;
+    Ok(base.join(path))
+}
+
+/// Windows: a path the repository names must not be on another computer
+/// (`\\server\share`, `//server/share`): just opening it makes Windows
+/// connect to that server.
+/// True when `text` names a path on another computer (Windows only:
+/// `\\server\share`, `//server/share` or any mix of the two separators, and
+/// device paths, which start the same way). On Unix, `//x` is a local path.
+pub(crate) fn is_network_path(text: &str) -> bool {
+    // Windows reads `/` and `\` alike: `\/server` and `/\server` are
+    // network paths too.
+    let separator = |b: Option<&u8>| matches!(b, Some(b'/' | b'\\'));
+    let bytes = text.as_bytes();
+    cfg!(windows) && separator(bytes.first()) && separator(bytes.get(1))
+}
+
+#[cfg(windows)]
+fn refuse_network_path(path: &Path, named_in: &Path) -> io::Result<()> {
+    if is_network_path(&path.to_string_lossy()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{} points to a network path; ClueDiff doesn't follow it",
+                named_in.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn refuse_network_path(_path: &Path, _named_in: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn bytes_path(bytes: &[u8]) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+#[cfg(not(unix))]
+fn bytes_path(bytes: &[u8]) -> Option<PathBuf> {
+    std::str::from_utf8(bytes).ok().map(PathBuf::from)
+}
+
+fn is_file(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_file()),
+        Err(e) if is_absent(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn is_dir(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(e) if is_absent(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn is_absent(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+fn invalid(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+// ---------------------------------------------------------------------------
+// Small files
+// ---------------------------------------------------------------------------
+
+/// The content of the regular file at `path` (at most [`MAX_SMALL_FILE`]
+/// bytes), or `None` when there is none. Never waits on a FIFO or device;
+/// with `follow` false, a symlink is an error.
+pub(crate) fn read_small(path: &Path, follow: bool) -> io::Result<Option<Vec<u8>>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let nofollow = if follow { 0 } else { libc::O_NOFOLLOW };
+        options.custom_flags(libc::O_NONBLOCK | nofollow);
+    }
+    #[cfg(not(unix))]
+    if !follow && fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
+        return Err(invalid(format!("{}: a symlink", path.display())));
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if is_absent(&e) => return Ok(None),
+        Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(invalid(format!("{}: not a regular file", path.display())));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_SMALL_FILE + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_SMALL_FILE {
+        return Err(invalid(format!("{}: too large", path.display())));
+    }
+    Ok(Some(bytes))
+}
+
+/// Copies the regular file `from` to `to` (a new file), without following
+/// a symlink or waiting on a pipe. A missing `from` copies nothing.
+pub(crate) fn copy_regular(from: &Path, to: &Path) -> Result<(), String> {
+    let Some((mut file, _)) = open_regular(from)? else {
+        return Ok(());
+    };
+    let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    io::copy(&mut file, &mut copy).map_err(|e| format!("{}: {e}", from.display()))?;
+    Ok(())
+}
+
+/// [`copy_regular`] within `budget`: the file counts, and so do its bytes.
+fn copy_capped(from: &Path, to: &Path, budget: &mut Budget) -> Result<(), String> {
+    budget.file(from)?;
+    let Some((file, len)) = open_regular(from)? else {
+        return Ok(());
+    };
+    let left = budget.bytes_left();
+    let too_large = || format!("{}: too large to copy", from.display());
+    if len > left {
+        return Err(too_large());
+    }
+    let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    // The file may grow meanwhile: never more than what is left.
+    let copied = io::copy(&mut file.take(left + 1), &mut copy)
+        .map_err(|e| format!("{}: {e}", from.display()))?;
+    if copied > left {
+        return Err(too_large());
+    }
+    budget.bytes += copied;
+    Ok(())
+}
+
+/// The regular file `from`, opened without following a symlink or waiting
+/// on a pipe, and its size; `None` when it doesn't exist.
+fn open_regular(from: &Path) -> Result<Option<(fs::File, u64)>, String> {
+    let failed = |e: io::Error| format!("{}: {e}", from.display());
+    match fs::symlink_metadata(from) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(format!("{}: not a regular file", from.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(failed(e)),
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(from).map_err(failed)?;
+    let meta = file.metadata().map_err(failed)?;
+    if !meta.is_file() {
+        return Err(format!("{}: not a regular file", from.display()));
+    }
+    Ok(Some((file, meta.len())))
+}
+
+/// True when `path` is a real folder, false when nothing is there. A
+/// symlink (or on Windows a junction) or a file there is an error: a
+/// metadata folder that is a link could lead to another repository's files.
+pub(crate) fn real_dir(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !meta.is_symlink() => Ok(true),
+        Ok(_) => Err(format!(
+            "{}: not a folder (a link or a file); ClueDiff doesn't follow it",
+            path.display()
+        )),
+        Err(e) if is_absent(&e) => Ok(false),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+/// One config entry, as `git config --list` gives it: the key (section and
+/// name in lowercase) and the value (`None` for a bare `key`, which means
+/// true).
+type Entry = (String, Option<String>);
+
+/// The settings of a repository's config that ClueDiff uses. Nothing else
+/// of the config reaches git.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Settings {
+    /// `core.repositoryformatversion`: 0 or 1.
+    pub version: u32,
+    /// `sha1` or `sha256` (`extensions.objectFormat`).
+    pub object_format: &'static str,
+    /// Refs stored as reftable (`extensions.refStorage`).
+    pub reftable: bool,
+    /// `extensions.worktreeConfig`: each worktree's `config.worktree` counts.
+    pub worktree_config: bool,
+    /// `core.bare`, if set.
+    pub bare: Option<bool>,
+    /// `core.worktree` is set: git would take the worktree from it, not from
+    /// where `.git` is, so ClueDiff offers no worktree for this git folder.
+    pub worktree_moved: bool,
+    /// `core.fileMode` (default true).
+    pub file_mode: bool,
+    /// `core.symlinks` (default true).
+    pub symlinks: bool,
+    /// `core.precomposeUnicode` (default false).
+    pub precompose: bool,
+    /// `core.ignoreCase` (default false).
+    pub ignore_case: bool,
+}
+
+impl Settings {
+    /// The settings that apply in the git folder of `location`: the common
+    /// config, then that worktree's `config.worktree` if
+    /// `extensions.worktreeConfig` is on.
+    pub(crate) fn read(location: &Location, deadline: Instant) -> Result<Self, String> {
+        let common = parse_config(&location.common.join("config"), deadline)?;
+        Self::from_common(common, location, deadline)
+    }
+
+    fn from_common(
+        common: Vec<Entry>,
+        location: &Location,
+        deadline: Instant,
+    ) -> Result<Self, String> {
+        let last = |entries: &[Entry], key: &str| -> Option<Option<String>> {
+            entries
+                .iter()
+                .rev()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone())
+        };
+        let version = match last(&common, "core.repositoryformatversion") {
+            None => 0,
+            Some(v) => match v.as_deref().and_then(parse_git_int) {
+                Some(0) => 0,
+                Some(1) => 1,
+                _ => {
+                    return Err(format!(
+                        "unsupported repository format version {:?}",
+                        v.unwrap_or_default()
+                    ));
+                }
+            },
+        };
+        let extension = |name: &str| last(&common, &format!("extensions.{name}"));
+        let mut object_format = "sha1";
+        let mut reftable = false;
+        if version == 0 {
+            // Git ignores unknown extensions in version 0, but refuses one
+            // that only version 1 defines: it would change how the
+            // repository is read.
+            for (key, _) in &common {
+                let Some(name) = key.strip_prefix("extensions.") else {
+                    continue;
+                };
+                if matches!(
+                    name,
+                    "objectformat"
+                        | "compatobjectformat"
+                        | "refstorage"
+                        | "relativeworktrees"
+                        | "noop-v1"
+                ) {
+                    return Err(format!(
+                        "this repository sets the git extension {name:?} but has repository \
+                         format version 0; git refuses it too"
+                    ));
+                }
+            }
+        }
+        if version == 1 {
+            // Every extension git knows: an unknown one means a repository
+            // ClueDiff can't read correctly (git refuses it too).
+            for (key, _) in &common {
+                let Some(name) = key.strip_prefix("extensions.") else {
+                    continue;
+                };
+                if !matches!(
+                    name,
+                    "objectformat"
+                        | "refstorage"
+                        | "worktreeconfig"
+                        | "relativeworktrees"
+                        | "partialclone"
+                        | "preciousobjects"
+                        | "noop"
+                        | "noop-v1"
+                        // Where submodules keep their git folders (git 2.54),
+                        // which ClueDiff never opens.
+                        | "submodulepathconfig"
+                ) {
+                    return Err(format!(
+                        "this repository uses the git extension {name:?}, which ClueDiff doesn't support"
+                    ));
+                }
+            }
+            object_format = match extension("objectformat") {
+                None => "sha1",
+                Some(v) => match v.as_deref() {
+                    Some("sha1") => "sha1",
+                    Some("sha256") => "sha256",
+                    _ => return Err(format!("unknown object format {:?}", v.unwrap_or_default())),
+                },
+            };
+            reftable = match extension("refstorage") {
+                None => false,
+                Some(v) => match v.as_deref() {
+                    Some("files") => false,
+                    Some("reftable") => true,
+                    _ => return Err(format!("unknown ref storage {:?}", v.unwrap_or_default())),
+                },
+            };
+        }
+        let worktree_config = match extension("worktreeconfig") {
+            Some(v) => parse_bool("extensions.worktreeConfig", v.as_deref())?,
+            None => false,
+        };
+        let mut entries = common;
+        if worktree_config {
+            // `<git folder>/config.worktree`: the common folder's for the
+            // main worktree.
+            entries.extend(parse_config(
+                &location.git_dir.join("config.worktree"),
+                deadline,
+            )?);
+        }
+        let flag = |key: &str, name: &str, default: bool| match last(&entries, key) {
+            Some(v) => parse_bool(name, v.as_deref()),
+            None => Ok(default),
+        };
+        Ok(Self {
+            version,
+            object_format,
+            reftable,
+            worktree_config,
+            bare: match last(&entries, "core.bare") {
+                Some(v) => Some(parse_bool("core.bare", v.as_deref())?),
+                None => None,
+            },
+            worktree_moved: last(&entries, "core.worktree").is_some(),
+            file_mode: flag("core.filemode", "core.fileMode", true)?,
+            symlinks: flag("core.symlinks", "core.symlinks", true)?,
+            precompose: flag("core.precomposeunicode", "core.precomposeUnicode", false)?,
+            ignore_case: flag("core.ignorecase", "core.ignoreCase", false)?,
+        })
+    }
+
+    /// The config of the private git folder: these settings only, the
+    /// folder bare (a worktree is always passed explicitly).
+    ///
+    /// Git also reads two files of the object store that it would otherwise
+    /// trust: the multi-pack index, whose pack names git opens relative to
+    /// the `pack` folder (so `../x` leads outside), and the commit-graph
+    /// (read in place on Windows), which can claim other parents for a
+    /// commit. Both are only caches: without them git lists the packs
+    /// itself and reads each commit.
+    fn private_config(&self) -> String {
+        let mut text = format!(
+            "[core]\n\trepositoryformatversion = {}\n\tbare = true\n\tignorecase = {}\n\tprecomposeunicode = {}\n\tmultiPackIndex = false\n\tcommitGraph = false\n",
+            self.version, self.ignore_case, self.precompose
+        );
+        if self.version == 1 {
+            text += &format!("[extensions]\n\tobjectformat = {}\n", self.object_format);
+            if self.reftable {
+                text += "\trefstorage = reftable\n";
+            }
+        }
+        text
+    }
+}
+
+/// A git boolean: `true`/`yes`/`on` or `false`/`no`/`off`/empty, any
+/// letter case, or a git integer (see [`parse_git_int`]); a bare key is
+/// true.
+fn parse_bool(name: &str, value: Option<&str>) -> Result<bool, String> {
+    let Some(value) = value else {
+        return Ok(true);
+    };
+    match value.to_ascii_lowercase().as_str() {
+        "true" | "yes" | "on" => Ok(true),
+        "false" | "no" | "off" | "" => Ok(false),
+        other => parse_git_int(other)
+            .map(|n| n != 0)
+            .ok_or_else(|| format!("bad boolean value for {name}: {value:?}")),
+    }
+}
+
+/// A config integer read as git reads it (`git_parse_signed`): C's
+/// `strtoimax` with base 0 (`0x1f` hex, `017` octal, `+`/`-` sign, leading
+/// whitespace), then an optional unit `k`, `m` or `g` (1024, 1024², 1024³),
+/// within the range of a C `int`. `None` where git reports an error.
+fn parse_git_int(value: &str) -> Option<i64> {
+    let text = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let (negative, text) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let hex = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_hexdigit()));
+    let (radix, digits) = match hex {
+        Some(rest) => (16, rest),
+        None if text.starts_with('0') => (8, text),
+        None => (10, text),
+    };
+    let end = digits
+        .find(|c: char| !c.is_digit(radix))
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return None;
+    }
+    let (digits, unit) = digits.split_at(end);
+    let factor: i128 = match unit {
+        "" => 1,
+        "k" | "K" => 1 << 10,
+        "m" | "M" => 1 << 20,
+        "g" | "G" => 1 << 30,
+        _ => return None,
+    };
+    let magnitude = i128::from_str_radix(digits, radix)
+        .ok()?
+        .checked_mul(factor)?;
+    let n = if negative { -magnitude } else { magnitude };
+    i32::try_from(n).ok().map(i64::from)
+}
+
+/// The entries of the config file at `path` (none if it doesn't exist).
+/// ClueDiff reads the file (never through a symlink, never from a FIFO) and
+/// hands its bytes to git's own parser, which never follows its includes
+/// here: an `include.path` stays an entry like any other.
+fn parse_config(path: &Path, deadline: Instant) -> Result<Vec<Entry>, String> {
+    let bytes = read_small(path, false)
+        .map_err(|e| format!("{e}"))?
+        .unwrap_or_default();
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    // No git folder at all: git parses only what it is given.
+    let nowhere = private_dir()?.join("no-git-folder");
+    let out = Git::new(private_dir()?)
+        .env("GIT_DIR", nowhere)
+        .args(["config", "--file", "-", "--no-includes", "--list", "-z"])
+        .stdin(bytes)
+        .deadline(deadline)
+        .run()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    // "<key>\n<value>\0", or "<key>\0" for a bare key.
+    Ok(out
+        .split(|b| *b == 0)
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            let text = String::from_utf8_lossy(record);
+            match text.split_once('\n') {
+                Some((key, value)) => (key.to_owned(), Some(value.to_owned())),
+                None => (text.into_owned(), None),
+            }
+        })
+        .collect())
+}
+
+// ---------------------------------------------------------------------------
+// The repository and its private view
+// ---------------------------------------------------------------------------
+
+/// A repository as ClueDiff found it: where its git folders are and the
+/// settings that apply there.
+#[derive(Debug, Clone)]
+pub(crate) struct Repo {
+    pub location: Location,
+    pub settings: Settings,
+}
+
+impl Repo {
+    /// The repository at `location`.
+    pub(crate) fn at(location: Location, deadline: Instant) -> Result<Self, String> {
+        let settings = Settings::read(&location, deadline)?;
+        Ok(Self { location, settings })
+    }
+
+    /// Another worktree of the same repository (same common folder): the
+    /// common config isn't read again unless each worktree has its own.
+    pub(crate) fn sibling(&self, location: Location, deadline: Instant) -> Result<Self, String> {
+        if self.settings.worktree_config {
+            return Self::at(location, deadline);
+        }
+        Ok(Self {
+            location,
+            settings: self.settings.clone(),
+        })
+    }
+}
+
+/// A private git folder standing in for a repository's (see the module
+/// comment). Removed when dropped.
+pub(crate) struct View {
+    tmp: TempDir,
+    /// The private copy of the common folder.
+    common: PathBuf,
+    /// The private folder git uses as `GIT_DIR`: `common`, or for a linked
+    /// worktree a folder of its own pointing to `common`.
+    git_dir: PathBuf,
+    object_format: &'static str,
+    /// Windows: the repository's object folder, which git reads directly.
+    #[cfg(not(unix))]
+    objects: PathBuf,
+    /// Counter for the extra worktree folders of [`View::worktree_dir_for`].
+    extra: AtomicUsize,
+    /// What copying may still use, shared by every worktree folder added.
+    budget: Mutex<Budget>,
+}
+
+impl View {
+    /// Builds the private view of `repo`'s git folder, copying within
+    /// `budget` (also used by the worktree folders added later).
+    pub(crate) fn of(repo: &Repo, mut budget: Budget) -> Result<Self, String> {
+        let location = &repo.location;
+        let settings = &repo.settings;
+        let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
+            .map_err(|e| format!("temporary folder: {e}"))?;
+        let common = tmp.path().join("common");
+        create_dir(&common)?;
+        write_file(&common.join("config"), settings.private_config().as_bytes())?;
+        // `location.common` is canonical: no link above these files.
+        for name in ["HEAD", "packed-refs", "shallow"] {
+            copy_capped(&location.common.join(name), &common.join(name), &mut budget)?;
+        }
+        create_dir(&common.join("info"))?;
+        if real_dir(&location.common.join("info"))? {
+            copy_capped(
+                &location.common.join("info").join("exclude"),
+                &common.join("info").join("exclude"),
+                &mut budget,
+            )?;
+        }
+        create_dir(&common.join("refs"))?;
+        if real_dir(&location.common.join("refs"))? {
+            copy_tree(
+                &location.common.join("refs"),
+                &common.join("refs"),
+                0,
+                &mut budget,
+            )?;
+        }
+        // Reflogs, for revisions like `HEAD@{1}` (a reftable keeps them in
+        // its tables).
+        if real_dir(&location.common.join("logs"))? {
+            create_dir(&common.join("logs"))?;
+            copy_tree(
+                &location.common.join("logs"),
+                &common.join("logs"),
+                0,
+                &mut budget,
+            )?;
+        }
+        if settings.reftable {
+            create_dir(&common.join("reftable"))?;
+            copy_reftable(
+                &location.common.join("reftable"),
+                &common.join("reftable"),
+                &mut budget,
+            )?;
+        }
+        let objects = objects_folder(&location.common, &budget)?;
+        let folders = object_folders(&objects, &budget)?;
+        create_dir(&common.join("objects"))?;
+        create_dir(&common.join("objects").join("info"))?;
+        #[cfg(unix)]
+        for name in &folders {
+            let to = common.join("objects").join(name);
+            std::os::unix::fs::symlink(objects.join(name), &to)
+                .map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+        #[cfg(not(unix))]
+        let _ = folders;
+
+        let view = Self {
+            git_dir: common.clone(),
+            common,
+            object_format: settings.object_format,
+            #[cfg(not(unix))]
+            objects,
+            extra: AtomicUsize::new(0),
+            budget: Mutex::new(budget),
+            tmp,
+        };
+        if location.git_dir == location.common {
+            return Ok(view);
+        }
+        let git_dir = view.worktree_dir(&location.git_dir, settings.reftable, "worktree")?;
+        Ok(Self { git_dir, ..view })
+    }
+
+    /// The object format of the repository: `sha1` or `sha256`.
+    pub(crate) fn object_format(&self) -> &'static str {
+        self.object_format
+    }
+
+    /// Git in this view, run in its own temporary folder.
+    pub(crate) fn git(&self) -> Git {
+        self.git_in(self.tmp.path())
+    }
+
+    /// Git in this view, run in `dir` (e.g. a worktree, to hash its files
+    /// by path).
+    pub(crate) fn git_in(&self, dir: &Path) -> Git {
+        self.git_with(dir, &self.git_dir)
+    }
+
+    fn git_with(&self, dir: &Path, git_dir: &Path) -> Git {
+        let git = Git::new(dir).env("GIT_DIR", git_dir);
+        #[cfg(not(unix))]
+        let git = git.env("GIT_OBJECT_DIRECTORY", git_arg(&self.objects));
+        git
+    }
+
+    /// The private git folder that stands for the worktree of the repository
+    /// whose git folder is `git_dir` (canonical): its own `HEAD`, the same
+    /// refs and objects. For the main worktree, the common folder. Use it
+    /// with [`View::git_at`].
+    pub(crate) fn worktree_dir_for(&self, repo: &Repo, git_dir: &Path) -> Result<PathBuf, String> {
+        if git_dir == repo.location.common {
+            return Ok(self.common.clone());
+        }
+        let n = self.extra.fetch_add(1, Ordering::Relaxed);
+        self.worktree_dir(git_dir, repo.settings.reftable, &format!("worktree-{n}"))
+    }
+
+    /// Git with the private git folder `git_dir` of this view (see
+    /// [`View::worktree_dir_for`]).
+    pub(crate) fn git_at(&self, git_dir: &Path) -> Git {
+        self.git_with(self.tmp.path(), git_dir)
+    }
+
+    /// A private folder for the linked worktree whose git folder is `from`:
+    /// its `HEAD` (and its own reftable), and a `commondir` pointing to the
+    /// private common folder.
+    fn worktree_dir(&self, from: &Path, reftable: bool, name: &str) -> Result<PathBuf, String> {
+        let mut budget = self
+            .budget
+            .lock()
+            .map_err(|_| "the view's copy budget is unusable".to_owned())?;
+        let dir = self.tmp.path().join(name);
+        create_dir(&dir)?;
+        copy_capped(&from.join("HEAD"), &dir.join("HEAD"), &mut budget)?;
+        create_dir(&dir.join("refs"))?;
+        if real_dir(&from.join("logs"))? {
+            create_dir(&dir.join("logs"))?;
+            copy_tree(&from.join("logs"), &dir.join("logs"), 0, &mut budget)?;
+        }
+        if reftable {
+            create_dir(&dir.join("reftable"))?;
+            copy_reftable(&from.join("reftable"), &dir.join("reftable"), &mut budget)?;
+        }
+        let mut pointer = path_bytes(&self.common);
+        pointer.push(b'\n');
+        write_file(&dir.join("commondir"), &pointer)?;
+        Ok(dir)
+    }
+
+    /// Records that the view is in use (see [`TempDir::mark_in_use`]); an
+    /// error if it is gone.
+    pub(crate) fn mark_in_use(&self) -> io::Result<()> {
+        self.tmp.mark_in_use()
+    }
+
+    /// True when the view's folder no longer exists.
+    pub(crate) fn is_gone(&self) -> bool {
+        !self.git_dir.exists()
+    }
+
+    /// The bytes copied so far.
+    #[cfg(test)]
+    pub(crate) fn bytes_used(&self) -> u64 {
+        self.budget.lock().unwrap().bytes_used()
+    }
+}
+
+/// The repository's object folder, checked: a real folder (not a symlink),
+/// borrowing no objects from another store.
+fn objects_folder(common: &Path, budget: &Budget) -> Result<PathBuf, String> {
+    let objects = common.join("objects");
+    match fs::symlink_metadata(&objects) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(format!("{}: not a folder", objects.display())),
+        Err(e) => return Err(format!("{}: {e}", objects.display())),
+    }
+    // A linked `info` folder could lead to another `alternates` file (on
+    // Windows git reads this folder itself).
+    if !real_dir(&objects.join("info"))? {
+        return Ok(objects);
+    }
+    #[cfg(not(unix))]
+    check_plain(&objects.join("info"), 1, budget)?;
+    #[cfg(unix)]
+    let _ = budget;
+    let alternates = objects.join("info").join("alternates");
+    let listed = read_small(&alternates, false)
+        .map_err(|e| format!("{e}"))?
+        .unwrap_or_default();
+    // Git skips only empty lines and lines starting with `#`: any other
+    // line, even one of spaces, names a store.
+    let borrows = listed
+        .split(|b| *b == b'\n')
+        .any(|line| !line.is_empty() && line[0] != b'#');
+    if borrows {
+        return Err("this repository borrows objects from another repository \
+             (objects/info/alternates, e.g. after `git clone --shared` or `--reference`); \
+             ClueDiff doesn't open such repositories yet"
+            .to_owned());
+    }
+    Ok(objects)
+}
+
+/// The repository's object folders (`00`…`ff` and `pack`), checked: each
+/// a real folder holding only regular files (and in `pack`, real folders of
+/// them, e.g. `multi-pack-index.d`). A link, there or inside, would make
+/// git open a file outside the store (a FIFO stalls it, another
+/// repository's objects appear). Each is looked up by the exact name git
+/// opens, so on a volume that ignores letter case a `Pack` link is found
+/// too. On Unix the view links these folders; on Windows git reads them in
+/// place. (A file swapped for a link after this check is the race of
+/// reading files folder by folder, see the README.)
+fn object_folders(objects: &Path, budget: &Budget) -> Result<Vec<String>, String> {
+    let names = std::iter::once("pack".to_owned()).chain((0..=255u8).map(|n| format!("{n:02x}")));
+    let mut folders = Vec::new();
+    for name in names {
+        let folder = objects.join(&name);
+        budget.in_time(&folder)?;
+        if !real_dir(&folder)? {
+            continue;
+        }
+        let depth = if name == "pack" { 1 } else { 0 };
+        check_plain(&folder, depth, budget)?;
+        folders.push(name);
+    }
+    Ok(folders)
+}
+
+/// Checks that the folder `dir` holds only regular files and, `depth`
+/// levels down, real folders holding the same: no link, no special file.
+fn check_plain(dir: &Path, depth: usize, budget: &Budget) -> Result<(), String> {
+    let listing = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for entry in listing {
+        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = entry.path();
+        budget.in_time(&path)?;
+        // Not followed: a link is reported as a link.
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if kind.is_file() {
+            continue;
+        }
+        if kind.is_dir() && depth > 0 && real_dir(&path)? {
+            check_plain(&path, depth - 1, budget)?;
+            continue;
+        }
+        return Err(format!(
+            "{}: not a regular file; ClueDiff reads only plain files in the object store",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Copies the regular files of the real folder `from` into `to` (which
+/// exists), folder by folder, within `budget`. Symlinks and special files
+/// are left out. A missing `from` copies nothing; a linked one is an error
+/// (see [`real_dir`]).
+fn copy_tree(from: &Path, to: &Path, depth: usize, budget: &mut Budget) -> Result<(), String> {
+    let listing = match fs::read_dir(from) {
+        Ok(listing) => listing,
+        Err(e) if is_absent(&e) => return Ok(()),
+        Err(e) => return Err(format!("{}: {e}", from.display())),
+    };
+    for entry in listing {
+        let name: OsString = entry
+            .map_err(|e| format!("{}: {e}", from.display()))?
+            .file_name();
+        let source = from.join(&name);
+        let meta =
+            fs::symlink_metadata(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+        if meta.is_dir() {
+            budget.file(&source)?;
+            if depth >= MAX_REF_DEPTH {
+                return Err(format!("{}: refs nested too deep", source.display()));
+            }
+            create_dir(&to.join(&name))?;
+            copy_tree(&source, &to.join(&name), depth + 1, budget)?;
+        } else if meta.is_file() {
+            copy_capped(&source, &to.join(&name), budget)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies a reftable folder: only the tables its manifest (`tables.list`)
+/// names, each a plain table name (`0x…-0x…-….ref`), and a new manifest
+/// listing them. Git opens each name relative to the folder, so a name like
+/// `../x` would make it open a file outside. A missing folder copies
+/// nothing; a linked one is an error.
+fn copy_reftable(from: &Path, to: &Path, budget: &mut Budget) -> Result<(), String> {
+    if !real_dir(from)? {
+        return Ok(());
+    }
+    let manifest = from.join("tables.list");
+    let listed = read_small(&manifest, false)
+        .map_err(|e| format!("{e}"))?
+        .unwrap_or_default();
+    let mut kept = Vec::new();
+    for name in listed.split(|b| *b == b'\n').filter(|n| !n.is_empty()) {
+        let plain = name.strip_suffix(b".ref").is_some_and(|stem| {
+            !stem.is_empty() && stem.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        });
+        if !plain {
+            return Err(format!(
+                "{} names {:?}, which is not a reftable table; ClueDiff doesn't read it",
+                manifest.display(),
+                String::from_utf8_lossy(name)
+            ));
+        }
+        // Plain ASCII, checked above.
+        let name = std::str::from_utf8(name).unwrap_or_default();
+        copy_capped(&from.join(name), &to.join(name), budget)?;
+        kept.extend_from_slice(name.as_bytes());
+        kept.push(b'\n');
+    }
+    write_file(&to.join("tables.list"), &kept)
+}
+
+fn create_dir(path: &Path) -> Result<(), String> {
+    fs::create_dir(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(unix)]
+fn path_bytes(path: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().to_vec()
+}
+
+#[cfg(not(unix))]
+fn path_bytes(path: &Path) -> Vec<u8> {
+    git_text(path).into_bytes()
+}
+
+/// `path` as an argument or variable for git: unchanged on Unix; on
+/// Windows as git writes it (see [`git_text`]), since git doesn't read the
+/// `\\?\` form of a canonical path.
+pub(crate) fn git_arg(path: &Path) -> OsString {
+    if cfg!(windows) {
+        OsString::from(git_text(path))
+    } else {
+        path.as_os_str().to_owned()
+    }
+}
+
+/// `path` as git writes a path. On Windows, `fs::canonicalize` returns
+/// `\\?\C:\…` and `\\?\UNC\server\share\…`, which git writes `C:/…` and
+/// `//server/share/…`.
+pub(crate) fn git_text(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        let plain = match text.strip_prefix(r"\\?\UNC\") {
+            Some(rest) => format!(r"\\{rest}"),
+            None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+        };
+        plain.replace('\\', "/")
+    } else {
+        text.into_owned()
+    }
+}

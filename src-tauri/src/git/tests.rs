@@ -201,6 +201,25 @@ impl Comparison {
     }
 }
 
+/// The snapshot of `worktree` (its top folder), as a comparison builds it,
+/// and the view it was built through.
+fn snapshot_of(worktree: &Path) -> Result<(View, Resolved), String> {
+    let (repo, view) = open(worktree)?;
+    let snap = snapshot(&view, &repo)?;
+    Ok((view, snap))
+}
+
+/// A runner call with no repository at all: `GIT_DIR` names a folder that
+/// doesn't exist.
+/// A deadline no test reaches.
+fn far_deadline() -> Instant {
+    Instant::now() + Duration::from_secs(60)
+}
+
+fn no_repo_git(dir: &Path) -> Git {
+    Git::new(dir).env("GIT_DIR", dir.join("no-git-folder"))
+}
+
 // --- Runner ---------------------------------------------------------------
 
 #[test]
@@ -213,7 +232,7 @@ fn version_reports_git() {
 fn runner_kills_git_after_the_timeout() {
     let tmp = TempDir::new("cluediff-test").unwrap();
     let start = Instant::now();
-    let err = Git::new(tmp.path())
+    let err = no_repo_git(tmp.path())
         .args(["-c", "alias.slow=!sleep 5", "slow"])
         .timeout(Duration::from_millis(300))
         .run()
@@ -225,7 +244,7 @@ fn runner_kills_git_after_the_timeout() {
 #[test]
 fn runner_reports_git_errors() {
     let tmp = TempDir::new("cluediff-test").unwrap();
-    let err = Git::new(tmp.path())
+    let err = no_repo_git(tmp.path())
         .args(["rev-parse", "HEAD"])
         .run()
         .unwrap_err();
@@ -471,8 +490,9 @@ fn ignores_the_executable_bit_when_file_mode_is_off() {
     write(&s.agent.join("new-script.sh"), "echo hi\n");
     fs::set_permissions(s.agent.join("new-script.sh"), exec).unwrap();
     let modes = |s: &Sample| {
-        let snap = snapshot(&s.agent).unwrap();
-        let out = Git::new(&s.agent)
+        let (view, snap) = snapshot_of(&s.agent).unwrap();
+        let out = view
+            .git()
             .args([
                 "ls-tree",
                 "-z",
@@ -1109,16 +1129,17 @@ fn the_repository_cannot_run_programs() {
 /// The content the snapshot of `worktree` records for `path`.
 #[cfg(unix)]
 fn snapshot_blob(worktree: &Path, path: &str) -> Vec<u8> {
-    let snap = snapshot(&fs::canonicalize(worktree).unwrap()).unwrap();
+    let (view, snap) = snapshot_of(worktree).unwrap();
     let alt = snap.objects_dir().unwrap();
-    let out = Git::new(worktree)
+    let out = view
+        .git()
         .args(["ls-tree", "-z", &snap.tree, "--", path])
         .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &alt)
         .run()
         .unwrap();
     let record = String::from_utf8_lossy(&out);
     let oid = record.split(['\t', ' ']).nth(2).expect("path in snapshot");
-    Git::new(worktree)
+    view.git()
         .args(["cat-file", "blob", oid])
         .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &alt)
         .run()
@@ -1162,8 +1183,8 @@ fn rejects_a_listed_worktree_of_another_repository() {
     write(&fake.join("HEAD"), "ref: refs/heads/main\n");
     write(&fake.join("commondir"), "../..\n");
 
-    let later = Instant::now() + Duration::from_secs(30);
-    let listed = listed_worktrees(&s.repo, later).unwrap();
+    let (repo, _) = open(&s.repo).unwrap();
+    let listed = listed_worktrees(&repo, far_deadline()).unwrap();
     assert!(
         listed
             .iter()
@@ -1239,7 +1260,7 @@ fn never_fetches_missing_objects() {
         oid: oid.clone(),
     };
     let comparison = Comparison {
-        repo: partial.clone(),
+        view: open(&partial).unwrap().1,
         a: side(),
         b: side(),
         alternates: None,
@@ -1255,9 +1276,11 @@ fn never_fetches_missing_objects() {
     assert!(err.contains("isn't available locally"), "{err}");
     assert_eq!(object_files(&partial.join(".git")), before);
 
-    // Still nothing with the lazy-fetch variable off: the runner's
+    // Still nothing with the lazy-fetch variable off, even with git in the
+    // clone's own git folder (which ClueDiff never uses): the runner's
     // `--no-lazy-fetch` flag and the protocol allowlist both stand.
     let err = Git::new(&partial)
+        .env("GIT_DIR", partial.join(".git"))
         .args(["cat-file", "blob", &oid])
         .env("GIT_NO_LAZY_FETCH", "0")
         .run()
@@ -1284,7 +1307,7 @@ fn deadline_covers_children_that_keep_the_output_open() {
         "alias.bg=!sleep 5 & echo $! > '{}'; echo started",
         pid_file.display()
     );
-    let err = Git::new(tmp.path())
+    let err = no_repo_git(tmp.path())
         .args(["-c", &alias, "bg"])
         .timeout(Duration::from_millis(500))
         .run()
@@ -1385,7 +1408,7 @@ fn the_private_folder_must_belong_to_the_user_and_be_closed() {
 
     // Snapshots go inside the private folder.
     let s = sample();
-    let snap = snapshot(&s.agent).unwrap();
+    let (_, snap) = snapshot_of(&s.agent).unwrap();
     let private = private_dir().unwrap();
     assert!(snap.snapshot.as_ref().unwrap().path().starts_with(&private));
     assert!(!private.join("no-hooks").exists());
@@ -1480,7 +1503,9 @@ fn remote_helpers_cannot_run_repository_aliases() {
     // First line: the runner's `--no-lazy-fetch`. The environment here
     // switches the other protections off (lazy fetch allowed by the
     // variable, an allowlist that admits the empty helper name).
+    // Git in the clone's own git folder, which ClueDiff never uses.
     let result = Git::new(&partial)
+        .env("GIT_DIR", partial.join(".git"))
         .args(["cat-file", "blob", &oid])
         .env("GIT_NO_LAZY_FETCH", "0")
         .env("GIT_ALLOW_PROTOCOL", ":")
@@ -1521,6 +1546,17 @@ fn a_hung_folder_cannot_stall_the_worktree_check() {
     assert!(started.elapsed() < Duration::from_secs(4));
 }
 
+/// The sample repository and its listing of the `agent` worktree.
+fn agent_listing(s: &Sample) -> (Repo, Listed) {
+    let (repo, _) = open(&s.repo).unwrap();
+    let agent = listed_worktrees(&repo, far_deadline())
+        .unwrap()
+        .into_iter()
+        .find(|w| fs::canonicalize(&w.path).is_ok_and(|p| p == s.agent))
+        .unwrap();
+    (repo, agent)
+}
+
 #[test]
 fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
     let s = sample();
@@ -1535,12 +1571,10 @@ fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
 
     // One check cut short by the deadline is "unknown", not "not ours".
     let later = Instant::now() + Duration::from_secs(30);
-    let common = common_dir(&s.repo, later).unwrap();
-    assert_eq!(
-        own_worktree(&common, &s.agent, later),
-        Ok(Some(s.agent.clone()))
-    );
-    assert!(own_worktree(&common, &s.agent, Instant::now()).is_err());
+    let (repo, agent) = agent_listing(&s);
+    let found = own_worktree(&repo, &agent, later).unwrap().unwrap();
+    assert_eq!(found.location.worktree, Some(s.agent.clone()));
+    assert!(own_worktree(&repo, &agent, Instant::now()).is_err());
 }
 
 #[test]
@@ -1678,8 +1712,9 @@ fn commit_all(dir: &Path, message: &str) {
 
 /// Mode and path of `paths` in a fresh snapshot of `worktree`.
 fn snapshot_modes(worktree: &Path, paths: &[&str]) -> Vec<String> {
-    let snap = snapshot(&fs::canonicalize(worktree).unwrap()).unwrap();
-    let out = Git::new(worktree)
+    let (view, snap) = snapshot_of(worktree).unwrap();
+    let out = view
+        .git()
         .args(["ls-tree", "-z", &snap.tree, "--"])
         .args(paths)
         .env(
@@ -1799,6 +1834,7 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
     write(&outside, "outside secret\n");
     let objects = s.tmp.path().join("objects");
     fs::create_dir(&objects).unwrap();
+    let (_, view) = open(&s.agent).unwrap();
 
     let checked_then_swapped = |name: &str, content: Vec<u8>| {
         let file = s.agent.join(name);
@@ -1819,7 +1855,7 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
     };
 
     let entries = checked_then_swapped("swap.txt", b"inside\n".to_vec());
-    let err = hash_entries(&s.agent, &objects, &entries).unwrap_err();
+    let err = hash_entries(&view, &s.agent, &objects, &entries).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
     assert!(tree_state(&objects).is_empty(), "nothing was written");
 
@@ -1827,7 +1863,7 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
     // the file changed (here: swapped for a symlink to a small file).
     let big = vec![b'x'; MAX_FILE_SIZE as usize + 1];
     let entries = checked_then_swapped("big.bin", big);
-    let err = hash_entries(&s.agent, &objects, &entries).unwrap_err();
+    let err = hash_entries(&view, &s.agent, &objects, &entries).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
 
     // Still large when hashed: written by path, marked as unchecked.
@@ -1843,7 +1879,7 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
             }),
         },
     )]);
-    let (_, unchecked) = hash_entries(&s.agent, &objects, &entries).unwrap();
+    let (_, unchecked) = hash_entries(&view, &s.agent, &objects, &entries).unwrap();
     assert!(unchecked.contains(b"still-big.bin".as_slice()));
 }
 
@@ -1853,7 +1889,7 @@ fn previews_refuse_unchecked_content() {
     let s = sample();
     let tree = |r: &str| setup_git(&s.repo, &["rev-parse", &format!("{r}^{{tree}}")]);
     let comparison = Comparison {
-        repo: s.repo.clone(),
+        view: open(&s.repo).unwrap().1,
         a: Resolved {
             tree: tree("main"),
             snapshot: None,
@@ -1962,11 +1998,11 @@ fn a_full_resolver_cap_is_an_error_not_a_shorter_list() {
     static OWN: Resolvers = Resolvers::new();
     let s = sample();
     let later = Instant::now() + Duration::from_secs(30);
-    let common = common_dir(&s.repo, later).unwrap();
+    let (repo, agent) = agent_listing(&s);
     OWN.running
         .store(MAX_RESOLVERS, std::sync::atomic::Ordering::SeqCst);
     // Each worktree's check: "couldn't tell" is an error, never "not ours".
-    let checked = with_resolvers(&OWN, || own_worktree(&common, &s.agent, later));
+    let checked = with_resolvers(&OWN, || own_worktree(&repo, &agent, later).map(|_| ()));
     assert!(checked.unwrap_err().contains("too many folders"));
     let listed = with_resolvers(&OWN, || own_worktrees(&s.repo, Duration::from_secs(30)));
     let err = listed.unwrap_err();
@@ -2957,7 +2993,7 @@ fn never_reads_a_path_with_empty_or_dot_parts() {
     let s = sample();
     write(&s.agent.join("sub/secret.log"), "ignored\n");
     let worktree = fs::canonicalize(&s.agent).unwrap();
-    let checkout = Checkout::of(&worktree).unwrap();
+    let checkout = Checkout::of(&open(&worktree).unwrap().0.settings);
     for path in [
         &b"secret.log/"[..],
         b"sub//secret.log",
@@ -3535,4 +3571,794 @@ fn an_unusable_old_shared_index_is_skipped() {
     fs::create_dir(git_dir.join(format!("sharedindex.{}", "0".repeat(40)))).unwrap();
     let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     assert_eq!(summary(&files), before);
+}
+
+// --- S5: the repository's config never makes git read other files --------
+
+/// A FIFO that records whether anyone opens it for reading. A helper keeps
+/// opening it for writing, which waits for a reader, and closes it at once:
+/// a reader (git) gets an empty file instead of waiting forever.
+#[cfg(unix)]
+struct Tripwire {
+    path: PathBuf,
+    tripped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    released: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    helper: std::thread::JoinHandle<()>,
+}
+
+#[cfg(unix)]
+impl Tripwire {
+    fn new(path: PathBuf) -> Self {
+        use std::os::unix::ffi::OsStrExt;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "mkfifo");
+        let tripped = Arc::new(AtomicBool::new(false));
+        let released = Arc::new(AtomicBool::new(false));
+        let helper = {
+            let (path, tripped, released) = (path.clone(), tripped.clone(), released.clone());
+            std::thread::spawn(move || {
+                loop {
+                    // Waits until someone opens the FIFO for reading.
+                    let writer = fs::File::options().write(true).open(&path);
+                    if released.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    tripped.store(true, Ordering::SeqCst);
+                    drop(writer);
+                }
+            })
+        };
+        Self {
+            path,
+            tripped,
+            released,
+            helper,
+        }
+    }
+
+    /// The FIFO's path as text, for a config value.
+    fn text(&self) -> String {
+        git_path(&self.path)
+    }
+
+    /// True when someone opened the FIFO (and the trap is reset).
+    fn take(&self) -> bool {
+        self.tripped
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Stops the helper: opens the FIFO for reading once more, after saying
+    /// it is this test.
+    fn release(self) {
+        use std::os::unix::fs::OpenOptionsExt;
+        self.released
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let _reader = fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&self.path)
+            .unwrap();
+        self.helper.join().unwrap();
+    }
+}
+
+/// Every config setting that makes git read a file the repository names:
+/// git still reads none of them, and every operation still works.
+// Unix only: the traps are FIFOs.
+#[cfg(unix)]
+#[test]
+fn the_repository_config_cannot_make_git_read_other_files() {
+    let s = sample();
+    let traps = s.tmp.path().join("traps");
+    fs::create_dir(&traps).unwrap();
+    let include = Tripwire::new(traps.join("include"));
+    let include_if = Tripwire::new(traps.join("include-if"));
+    let on_branch = Tripwire::new(traps.join("on-branch"));
+    let attributes = Tripwire::new(traps.join("attributes"));
+    let excludes = Tripwire::new(traps.join("excludes"));
+    let worktree_include = Tripwire::new(traps.join("worktree-include"));
+
+    // Config files are written directly: `git config` itself follows
+    // `include.path`.
+    let repo_dir = git_path(&s.repo);
+    let config = s.repo.join(".git/config");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text += &format!(
+        "[include]\n\tpath = {}\n\
+         [includeIf \"gitdir:{repo_dir}/\"]\n\tpath = {}\n\
+         [includeIf \"onbranch:main\"]\n\tpath = {}\n\
+         [core]\n\tattributesFile = {}\n\texcludesFile = {}\n\
+         [extensions]\n\tworktreeConfig = true\n",
+        include.text(),
+        include_if.text(),
+        on_branch.text(),
+        attributes.text(),
+        excludes.text(),
+    );
+    fs::write(&config, text).unwrap();
+    // The `agent` worktree's own config, read with `worktreeConfig`.
+    write(
+        &s.repo.join(".git/worktrees/agent/config.worktree"),
+        format!("[include]\n\tpath = {}\n", worktree_include.text()),
+    );
+
+    // The traps work: plain git reads each file.
+    let _ = plain_git(&s.repo).args(["rev-parse", "--git-dir"]).output();
+    assert!(include.take(), "sanity: plain git follows include.path");
+    assert!(
+        include_if.take(),
+        "sanity: plain git follows includeIf gitdir"
+    );
+    assert!(
+        on_branch.take(),
+        "sanity: plain git follows includeIf onbranch"
+    );
+    let _ = plain_git(&s.repo)
+        .args(["check-attr", "-a", "a.txt"])
+        .output();
+    assert!(
+        attributes.take(),
+        "sanity: plain git reads core.attributesFile"
+    );
+    let _ = plain_git(&s.agent).args(["status", "--porcelain"]).output();
+    assert!(excludes.take(), "sanity: plain git reads core.excludesFile");
+    assert!(
+        worktree_include.take(),
+        "sanity: plain git reads the worktree's config"
+    );
+    // Each plain git call above read the config again: reset every trap.
+    for trap in [&include, &include_if, &on_branch, &attributes] {
+        trap.take();
+    }
+
+    run_everything(&s);
+    for (name, trap) in [
+        ("include.path", &include),
+        ("includeIf gitdir", &include_if),
+        ("includeIf onbranch", &on_branch),
+        ("core.attributesFile", &attributes),
+        ("core.excludesFile", &excludes),
+        ("config.worktree include.path", &worktree_include),
+    ] {
+        assert!(!trap.take(), "git read the file {name} names");
+    }
+    // Still the same comparison.
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_AGENT);
+
+    for trap in [
+        include,
+        include_if,
+        on_branch,
+        attributes,
+        excludes,
+        worktree_include,
+    ] {
+        trap.release();
+    }
+}
+
+/// The repository's own ignore rules still count: `.gitignore` files and
+/// `info/exclude` (copied into the view).
+#[test]
+fn info_exclude_still_hides_files() {
+    let s = sample();
+    write(&s.repo.join(".git/info/exclude"), "excluded.txt\n");
+    write(&s.agent.join("excluded.txt"), "excluded\n");
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_AGENT);
+}
+
+/// A repository with its own commit, and that commit's id.
+fn other_repository(s: &Sample) -> (PathBuf, String) {
+    let root = s.repo.parent().unwrap();
+    setup_git(root, &["init", "-q", "-b", "main", "other"]);
+    let other = root.join("other");
+    write(&other.join("private.txt"), "private\n");
+    setup_git(&other, &["add", "."]);
+    setup_git(&other, &["commit", "-q", "-m", "other"]);
+    let commit = setup_git(&other, &["rev-parse", "HEAD"]);
+    (other, commit)
+}
+
+/// A repository that borrows objects from another store is refused.
+#[test]
+fn refuses_a_repository_that_borrows_objects() {
+    let s = sample();
+    let (other, commit) = other_repository(&s);
+    write(
+        &s.repo.join(".git/objects/info/alternates"),
+        format!("{}\n", git_path(&other.join(".git/objects"))),
+    );
+    let out = plain_git(&s.repo)
+        .args(["cat-file", "-e", &commit])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "sanity: plain git reads the alternate"
+    );
+
+    let errors = [
+        list_branches(&s.repo).err(),
+        list_commits(&s.repo, "main", 10).err(),
+        list_worktrees(&s.repo).err(),
+        compare(&s.repo, &rev("main"), &rev("feature")).err(),
+        compare(&s.repo, &rev("main"), &wt(&s.agent)).err(),
+    ];
+    for err in errors {
+        let err = err.expect("refused");
+        assert!(err.contains("borrows objects"), "{err}");
+    }
+
+    // Comments and empty lines borrow nothing.
+    write(
+        &s.repo.join(".git/objects/info/alternates"),
+        "# nothing\n\n",
+    );
+    run_everything(&s);
+}
+
+/// An alternates file added after the view was built is never read: git
+/// reads the repository's objects through links, never its `info` folder.
+// Unix only: Windows has no links without admin rights (see `view.rs`).
+#[cfg(unix)]
+#[test]
+fn the_view_never_reads_the_repository_alternates() {
+    let s = sample();
+    let (other, commit) = other_repository(&s);
+    let (_, view) = open(&s.repo).unwrap();
+    write(
+        &s.repo.join(".git/objects/info/alternates"),
+        format!("{}\n", git_path(&other.join(".git/objects"))),
+    );
+    let out = plain_git(&s.repo)
+        .args(["cat-file", "-e", &commit])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "sanity: plain git reads the alternate"
+    );
+    let err = view
+        .git()
+        .args(["cat-file", "-e", &commit])
+        .run()
+        .unwrap_err();
+    assert!(err.contains("cat-file failed"), "{err}");
+    // The repository's own objects are there.
+    view.git().args(["cat-file", "-e", &s.base]).run().unwrap();
+}
+
+/// No git call can run without a private git folder: git would look for the
+/// repository itself and read its config.
+#[test]
+fn the_runner_refuses_a_call_without_a_private_git_folder() {
+    let s = sample();
+    let err = Git::new(&s.repo)
+        .args(["rev-parse", "HEAD"])
+        .run()
+        .unwrap_err();
+    assert!(err.contains("refused"), "{err}");
+    // Only `--version` and `init` need none.
+    Git::new(&s.repo).arg("--version").run().unwrap();
+    let fresh = s.tmp.path().join("fresh.git");
+    Git::new(s.tmp.path())
+        .args(["init", "--bare", "--quiet", "--template="])
+        .arg(&fresh)
+        .run()
+        .unwrap();
+}
+
+/// A setting git doesn't know, an extension ClueDiff doesn't know, or a
+/// format version past 1: refused, never guessed.
+#[test]
+fn refuses_repository_formats_it_doesnt_know() {
+    for (extra, expected) in [
+        (
+            "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tfuture = yes\n",
+            "extension \"future\"",
+        ),
+        (
+            "[core]\n\trepositoryformatversion = 2\n",
+            "repository format version",
+        ),
+        ("[core]\n\tfileMode = maybe\n", "bad boolean"),
+        // Git reads `08` as octal and stops at the 8: an error.
+        ("[core]\n\tfileMode = 08\n", "bad boolean"),
+        // An extension only version 1 defines, in version 0: git refuses
+        // it, ClueDiff must not read the refs as plain files.
+        (
+            "[core]\n\trepositoryformatversion = 0\n[extensions]\n\trefStorage = reftable\n",
+            "format version 0",
+        ),
+    ] {
+        let s = sample();
+        let config = s.repo.join(".git/config");
+        let text = fs::read_to_string(&config).unwrap() + extra;
+        fs::write(&config, text).unwrap();
+        let err = list_branches(&s.repo).unwrap_err();
+        assert!(err.contains(expected), "{extra}: {err}");
+    }
+}
+
+/// Repositories that keep refs in a reftable (git 2.45+), with a linked
+/// worktree: listing and comparing work through the view.
+#[test]
+fn reads_a_reftable_repository() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    setup_git(
+        &root,
+        &["init", "-q", "-b", "main", "--ref-format=reftable", "repo"],
+    );
+    let repo = root.join("repo");
+    write(&repo.join("a.txt"), "alpha\n");
+    setup_git(&repo, &["add", "."]);
+    setup_git(&repo, &["commit", "-q", "-m", "first"]);
+    setup_git(
+        &repo,
+        &["worktree", "add", "-q", "-b", "agent", "../agent", "main"],
+    );
+    let agent = root.join("agent");
+    write(&agent.join("a.txt"), "alpha from agent\n");
+
+    let branches: Vec<String> = list_branches(&repo)
+        .unwrap()
+        .into_iter()
+        .map(|b| b.name)
+        .collect();
+    assert_eq!(branches, ["agent", "main"]);
+    let worktrees = list_worktrees(&repo).unwrap();
+    let heads: Vec<Option<&str>> = worktrees.iter().map(|w| w.branch.as_deref()).collect();
+    assert_eq!(heads, [Some("main"), Some("agent")]);
+    assert!(worktrees.iter().all(|w| w.head.is_some()));
+    let files = changed_files(&repo, &rev("main"), &wt(&agent)).unwrap();
+    assert_eq!(summary(&files), ["Modified a.txt"]);
+}
+
+/// Settings come from the repository's config file and, with
+/// `extensions.worktreeConfig`, the worktree's own; the last value wins.
+#[test]
+fn reads_settings_like_git() {
+    let s = sample();
+    let config = s.repo.join(".git/config");
+    let text = fs::read_to_string(&config).unwrap()
+        + "[core]\n\tfileMode = no\n\tsymlinks\n\tsymlinks = 0\n[extensions]\n\tworktreeConfig\n";
+    fs::write(&config, text).unwrap();
+    write(
+        &s.repo.join(".git/worktrees/agent/config.worktree"),
+        "[core]\n\tfileMode = on\n",
+    );
+    let later = Instant::now() + Duration::from_secs(30);
+    let (_, main) = locate_by(&s.repo, later).unwrap();
+    let main = Repo::at(main, later).unwrap().settings;
+    assert!(!main.file_mode && !main.symlinks && main.worktree_config);
+    let (_, agent) = locate_by(&s.agent, later).unwrap();
+    let agent = Repo::at(agent, later).unwrap().settings;
+    assert!(agent.file_mode && !agent.symlinks);
+}
+
+/// Numbers are read as git reads them: hex, octal and units.
+#[test]
+fn reads_numbers_like_git() {
+    let s = sample();
+    let config = s.repo.join(".git/config");
+    let text = fs::read_to_string(&config).unwrap()
+        + "[core]\n\trepositoryformatversion = 0x1\n\tfileMode = 0x0\n\tsymlinks = 1k\n\
+           \tignoreCase = 010\n";
+    fs::write(&config, text).unwrap();
+    // Git agrees: it opens the repository.
+    let out = plain_git(&s.repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "sanity: git reads 0x1 as version 1");
+    let (_, location) = locate_by(&s.repo, far_deadline()).unwrap();
+    let settings = Repo::at(location, far_deadline()).unwrap().settings;
+    assert_eq!(settings.version, 1);
+    assert!(!settings.file_mode && settings.symlinks && settings.ignore_case);
+}
+
+/// The paths to plant a trap from `dir`: enough `..` to reach the root,
+/// then the trap's absolute path, so it names the same file from the
+/// repository's folder and from the view's.
+#[cfg(unix)]
+fn from_anywhere(trap: &Path) -> String {
+    format!(
+        "{}{}",
+        "../".repeat(64),
+        git_path(trap).trim_start_matches('/')
+    )
+}
+
+/// A reftable manifest can name only tables in its own folder: a name
+/// leading outside is refused, and git never opens it.
+#[cfg(unix)]
+#[test]
+fn a_reftable_manifest_cannot_name_files_outside() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    setup_git(
+        &root,
+        &["init", "-q", "-b", "main", "--ref-format=reftable", "repo"],
+    );
+    let repo = root.join("repo");
+    write(&repo.join("a.txt"), "alpha\n");
+    setup_git(&repo, &["add", "."]);
+    setup_git(&repo, &["commit", "-q", "-m", "first"]);
+    let trap = Tripwire::new(root.join("trap"));
+    let manifest = repo.join(".git/reftable/tables.list");
+    let text = fs::read_to_string(&manifest).unwrap() + &from_anywhere(&trap.path) + "\n";
+    fs::write(&manifest, text).unwrap();
+    let _ = plain_git(&repo).args(["for-each-ref"]).output();
+    assert!(trap.take(), "sanity: plain git opens the named file");
+
+    let err = list_branches(&repo).unwrap_err();
+    assert!(err.contains("not a reftable table"), "{err}");
+    assert!(list_worktrees(&repo).is_err());
+    assert!(!trap.take(), "git opened the file the manifest names");
+    trap.release();
+}
+
+/// The repository's metadata folders must be real folders: a link could
+/// lead to another repository's refs, ignore rules or alternates.
+#[cfg(unix)]
+#[test]
+fn metadata_folders_must_not_be_links() {
+    for folder in ["refs", "info", "objects/info", "worktrees"] {
+        let s = sample();
+        let real = s.repo.join(".git").join(folder);
+        fs::create_dir_all(&real).unwrap();
+        let moved = s.tmp.path().join("elsewhere");
+        fs::rename(&real, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &real).unwrap();
+        let err = list_worktrees(&s.repo).unwrap_err();
+        assert!(err.contains("doesn't follow it"), "{folder}: {err}");
+        if folder != "worktrees" {
+            let err = list_branches(&s.repo).unwrap_err();
+            assert!(err.contains("doesn't follow it"), "{folder}: {err}");
+        }
+    }
+}
+
+/// Every entry of the object folders must be a regular file: git would
+/// open a linked loose object or pack wherever it points.
+#[cfg(unix)]
+#[test]
+fn the_object_store_holds_only_plain_files() {
+    let s = sample();
+    let objects = s.repo.join(".git/objects");
+    let loose = fs::read_dir(&objects)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().len() == 2)
+        .flat_map(|dir| fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()))
+        .next()
+        .expect("a loose object");
+    let copy = s.tmp.path().join("object-copy");
+    fs::copy(&loose, &copy).unwrap();
+    fs::remove_file(&loose).unwrap();
+    std::os::unix::fs::symlink(&copy, &loose).unwrap();
+    let oid = format!(
+        "{}{}",
+        loose
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        loose.file_name().unwrap().to_str().unwrap()
+    );
+    let out = plain_git(&s.repo)
+        .args(["cat-file", "-p", &oid])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "sanity: git reads the linked object");
+
+    let err = list_branches(&s.repo).unwrap_err();
+    assert!(err.contains("plain files"), "{err}");
+}
+
+/// Git skips only empty lines and comments in `alternates`: a line of
+/// spaces names a store, so the repository is refused.
+#[test]
+fn a_line_of_spaces_in_alternates_still_borrows() {
+    let s = sample();
+    write(&s.repo.join(".git/objects/info/alternates"), " \n");
+    let err = list_branches(&s.repo).unwrap_err();
+    assert!(err.contains("borrows objects"), "{err}");
+}
+
+/// One huge metadata file is never copied: the view has a byte limit.
+// Unix only: a sparse file of that size is instant there.
+#[cfg(unix)]
+#[test]
+fn a_huge_metadata_file_is_not_copied() {
+    let s = sample();
+    let packed = fs::File::create(s.repo.join(".git/packed-refs")).unwrap();
+    packed.set_len(256 * 1024 * 1024 + 1).unwrap();
+    let err = list_branches(&s.repo).unwrap_err();
+    assert!(err.contains("too large to copy"), "{err}");
+}
+
+/// Worktree folders added to a view share its budget: N worktrees can't
+/// copy N times the limit.
+#[test]
+fn worktree_folders_share_the_view_budget() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    setup_git(
+        &root,
+        &["init", "-q", "-b", "main", "--ref-format=reftable", "repo"],
+    );
+    let repo_dir = root.join("repo");
+    write(&repo_dir.join("a.txt"), "alpha\n");
+    setup_git(&repo_dir, &["add", "."]);
+    setup_git(&repo_dir, &["commit", "-q", "-m", "first"]);
+    setup_git(
+        &repo_dir,
+        &["worktree", "add", "-q", "-b", "agent", "../agent", "main"],
+    );
+    let (repo, view) = open(&repo_dir).unwrap();
+    let used = view.bytes_used();
+    let record = fs::canonicalize(repo_dir.join(".git/worktrees/agent")).unwrap();
+    view.worktree_dir_for(&repo, &record).unwrap();
+
+    let view = View::of(&repo, Budget::limited(1000, used, far_deadline())).unwrap();
+    let err = view.worktree_dir_for(&repo, &record).unwrap_err();
+    assert!(err.contains("too large to copy"), "{err}");
+}
+
+/// Copying the metadata stops at the deadline.
+#[test]
+fn the_view_copy_has_a_deadline() {
+    let s = sample();
+    let (repo, _) = open(&s.repo).unwrap();
+    let err = View::of(&repo, Budget::new(Instant::now()))
+        .err()
+        .expect("past the deadline");
+    assert!(err.contains("took too long"), "{err}");
+}
+
+/// Untracked files of a worktree are named with that worktree's own
+/// Unicode setting (`config.worktree`), not the opened worktree's.
+#[cfg(target_os = "macos")]
+#[test]
+fn untracked_names_follow_the_compared_worktrees_settings() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "extensions.worktreeConfig", "true"]);
+    write(
+        &s.repo.join(".git/config.worktree"),
+        "[core]\n\tprecomposeUnicode = false\n",
+    );
+    write(
+        &s.repo.join(".git/worktrees/agent/config.worktree"),
+        "[core]\n\tprecomposeUnicode = true\n",
+    );
+    write(&s.agent.join("cafe\u{301}.txt"), "new\n");
+    let out = plain_git(&s.agent)
+        .args([
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "caf*",
+        ])
+        .output()
+        .unwrap();
+    let name = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        name, "caf\u{e9}.txt\0",
+        "sanity: git composes the name here"
+    );
+
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        summary(&files).contains(&"Added caf\u{e9}.txt".to_owned()),
+        "{:?}",
+        summary(&files)
+    );
+}
+
+/// Windows: a worktree record naming another computer is never resolved
+/// (resolving connects to it). Elsewhere `//x` is a local path.
+#[test]
+fn worktree_records_on_another_computer_are_never_resolved() {
+    for path in [
+        r"\\server\share\wt",
+        "//server/share/wt",
+        r"\/server/share/wt",
+        r"/\server\share\wt",
+    ] {
+        assert_eq!(is_network_path(path), cfg!(windows), "{path}");
+    }
+    assert!(!is_network_path("C:/repo/wt"));
+    #[cfg(windows)]
+    {
+        let s = sample();
+        let (repo, _) = open(&s.repo).unwrap();
+        let listed = Listed {
+            path: r"\\cluediff-test.invalid\share\wt".to_owned(),
+            main: false,
+            git_dir: repo.location.common.join("worktrees").join("wt"),
+        };
+        let started = Instant::now();
+        assert!(
+            own_worktree(&repo, &listed, far_deadline())
+                .unwrap()
+                .is_none()
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+}
+
+/// A repository whose packs were all made by one `git repack -ad`, so its
+/// objects are in a single pack.
+fn packed_sample() -> Sample {
+    let s = sample();
+    setup_git(&s.repo, &["repack", "-adq"]);
+    s
+}
+
+/// The multi-pack index names packs that git opens relative to the `pack`
+/// folder: the view turns it off, so a name leading outside is never
+/// opened, and git still finds the packs itself.
+#[cfg(unix)]
+#[test]
+fn a_multi_pack_index_cannot_name_files_outside() {
+    let s = packed_sample();
+    setup_git(&s.repo, &["multi-pack-index", "write"]);
+    let midx = s.repo.join(".git/objects/pack/multi-pack-index");
+    let mut bytes = fs::read(&midx).unwrap();
+    // The pack's name, `pack-<id>.idx`, becomes `../../../aaa….idx` (the
+    // same length): from `.git/objects/pack`, a file in the main worktree.
+    let start = bytes
+        .windows(5)
+        .position(|w| w == b"pack-")
+        .expect("a pack name");
+    let len = bytes[start..].iter().position(|b| *b == 0).unwrap();
+    let name = format!("{}.idx", "a".repeat(len - 9 - 4));
+    let outside = format!("../../../{name}");
+    bytes[start..start + len].copy_from_slice(outside.as_bytes());
+    fs::write(&midx, bytes).unwrap();
+    // Git only opens an index whose pack exists.
+    let pack = fs::read_dir(s.repo.join(".git/objects/pack"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension() == Some(OsStr::new("pack")))
+        .unwrap();
+    fs::copy(&pack, s.repo.join(name.replace(".idx", ".pack"))).unwrap();
+    let trap = Tripwire::new(s.repo.join(&name));
+    let _ = plain_git(&s.repo)
+        .args(["cat-file", "-p", &s.base])
+        .output();
+    assert!(trap.take(), "sanity: plain git opens the named index");
+
+    run_everything(&s);
+    assert!(
+        !trap.take(),
+        "git opened the file the multi-pack index names"
+    );
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), MAIN_TO_AGENT);
+    trap.release();
+}
+
+/// An incremental multi-pack index keeps its layers in a folder inside
+/// `pack`: a real folder of regular files is accepted.
+#[test]
+fn an_incremental_multi_pack_index_is_accepted() {
+    let s = packed_sample();
+    let made_by_git = plain_git(&s.repo)
+        .args(["multi-pack-index", "write", "--incremental"])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    let layers = s.repo.join(".git/objects/pack/multi-pack-index.d");
+    if !made_by_git {
+        // Older git: the same layout, by hand.
+        write(&layers.join("multi-pack-index-chain"), "");
+    }
+    assert!(layers.is_dir(), "sanity: the folder exists");
+    run_everything(&s);
+}
+
+/// On a volume that ignores letter case, git opens `pack` through a link
+/// named `Pack`: the check looks up the name git opens.
+#[cfg(unix)]
+#[test]
+fn a_pack_folder_link_in_another_letter_case_is_found() {
+    let s = packed_sample();
+    let objects = s.repo.join(".git/objects");
+    let moved = s.tmp.path().join("elsewhere");
+    fs::rename(objects.join("pack"), &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, objects.join("Pack")).unwrap();
+    if !objects.join("pack").exists() {
+        // This volume keeps letter case apart: git wouldn't use `Pack`.
+        return;
+    }
+    let err = list_branches(&s.repo).unwrap_err();
+    assert!(err.contains("doesn't follow it"), "{err}");
+}
+
+/// The worktree listing reads at most a fixed number of records.
+#[test]
+fn too_many_worktree_records_is_an_error() {
+    let s = sample();
+    let records = s.repo.join(".git/worktrees");
+    for n in 0..10_001 {
+        fs::create_dir(records.join(format!("extra-{n}"))).unwrap();
+    }
+    let err = list_worktrees(&s.repo).unwrap_err();
+    assert!(err.contains("worktree records"), "{err}");
+}
+
+/// `extensions.submodulePathConfig` only says where submodules keep their
+/// git folders, which ClueDiff never opens: such a repository opens.
+#[test]
+fn accepts_the_submodule_path_extension() {
+    let s = sample();
+    let config = s.repo.join(".git/config");
+    let text = fs::read_to_string(&config).unwrap()
+        + "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tsubmodulePathConfig = true\n";
+    fs::write(&config, text).unwrap();
+    run_everything(&s);
+}
+
+/// Reflog revisions (`HEAD@{1}`) resolve as in git: the view copies the
+/// reflogs, the common ones and each worktree's own.
+#[test]
+fn reflog_revisions_resolve() {
+    let s = sample();
+    // A second entry in the agent worktree's own reflog (`HEAD@{0}`
+    // resolves even without one).
+    setup_git(&s.agent, &["checkout", "-q", "--detach"]);
+    for (dir, rev_text) in [(&s.repo, "HEAD@{1}"), (&s.agent, "HEAD@{1}")] {
+        let expected = setup_git(dir, &["rev-parse", rev_text]);
+        let commits = list_commits(dir, rev_text, 1).unwrap();
+        assert_eq!(commits[0].id, expected, "{rev_text} in {}", dir.display());
+    }
+    let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+    assert_eq!(
+        setup_git(&s.repo, &["rev-parse", "HEAD@{1}"]),
+        feature,
+        "sanity: HEAD was on feature before main"
+    );
+    let files = changed_files(&s.repo, &rev("main"), &rev("HEAD@{1}")).unwrap();
+    assert!(!files.is_empty());
+}
+
+/// The deadline is checked during the copy, not only before it.
+#[test]
+fn the_view_copy_stops_at_the_deadline_midway() {
+    let s = sample();
+    let many = s.repo.join(".git/refs/heads/many");
+    fs::create_dir(&many).unwrap();
+    for n in 0..30_000 {
+        write(&many.join(format!("r{n}")), format!("{}\n", s.base));
+    }
+    let (repo, _) = open(&s.repo).unwrap();
+    let budget = Budget::new(Instant::now() + Duration::from_millis(200));
+    let err = View::of(&repo, budget).err().expect("past the deadline");
+    assert!(err.contains("took too long"), "{err}");
+    assert!(err.contains("many"), "stopped among the refs: {err}");
+}
+
+/// Git in the view ignores the object store's caches, which the repository
+/// controls: the multi-pack index and the commit-graph.
+#[test]
+fn the_view_turns_off_the_object_store_caches() {
+    let s = sample();
+    let (_, view) = open(&s.repo).unwrap();
+    for key in ["core.multiPackIndex", "core.commitGraph"] {
+        let value = view.git().args(["config", "--bool", key]).run().unwrap();
+        assert_eq!(output_line(&value), "false", "{key}");
+    }
 }

@@ -3,6 +3,12 @@
 //! The repositories ClueDiff opens are untrusted: their config, hooks and
 //! file names may have been prepared by an agent or a stranger. Each call:
 //!
+//! - **never reads the repository's config**: every call names a private
+//!   git folder (`GIT_DIR`), the trusted view of the repository built by
+//!   [`super::view`], or one of ClueDiff's own; a call without one is
+//!   refused (only `git --version` and `git init` need none). Git never
+//!   looks for a repository itself, which would read the repository's config
+//!   and the files it names (`include.path`, `objects/info/alternates`, …);
 //! - **writes nothing to the repository** that a read can avoid:
 //!   `GIT_OPTIONAL_LOCKS=0`, `diff.autoRefreshIndex=false`,
 //!   `core.untrackedCache=false`, `core.splitIndex=false`;
@@ -207,7 +213,22 @@ impl Git {
         self
     }
 
+    /// True when the call names its git folder, or needs none.
+    fn has_git_dir(&self) -> bool {
+        let needs_none = matches!(
+            self.args.first().and_then(|a| a.to_str()),
+            Some("--version" | "init")
+        );
+        needs_none || self.env.iter().any(|(key, _)| key == "GIT_DIR")
+    }
+
     fn command(&self) -> Result<Command, String> {
+        if !self.has_git_dir() {
+            return Err(format!(
+                "git {}: refused, no private git folder given (git would read the repository's config)",
+                self.name()
+            ));
+        }
         // Hooks live in a folder that is never created: no hook can run,
         // whatever `.git/hooks` or the repo's `core.hooksPath` contain.
         let mut hooks = OsString::from("core.hooksPath=");
