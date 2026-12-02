@@ -2,7 +2,9 @@
 //!
 //! ClueDiff never writes to a repository it inspects, and treats it as
 //! untrusted. Every git call goes through the hardened runner in
-//! [`runner`]; its module comment lists each protection and why.
+//! [`runner`]; its module comment lists each protection and why. Git never
+//! reads the repository's own git folder: ClueDiff finds it and reads its
+//! config itself, and git runs in a private copy of it (see [`view`]).
 //!
 //! A comparison has two sides, A and B. Each is a revision (branch, commit)
 //! or a worktree, including its uncommitted and untracked files (ignored
@@ -20,11 +22,12 @@
 
 mod runner;
 mod temp;
+mod view;
 
 pub use runner::version;
 pub use temp::remove_stale_snapshots;
 
-use runner::{DIFF_FLAGS, Git, MAX_OUTPUT, ensure_supported_git};
+use runner::{DEFAULT_TIMEOUT, DIFF_FLAGS, Git, MAX_OUTPUT, ensure_supported_git};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -33,6 +36,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
+use view::{Location, Repo, View, copy_regular, git_text, read_small};
 
 /// Timeout for hashing a whole worktree.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -242,7 +246,9 @@ pub struct FileContents {
 /// and a lossy name could resolve to another branch.
 pub fn list_branches(repo: &Path) -> Result<Vec<Branch>, String> {
     ensure_supported_git()?;
-    let out = Git::new(repo)
+    let (_, view) = open(repo)?;
+    let out = view
+        .git()
         .args([
             "for-each-ref",
             "--format=%(refname)%00%(objectname)%00%(HEAD)%00%(symref)",
@@ -286,9 +292,11 @@ pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, S
     ensure_supported_git()?;
     check_rev(rev)?;
     let limit = limit.clamp(1, MAX_COMMITS);
+    let (_, view) = open(repo)?;
     // NUL between fields and between commits: no field can contain a NUL,
     // so a control character in a name can't shift the fields.
-    let out = Git::new(repo)
+    let out = view
+        .git()
         .args([
             "log",
             "--no-show-signature",
@@ -326,17 +334,27 @@ pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, S
         .collect())
 }
 
-/// The repository's worktrees, main worktree first. Bare and prunable
-/// (missing) worktrees are left out, and so is any entry that isn't really
-/// a worktree of this repository (see [`own_worktree`]).
+/// The repository that holds the folder `dir`, found by ClueDiff itself,
+/// and its private view (see [`view`]).
+fn open(dir: &Path) -> Result<(Repo, View), String> {
+    let deadline = Instant::now() + DEFAULT_TIMEOUT;
+    let (_, location) = locate_by(dir, deadline).map_err(|e| e.to_string())?;
+    let repo = Repo::at(location, deadline)?;
+    let view = View::of(&repo)?;
+    Ok((repo, view))
+}
+
+/// The repository's worktrees, main worktree first. Bare and missing
+/// worktrees are left out, and so is any entry that isn't really a worktree
+/// of this repository (see [`own_worktree`]).
 pub fn list_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
     ensure_supported_git()?;
     own_worktrees(repo, WORKTREE_CHECK_BUDGET)
 }
 
 /// [`list_worktrees`] with the time budget passed in.
-fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String> {
-    // One deadline from the start: listing included.
+fn own_worktrees(dir: &Path, budget: Duration) -> Result<Vec<Worktree>, String> {
+    // One deadline from the start: finding the repository included.
     let deadline = Instant::now() + budget;
     let too_slow = || {
         format!(
@@ -351,18 +369,26 @@ fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String>
             e
         }
     };
-    let listed = listed_worktrees(repo, deadline).map_err(past_deadline)?;
-    let common = common_dir(repo, deadline).map_err(|e| past_deadline(e.to_string()))?;
+    let (_, location) = locate_by(dir, deadline).map_err(|e| past_deadline(e.to_string()))?;
+    let repo = Repo::at(location, deadline).map_err(past_deadline)?;
+    let view = View::of(&repo)?;
     // `None` when the folder isn't inside a worktree (e.g. the `.git` folder):
     // then no worktree is marked as opened.
-    let opened = top_level(repo, deadline).ok();
+    let opened = repo.location.worktree.clone();
     let mut own = Vec::new();
-    for wt in &listed {
-        match own_worktree(&common, Path::new(&wt.path), deadline) {
-            Ok(Some(path)) => own.push(Worktree {
-                opened: opened.as_deref() == Some(path.as_path()),
-                ..wt.clone()
-            }),
+    for listed in listed_worktrees(&repo)? {
+        match own_worktree(&repo, &listed, deadline) {
+            Ok(Some(found)) => {
+                let (head, branch) = worktree_head(&view, &repo, &listed.git_dir, deadline)
+                    .map_err(past_deadline)?;
+                own.push(Worktree {
+                    path: listed.path,
+                    head,
+                    branch,
+                    main: listed.main,
+                    opened: opened.is_some() && opened == found.location.worktree,
+                });
+            }
             Ok(None) => {}
             // Never a shorter list: a check that couldn't finish is an error.
             Err(e) => return Err(past_deadline(e)),
@@ -371,76 +397,142 @@ fn own_worktrees(repo: &Path, budget: Duration) -> Result<Vec<Worktree>, String>
     Ok(own)
 }
 
-/// What `git worktree list` says, unchecked: the repository's metadata can
-/// list any folder.
-fn listed_worktrees(repo: &Path, deadline: Instant) -> Result<Vec<Worktree>, String> {
-    let out = Git::new(repo)
-        .args(["worktree", "list", "--porcelain", "-z"])
-        .deadline(deadline)
-        .run()?;
-    let mut worktrees = Vec::new();
-    let mut current: Option<(Worktree, bool)> = None;
-    let mut first = true;
-    // Records are NUL-separated lines; an empty line ends a record.
-    for line in out.split(|b| *b == 0) {
-        let line = String::from_utf8_lossy(line);
-        if line.is_empty() {
-            if let Some((wt, false)) = current.take() {
-                worktrees.push(wt);
-            }
+/// A worktree as the repository's metadata lists it, unchecked: the
+/// metadata can name any folder.
+#[derive(Debug, Clone)]
+struct Listed {
+    /// The path as `git worktree list` shows it. The page shows it and sends
+    /// it back unchanged to name the worktree.
+    path: String,
+    main: bool,
+    /// Its git folder in the repository: the common folder for the main
+    /// worktree, `<common>/worktrees/<id>` for a linked one.
+    git_dir: PathBuf,
+}
+
+/// The worktrees the repository's metadata lists, as `git worktree list`
+/// does: the main worktree (the folder that holds the common `.git`
+/// folder), then each record in `<common>/worktrees`, by path. Read by
+/// ClueDiff from the repository's files, without git.
+fn listed_worktrees(repo: &Repo) -> Result<Vec<Listed>, String> {
+    let common = &repo.location.common;
+    let mut listed = Vec::new();
+    if common.file_name() == Some(".git".as_ref())
+        && let Some(top) = common.parent()
+    {
+        listed.push(Listed {
+            path: git_text(top),
+            main: true,
+            git_dir: common.clone(),
+        });
+    }
+    let records = common.join("worktrees");
+    let entries = match fs::read_dir(&records) {
+        Ok(entries) => entries,
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound) => return Ok(listed),
+        Err(e) => return Err(format!("{}: {e}", records.display())),
+    };
+    let mut linked = Vec::new();
+    for entry in entries {
+        let name = entry
+            .map_err(|e| format!("{}: {e}", records.display()))?
+            .file_name();
+        let record = records.join(&name);
+        if !fs::symlink_metadata(&record).is_ok_and(|m| m.is_dir()) {
             continue;
         }
-        let (key, value) = line.split_once(' ').unwrap_or((&line, ""));
-        if key == "worktree" {
-            current = Some((
-                Worktree {
-                    path: value.to_string(),
-                    head: None,
-                    branch: None,
-                    main: first,
-                    opened: false,
-                },
-                false,
-            ));
-            first = false;
-            continue;
-        }
-        let Some((wt, skip)) = current.as_mut() else {
+        // A record without a readable `gitdir` file is one git can't use
+        // either (prunable): left out.
+        let Ok(Some(bytes)) = read_small(&record.join("gitdir"), false) else {
             continue;
         };
-        match key {
-            "HEAD" => wt.head = Some(value.to_string()).filter(|h| !is_null_oid(h)),
-            "branch" => {
-                wt.branch = Some(
-                    value
-                        .strip_prefix("refs/heads/")
-                        .unwrap_or(value)
-                        .to_string(),
-                )
+        let Some(path) = linked_path(&record, &bytes) else {
+            continue;
+        };
+        linked.push(Listed {
+            path,
+            main: false,
+            git_dir: record,
+        });
+    }
+    linked.sort_by(|a, b| a.path.cmp(&b.path));
+    listed.extend(linked);
+    Ok(listed)
+}
+
+/// The path of a linked worktree from its record's `gitdir` file (the path
+/// of its `.git` file), as git shows it: trailing whitespace and the final
+/// `/.git` removed. A relative path (`worktree.useRelativePaths`) is
+/// relative to the record's folder.
+fn linked_path(record: &Path, gitdir: &[u8]) -> Option<String> {
+    let text = gitdir.trim_ascii_end();
+    let text = text.strip_suffix(b"/.git").unwrap_or(text);
+    if text.is_empty() {
+        return None;
+    }
+    let path = disk_path_any(text)?;
+    if path.is_absolute() {
+        return Some(String::from_utf8_lossy(text).into_owned());
+    }
+    // Lexically, like `a/b/../c` → `a/c`: nothing on disk is touched here.
+    let mut joined = record.to_path_buf();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                joined.pop();
             }
-            "bare" | "prunable" => *skip = true,
-            _ => {}
+            Component::CurDir => {}
+            other => joined.push(other),
         }
     }
-    if let Some((wt, false)) = current {
-        worktrees.push(wt);
-    }
-    Ok(worktrees)
+    Some(git_text(&joined))
+}
+
+/// A path read from a file of the repository: any bytes on Unix, UTF-8 on
+/// Windows.
+#[cfg(unix)]
+fn disk_path_any(bytes: &[u8]) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+#[cfg(not(unix))]
+fn disk_path_any(bytes: &[u8]) -> Option<PathBuf> {
+    std::str::from_utf8(bytes).ok().map(PathBuf::from)
+}
+
+/// The HEAD of the worktree whose git folder is `git_dir`: its commit
+/// (`None` before the first commit) and its branch (`None` when detached).
+fn worktree_head(
+    view: &View,
+    repo: &Repo,
+    git_dir: &Path,
+    deadline: Instant,
+) -> Result<(Option<String>, Option<String>), String> {
+    let private = view.worktree_dir_for(repo, git_dir)?;
+    let branch = view
+        .git_at(&private)
+        .args(["branch", "--show-current"])
+        .deadline(deadline)
+        .run()?;
+    let branch = Some(output_line(&branch)).filter(|b| !b.is_empty());
+    // "<oid> <type> <size>", or "HEAD missing" before the first commit.
+    let head = view
+        .git_at(&private)
+        .args(["cat-file", "--batch-check"])
+        .stdin(b"HEAD\n".to_vec())
+        .deadline(deadline)
+        .run()?;
+    let head = output_line(&head)
+        .split(' ')
+        .next()
+        .filter(|oid| is_oid(oid) && !is_null_oid(oid))
+        .map(str::to_owned);
+    Ok((head, branch))
 }
 
 fn is_null_oid(oid: &str) -> bool {
     !oid.is_empty() && oid.bytes().all(|b| b == b'0')
-}
-
-/// The repository's common git folder (shared by all its worktrees).
-fn common_dir(dir: &Path, deadline: Instant) -> Result<PathBuf, Unresolved> {
-    let out = Git::new(dir)
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .deadline(deadline)
-        .run()
-        .map_err(Unresolved::No)?;
-    let path = output_line(&out);
-    canonicalize_by(Path::new(&path), deadline).map_err(|e| e.context("git folder"))
 }
 
 /// A one-line git answer without git's line ending. Only that one newline
@@ -448,17 +540,6 @@ fn common_dir(dir: &Path, deadline: Instant) -> Result<PathBuf, Unresolved> {
 fn output_line(out: &[u8]) -> String {
     let out = out.strip_suffix(b"\n").unwrap_or(out);
     String::from_utf8_lossy(out).into_owned()
-}
-
-/// The top folder of the worktree that holds `dir`, with symlinks resolved.
-fn top_level(dir: &Path, deadline: Instant) -> Result<PathBuf, Unresolved> {
-    let out = Git::new(dir)
-        .args(["rev-parse", "--path-format=absolute", "--show-toplevel"])
-        .deadline(deadline)
-        .run()
-        .map_err(Unresolved::No)?;
-    let path = output_line(&out);
-    canonicalize_by(Path::new(&path), deadline).map_err(|e| e.context("worktree folder"))
 }
 
 /// Why a path couldn't be resolved.
@@ -469,15 +550,6 @@ enum Unresolved {
     /// No answer: the deadline passed, or too many folders aren't answering.
     /// Never to be taken as "no".
     Undecided(String),
-}
-
-impl Unresolved {
-    fn context(self, what: &str) -> Self {
-        match self {
-            Self::No(e) => Self::No(format!("{what} {e}")),
-            Self::Undecided(e) => Self::Undecided(format!("{what} {e}")),
-        }
-    }
 }
 
 impl std::fmt::Display for Unresolved {
@@ -498,8 +570,20 @@ impl std::fmt::Display for Unresolved {
 /// Each helper holds a permit from the moment it is started until it ends,
 /// and at most [`MAX_RESOLVERS`] exist, so repeated Refreshes against a hung
 /// drive can't pile up threads. Normal resolutions take microseconds.
+#[cfg(test)]
 fn canonicalize_by(path: &Path, deadline: Instant) -> Result<PathBuf, Unresolved> {
     canonicalize_with(resolvers(), path, deadline)
+}
+
+/// The canonical form of `path` and the repository that holds it (see
+/// [`Location::find`]), given up at `deadline` like [`canonicalize_by`]:
+/// finding the git folder reads files in and above `path`.
+fn locate_by(path: &Path, deadline: Instant) -> Result<(PathBuf, Location), Unresolved> {
+    resolve_with(resolvers(), path, deadline, |path| {
+        let canonical = fs::canonicalize(path)?;
+        let location = Location::find(&canonical)?;
+        Ok((canonical, location))
+    })
 }
 
 /// Most helper threads alive at once.
@@ -559,11 +643,23 @@ thread_local! {
 }
 
 /// [`canonicalize_by`] counting helpers in `resolvers`.
+#[cfg(test)]
 fn canonicalize_with(
     resolvers: &'static Resolvers,
     path: &Path,
     deadline: Instant,
 ) -> Result<PathBuf, Unresolved> {
+    resolve_with(resolvers, path, deadline, |path| fs::canonicalize(path))
+}
+
+/// `op(path)` in a helper thread counted in `resolvers`, given up at
+/// `deadline` (see [`canonicalize_by`]).
+fn resolve_with<T: Send + 'static>(
+    resolvers: &'static Resolvers,
+    path: &Path,
+    deadline: Instant,
+    op: fn(&Path) -> io::Result<T>,
+) -> Result<T, Unresolved> {
     use std::sync::mpsc::RecvTimeoutError;
     let shown = path.display().to_string();
     let too_slow = || Unresolved::Undecided(format!("{shown}: took too long to resolve"));
@@ -584,7 +680,8 @@ fn canonicalize_with(
             // waiting.
             let _permit = permit;
             // Never blocks (room for one); nobody may be listening any more.
-            let _ = tx.send(resolve_path(&path));
+            wait_if_slow(&path);
+            let _ = tx.send(op(&path));
         })
         .map_err(|e| Unresolved::Undecided(format!("{shown}: {e}")))?;
     match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
@@ -597,8 +694,11 @@ fn canonicalize_with(
     }
 }
 
-/// `fs::canonicalize`; in tests, slow for the paths in [`SLOW_PATHS`].
-fn resolve_path(path: &Path) -> io::Result<PathBuf> {
+/// In tests, waits while `path` is in [`SLOW_PATHS`], like a hung network
+/// drive.
+fn wait_if_slow(_path: &Path) {
+    #[cfg(test)]
+    let path = _path;
     #[cfg(test)]
     if SLOW_PATHS
         .lock()
@@ -618,44 +718,46 @@ fn resolve_path(path: &Path) -> io::Result<PathBuf> {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    fs::canonicalize(path)
 }
 
-/// Paths that [`resolve_path`] resolves slowly, like a hung network drive.
+/// Paths that [`wait_if_slow`] holds up, like a hung network drive.
 #[cfg(test)]
 static SLOW_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
-/// True when git, run in `path`, sees `path` as its top folder and uses the
-/// repository's git folder (`common`). A crafted repository can list
-/// another project as one of its worktrees, or point `core.worktree`
-/// elsewhere; both fail this check.
+/// The worktree `listed` names, if it really is a worktree of `repo`: the
+/// folder at `listed.path` holds a `.git` that leads to `listed.git_dir`, in
+/// the repository's common folder, and no `core.worktree` makes git use
+/// another folder; a main worktree also isn't bare. A crafted repository can
+/// list another project as one of its worktrees, or point `core.worktree`
+/// elsewhere; both fail this check. ClueDiff finds the git folder itself
+/// (see [`Location::find`]): git would read the config of whatever
+/// repository the listed folder holds.
 ///
-/// `Ok(Some(canonical path))` for a worktree of the repository, `Ok(None)`
-/// for anything else, and an error when the answer isn't known (deadline
-/// passed, or too many folders not answering): a check cut short must not
-/// look like a rejection.
-fn own_worktree(common: &Path, path: &Path, deadline: Instant) -> Result<Option<PathBuf>, String> {
-    /// "No" is an answer; "undecided" is an error.
-    fn undecided<T>(e: Unresolved) -> Result<Option<T>, String> {
-        match e {
-            Unresolved::Undecided(e) => Err(e),
-            Unresolved::No(_) => Ok(None),
+/// `Ok(Some(the worktree))` (its folder canonical) for a worktree of the
+/// repository, `Ok(None)` for anything else, and an error when the answer
+/// isn't known (deadline passed, or too many folders not answering): a
+/// check cut short must not look like a rejection.
+fn own_worktree(repo: &Repo, listed: &Listed, deadline: Instant) -> Result<Option<Repo>, String> {
+    let (path, location) = match locate_by(Path::new(&listed.path), deadline) {
+        Ok(found) => found,
+        Err(Unresolved::Undecided(e)) => return Err(e),
+        Err(Unresolved::No(_)) => return Ok(None),
+    };
+    let own = location.worktree.as_deref() == Some(path.as_path())
+        && location.common == repo.location.common
+        && location.git_dir == listed.git_dir;
+    if !own {
+        if Instant::now() >= deadline {
+            return Err(format!("{}: took too long to check", path.display()));
         }
+        return Ok(None);
     }
-    let path = match canonicalize_by(path, deadline) {
-        Ok(path) => path,
-        Err(e) => return undecided(e),
-    };
-    let same = |found: Result<PathBuf, Unresolved>, wanted: &Path| match found {
-        Ok(found) => Ok((found == wanted).then_some(())),
-        Err(e) => undecided(e),
-    };
-    let own = same(top_level(&path, deadline), &path)?.is_some()
-        && same(common_dir(&path, deadline), common)?.is_some();
-    if !own && Instant::now() >= deadline {
-        return Err(format!("{}: took too long to check", path.display()));
+    let found = repo.sibling(location, deadline)?;
+    let settings = &found.settings;
+    if settings.worktree_moved || (listed.main && settings.bare == Some(true)) {
+        return Ok(None);
     }
-    Ok(own.then_some(path))
+    Ok(Some(found))
 }
 
 // ---------------------------------------------------------------------------
@@ -664,10 +766,11 @@ fn own_worktree(common: &Path, path: &Path, deadline: Instant) -> Result<Option<
 
 /// A comparison of A and B, kept so that its file previews show exactly
 /// what its file list was computed from: an agent may change the worktree
-/// in between. Holds both sides as git trees, the snapshot folders they
-/// need (deleted when this is dropped) and the files that differ.
+/// in between. Holds both sides as git trees, the private view of the
+/// repository and the snapshot folders they need (deleted when this is
+/// dropped) and the files that differ.
 pub struct Comparison {
-    repo: PathBuf,
+    view: View,
     a: Resolved,
     b: Resolved,
     alternates: Option<OsString>,
@@ -677,12 +780,13 @@ pub struct Comparison {
 /// Compares A and B: the files that differ, with git's rename detection.
 pub fn compare(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
     ensure_supported_git()?;
-    let a = resolve(repo, a)?;
-    let b = resolve(repo, b)?;
+    let (repo, view) = open(repo)?;
+    let a = resolve(&repo, &view, a)?;
+    let b = resolve(&repo, &view, b)?;
     let alternates = alternates(&[&a, &b])?;
-    let files = changes(repo, &a, &b, &alternates)?;
+    let files = changes(&view, &a, &b, &alternates)?;
     Ok(Comparison {
-        repo: repo.to_path_buf(),
+        view,
         a,
         b,
         alternates,
@@ -704,6 +808,7 @@ impl Comparison {
         let Some(file) = self.files.iter().find(|f| f.id() == id) else {
             return Err(format!("{id:?} is not a changed file of this comparison"));
         };
+        self.view.mark_in_use().map_err(|_| snapshot_gone())?;
         for side in [&self.a, &self.b] {
             side.keep_snapshot()?;
         }
@@ -718,7 +823,7 @@ impl Comparison {
         // cleanup) makes git fail on a missing object: say what to do.
         contents.map_err(|e: String| {
             let with_snapshot = self.a.snapshot.is_some() || self.b.snapshot.is_some();
-            if self.a.snapshot_gone() || self.b.snapshot_gone() {
+            if self.view.is_gone() || self.a.snapshot_gone() || self.b.snapshot_gone() {
                 snapshot_gone()
             } else if with_snapshot && !e.contains("press Refresh") {
                 // Part of a snapshot folder may be gone (cleanup removes it
@@ -897,9 +1002,9 @@ impl Comparison {
         })
     }
 
-    /// Git in the repository, also reading the snapshots' objects.
+    /// Git in the repository's view, also reading the snapshots' objects.
     fn git(&self) -> Git {
-        let git = Git::new(&self.repo);
+        let git = self.view.git();
         match &self.alternates {
             Some(alt) => git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alt),
             None => git,
@@ -909,7 +1014,7 @@ impl Comparison {
     /// [`git`](Self::git), or git reading only the object folder `store`.
     fn git_in(&self, store: Option<&Path>) -> Git {
         match store {
-            Some(objects) => Git::new(&self.repo).env("GIT_OBJECT_DIRECTORY", objects),
+            Some(objects) => self.view.git().env("GIT_OBJECT_DIRECTORY", objects),
             None => self.git(),
         }
     }
@@ -976,18 +1081,18 @@ const RAW: &[&str] = &["--raw", "-z", "--no-abbrev"];
 /// has: a second diff, in the repository, only pairs renames (see
 /// [`with_renames`]).
 fn changes(
-    repo: &Path,
+    view: &View,
     a: &Resolved,
     b: &Resolved,
     alternates: &Option<OsString>,
 ) -> Result<Vec<ChangedFile>, String> {
-    let listed = parse_raw(&private_diff(repo, [a, b], alternates.as_ref())?)?;
+    let listed = parse_raw(&private_diff(view, [a, b], alternates.as_ref())?)?;
     let has = |kind| listed.iter().any(|f| f.kind == kind);
     if !(has(ChangeKind::Added) && has(ChangeKind::Deleted)) {
         return Ok(listed); // Nothing to pair.
     }
     let trees = [a.tree.as_str(), b.tree.as_str()];
-    let hints = diff(repo, alternates, &[RAW, &["-M"], &trees].concat())?;
+    let hints = diff(view, alternates, &[RAW, &["-M"], &trees].concat())?;
     Ok(with_renames(listed, parse_raw(&hints)?))
 }
 
@@ -997,19 +1102,19 @@ fn changes(
 /// `snapshots` object folders, if any. Without rename detection, the diff
 /// reads trees only.
 fn private_diff(
-    repo: &Path,
+    view: &View,
     sides: [&Resolved; 2],
     snapshots: Option<&OsString>,
 ) -> Result<Vec<u8>, String> {
     let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
-    let git_dir = private_git_dir(repo, tmp.path(), "git")?;
+    let git_dir = private_git_dir(view.object_format(), tmp.path(), "git")?;
     let revs: Vec<&str> = sides
         .iter()
         .filter(|side| side.snapshot.is_none())
         .map(|side| side.tree.as_str())
         .collect();
-    copy_trees(repo, &git_dir, &revs)?;
+    copy_trees(view, &git_dir, &revs)?;
     let mut git = Git::new(tmp.path()).env("GIT_DIR", &git_dir);
     if let Some(snapshots) = snapshots {
         git = git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", snapshots);
@@ -1021,13 +1126,13 @@ fn private_diff(
         .run()
 }
 
-/// Copies every tree under the trees `trees` of the repository at `repo`
-/// (no file content) into the private git folder `git_dir`. Git makes the
+/// Copies every tree under the trees `trees` of the repository seen through
+/// `view` (no file content) into the private git folder `git_dir`. Git makes the
 /// copy from the repository's objects, and each copied object gets the id
 /// of the bytes it holds: a tree the repository holds under another id is
 /// missing from the copy, so reading it there fails instead of listing
 /// other files.
-fn copy_trees(repo: &Path, git_dir: &Path, trees: &[&str]) -> Result<(), String> {
+fn copy_trees(view: &View, git_dir: &Path, trees: &[&str]) -> Result<(), String> {
     if trees.is_empty() {
         return Ok(());
     }
@@ -1035,7 +1140,8 @@ fn copy_trees(repo: &Path, git_dir: &Path, trees: &[&str]) -> Result<(), String>
         return Err(format!("unexpected tree id: {bad:?}"));
     }
     let revs: String = trees.iter().map(|tree| format!("{tree}\n")).collect();
-    let pack = Git::new(repo)
+    let pack = view
+        .git()
         .args([
             "pack-objects",
             "-q",
@@ -1099,25 +1205,22 @@ fn with_renames(listed: Vec<ChangedFile>, hints: Vec<ChangedFile>) -> Vec<Change
     kept.into_iter().flatten().collect()
 }
 
-/// A new, empty git folder at `<tmp>/<name>`, with the object format of
-/// `dir`'s repository, created without a template (so without hooks).
-/// Git run with it as `GIT_DIR` never reads the repository's config.
-fn private_git_dir(dir: &Path, tmp: &Path, name: &str) -> Result<PathBuf, String> {
-    let format = Git::new(dir)
-        .args(["rev-parse", "--show-object-format"])
-        .run()?;
+/// A new, empty git folder at `<tmp>/<name>` with the object format
+/// `format` (`sha1` or `sha256`), created without a template (so without
+/// hooks). Git run with it as `GIT_DIR` never reads the repository's config.
+fn private_git_dir(format: &str, tmp: &Path, name: &str) -> Result<PathBuf, String> {
     let git_dir = tmp.join(name);
     Git::new(tmp)
         .args(["init", "--bare", "--quiet", "--template="])
-        .arg(format!("--object-format={}", output_line(&format)))
+        .arg(format!("--object-format={format}"))
         .arg(&git_dir)
         .run()?;
     Ok(git_dir)
 }
 
 /// `git diff` with the hardened diff flags, reading extra object directories.
-fn diff(repo: &Path, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut git = Git::new(repo).arg("diff").args(DIFF_FLAGS).args(args);
+fn diff(view: &View, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut git = view.git().arg("diff").args(DIFF_FLAGS).args(args);
     if let Some(alt) = alternates {
         git = git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alt);
     }
@@ -1174,11 +1277,12 @@ fn snapshot_gone() -> String {
     "this comparison's temporary files are gone; press Refresh".to_owned()
 }
 
-fn resolve(repo: &Path, side: &Side) -> Result<Resolved, String> {
+fn resolve(repo: &Repo, view: &View, side: &Side) -> Result<Resolved, String> {
     match side {
         Side::Rev { rev } => {
             check_rev(rev)?;
-            let out = Git::new(repo)
+            let out = view
+                .git()
                 .args(["rev-parse", "--verify", "--end-of-options"])
                 .arg(format!("{rev}^{{tree}}"))
                 .run()?;
@@ -1191,7 +1295,7 @@ fn resolve(repo: &Path, side: &Side) -> Result<Resolved, String> {
         }
         Side::Worktree { path } => {
             let worktree = find_worktree(repo, path)?;
-            snapshot(&worktree)
+            snapshot(view, &worktree)
         }
     }
 }
@@ -1206,26 +1310,25 @@ fn alternates(sides: &[&Resolved]) -> Result<Option<OsString>, String> {
         .map_err(|e| format!("bad temporary path: {e}"))
 }
 
-/// The canonical path of the worktree of `repo` at `path`. Rejects any
-/// folder that isn't one of the repository's worktrees.
+/// The worktree of `repo` at `path`. Rejects any folder that isn't one of
+/// the repository's worktrees.
 ///
 /// `path` comes from the page, so it must be exactly a path that
 /// [`list_worktrees`] returned (the UI sends those back unchanged), and it is
 /// matched as a string before anything touches the disk. Opening the page's
 /// path first would tell the page which paths exist, and on Windows a
 /// `\\server\share` path would make the system connect to that server.
-fn find_worktree(repo: &Path, path: &str) -> Result<PathBuf, String> {
+fn find_worktree(repo: &Repo, path: &str) -> Result<Repo, String> {
     let not_ours = || format!("{path} is not a worktree of this repository");
-    // One deadline from the start: listing included.
     let deadline = Instant::now() + WORKTREE_CHECK_BUDGET;
-    let listed = listed_worktrees(repo, deadline)?;
+    let listed = listed_worktrees(repo)?;
     let Some(listed) = listed.iter().find(|wt| wt.path == path) else {
         return Err(not_ours());
     };
-    // From here on, only git's own listing is used, never the page's string.
-    let common = common_dir(repo, deadline).map_err(|e| e.to_string())?;
-    match own_worktree(&common, Path::new(&listed.path), deadline) {
-        Ok(Some(canonical)) => Ok(canonical),
+    // From here on, only the repository's own listing is used, never the
+    // page's string.
+    match own_worktree(repo, listed, deadline) {
+        Ok(Some(found)) => Ok(found),
         Ok(None) => Err(not_ours()),
         Err(e) if Instant::now() >= deadline => {
             Err(format!("checking worktree {path} took too long: {e}"))
@@ -1314,19 +1417,29 @@ fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
 /// without a template, so without hooks). Writing an index makes git run
 /// hooks, and a repository can declare hooks in its config, which no
 /// setting turns off; in the private folder git never reads that config.
-/// `worktree` must be canonical.
-fn snapshot(worktree: &Path) -> Result<Resolved, String> {
+/// The repository's objects are read through `view`; `wt` is a checked
+/// worktree of it (see [`find_worktree`]).
+fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
+    let worktree = wt
+        .location
+        .worktree
+        .as_deref()
+        .ok_or_else(|| "not a worktree".to_owned())?;
     let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
-    let git_dir = private_git_dir(worktree, tmp.path(), "git")?;
+    let git_dir = private_git_dir(view.object_format(), tmp.path(), "git")?;
     let objects = git_dir.join("objects");
     let index = tmp.path().join("index");
 
-    let checkout = Checkout::of(worktree)?;
+    let checkout = Checkout::of(&wt.settings);
     let mut entries = Entries::new();
     let mut lookups = Lookups::default();
 
-    let cached = read_index(worktree, tmp.path())?;
+    let cached = read_index(
+        &wt.location.git_dir.join("index"),
+        view.object_format(),
+        tmp.path(),
+    )?;
     let mut tracked = Vec::new();
     let mut sparse_dirs = Vec::new();
     for record in split_nul(&cached) {
@@ -1343,7 +1456,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
             });
         }
     }
-    tracked.extend(expand_sparse(worktree, &git_dir, &sparse_dirs)?);
+    tracked.extend(expand_sparse(view, &git_dir, &sparse_dirs)?);
     for entry in &tracked {
         // A tree, or a crafted index, can hold names git never checks out
         // (e.g. `..` or `.git`), which git's index tool would leave out:
@@ -1394,7 +1507,10 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     // to know which files are tracked, with the same risks as above (see
     // `read_index`): it reads a private, full index of the files just read
     // instead (merge stages kept), and `index.sparse=false` keeps git from
-    // making it sparse (which can write trees to the object store).
+    // making it sparse (which can write trees to the object store). Ignore
+    // rules: the worktree's `.gitignore` files, the view's copy of
+    // `info/exclude`, and the user's own `core.excludesFile`, never one the
+    // repository's config names.
     let full = tmp.path().join("tracked-index");
     let mut info = Vec::new();
     for entry in &tracked {
@@ -1404,7 +1520,9 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
         info.push(0);
     }
     write_index(tmp.path(), &git_dir, &full, info)?;
-    let others = Git::new(worktree)
+    let others = view
+        .git_in(worktree)
+        .env("GIT_WORK_TREE", worktree)
         .env("GIT_INDEX_FILE", full)
         .args(["-c", "index.sparse=false"])
         .args(["ls-files", "-z", "--others", "--exclude-standard"])
@@ -1417,7 +1535,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     }
     drop_shadowed(&mut entries)?;
 
-    let (oids, unchecked) = hash_entries(worktree, &objects, &entries)?;
+    let (oids, unchecked) = hash_entries(view, worktree, &objects, &entries)?;
 
     // Build the tree in a temporary index and object directory. Paths go in
     // as the exact bytes git listed.
@@ -1474,22 +1592,19 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
 /// git keeps it as it is. Its sparse folders are expanded from checked
 /// copies (see [`expand_sparse`]). Anything git writes to stderr fails the
 /// read. A split index's shared part is copied next to it, so the
-/// repository's copy is never touched.
-fn read_index(worktree: &Path, tmp: &Path) -> Result<Vec<u8>, String> {
+/// repository's copy is never touched. `index` is the worktree's index file
+/// (`<its git folder>/index`); `format` the repository's object format.
+fn read_index(index: &Path, format: &str, tmp: &Path) -> Result<Vec<u8>, String> {
     // Git may replace the index and remove an old shared part while it is
     // copied: one more try, from a new copy.
-    read_index_copy(worktree, tmp, "index-git")
-        .or_else(|_| read_index_copy(worktree, tmp, "index-git-2"))
+    read_index_copy(index, format, tmp, "index-git")
+        .or_else(|_| read_index_copy(index, format, tmp, "index-git-2"))
 }
 
 /// One try of [`read_index`], in the private git folder `<tmp>/<name>`.
-fn read_index_copy(worktree: &Path, tmp: &Path, name: &str) -> Result<Vec<u8>, String> {
-    let out = Git::new(worktree)
-        .args(["rev-parse", "--path-format=absolute", "--git-path", "index"])
-        .run()?;
-    let index = PathBuf::from(output_line(&out));
-    let git_dir = private_git_dir(worktree, tmp, name)?;
-    copy_regular(&index, &git_dir.join("index"))?;
+fn read_index_copy(index: &Path, format: &str, tmp: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let git_dir = private_git_dir(format, tmp, name)?;
+    copy_regular(index, &git_dir.join("index"))?;
     if let Some(folder) = index.parent() {
         let listing = fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         for found in listing {
@@ -1543,32 +1658,6 @@ fn skipped_optional_extension(line: &str) -> bool {
         .is_some_and(|name| name.len() == 4 && name.starts_with(|c: char| c.is_ascii_uppercase()))
 }
 
-/// Copies the regular file `from` to `to` (a new file), without following
-/// a symlink or waiting on a pipe. A missing `from` copies nothing.
-fn copy_regular(from: &Path, to: &Path) -> Result<(), String> {
-    let failed = |e: io::Error| format!("{}: {e}", from.display());
-    match fs::symlink_metadata(from) {
-        Ok(meta) if meta.is_file() => {}
-        Ok(_) => return Err(format!("{}: not a regular file", from.display())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(failed(e)),
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let mut file = options.open(from).map_err(failed)?;
-    if !file.metadata().map_err(failed)?.is_file() {
-        return Err(format!("{}: not a regular file", from.display()));
-    }
-    let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    io::copy(&mut file, &mut copy).map_err(failed)?;
-    Ok(())
-}
-
 /// A path can't be both a file and a folder in a tree, and git's index
 /// tool silently keeps only one of them. The worktree wins: an entry known
 /// only from the index (a skip-worktree file not on disk, or a submodule)
@@ -1617,12 +1706,12 @@ struct Tracked {
 /// tree the repository holds under another id makes the snapshot fail
 /// instead of listing other files.
 fn expand_sparse(
-    worktree: &Path,
+    view: &View,
     git_dir: &Path,
     dirs: &[(Vec<u8>, String)],
 ) -> Result<Vec<Tracked>, String> {
     let trees: Vec<&str> = dirs.iter().map(|(_, tree)| tree.as_str()).collect();
-    copy_trees(worktree, git_dir, &trees)?;
+    copy_trees(view, git_dir, &trees)?;
     let mut files = Vec::new();
     for (dir, tree) in dirs {
         let out = Git::new(git_dir)
@@ -1672,7 +1761,8 @@ fn write_index(tmp: &Path, git_dir: &Path, index: &Path, info: Vec<u8>) -> Resul
 }
 
 /// How the worktree's checkout stores what the file system may not support,
-/// from the repository's config. `git status` reads the same settings.
+/// from the repository's config (read by ClueDiff, see [`view::Settings`]).
+/// `git status` reads the same settings.
 #[derive(Clone, Copy)]
 struct Checkout {
     /// `core.fileMode`: the executable bit on disk counts. When false, a
@@ -1688,28 +1778,13 @@ struct Checkout {
 }
 
 impl Checkout {
-    fn of(worktree: &Path) -> Result<Self, String> {
-        Ok(Self {
+    fn of(settings: &view::Settings) -> Self {
+        Self {
             // No executable bit to trust on Windows.
-            file_mode: cfg!(unix) && config_bool(worktree, "core.fileMode", true)?,
-            symlinks: config_bool(worktree, "core.symlinks", true)?,
-            precompose: cfg!(target_os = "macos")
-                && config_bool(worktree, "core.precomposeUnicode", false)?,
-        })
-    }
-}
-
-/// A boolean setting of the repository's config, as git reads it.
-fn config_bool(dir: &Path, key: &str, default: bool) -> Result<bool, String> {
-    let out = Git::new(dir)
-        .args(["config", "--type=bool", "--default"])
-        .arg(default.to_string())
-        .args(["--get", key])
-        .run()?;
-    match output_line(&out).as_str() {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        other => Err(format!("unexpected git config value for {key}: {other:?}")),
+            file_mode: cfg!(unix) && settings.file_mode,
+            symlinks: settings.symlinks,
+            precompose: cfg!(target_os = "macos") && settings.precompose,
+        }
     }
 }
 
@@ -2046,6 +2121,7 @@ fn opens_as_another_name(part: &str) -> bool {
 /// one git process, not a thousand. Files too large to preview are still
 /// written by path and listed as unchecked: previews never show them.
 fn hash_entries(
+    view: &View,
     worktree: &Path,
     objects: &Path,
     entries: &Entries,
@@ -2065,9 +2141,10 @@ fn hash_entries(
         .collect();
     if !files.is_empty() {
         let natives: Vec<&Path> = files.iter().map(|(_, f)| f.native.as_path()).collect();
-        let hashed = hash_paths(worktree, None, &natives)?;
+        let hashed = hash_paths(view, worktree, None, &natives)?;
         let stdin = hashed.iter().fold(String::new(), |s, oid| s + oid + "\n");
-        let check = Git::new(worktree)
+        let check = view
+            .git()
             .args(["cat-file", "--batch-check"])
             .stdin(stdin.into_bytes())
             .timeout(SNAPSHOT_TIMEOUT)
@@ -2099,9 +2176,9 @@ fn hash_entries(
         }
         if !large.is_empty() {
             let natives: Vec<&Path> = large.iter().map(|(_, n)| *n).collect();
-            let written = hash_paths(worktree, Some(objects), &natives)?;
+            let written = hash_paths(view, worktree, Some(objects), &natives)?;
             let large: Vec<&Vec<u8>> = large.into_iter().map(|(p, _)| p).collect();
-            check_still_large(worktree, objects, &large, &written)?;
+            check_still_large(view, objects, &large, &written)?;
             for (path, oid) in large.into_iter().zip(written) {
                 oids.insert(path.clone(), oid);
                 unchecked.insert(path.clone());
@@ -2131,7 +2208,7 @@ fn hash_entries(
         staged.push(path);
     }
 
-    for (path, oid) in staged.into_iter().zip(staging.hash(worktree, objects)?) {
+    for (path, oid) in staged.into_iter().zip(staging.hash(view, objects)?) {
         oids.insert(path.clone(), oid);
     }
     Ok((oids, unchecked))
@@ -2144,14 +2221,15 @@ fn hash_entries(
 /// object small enough to preview, also as another file with the same
 /// content.
 fn check_still_large(
-    worktree: &Path,
+    view: &View,
     objects: &Path,
     paths: &[&Vec<u8>],
     oids: &[String],
 ) -> Result<(), String> {
     let stdin = oids.iter().fold(String::new(), |s, oid| s + oid + "\n");
     // Only the private folder the objects were written to.
-    let out = Git::new(worktree)
+    let out = view
+        .git()
         .args(["cat-file", "--batch-check"])
         .env("GIT_OBJECT_DIRECTORY", objects)
         .stdin(stdin.into_bytes())
@@ -2205,7 +2283,7 @@ impl Staging {
     }
 
     /// Writes every staged file to `objects`; their ids, in staging order.
-    fn hash(&self, worktree: &Path, objects: &Path) -> Result<Vec<String>, String> {
+    fn hash(&self, view: &View, objects: &Path) -> Result<Vec<String>, String> {
         if self.files.is_empty() {
             return Ok(Vec::new());
         }
@@ -2216,7 +2294,8 @@ impl Staging {
             stdin.extend_from_slice(path_bytes(file).as_slice());
             stdin.push(b'\n');
         }
-        let out = Git::new(worktree)
+        let out = view
+            .git()
             .args(["hash-object", "-w", "--no-filters", "--stdin-paths"])
             .env("GIT_OBJECT_DIRECTORY", objects)
             .stdin(stdin)
@@ -2251,6 +2330,7 @@ impl Drop for Staging {
 /// read `../x`, outside the worktree. Paths with a newline or a carriage
 /// return (which git would also change) never get here: see [`Source`].
 fn hash_paths(
+    view: &View,
     worktree: &Path,
     write_to: Option<&Path>,
     paths: &[&Path],
@@ -2262,7 +2342,9 @@ fn hash_paths(
         stdin.extend_from_slice(&path_bytes(path));
         stdin.push(b'\n');
     }
-    let mut git = Git::new(worktree).args(["hash-object", "--no-filters", "--stdin-paths"]);
+    let mut git = view
+        .git_in(worktree)
+        .args(["hash-object", "--no-filters", "--stdin-paths"]);
     if let Some(objects) = write_to {
         git = git.arg("-w").env("GIT_OBJECT_DIRECTORY", objects);
     }

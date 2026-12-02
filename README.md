@@ -163,6 +163,25 @@ Decisions:
   submodule changes always listed, git's default rename limit, git's own order
   (`diff.orderFile` could reorder the list, and a missing order file would break every
   comparison). The module comment lists each setting and why.
+- **Git never reads the repository's own git folder** (`git/view.rs`). A repository's
+  config can make git read files it names, with the user's permissions: another config
+  (`include.path`, `includeIf`), another object store (`objects/info/alternates`),
+  attribute and ignore files (`core.attributesFile`, `core.excludesFile`). No setting
+  turns `include.path` off, and git follows it even while it only looks for the
+  repository. So ClueDiff finds the git folder itself (the `.git` folder or file, and
+  `commondir`), reads the config file itself without its includes (git's parser, fed the
+  file's bytes) and keeps only the settings it needs (format version and extensions,
+  `core.bare`, `core.worktree`, `core.fileMode`, `core.symlinks`,
+  `core.precomposeUnicode`, `core.ignoreCase`). Every git call then runs with a private
+  git folder: a config ClueDiff writes from those settings, copies of `HEAD`, the refs
+  (loose, packed or reftable), `shallow` and `info/exclude`, and on Unix links to the
+  repository's object folders (`00`…`ff`, `pack`), so git never reads its
+  `info/alternates`. Windows has no links without admin rights: git reads the object folder
+  itself, checked just before. A repository that borrows objects through alternates is
+  refused, and so is one with a format version or extension ClueDiff doesn't know. The
+  runner refuses any call that doesn't name a private git folder (`GIT_DIR`), except
+  `git --version` and `git init`. Git still reads the user's own global config; its
+  `includeIf "gitdir:…"` rules no longer match, since git sees the private folder.
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
@@ -171,14 +190,18 @@ Decisions:
   picked in Rust (`repos.rs`) and returns an opaque id (`repo-1`, …) plus the path for
   display. Every repository command takes that id and rejects ids it never issued, so a
   compromised page can point git only at folders the user picked in this run, not at any
-  folder. From there git still reads what it reaches like any git command: the
-  repository's git folder (for a linked worktree, inside another folder) and anything its
-  metadata points to. Worktree sides still carry a path: it must be spelled exactly as
+  folder. From there ClueDiff follows the repository's own pointers (the `.git` file of a
+  linked worktree, `commondir`) to its git folder, and git sees only a private copy of it
+  (previous point). Worktree sides still carry a path: it must be spelled exactly as
   `list_worktrees` returned it, and is matched as text before anything touches the disk,
   then checked (next point).
 - **Worktrees are checked, not trusted.** The repository's metadata can list any folder
-  as one of its worktrees, or point `core.worktree` elsewhere. A worktree is accepted only
-  if git, run there, uses the repository's own git folder and sees that folder as its top.
+  as one of its worktrees, or point `core.worktree` elsewhere. ClueDiff lists the
+  worktrees itself, as `git worktree list` does (the folder that holds the common `.git`,
+  then each record in `.git/worktrees`), and accepts one only if, looking from that
+  folder as git would, it finds there the `.git` that leads to that record of the
+  repository, and no `core.worktree` makes git use another folder (a main worktree also
+  isn't bare). Git never runs in a listed folder: it would read that folder's config.
   Checking all listed worktrees has one 30-second budget: running out is an error, never a
   shorter list. The budget also covers resolving each listed path (`canonicalize`, which
   runs outside git): it runs in a helper thread, so a folder on a network drive that

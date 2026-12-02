@@ -201,6 +201,20 @@ impl Comparison {
     }
 }
 
+/// The snapshot of `worktree` (its top folder), as a comparison builds it,
+/// and the view it was built through.
+fn snapshot_of(worktree: &Path) -> Result<(View, Resolved), String> {
+    let (repo, view) = open(worktree)?;
+    let snap = snapshot(&view, &repo)?;
+    Ok((view, snap))
+}
+
+/// A runner call with no repository at all: `GIT_DIR` names a folder that
+/// doesn't exist.
+fn no_repo_git(dir: &Path) -> Git {
+    Git::new(dir).env("GIT_DIR", dir.join("no-git-folder"))
+}
+
 // --- Runner ---------------------------------------------------------------
 
 #[test]
@@ -213,7 +227,7 @@ fn version_reports_git() {
 fn runner_kills_git_after_the_timeout() {
     let tmp = TempDir::new("cluediff-test").unwrap();
     let start = Instant::now();
-    let err = Git::new(tmp.path())
+    let err = no_repo_git(tmp.path())
         .args(["-c", "alias.slow=!sleep 5", "slow"])
         .timeout(Duration::from_millis(300))
         .run()
@@ -225,7 +239,7 @@ fn runner_kills_git_after_the_timeout() {
 #[test]
 fn runner_reports_git_errors() {
     let tmp = TempDir::new("cluediff-test").unwrap();
-    let err = Git::new(tmp.path())
+    let err = no_repo_git(tmp.path())
         .args(["rev-parse", "HEAD"])
         .run()
         .unwrap_err();
@@ -471,8 +485,9 @@ fn ignores_the_executable_bit_when_file_mode_is_off() {
     write(&s.agent.join("new-script.sh"), "echo hi\n");
     fs::set_permissions(s.agent.join("new-script.sh"), exec).unwrap();
     let modes = |s: &Sample| {
-        let snap = snapshot(&s.agent).unwrap();
-        let out = Git::new(&s.agent)
+        let (view, snap) = snapshot_of(&s.agent).unwrap();
+        let out = view
+            .git()
             .args([
                 "ls-tree",
                 "-z",
@@ -1109,16 +1124,17 @@ fn the_repository_cannot_run_programs() {
 /// The content the snapshot of `worktree` records for `path`.
 #[cfg(unix)]
 fn snapshot_blob(worktree: &Path, path: &str) -> Vec<u8> {
-    let snap = snapshot(&fs::canonicalize(worktree).unwrap()).unwrap();
+    let (view, snap) = snapshot_of(worktree).unwrap();
     let alt = snap.objects_dir().unwrap();
-    let out = Git::new(worktree)
+    let out = view
+        .git()
         .args(["ls-tree", "-z", &snap.tree, "--", path])
         .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &alt)
         .run()
         .unwrap();
     let record = String::from_utf8_lossy(&out);
     let oid = record.split(['\t', ' ']).nth(2).expect("path in snapshot");
-    Git::new(worktree)
+    view.git()
         .args(["cat-file", "blob", oid])
         .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &alt)
         .run()
@@ -1162,8 +1178,8 @@ fn rejects_a_listed_worktree_of_another_repository() {
     write(&fake.join("HEAD"), "ref: refs/heads/main\n");
     write(&fake.join("commondir"), "../..\n");
 
-    let later = Instant::now() + Duration::from_secs(30);
-    let listed = listed_worktrees(&s.repo, later).unwrap();
+    let (repo, _) = open(&s.repo).unwrap();
+    let listed = listed_worktrees(&repo).unwrap();
     assert!(
         listed
             .iter()
@@ -1239,7 +1255,7 @@ fn never_fetches_missing_objects() {
         oid: oid.clone(),
     };
     let comparison = Comparison {
-        repo: partial.clone(),
+        view: open(&partial).unwrap().1,
         a: side(),
         b: side(),
         alternates: None,
@@ -1255,9 +1271,11 @@ fn never_fetches_missing_objects() {
     assert!(err.contains("isn't available locally"), "{err}");
     assert_eq!(object_files(&partial.join(".git")), before);
 
-    // Still nothing with the lazy-fetch variable off: the runner's
+    // Still nothing with the lazy-fetch variable off, even with git in the
+    // clone's own git folder (which ClueDiff never uses): the runner's
     // `--no-lazy-fetch` flag and the protocol allowlist both stand.
     let err = Git::new(&partial)
+        .env("GIT_DIR", partial.join(".git"))
         .args(["cat-file", "blob", &oid])
         .env("GIT_NO_LAZY_FETCH", "0")
         .run()
@@ -1284,7 +1302,7 @@ fn deadline_covers_children_that_keep_the_output_open() {
         "alias.bg=!sleep 5 & echo $! > '{}'; echo started",
         pid_file.display()
     );
-    let err = Git::new(tmp.path())
+    let err = no_repo_git(tmp.path())
         .args(["-c", &alias, "bg"])
         .timeout(Duration::from_millis(500))
         .run()
@@ -1385,7 +1403,7 @@ fn the_private_folder_must_belong_to_the_user_and_be_closed() {
 
     // Snapshots go inside the private folder.
     let s = sample();
-    let snap = snapshot(&s.agent).unwrap();
+    let (_, snap) = snapshot_of(&s.agent).unwrap();
     let private = private_dir().unwrap();
     assert!(snap.snapshot.as_ref().unwrap().path().starts_with(&private));
     assert!(!private.join("no-hooks").exists());
@@ -1480,7 +1498,9 @@ fn remote_helpers_cannot_run_repository_aliases() {
     // First line: the runner's `--no-lazy-fetch`. The environment here
     // switches the other protections off (lazy fetch allowed by the
     // variable, an allowlist that admits the empty helper name).
+    // Git in the clone's own git folder, which ClueDiff never uses.
     let result = Git::new(&partial)
+        .env("GIT_DIR", partial.join(".git"))
         .args(["cat-file", "blob", &oid])
         .env("GIT_NO_LAZY_FETCH", "0")
         .env("GIT_ALLOW_PROTOCOL", ":")
@@ -1521,6 +1541,17 @@ fn a_hung_folder_cannot_stall_the_worktree_check() {
     assert!(started.elapsed() < Duration::from_secs(4));
 }
 
+/// The sample repository and its listing of the `agent` worktree.
+fn agent_listing(s: &Sample) -> (Repo, Listed) {
+    let (repo, _) = open(&s.repo).unwrap();
+    let agent = listed_worktrees(&repo)
+        .unwrap()
+        .into_iter()
+        .find(|w| fs::canonicalize(&w.path).is_ok_and(|p| p == s.agent))
+        .unwrap();
+    (repo, agent)
+}
+
 #[test]
 fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
     let s = sample();
@@ -1535,12 +1566,10 @@ fn a_slow_worktree_check_is_an_error_not_a_partial_list() {
 
     // One check cut short by the deadline is "unknown", not "not ours".
     let later = Instant::now() + Duration::from_secs(30);
-    let common = common_dir(&s.repo, later).unwrap();
-    assert_eq!(
-        own_worktree(&common, &s.agent, later),
-        Ok(Some(s.agent.clone()))
-    );
-    assert!(own_worktree(&common, &s.agent, Instant::now()).is_err());
+    let (repo, agent) = agent_listing(&s);
+    let found = own_worktree(&repo, &agent, later).unwrap().unwrap();
+    assert_eq!(found.location.worktree, Some(s.agent.clone()));
+    assert!(own_worktree(&repo, &agent, Instant::now()).is_err());
 }
 
 #[test]
@@ -1678,8 +1707,9 @@ fn commit_all(dir: &Path, message: &str) {
 
 /// Mode and path of `paths` in a fresh snapshot of `worktree`.
 fn snapshot_modes(worktree: &Path, paths: &[&str]) -> Vec<String> {
-    let snap = snapshot(&fs::canonicalize(worktree).unwrap()).unwrap();
-    let out = Git::new(worktree)
+    let (view, snap) = snapshot_of(worktree).unwrap();
+    let out = view
+        .git()
         .args(["ls-tree", "-z", &snap.tree, "--"])
         .args(paths)
         .env(
@@ -1799,6 +1829,7 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
     write(&outside, "outside secret\n");
     let objects = s.tmp.path().join("objects");
     fs::create_dir(&objects).unwrap();
+    let (_, view) = open(&s.agent).unwrap();
 
     let checked_then_swapped = |name: &str, content: Vec<u8>| {
         let file = s.agent.join(name);
@@ -1819,7 +1850,7 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
     };
 
     let entries = checked_then_swapped("swap.txt", b"inside\n".to_vec());
-    let err = hash_entries(&s.agent, &objects, &entries).unwrap_err();
+    let err = hash_entries(&view, &s.agent, &objects, &entries).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
     assert!(tree_state(&objects).is_empty(), "nothing was written");
 
@@ -1827,7 +1858,7 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
     // the file changed (here: swapped for a symlink to a small file).
     let big = vec![b'x'; MAX_FILE_SIZE as usize + 1];
     let entries = checked_then_swapped("big.bin", big);
-    let err = hash_entries(&s.agent, &objects, &entries).unwrap_err();
+    let err = hash_entries(&view, &s.agent, &objects, &entries).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
 
     // Still large when hashed: written by path, marked as unchecked.
@@ -1843,7 +1874,7 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
             }),
         },
     )]);
-    let (_, unchecked) = hash_entries(&s.agent, &objects, &entries).unwrap();
+    let (_, unchecked) = hash_entries(&view, &s.agent, &objects, &entries).unwrap();
     assert!(unchecked.contains(b"still-big.bin".as_slice()));
 }
 
@@ -1853,7 +1884,7 @@ fn previews_refuse_unchecked_content() {
     let s = sample();
     let tree = |r: &str| setup_git(&s.repo, &["rev-parse", &format!("{r}^{{tree}}")]);
     let comparison = Comparison {
-        repo: s.repo.clone(),
+        view: open(&s.repo).unwrap().1,
         a: Resolved {
             tree: tree("main"),
             snapshot: None,
@@ -1962,11 +1993,11 @@ fn a_full_resolver_cap_is_an_error_not_a_shorter_list() {
     static OWN: Resolvers = Resolvers::new();
     let s = sample();
     let later = Instant::now() + Duration::from_secs(30);
-    let common = common_dir(&s.repo, later).unwrap();
+    let (repo, agent) = agent_listing(&s);
     OWN.running
         .store(MAX_RESOLVERS, std::sync::atomic::Ordering::SeqCst);
     // Each worktree's check: "couldn't tell" is an error, never "not ours".
-    let checked = with_resolvers(&OWN, || own_worktree(&common, &s.agent, later));
+    let checked = with_resolvers(&OWN, || own_worktree(&repo, &agent, later).map(|_| ()));
     assert!(checked.unwrap_err().contains("too many folders"));
     let listed = with_resolvers(&OWN, || own_worktrees(&s.repo, Duration::from_secs(30)));
     let err = listed.unwrap_err();
@@ -2957,7 +2988,7 @@ fn never_reads_a_path_with_empty_or_dot_parts() {
     let s = sample();
     write(&s.agent.join("sub/secret.log"), "ignored\n");
     let worktree = fs::canonicalize(&s.agent).unwrap();
-    let checkout = Checkout::of(&worktree).unwrap();
+    let checkout = Checkout::of(&open(&worktree).unwrap().0.settings);
     for path in [
         &b"secret.log/"[..],
         b"sub//secret.log",
@@ -3536,3 +3567,4 @@ fn an_unusable_old_shared_index_is_skipped() {
     let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     assert_eq!(summary(&files), before);
 }
+
