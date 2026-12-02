@@ -2813,11 +2813,12 @@ fn a_decomposed_git_name_never_opens_a_composed_file() {
         .map(|e| e.unwrap().file_name().into_encoded_bytes())
         .filter(|n| n.starts_with(b"caf"))
         .collect();
-    assert_eq!(
-        on_disk_names,
-        ["caf\u{e9}.log".as_bytes()],
-        "sanity: the disk keeps the composed spelling"
-    );
+    if on_disk_names != ["caf\u{e9}.log".as_bytes()] {
+        // E.g. HFS+, which stores every name decomposed: the case this test
+        // is about can't exist there.
+        eprintln!("this volume rewrote the composed spelling: nothing to check");
+        return;
+    }
     track_without_file(&s.agent, "cafe\u{301}.log", "tracked\n");
     let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     for f in c.files() {
