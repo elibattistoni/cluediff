@@ -1,8 +1,8 @@
-# Whylens
+# ClueDiff
 
 Read-only desktop app to review what coding agents change in git repos, and ask them why.
 
-Whylens never writes to a repository: no edit, stage, commit, checkout or merge, and not
+ClueDiff never writes to a repository: no edit, stage, commit, checkout or merge, and not
 even the index. Files come from git objects (`git cat-file`) or from the worktree on disk.
 
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
@@ -26,7 +26,7 @@ Requirements:
   cargo --version
   ```
 
-- `git` 2.45 or newer on the `PATH` (`git --version`): Whylens needs its
+- `git` 2.45 or newer on the `PATH` (`git --version`): ClueDiff needs its
   `--no-lazy-fetch` switch and refuses older versions with a clear error. Recent macOS
   (Xcode Command Line Tools) has a new enough git; some Linux distributions ship an older
   one (e.g. Ubuntu 24.04 has 2.43) and need a newer git first. The built app, started
@@ -59,7 +59,7 @@ long lines instead of scrolling each side sideways; the app remembers the choice
 
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start
-`src-tauri/target/debug/whylens`: unlike `tauri dev`, it uses the production `csp`.
+`src-tauri/target/debug/cluediff`: unlike `tauri dev`, it uses the production `csp`.
 
 ## Build the macOS app
 
@@ -70,8 +70,8 @@ npm run tauri build
 It writes two files under `src-tauri/target/release/bundle/` (about 1.5 minutes on an
 Apple Silicon Mac):
 
-- `macos/Whylens.app` (about 4.3 MB): the app; drag it to Applications.
-- `dmg/Whylens_<version>_aarch64.dmg` (about 2.1 MB): a disk image with the app
+- `macos/ClueDiff.app` (about 4.3 MB): the app; drag it to Applications.
+- `dmg/ClueDiff_<version>_aarch64.dmg` (about 2.1 MB): a disk image with the app
   (`aarch64` = Apple Silicon). `npm run tauri build -- --bundles app` builds only the app.
 
 The build is **not signed with a Developer ID and not notarized** (that needs the paid
@@ -85,9 +85,9 @@ Security and click **Open Anyway** (only for a copy you trust).
 the Dock, an app gets the system's `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), not the
 one your shell sets up in `~/.zshrc`, so it uses `/usr/bin/git` (from the Xcode Command
 Line Tools). Check it with `/usr/bin/git --version`: it must be 2.45 or newer, else
-Whylens refuses to compare. If only a git you installed yourself (e.g. Homebrew) is new
+ClueDiff refuses to compare. If only a git you installed yourself (e.g. Homebrew) is new
 enough, start the app from Terminal, where it gets your shell's `PATH`:
-`/Applications/Whylens.app/Contents/MacOS/whylens`.
+`/Applications/ClueDiff.app/Contents/MacOS/cluediff`.
 
 ### Tested build (R0.1)
 
@@ -191,7 +191,7 @@ Decisions:
   becomes a tree without touching the repository: git hashes its files by path with
   `--no-filters` (paths sent as `./<path>`, since git unquotes a line starting with `"`),
   but only to learn which content the repository already has. New content, the only
-  content that goes into the snapshot, is read by Whylens itself with the checks below
+  content that goes into the snapshot, is read by ClueDiff itself with the checks below
   and handed to git as bytes: an agent swapping a file for a symlink mid-way can't get a
   file from outside the worktree in. The checked bytes go to private staging files that
   one git call hashes, so many new files cost one git process. Files too large to preview
@@ -250,7 +250,7 @@ Decisions:
   screen); an older id gets "out of date; press Refresh", and so does a comparison that
   newer ones already pushed out by the time it finishes.
 - **File names are bytes, not text.** Linux allows any bytes but `/` and NUL in a file
-  name, and git stores them as they are. Whylens keeps every file path as git's bytes,
+  name, and git stores them as they are. ClueDiff keeps every file path as git's bytes,
   from `git ls-files` and `git diff` to the disk and back, so two names never merge
   into one. The page gets, for each changed file, a display label (valid UTF-8 as it
   is, every other byte as `\xFF`) and an `id` that names exactly that file: the same
@@ -279,7 +279,7 @@ Decisions:
   repository's to set, and an agent could use them to keep a text change out of the diff.
   The file list has no binary flag of its own.
 - **Temporary folders** live in one private folder per user in the system temp folder
-  (`whylens-<uid>` on Unix, where Whylens uses it only if it belongs to the user and is
+  (`cluediff-<uid>` on Unix, where ClueDiff uses it only if it belongs to the user and is
   closed to others). A snapshot folder lives as long as its comparison is kept (see the
   previews above) and is deleted when it is dropped, also on errors. Each preview marks
   it as used (an `in-use` file's time). Quitting the app drops every kept comparison
@@ -313,8 +313,8 @@ Decisions:
   worktree is listed, and a folder that can't be listed is an error, not a folder of
   deleted files. On Windows a
   name ending in a dot or space, or naming a device (`CON`, `nul.txt`, `COM1`), is never
-  opened: Windows would open another file or the device. On Unix, when Whylens reads a file itself, it also checks that the file
-  it opened is the one it checked before (an agent may be changing files while Whylens
+  opened: Windows would open another file or the device. On Unix, when ClueDiff reads a file itself, it also checks that the file
+  it opened is the one it checked before (an agent may be changing files while ClueDiff
   reads). In a preview, files over 5 MiB come back as "too large", binary files as
   "binary".
 
