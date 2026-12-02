@@ -1809,7 +1809,10 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
             name.as_bytes().to_vec(),
             Entry {
                 mode: "100644",
-                source: Source::File(meta),
+                source: Source::File(OnDisk {
+                    native: PathBuf::from(name),
+                    meta,
+                }),
             },
         )])
     };
@@ -1833,7 +1836,10 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
         b"still-big.bin".to_vec(),
         Entry {
             mode: "100644",
-            source: Source::File(fs::symlink_metadata(&big).unwrap()),
+            source: Source::File(OnDisk {
+                native: PathBuf::from("still-big.bin"),
+                meta: fs::symlink_metadata(&big).unwrap(),
+            }),
         },
     )]);
     let (_, unchecked) = hash_entries(&s.agent, &objects, &entries).unwrap();
@@ -2685,28 +2691,27 @@ fn previews_files_up_to_exactly_the_limit() {
 
 /// A folder is listed only after it was checked not to be a symlink: a
 /// tracked file under a symlinked folder never makes Whylens list the
-/// folder it points to (here one that can't be listed, which would fail
-/// the comparison).
+/// folder it points to.
 #[cfg(unix)]
 #[test]
 fn never_lists_a_folder_outside_the_worktree() {
-    use std::os::unix::fs::PermissionsExt;
     let s = sample();
     let outside = s.tmp.path().join("outside");
     write(&outside.join("file.txt"), "outside\n");
     std::os::unix::fs::symlink(&outside, s.agent.join("linked")).unwrap();
-    track_without_file(&s.agent, "linked/file.txt", "tracked\n");
-    fs::set_permissions(&outside, fs::Permissions::from_mode(0o000)).unwrap();
-    let result = compare(&s.repo, &rev("main"), &wt(&s.agent));
-    fs::set_permissions(&outside, fs::Permissions::from_mode(0o700)).unwrap();
-    let c = result.unwrap();
-    assert!(
-        !summary(c.files())
-            .iter()
-            .any(|f| f.contains("linked/file.txt") && f.starts_with("Added")),
-        "{:?}",
-        summary(c.files())
-    );
+    let worktree = fs::canonicalize(&s.agent).unwrap();
+    let mut lookups = Lookups::default();
+    let found = on_disk(&worktree, Path::new("linked/file.txt"), false, &mut lookups).unwrap();
+    assert_eq!(found, None);
+    // Only the worktree itself was listed; the symlink is known, not listed.
+    let listed: Vec<&PathBuf> = lookups
+        .listings
+        .iter()
+        .filter(|(_, names)| names.is_some())
+        .map(|(dir, _)| dir)
+        .collect();
+    assert_eq!(listed, [&worktree.join("")], "{listed:?}");
+    assert_eq!(lookups.listings[&worktree.join("linked")], None);
 }
 
 /// A folder whose files can be opened by name but that can't be listed is
@@ -2777,4 +2782,61 @@ fn windows_names_that_open_another_file_or_a_device() {
     ] {
         assert!(!opens_as_another_name(part), "{part:?}");
     }
+}
+
+// --- Review round 4 of PR #8 ----------------------------------------------------
+
+/// A tracked name spelled decomposed (git keeps it as it is) doesn't open
+/// the ignored file spelled composed, even when git composes names it reads
+/// from disk: macOS would open either spelling.
+#[test]
+fn a_decomposed_git_name_never_opens_a_composed_file() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "core.precomposeUnicode", "true"]);
+    write(&s.agent.join("caf\u{e9}.log"), "ignored accent\n");
+    track_without_file(&s.agent, "cafe\u{301}.log", "tracked\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    for f in c.files() {
+        let contents = c.file_contents(&f.id()).unwrap();
+        assert_ne!(contents.new, text("ignored accent\n"), "{}", label(&f.path));
+    }
+}
+
+/// Names that only Unicode compatibility makes equal (ohm sign and Greek
+/// omega: git keeps them apart, macOS opens either) never match.
+#[test]
+fn compatibility_equal_names_never_match() {
+    let s = sample();
+    setup_git(&s.repo, &["config", "core.precomposeUnicode", "true"]);
+    write(&s.agent.join("\u{2126}.log"), "ignored ohm\n");
+    track_without_file(&s.agent, "\u{3a9}.log", "tracked\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    for f in c.files() {
+        let contents = c.file_contents(&f.id()).unwrap();
+        assert_ne!(contents.new, text("ignored ohm\n"), "{}", label(&f.path));
+    }
+}
+
+/// The path used on disk is the folders' spelling, not git's: on macOS a
+/// composed git name maps to the decomposed entry the disk keeps.
+#[test]
+fn uses_the_spelling_found_on_disk() {
+    let s = sample();
+    write(&s.agent.join("dir-e\u{301}/cafe\u{301}.txt"), "accent\n");
+    let worktree = fs::canonicalize(&s.agent).unwrap();
+    let mut lookups = Lookups::default();
+    let git_name = Path::new("dir-\u{e9}/caf\u{e9}.txt");
+    let found = on_disk(&worktree, git_name, true, &mut lookups).unwrap();
+    if cfg!(target_os = "macos") {
+        assert_eq!(found, Some(PathBuf::from("dir-e\u{301}/cafe\u{301}.txt")));
+    } else {
+        // Elsewhere git doesn't compose: the composed name isn't there.
+        assert_eq!(found, None);
+    }
+    // Without composing, only the exact spelling matches.
+    let mut lookups = Lookups::default();
+    assert_eq!(
+        on_disk(&worktree, git_name, false, &mut lookups).unwrap(),
+        None
+    );
 }

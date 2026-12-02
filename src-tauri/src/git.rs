@@ -1021,14 +1021,24 @@ enum Source {
     /// repository already has its content; content it doesn't have yet is
     /// read by Whylens itself, with the checks of `read_checked` (see
     /// [`hash_entries`]). Holds the metadata seen when the file was listed.
-    File(fs::Metadata),
+    File(OnDisk),
     /// A symlink: its target, as git stores it.
     Bytes(Vec<u8>),
     /// A regular file whose name git's `--stdin-paths` would change (a
     /// newline or a carriage return in it): Whylens reads it itself, with
     /// the checks of `read_checked`, when hashing. Holds the metadata seen
     /// when the file was listed.
-    Checked(fs::Metadata),
+    Checked(OnDisk),
+}
+
+/// A worktree file as found on disk.
+struct OnDisk {
+    /// Its path relative to the worktree, spelled as its folders list it
+    /// (see [`on_disk`]): every disk access uses this spelling, never git's,
+    /// so the file system never resolves a name to another file.
+    native: PathBuf,
+    /// Its metadata when it was listed.
+    meta: fs::Metadata,
 }
 
 struct Entry {
@@ -1187,7 +1197,7 @@ struct Checkout {
     symlinks: bool,
     /// `core.precomposeUnicode` (macOS): git names files in composed Unicode
     /// (NFC) whatever form the disk keeps. When false, git keeps each
-    /// spelling as it is (see [`spelled_exactly`]).
+    /// spelling as it is (see [`on_disk`]).
     precompose: bool,
 }
 
@@ -1240,20 +1250,13 @@ fn add_from_disk(
     let Some(relative) = disk_path(path) else {
         return Ok(());
     };
-    // Symlinked folders first: the name check lists folders, and must never
-    // list one outside the worktree.
-    if !is_safe_relative(&relative)
-        || has_symlink_parent(worktree, &relative, &mut lookups.symlink_dirs)
-        || !spelled_exactly(
-            worktree,
-            &relative,
-            checkout.precompose,
-            &mut lookups.listings,
-        )?
-    {
+    if !is_safe_relative(&relative) {
         return Ok(());
     }
-    let full = worktree.join(&relative);
+    let Some(native) = on_disk(worktree, &relative, checkout.precompose, lookups)? else {
+        return Ok(());
+    };
+    let full = worktree.join(&native);
     let shown = || label(path);
     let meta = match fs::symlink_metadata(&full) {
         Ok(meta) => meta,
@@ -1268,10 +1271,11 @@ fn add_from_disk(
         }
     } else if meta.is_file() {
         let mode = file_mode(&meta, tracked_mode, checkout);
+        let found = OnDisk { native, meta };
         let source = if path.contains(&b'\n') || path.contains(&b'\r') {
-            Source::Checked(meta)
+            Source::Checked(found)
         } else {
-            Source::File(meta)
+            Source::File(found)
         };
         Entry { mode, source }
     } else {
@@ -1281,115 +1285,115 @@ fn add_from_disk(
     Ok(())
 }
 
-/// What the snapshot learned about the worktree's folders, looked up once.
+/// The worktree's folders the snapshot listed, each once (see [`on_disk`]):
+/// `None` for a path that isn't a folder of the worktree (missing, a file,
+/// or a symlink).
 #[derive(Default)]
 struct Lookups {
-    /// Whether a folder is a symlink (see [`has_symlink_parent`]).
-    symlink_dirs: HashMap<PathBuf, bool>,
-    /// A folder's complete listing (see [`spelled_exactly`]); `None` when
-    /// the folder doesn't exist (or isn't a folder).
-    listings: HashMap<PathBuf, Option<Listing>>,
+    listings: HashMap<PathBuf, Option<HashSet<OsString>>>,
 }
 
-/// The entry names of one folder.
-struct Listing {
-    names: HashSet<OsString>,
-    /// How many entries have each composed (NFC) name; macOS only.
-    composed: HashMap<OsString, usize>,
-}
-
-/// Whether every part of `relative` is the name of an entry of its folder,
-/// spelled exactly as git names it. Opening a path also finds a file by
-/// another name: on a case-insensitive file system (macOS and Windows by
-/// default) `SECRET.LOG` opens the ignored `secret.log`, and Windows also
-/// opens a file by its 8.3 short name (`LONGFI~1.TXT`), without trailing
-/// dots or spaces, or a device (`CON`). None of those is an entry's own
-/// name, so such a path counts as not on disk, like a deleted file.
+/// The path of `relative` (git's spelling) as the worktree's folders spell
+/// it, or `None` when it isn't on disk under its own name.
 ///
-/// With `precompose` (macOS, `core.precomposeUnicode`), git names files in
-/// composed Unicode while the disk may keep the decomposed form (`e` +
-/// accent): a name also matches the one entry whose composed form it is.
-/// Two entries with that composed form (a normalization-sensitive volume)
-/// match neither.
+/// Opening a path also finds a file by another name: on a case-insensitive
+/// file system (macOS and Windows by default) `SECRET.LOG` opens the ignored
+/// `secret.log`, and Windows also opens a file by its 8.3 short name
+/// (`LONGFI~1.TXT`), without trailing dots or spaces, or a device (`CON`).
+/// So each part must be an entry of its folder's listing, spelled exactly
+/// as git names it. One exception, with `precompose` (macOS,
+/// `core.precomposeUnicode`): git names files in composed Unicode (NFC)
+/// while the disk may keep the decomposed form (`e` + accent), so a part in
+/// composed form also matches the entry spelled as its exact decomposition
+/// (NFD). Git's name is never composed for it (git keeps a decomposed
+/// tracked name as it is), and names that only Unicode compatibility makes
+/// equal (`Ω` ohm sign, `Ω` omega) never match.
 ///
-/// A folder that exists but can't be listed completely is an error, not a
-/// missing file: its files may still be readable by name. The caller checks
-/// for symlinked folders first, so only folders inside the worktree are
-/// listed.
-fn spelled_exactly(
+/// The caller then uses the returned spelling for every disk access, so the
+/// file system is never asked to resolve a name. Each folder is checked not
+/// to be a symlink before it is listed, so no folder outside the worktree is
+/// listed. A folder that exists but can't be listed completely is an error,
+/// not a missing file: its files may still be readable by name.
+fn on_disk(
     worktree: &Path,
     relative: &Path,
     precompose: bool,
-    listings: &mut HashMap<PathBuf, Option<Listing>>,
-) -> Result<bool, String> {
-    let mut dir = worktree.to_path_buf();
+    lookups: &mut Lookups,
+) -> Result<Option<PathBuf>, String> {
+    let mut native = PathBuf::new();
     for component in relative.components() {
         let Component::Normal(name) = component else {
-            return Ok(false);
+            return Ok(None);
         };
-        if !listings.contains_key(&dir) {
-            let listing = list_folder(&dir)?;
-            listings.insert(dir.clone(), listing);
+        let dir = worktree.join(&native);
+        if !lookups.listings.contains_key(&dir) {
+            let listing = list_folder(&dir, dir == worktree)?;
+            lookups.listings.insert(dir.clone(), listing);
         }
-        let Some(listing) = &listings[&dir] else {
-            return Ok(false);
+        let Some(names) = &lookups.listings[&dir] else {
+            return Ok(None);
         };
-        let found = listing.names.contains(name)
-            || (precompose && listing.composed.get(&composed(name)) == Some(&1));
-        if !found {
-            return Ok(false);
-        }
-        dir.push(name);
+        let found = if names.contains(name) {
+            name.to_owned()
+        } else {
+            match decomposed(name).filter(|_| precompose) {
+                Some(entry) if names.contains(&entry) => entry,
+                _ => return Ok(None),
+            }
+        };
+        native.push(found);
     }
-    Ok(true)
+    Ok(Some(native))
 }
 
-/// The complete listing of `dir`; `None` when it doesn't exist or isn't a
-/// folder, an error when it can't be listed completely.
-fn list_folder(dir: &Path) -> Result<Option<Listing>, String> {
+/// The complete listing of folder `dir`; `None` when it doesn't exist, isn't
+/// a folder, or is a symlink (checked before listing, except for the
+/// worktree itself, which is canonical); an error when it can't be listed
+/// completely.
+fn list_folder(dir: &Path, is_worktree: bool) -> Result<Option<HashSet<OsString>>, String> {
     let cant_list = |e: io::Error| format!("can't list folder {}: {e}", dir.display());
+    let absent = |e: &io::Error| {
+        matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        )
+    };
+    if !is_worktree {
+        match fs::symlink_metadata(dir) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Ok(None),
+            Err(e) if absent(&e) => return Ok(None),
+            Err(e) => return Err(cant_list(e)),
+        }
+    }
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            return Ok(None);
-        }
+        Err(e) if absent(&e) => return Ok(None),
         Err(e) => return Err(cant_list(e)),
     };
-    let mut listing = Listing {
-        names: HashSet::new(),
-        composed: HashMap::new(),
-    };
-    for entry in entries {
-        let name = entry.map_err(cant_list)?.file_name();
-        if cfg!(target_os = "macos") {
-            *listing.composed.entry(composed(&name)).or_default() += 1;
-        }
-        listing.names.insert(name);
-    }
-    Ok(Some(listing))
+    entries
+        .map(|entry| entry.map(|e| e.file_name()).map_err(cant_list))
+        .collect::<Result<_, _>>()
+        .map(Some)
 }
 
-/// `name` in composed Unicode (NFC), as git reports names on macOS by
-/// default; a name that isn't UTF-8 as it is.
+/// `name`'s exact decomposition (NFD), when `name` is in composed form
+/// (NFC) and differs from it: the other spelling macOS may keep on disk for
+/// the name git reports. `None` otherwise, and on other systems.
 #[cfg(target_os = "macos")]
-fn composed(name: &std::ffi::OsStr) -> OsString {
-    match name.to_str() {
-        Some(name) => icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
-            .normalize(name)
-            .into_owned()
-            .into(),
-        None => name.to_owned(),
+fn decomposed(name: &std::ffi::OsStr) -> Option<OsString> {
+    let name = name.to_str()?;
+    let composed = icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(name);
+    if composed != name {
+        return None;
     }
+    let decomposed = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd().normalize(name);
+    (decomposed != name).then(|| decomposed.into_owned().into())
 }
 
 #[cfg(not(target_os = "macos"))]
-fn composed(name: &std::ffi::OsStr) -> OsString {
-    name.to_owned()
+fn decomposed(_name: &std::ffi::OsStr) -> Option<OsString> {
+    None
 }
 
 /// A git path as a path relative to the worktree. On Unix a file name is
@@ -1448,13 +1452,6 @@ fn opens_as_another_name(part: &str) -> bool {
     })
 }
 
-/// The file on disk for a snapshot entry that [`add_from_disk`] found there.
-fn full_path(worktree: &Path, path: &[u8]) -> Result<PathBuf, String> {
-    disk_path(path)
-        .map(|relative| worktree.join(relative))
-        .ok_or_else(|| format!("{}: not a valid file name here", label(path)))
-}
-
 /// Object ids for every entry, and the paths whose content could not be
 /// checked (see below). Content the repository doesn't have yet is written
 /// to the temporary object directory `objects`, never to the repository.
@@ -1479,16 +1476,16 @@ fn hash_entries(
     // Paths whose content goes through `staging`, in staging order.
     let mut staged: Vec<&Vec<u8>> = Vec::new();
 
-    let files: Vec<(&Vec<u8>, &fs::Metadata)> = entries
+    let files: Vec<(&Vec<u8>, &OnDisk)> = entries
         .iter()
         .filter_map(|(p, e)| match &e.source {
-            Source::File(meta) => Some((p, meta)),
+            Source::File(found) => Some((p, found)),
             _ => None,
         })
         .collect();
     if !files.is_empty() {
-        let paths: Vec<&Vec<u8>> = files.iter().map(|(p, _)| *p).collect();
-        let hashed = hash_paths(worktree, None, &paths)?;
+        let natives: Vec<&Path> = files.iter().map(|(_, f)| f.native.as_path()).collect();
+        let hashed = hash_paths(worktree, None, &natives)?;
         let stdin = hashed.iter().fold(String::new(), |s, oid| s + oid + "\n");
         let check = Git::new(worktree)
             .args(["cat-file", "--batch-check"])
@@ -1500,28 +1497,30 @@ fn hash_entries(
             .lines()
             .filter_map(|l| l.strip_suffix(" missing"))
             .collect();
-        let mut large = Vec::new();
-        for ((path, meta), oid) in files.iter().zip(&hashed) {
+        let mut large: Vec<(&Vec<u8>, &Path)> = Vec::new();
+        for ((path, found), oid) in files.iter().zip(&hashed) {
             if !missing.contains(oid.as_str()) {
                 oids.insert((*path).clone(), oid.clone());
                 continue;
             }
-            if meta.len() > MAX_FILE_SIZE {
-                large.push(*path);
+            if found.meta.len() > MAX_FILE_SIZE {
+                large.push((path, &found.native));
                 continue;
             }
-            let full = full_path(worktree, path)?;
-            let bytes = read_checked(worktree, &full, meta, MAX_FILE_SIZE)?;
+            let full = worktree.join(&found.native);
+            let bytes = read_checked(worktree, &full, &found.meta, MAX_FILE_SIZE)?;
             if bytes.len() as u64 > MAX_FILE_SIZE {
                 // It grew since it was listed.
-                large.push(*path);
+                large.push((path, &found.native));
                 continue;
             }
             staging.add(&bytes)?;
             staged.push(path);
         }
         if !large.is_empty() {
-            let written = hash_paths(worktree, Some(objects), &large)?;
+            let natives: Vec<&Path> = large.iter().map(|(_, n)| *n).collect();
+            let written = hash_paths(worktree, Some(objects), &natives)?;
+            let large: Vec<&Vec<u8>> = large.into_iter().map(|(p, _)| p).collect();
             check_still_large(worktree, objects, &large, &written)?;
             for (path, oid) in large.into_iter().zip(written) {
                 oids.insert(path.clone(), oid);
@@ -1539,9 +1538,9 @@ fn hash_entries(
                 continue;
             }
             Source::Bytes(bytes) => bytes.clone(),
-            Source::Checked(meta) => {
-                let full = full_path(worktree, path)?;
-                let bytes = read_checked(worktree, &full, meta, MAX_OUTPUT as u64)?;
+            Source::Checked(found) => {
+                let full = worktree.join(&found.native);
+                let bytes = read_checked(worktree, &full, &found.meta, MAX_OUTPUT as u64)?;
                 if bytes.len() > MAX_OUTPUT {
                     return Err(format!("{}: larger than {MAX_OUTPUT} bytes", label(path)));
                 }
@@ -1674,13 +1673,13 @@ impl Drop for Staging {
 fn hash_paths(
     worktree: &Path,
     write_to: Option<&Path>,
-    paths: &[&Vec<u8>],
+    paths: &[&Path],
 ) -> Result<Vec<String>, String> {
-    // The exact bytes git listed: git reads them as the file's name.
+    // The names as the folders spell them (see `on_disk`), `/`-separated.
     let mut stdin = Vec::new();
     for path in paths {
         stdin.extend_from_slice(b"./");
-        stdin.extend_from_slice(path);
+        stdin.extend_from_slice(&path_bytes(path));
         stdin.push(b'\n');
     }
     let mut git = Git::new(worktree).args(["hash-object", "--no-filters", "--stdin-paths"]);
@@ -1878,23 +1877,6 @@ fn check_rev(rev: &str) -> Result<(), String> {
 /// paths never hold a NUL: git's output is split on it.)
 fn is_safe_relative(path: &Path) -> bool {
     !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
-}
-
-/// True when a directory on the way to `path` is a symlink, i.e. the file
-/// would be read from outside the worktree.
-fn has_symlink_parent(worktree: &Path, path: &Path, cache: &mut HashMap<PathBuf, bool>) -> bool {
-    let mut dir = worktree.to_path_buf();
-    let parents: Vec<_> = path.components().collect();
-    for component in &parents[..parents.len().saturating_sub(1)] {
-        dir.push(component);
-        let is_link = *cache.entry(dir.clone()).or_insert_with(|| {
-            fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink())
-        });
-        if is_link {
-            return true;
-        }
-    }
-    false
 }
 
 /// Git mode of a regular file on disk, as `git status` sees it.

@@ -209,10 +209,14 @@ Decisions:
   default) a tracked `SECRET.LOG` opens an ignored `secret.log`, and Windows also opens a
   file by its 8.3 short name, without trailing dots or spaces, or a device (`CON`). On
   macOS, when git composes names (`core.precomposeUnicode`, its default there), a name
-  also matches the one entry whose composed form (NFC) it is, because the disk may keep
-  the decomposed form; otherwise names must match byte for byte. Symlinked folders are
-  checked before any folder is listed, so no folder outside the worktree is listed, and
-  a folder that can't be listed is an error, not a folder of deleted files. On Windows a
+  in composed form (NFC) also matches the entry spelled as its exact decomposition (NFD),
+  because the disk may keep that form; git's name is never composed for it, and names
+  only Unicode compatibility makes equal (`Ω` ohm sign, `Ω` omega) never match. Every
+  disk access (metadata, reads, git's hashing by path) then uses the spelling the folder
+  lists, never git's, so the file system never resolves a name to another file. Each
+  folder is checked not to be a symlink before it is listed, so no folder outside the
+  worktree is listed, and a folder that can't be listed is an error, not a folder of
+  deleted files. On Windows a
   name ending in a dot or space, or naming a device (`CON`, `nul.txt`, `COM1`), is never
   opened: Windows would open another file or the device. On Unix, when Whylens reads a file itself, it also checks that the file
   it opened is the one it checked before (an agent may be changing files while Whylens
@@ -263,6 +267,8 @@ The git core is a prototype:
 - On Windows, a file committed on Linux with a name that isn't UTF-8, with `\` or `:`
   in its name, ending in a dot or space, or named like a device (`CON`, `nul.txt`),
   can't exist on disk under that name, so a worktree side shows it as deleted.
+- On macOS, a file whose name the disk keeps in Apple's older HFS+ decomposition (which
+  leaves a few symbol ranges composed) rather than plain NFD shows as deleted.
 - A worktree folder that holds listed files but can't be listed (e.g. execute-only
   permissions) makes the comparison fail with an error.
 - A submodule moved to another commit without staging it shows as unchanged.
