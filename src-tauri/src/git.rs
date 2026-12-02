@@ -1003,7 +1003,7 @@ fn private_diff(
 ) -> Result<Vec<u8>, String> {
     let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
-    let git_dir = private_git_dir(repo, tmp.path())?;
+    let git_dir = private_git_dir(repo, tmp.path(), "git")?;
     let revs: Vec<&str> = sides
         .iter()
         .filter(|side| side.snapshot.is_none())
@@ -1099,14 +1099,14 @@ fn with_renames(listed: Vec<ChangedFile>, hints: Vec<ChangedFile>) -> Vec<Change
     kept.into_iter().flatten().collect()
 }
 
-/// A new, empty git folder at `<tmp>/git`, with the object format of
+/// A new, empty git folder at `<tmp>/<name>`, with the object format of
 /// `dir`'s repository, created without a template (so without hooks).
 /// Git run with it as `GIT_DIR` never reads the repository's config.
-fn private_git_dir(dir: &Path, tmp: &Path) -> Result<PathBuf, String> {
+fn private_git_dir(dir: &Path, tmp: &Path, name: &str) -> Result<PathBuf, String> {
     let format = Git::new(dir)
         .args(["rev-parse", "--show-object-format"])
         .run()?;
-    let git_dir = tmp.join("git");
+    let git_dir = tmp.join(name);
     Git::new(tmp)
         .args(["init", "--bare", "--quiet", "--template="])
         .arg(format!("--object-format={}", output_line(&format)))
@@ -1282,6 +1282,7 @@ struct IndexEntry<'a> {
     tag: &'a str,
     mode: &'a str,
     oid: &'a str,
+    stage: &'a str,
     path: &'a [u8],
 }
 
@@ -1291,13 +1292,17 @@ fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
     let (meta, path) = (&record[..tab], &record[tab + 1..]);
     let meta = std::str::from_utf8(meta).map_err(|_| bad())?;
     let fields: Vec<&str> = meta.split(' ').collect();
-    let [tag, mode, oid, _stage] = fields[..] else {
+    let [tag, mode, oid, stage] = fields[..] else {
         return Err(bad());
     };
+    if !matches!(stage, "0" | "1" | "2" | "3") {
+        return Err(bad());
+    }
     Ok(IndexEntry {
         tag,
         mode,
         oid,
+        stage,
         path,
     })
 }
@@ -1313,7 +1318,7 @@ fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
 fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
-    let git_dir = private_git_dir(worktree, tmp.path())?;
+    let git_dir = private_git_dir(worktree, tmp.path(), "git")?;
     let objects = git_dir.join("objects");
     let index = tmp.path().join("index");
 
@@ -1321,17 +1326,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     let mut entries = Entries::new();
     let mut lookups = Lookups::default();
 
-    // A sparse index keeps folders outside the sparse-checkout patterns as
-    // one entry each (a tree id). Git would expand them from the
-    // repository's object store, which can hold another tree under that id:
-    // `--sparse` keeps them as they are, and they are expanded from checked
-    // copies (see `expand_sparse`). Git also expands them when such a folder
-    // is on disk, to look for files present outside the patterns, unless
-    // told to expect such files: those files are looked for below.
-    let cached = Git::new(worktree)
-        .args(["-c", "sparse.expectFilesOutsideOfPatterns=true"])
-        .args(["ls-files", "-z", "-s", "-t", "--sparse"])
-        .run()?;
+    let cached = read_index(worktree, tmp.path())?;
     let mut tracked = Vec::new();
     let mut sparse_dirs = Vec::new();
     for record in split_nul(&cached) {
@@ -1343,6 +1338,7 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
                 path: entry.path.to_vec(),
                 mode: entry.mode.to_string(),
                 oid: entry.oid.to_string(),
+                stage: entry.stage.to_string(),
                 skip_worktree: entry.tag == "S",
             });
         }
@@ -1383,26 +1379,23 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     }
 
     // Untracked files, without ignored ones. Nested repositories show up as
-    // "dir/" and are left out. With a sparse index, git would expand it from
-    // the repository's object store to know which files are tracked: it
-    // reads a private, full index of the same files instead, and
-    // `index.sparse=false` keeps git from making it sparse again (which can
-    // write trees to the object store).
-    let mut others = Git::new(worktree);
-    if !sparse_dirs.is_empty() {
-        let full = tmp.path().join("tracked-index");
-        let mut info = Vec::new();
-        for entry in &tracked {
-            info.extend_from_slice(format!("{} {}\t", entry.mode, entry.oid).as_bytes());
-            info.extend_from_slice(&entry.path);
-            info.push(0);
-        }
-        write_index(tmp.path(), &git_dir, &full, info)?;
-        others = others
-            .env("GIT_INDEX_FILE", full)
-            .args(["-c", "index.sparse=false"]);
+    // "dir/" and are left out. Git would read the repository's index again
+    // to know which files are tracked, with the same risks as above (see
+    // `read_index`): it reads a private, full index of the files just read
+    // instead (merge stages kept), and `index.sparse=false` keeps git from
+    // making it sparse (which can write trees to the object store).
+    let full = tmp.path().join("tracked-index");
+    let mut info = Vec::new();
+    for entry in &tracked {
+        let record = format!("{} {} {}\t", entry.mode, entry.oid, entry.stage);
+        info.extend_from_slice(record.as_bytes());
+        info.extend_from_slice(&entry.path);
+        info.push(0);
     }
-    let others = others
+    write_index(tmp.path(), &git_dir, &full, info)?;
+    let others = Git::new(worktree)
+        .env("GIT_INDEX_FILE", full)
+        .args(["-c", "index.sparse=false"])
         .args(["ls-files", "-z", "--others", "--exclude-standard"])
         .run()?;
     for path in split_nul(&others) {
@@ -1453,11 +1446,102 @@ fn snapshot(worktree: &Path) -> Result<Resolved, String> {
     })
 }
 
+/// The worktree's index as `git ls-files -z -s -t --sparse` lists it, read
+/// from a copy in a private git folder that has no objects and its own
+/// config.
+///
+/// Read in the repository, the index can be turned into another form on
+/// the way, as the repository's config asks: a sparse index (folders kept
+/// as one tree id each) is expanded from the repository's object store,
+/// which can hold another tree under that id, and a full index is made
+/// sparse, which can write trees to that store. In the private folder,
+/// git can do neither: it is first read as a full index; if it is sparse,
+/// git can't expand it, says so on stderr (and goes on without those
+/// folders, exiting with success), and it is read again as a sparse index,
+/// which the private config allows (cone mode, one top-level pattern), so
+/// git keeps it as it is. Its sparse folders are expanded from checked
+/// copies (see [`expand_sparse`]). Anything git writes to stderr fails the
+/// read. A split index's shared part is copied next to it, so the
+/// repository's copy is never touched.
+fn read_index(worktree: &Path, tmp: &Path) -> Result<Vec<u8>, String> {
+    let out = Git::new(worktree)
+        .args(["rev-parse", "--path-format=absolute", "--git-path", "index"])
+        .run()?;
+    let index = PathBuf::from(output_line(&out));
+    let git_dir = private_git_dir(worktree, tmp, "index-git")?;
+    copy_regular(&index, &git_dir.join("index"))?;
+    if let Some(folder) = index.parent() {
+        let listing = fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        for found in listing {
+            let name = found
+                .map_err(|e| format!("{}: {e}", folder.display()))?
+                .file_name();
+            let shared = name.to_str().and_then(|n| n.strip_prefix("sharedindex."));
+            if shared.is_some_and(is_oid) {
+                copy_regular(&folder.join(&name), &git_dir.join(&name))?;
+            }
+        }
+    }
+    let info = git_dir.join("info");
+    fs::create_dir(&info).map_err(|e| format!("{}: {e}", info.display()))?;
+    fs::write(info.join("sparse-checkout"), "/*\n!/*/\n")
+        .map_err(|e| format!("{}: {e}", info.display()))?;
+    let read = |sparse: &str| {
+        Git::new(tmp)
+            .env("GIT_DIR", &git_dir)
+            .args([
+                "-c",
+                "core.sparseCheckout=true",
+                "-c",
+                "core.sparseCheckoutCone=true",
+                "-c",
+                "sparse.expectFilesOutsideOfPatterns=true",
+                "-c",
+                "advice.sparseIndexExpanded=false",
+                "-c",
+            ])
+            .arg(format!("index.sparse={sparse}"))
+            .args(["ls-files", "-z", "-s", "-t", "--sparse"])
+            .timeout(SNAPSHOT_TIMEOUT)
+            .fail_on_stderr()
+            .run()
+    };
+    read("false").or_else(|_| read("true"))
+}
+
+/// Copies the regular file `from` to `to` (a new file), without following
+/// a symlink or waiting on a pipe. A missing `from` copies nothing.
+fn copy_regular(from: &Path, to: &Path) -> Result<(), String> {
+    let failed = |e: io::Error| format!("{}: {e}", from.display());
+    match fs::symlink_metadata(from) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(format!("{}: not a regular file", from.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(failed(e)),
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut file = options.open(from).map_err(failed)?;
+    if !file.metadata().map_err(failed)?.is_file() {
+        return Err(format!("{}: not a regular file", from.display()));
+    }
+    let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    io::copy(&mut file, &mut copy).map_err(failed)?;
+    Ok(())
+}
+
 /// A tracked file, as the index (or a sparse folder of it) lists it.
 struct Tracked {
     path: Vec<u8>,
     mode: String,
     oid: String,
+    /// The merge stage: "0", or "1" to "3" for a conflicted file.
+    stage: String,
     /// Not expected on disk: outside the sparse-checkout patterns.
     skip_worktree: bool,
 }
@@ -1497,6 +1581,7 @@ fn expand_sparse(
                 path,
                 mode: mode.to_string(),
                 oid: oid.to_string(),
+                stage: "0".to_string(),
                 skip_worktree: true,
             });
         }

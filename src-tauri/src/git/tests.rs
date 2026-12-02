@@ -3270,7 +3270,12 @@ fn a_sparse_index_is_expanded_from_checked_copies() {
         seen.push((how, listed));
     }
     // The copy of the planted tree gets another id: an error, never a list.
-    assert!(seen.iter().all(|(_, listed)| listed.is_err()), "{seen:?}");
+    let missing = |listed: &Result<_, String>| {
+        listed
+            .as_ref()
+            .is_err_and(|e| e.contains("not a tree object"))
+    };
+    assert!(seen.iter().all(|(_, listed)| missing(listed)), "{seen:?}");
 }
 
 /// A worktree file that grew past the preview limit after the comparison
@@ -3294,4 +3299,126 @@ fn a_file_that_grew_asks_for_a_refresh() {
 
     let err = c.file_contents_at("a.txt", None).unwrap_err();
     assert!(err.contains("press Refresh"), "{err}");
+}
+
+/// A sparse folder of `dir` (branch "sparse"): `in/` checked out, `out/`
+/// (x.txt, y.txt) kept as one tree id in a sparse index.
+fn sparse_worktree(s: &Sample) -> PathBuf {
+    let dir = branch_worktree(s, "sparse");
+    write(&dir.join("in/i.txt"), "inside\n");
+    write(&dir.join("out/x.txt"), "outside\n");
+    write(&dir.join("out/y.txt"), "only in the index\n");
+    commit_all(&dir, "two folders");
+    setup_git(
+        &dir,
+        &["sparse-checkout", "set", "--cone", "--sparse-index", "in"],
+    );
+    assert!(!dir.join("out").exists(), "sanity: out/ left the disk");
+    dir
+}
+
+/// Plants, under the id of the sparse folder `out/`, a tree without `y.txt`.
+fn plant_without_y(s: &Sample, dir: &Path, how: Plant) {
+    let x = setup_git(dir, &["rev-parse", "sparse:out/x.txt"]);
+    let forged = literal_tree(&s.repo, &[(b"x.txt", &x)]);
+    let out = setup_git(dir, &["rev-parse", "sparse:out"]);
+    plant(&s.repo, &out, &forged, how);
+}
+
+/// The repository's config can disagree with its index (here: not allow a
+/// sparse index, or not cone mode), which makes git expand a sparse index
+/// from the repository's object store as it reads it. The index is read
+/// on its own instead: the list stays right, and a tree planted under a
+/// sparse folder's id is never listed.
+#[test]
+fn the_repository_config_cannot_expand_a_sparse_index() {
+    let all = ["Added in/i.txt", "Added out/x.txt", "Added out/y.txt"];
+    for config in ["index.sparse", "core.sparseCheckoutCone"] {
+        for how in [Plant::Loose, Plant::Packed] {
+            let s = sample();
+            let dir = sparse_worktree(&s);
+            setup_git(&dir, &["config", "--worktree", config, "false"]);
+            let expanded = setup_git(&dir, &["ls-files", "--sparse"]);
+            assert!(
+                expanded.contains("out/x.txt"),
+                "sanity: git expands ({config})"
+            );
+            let files = changed_files(&s.repo, &rev("main"), &wt(&dir)).unwrap();
+            assert_eq!(summary(&files), all, "{config} {how:?}");
+
+            plant_without_y(&s, &dir, how);
+            let plain = setup_git(&dir, &["ls-files", "--sparse"]);
+            assert!(!plain.contains("out/y.txt"), "sanity: git lists the plant");
+            let err = changed_files(&s.repo, &rev("main"), &wt(&dir)).unwrap_err();
+            assert!(err.contains("not a tree object"), "{config} {how:?}: {err}");
+        }
+    }
+}
+
+/// A full index that the repository's config allows to be sparse: git
+/// makes it sparse as it reads it, and writes the trees it needs into the
+/// repository's object store. Reading it for a comparison writes nothing.
+#[test]
+fn reading_the_index_writes_no_objects() {
+    let s = sample();
+    let dir = sparse_worktree(&s);
+    setup_git(&dir, &["config", "--worktree", "index.sparse", "true"]);
+    // Staged new content, the index kept full: trees the store doesn't have.
+    write(&dir.join("in/i.txt"), "staged\n");
+    setup_git(&dir, &["-c", "index.sparse=false", "add", "in/i.txt"]);
+    let before = object_files(&s.repo.join(".git"));
+
+    let files = changed_files(&s.repo, &rev("sparse"), &wt(&dir)).unwrap();
+    assert_eq!(summary(&files), ["Modified in/i.txt"]);
+    assert_eq!(object_files(&s.repo.join(".git")), before);
+
+    let flags = ["-c", "sparse.expectFilesOutsideOfPatterns=true"];
+    setup_git(&dir, &[&flags[..], &["ls-files", "--sparse"]].concat());
+    assert!(
+        object_files(&s.repo.join(".git")) > before,
+        "sanity: git reading the index in the repository writes objects"
+    );
+}
+
+/// A split index: its shared part is read from a copy, so git never
+/// refreshes the repository's file (git does on every read).
+#[test]
+fn a_split_index_is_read_without_touching_it() {
+    let s = sample();
+    write(&s.agent.join("a.txt"), "bravo\n");
+    let unsplit = summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap());
+    setup_git(&s.agent, &["update-index", "--split-index"]);
+    let git_dir = PathBuf::from(setup_git(
+        &s.agent,
+        &["rev-parse", "--path-format=absolute", "--git-dir"],
+    ));
+    let shared: Vec<PathBuf> = fs::read_dir(&git_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("sharedindex.")
+        })
+        .collect();
+    assert_eq!(shared.len(), 1, "sanity: one shared index");
+    let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let set_old = || {
+        fs::File::options()
+            .write(true)
+            .open(&shared[0])
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    };
+    let modified = || fs::metadata(&shared[0]).unwrap().modified().unwrap();
+    set_old();
+
+    let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(summary(&files), unsplit);
+    assert_eq!(modified(), old);
+
+    setup_git(&s.agent, &["ls-files"]);
+    assert_ne!(modified(), old, "sanity: git refreshes it");
 }

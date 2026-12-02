@@ -128,6 +128,8 @@ pub(crate) struct Git {
     /// A deadline shared with other calls (e.g. one check of many).
     deadline: Option<Instant>,
     max_output: usize,
+    /// Any output on stderr fails the call (see [`Git::fail_on_stderr`]).
+    fail_on_stderr: bool,
 }
 
 impl Git {
@@ -141,6 +143,7 @@ impl Git {
             timeout: DEFAULT_TIMEOUT,
             deadline: None,
             max_output: MAX_OUTPUT,
+            fail_on_stderr: false,
         }
     }
 
@@ -185,6 +188,14 @@ impl Git {
     /// A lower output cap than [`MAX_OUTPUT`] for this call.
     pub(crate) fn max_output(mut self, bytes: usize) -> Self {
         self.max_output = bytes;
+        self
+    }
+
+    /// Fails the call when git writes anything to stderr, even if it exits
+    /// with success: some git commands report a problem (e.g. an object they
+    /// couldn't read) and carry on with part of the result.
+    pub(crate) fn fail_on_stderr(mut self) -> Self {
+        self.fail_on_stderr = true;
         self
     }
 
@@ -309,7 +320,7 @@ impl Git {
                 self.max_output
             ));
         }
-        if !status.success() {
+        if !status.success() || (self.fail_on_stderr && !stderr.bytes.is_empty()) {
             return Err(format!(
                 "git {name} failed: {}",
                 String::from_utf8_lossy(&stderr.bytes).trim()
