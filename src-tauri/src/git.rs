@@ -1246,6 +1246,9 @@ fn add_from_disk(
     entries: &mut Entries,
     lookups: &mut Lookups,
 ) -> Result<(), String> {
+    if !is_plain_git_path(path) {
+        return Ok(());
+    }
     // A name this system can't have on disk isn't there, like a deleted file.
     let Some(relative) = disk_path(path) else {
         return Ok(());
@@ -1961,6 +1964,16 @@ fn check_rev(rev: &str) -> Result<(), String> {
         return Err(format!("invalid revision: {rev:?}"));
     }
     Ok(())
+}
+
+/// True when every `/`-separated part of a git path is a name: none empty
+/// (a leading, trailing or doubled `/`), `.` or `..`. Git never writes such
+/// a path, but the repository's index file can hold one, and building a
+/// path would quietly drop the extra parts (`a/`, `a//b` and `a/./b` all
+/// become a path to `a` or `a/b`): another file than git's.
+fn is_plain_git_path(path: &[u8]) -> bool {
+    path.split(|b| *b == b'/')
+        .all(|part| !matches!(part, b"" | b"." | b".."))
 }
 
 /// A relative path inside the repository: no `..`, no absolute path. (Git

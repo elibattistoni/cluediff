@@ -213,7 +213,10 @@ Decisions:
   but keeps e.g. the ohm sign `Ω`), because the disk may keep a decomposed form; then a
   name also matches the one entry that the same conversion, with the same system
   `iconv`, turns into exactly that name, and only if git's spelling opens that very
-  file, as git checks a tracked file. Git's own name is never converted. Every disk access (metadata, reads, git's hashing by path) then uses the spelling the folder
+  file, as git checks a tracked file. Git's own name is never converted. Before any path
+  is built, every `/`-separated part of git's path must be a name: not empty, `.` or
+  `..` (an index file can hold `a/`, `a//b` or `a/./b`, which a path would turn into
+  another file). Every disk access (metadata, reads, git's hashing by path) then uses the spelling the folder
   lists, never git's, so the file system never resolves a name to another file. Each
   folder is checked not to be a symlink before it is listed, so no folder outside the
   worktree is listed, and a folder that can't be listed is an error, not a folder of

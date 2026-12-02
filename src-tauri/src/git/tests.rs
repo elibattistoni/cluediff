@@ -2935,3 +2935,34 @@ fn a_converted_match_must_be_the_same_file() {
         assert_eq!(found, None);
     }
 }
+
+/// An index entry whose path has an empty, `.` or `..` part names no file:
+/// building a path would drop the part and reach another file (here the
+/// ignored `secret.log`).
+#[test]
+fn never_reads_a_path_with_empty_or_dot_parts() {
+    let s = sample();
+    write(&s.agent.join("sub/secret.log"), "ignored\n");
+    let worktree = fs::canonicalize(&s.agent).unwrap();
+    let checkout = Checkout::of(&worktree).unwrap();
+    for path in [
+        &b"secret.log/"[..],
+        b"sub//secret.log",
+        b"sub/./secret.log",
+        b"/secret.log",
+        b"sub/../secret.log",
+    ] {
+        let mut entries = Entries::new();
+        let mut lookups = Lookups::default();
+        add_from_disk(
+            &worktree,
+            path,
+            Some("100644"),
+            checkout,
+            &mut entries,
+            &mut lookups,
+        )
+        .unwrap();
+        assert!(entries.is_empty(), "{:?}", label(path));
+    }
+}
