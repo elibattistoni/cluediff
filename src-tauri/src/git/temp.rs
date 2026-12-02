@@ -1,9 +1,9 @@
-//! Whylens' temporary folders.
+//! ClueDiff's temporary folders.
 //!
 //! Everything lives in one private folder per user inside the system temp
-//! folder (`whylens-<uid>` on Unix, `whylens` on Windows, whose temp folder
+//! folder (`cluediff-<uid>` on Unix, `cluediff` on Windows, whose temp folder
 //! is already per user). On a shared `/tmp`, another user could create that
-//! folder first to read or swap what Whylens puts there, so Whylens uses it
+//! folder first to read or swap what ClueDiff puts there, so ClueDiff uses it
 //! only if it is a real folder owned by the current user and closed to
 //! everyone else.
 
@@ -25,7 +25,7 @@ const STALE_SNAPSHOT_AGE: Duration = Duration::from_secs(60 * 60);
 /// was last used.
 const IN_USE: &str = "in-use";
 
-/// The current user's private Whylens folder, created on first use.
+/// The current user's private ClueDiff folder, created on first use.
 pub(crate) fn private_dir() -> Result<PathBuf, String> {
     static DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     DIR.get_or_init(|| ensure_private_dir(&std::env::temp_dir().join(private_dir_name())))
@@ -35,12 +35,12 @@ pub(crate) fn private_dir() -> Result<PathBuf, String> {
 #[cfg(unix)]
 fn private_dir_name() -> String {
     // SAFETY: getuid has no preconditions and can't fail.
-    format!("whylens-{}", unsafe { libc::getuid() })
+    format!("cluediff-{}", unsafe { libc::getuid() })
 }
 
 #[cfg(not(unix))]
 fn private_dir_name() -> String {
-    "whylens".to_string()
+    "cluediff".to_string()
 }
 
 /// A folder builder that creates folders with mode 0700 on Unix.

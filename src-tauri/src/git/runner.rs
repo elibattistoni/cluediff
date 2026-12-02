@@ -1,6 +1,6 @@
-//! The hardened git runner. Every git command in Whylens goes through [`Git`].
+//! The hardened git runner. Every git command in ClueDiff goes through [`Git`].
 //!
-//! The repositories Whylens opens are untrusted: their config, hooks and
+//! The repositories ClueDiff opens are untrusted: their config, hooks and
 //! file names may have been prepared by an agent or a stranger. Each call:
 //!
 //! - **writes nothing to the repository** that a read can avoid:
@@ -12,13 +12,13 @@
 //!   --no-textconv`, and worktree files are hashed with `--no-filters`.
 //!   Git also runs hooks declared in config (`hook.<name>.command`), which
 //!   no setting turns off; they fire when git writes an index or a ref, so
-//!   Whylens never writes either in the repository's context (the snapshot
+//!   ClueDiff never writes either in the repository's context (the snapshot
 //!   writes its index in a private git folder, see `snapshot` in `git.rs`);
 //! - **never uses the network and runs no remote helper**: the only git
-//!   operation Whylens runs that could reach a remote is the lazy fetch of
+//!   operation ClueDiff runs that could reach a remote is the lazy fetch of
 //!   a partial clone's missing objects, and `--no-lazy-fetch` (plus
 //!   `GIT_NO_LAZY_FETCH=1`, for git's own subprocesses) turns it off. Git
-//!   older than 2.45 lacks that switch, so Whylens refuses it (an older
+//!   older than 2.45 lacks that switch, so ClueDiff refuses it (an older
 //!   git also writes to the repository's config while trying a lazy
 //!   fetch). As a second line: `GIT_ALLOW_PROTOCOL` allows only a random,
 //!   unguessable protocol name (see [`allowed_protocol`]) and overrides the
@@ -49,7 +49,7 @@ use std::time::{Duration, Instant};
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Maximum bytes read from git's stdout (and stderr) in one call.
 pub(crate) const MAX_OUTPUT: usize = 64 * 1024 * 1024;
-/// Oldest git Whylens supports: `--no-lazy-fetch` arrived in git 2.45
+/// Oldest git ClueDiff supports: `--no-lazy-fetch` arrived in git 2.45
 /// (`worktree list -z` and a boolean `core.fsmonitor` in 2.36).
 pub(crate) const MIN_GIT_VERSION: (u32, u32) = (2, 45);
 
@@ -94,7 +94,7 @@ pub(crate) const DIFF_FLAGS: &[&str] = &[
     "-O/dev/null",
 ];
 
-/// The only entry of `GIT_ALLOW_PROTOCOL`: `whylens_` plus 128 random bits,
+/// The only entry of `GIT_ALLOW_PROTOCOL`: `cluediff_` plus 128 random bits,
 /// new for each app run. A second line of defence: with lazy fetching off,
 /// git doesn't look for a transport at all.
 ///
@@ -111,7 +111,7 @@ pub(crate) fn allowed_protocol() -> &'static str {
         use std::hash::BuildHasher;
         let state = std::collections::hash_map::RandomState::new();
         format!(
-            "whylens_{:016x}{:016x}",
+            "cluediff_{:016x}{:016x}",
             state.hash_one(1u8),
             state.hash_one(2u8)
         )
@@ -459,7 +459,7 @@ pub(crate) fn check_supported_git(
             Ok(())
         }
         _ => Err(format!(
-            "Whylens needs git {major}.{minor} or newer; found: {v}"
+            "ClueDiff needs git {major}.{minor} or newer; found: {v}"
         )),
     }
 }
