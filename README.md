@@ -178,10 +178,23 @@ Decisions:
   repository's object folders (`00`…`ff`, `pack`), so git never reads its
   `info/alternates`. Windows has no links without admin rights: git reads the object folder
   itself, checked just before. A repository that borrows objects through alternates is
-  refused, and so is one with a format version or extension ClueDiff doesn't know. The
-  runner refuses any call that doesn't name a private git folder (`GIT_DIR`), except
-  `git --version` and `git init`. Git still reads the user's own global config; its
-  `includeIf "gitdir:…"` rules no longer match, since git sees the private folder.
+  refused, and so is one with a format version or extension ClueDiff doesn't know (or a
+  version-1 extension in a version-0 repository, as git does). Nothing copied or linked
+  leads outside the repository: the metadata folders (`refs`, `reftable`, `info`,
+  `objects/info`, `worktrees`) must be real folders, not links; a reftable manifest
+  (`tables.list`) may name only plain table files (git opens each name relative to the
+  folder, so `../x` would lead outside), and the view writes its own; every entry of the
+  object folders must be a regular file (git would open a linked loose object or pack
+  wherever it points). The copies share one budget per request: 200,000 files, 256 MiB
+  and the request's deadline. The runner refuses any call that doesn't name a private git
+  folder (`GIT_DIR`), except `git --version` and `git init`. Git still reads the user's
+  own global config; its `includeIf "gitdir:…"` rules no longer match, since git sees the
+  private folder. Settings are read per worktree: with `extensions.worktreeConfig`, the
+  untracked files of a compared worktree are named with that worktree's
+  `core.precomposeUnicode` and `core.ignoreCase`. Still open: while listing untracked
+  files, git looks inside a nested `.git` file's target to tell whether the folder is a
+  nested repository (no setting turns this off); handled with the folder-by-folder reading
+  of worktrees (S3).
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
@@ -198,7 +211,8 @@ Decisions:
 - **Worktrees are checked, not trusted.** The repository's metadata can list any folder
   as one of its worktrees, or point `core.worktree` elsewhere. ClueDiff lists the
   worktrees itself, as `git worktree list` does (the folder that holds the common `.git`,
-  then each record in `.git/worktrees`), and accepts one only if, looking from that
+  then each record in `.git/worktrees`; on Windows a record naming another computer is
+  left out without being touched), and accepts one only if, looking from that
   folder as git would, it finds there the `.git` that leads to that record of the
   repository, and no `core.worktree` makes git use another folder (a main worktree also
   isn't bare). Git never runs in a listed folder: it would read that folder's config.
