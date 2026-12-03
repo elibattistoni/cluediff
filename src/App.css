@@ -74,8 +74,20 @@
   border-right: 1px solid var(--border);
 }
 
-.count {
+/*
+ * "Changed files" and the count: as tall as the diff headers, so the two
+ * lines up top match; text lined up with the file names below.
+ */
+.files-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--diff-header-height);
+  margin: 0;
+  padding: 0 var(--space-16);
   font: var(--text-label);
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .viewer {

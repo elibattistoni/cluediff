@@ -14,6 +14,7 @@ import {
   ArrowIcon,
   BranchIcon,
   Button,
+  CountPill,
   Dropdown,
   type DropdownOption,
   IconButton,
@@ -164,7 +165,11 @@ function App() {
         </div>
       ) : (
         <div className="body">
-          <aside className="files" aria-label="Changed files">
+          <aside className="files" aria-labelledby="files-heading">
+            <h2 className="files-header" id="files-heading">
+              Changed files
+              {files.status === "ok" && <CountPill count={fileList.length} />}
+            </h2>
             <FileList
               state={files}
               selected={selected}
@@ -308,9 +313,6 @@ function FileList({
   return (
     <>
       {nested}
-      <p className="muted pad count">
-        {state.data.files.length} changed {state.data.files.length === 1 ? "file" : "files"}
-      </p>
       <SelectList
         label="Changed files"
         items={state.data.files}
