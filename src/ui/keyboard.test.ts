@@ -29,6 +29,14 @@ describe("nextIndex", () => {
     expect(nextIndex("End", 4, 5, "vertical")).toBeNull();
   });
 
+  it("wraps around at the ends when asked (tabs)", () => {
+    expect(nextIndex("ArrowRight", 4, 5, "horizontal", true)).toBe(0);
+    expect(nextIndex("ArrowLeft", 0, 5, "horizontal", true)).toBe(4);
+    expect(nextIndex("ArrowRight", 1, 5, "horizontal", true)).toBe(2);
+    // A single tab has nowhere to go.
+    expect(nextIndex("ArrowRight", 0, 1, "horizontal", true)).toBeNull();
+  });
+
   it("starts at the first item when none is current", () => {
     expect(nextIndex("ArrowDown", -1, 5, "vertical")).toBe(0);
     expect(nextIndex("ArrowUp", -1, 5, "vertical")).toBe(0);

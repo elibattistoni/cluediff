@@ -7,13 +7,15 @@ export type Orientation = "vertical" | "horizontal";
 /**
  * The item the key moves to, or `null` when the key doesn't move. Up/Down in
  * a vertical group, Left/Right in a horizontal one; Home and End go to the
- * first and last item. Stops at the ends (no wrap-around), like a native list.
+ * first and last item. Stops at the ends, like a native list, unless `wrap`
+ * (tabs): then past the last item comes the first, and the other way round.
  */
 export function nextIndex(
   key: string,
   current: number,
   count: number,
   orientation: Orientation,
+  wrap = false,
 ): number | null {
   if (count <= 0) return null;
   const back = orientation === "vertical" ? "ArrowUp" : "ArrowLeft";
@@ -23,10 +25,13 @@ export function nextIndex(
   let to: number;
   switch (key) {
     case back:
-      to = from === -1 ? 0 : Math.max(from - 1, 0);
+      if (from === -1) to = 0;
+      else if (from === 0) to = wrap ? count - 1 : 0;
+      else to = from - 1;
       break;
     case forward:
-      to = Math.min(from + 1, count - 1);
+      if (from === count - 1) to = wrap ? 0 : from;
+      else to = from + 1;
       break;
     case "Home":
       to = 0;

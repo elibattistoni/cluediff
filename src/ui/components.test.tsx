@@ -116,10 +116,17 @@ describe("Tabs", () => {
     expect(tabIndexes(render(), "tab")).toEqual(["-1", "0"]);
   });
 
-  it("links the panel to its tab", () => {
+  it("gives each tab its own panel, and shows only the selected one", () => {
     const markup = render();
-    const tabId = /role="tab" id="([^"]+)"[^>]*aria-selected="true"/.exec(markup)?.[1];
-    expect(tabId).toBeDefined();
-    expect(markup).toContain(`aria-labelledby="${tabId}"`);
+    const tabs = [...markup.matchAll(/role="tab" id="([^"]+)"[^>]*aria-controls="([^"]+)"/g)];
+    expect(tabs).toHaveLength(2);
+    expect(new Set(tabs.map((t) => t[2])).size).toBe(2);
+    for (const [, tabId, panelId] of tabs) {
+      expect(markup).toMatch(
+        new RegExp(`role="tabpanel" id="${panelId}" aria-labelledby="${tabId}"`),
+      );
+    }
+    const panels = [...markup.matchAll(/<div[^>]*role="tabpanel"[^>]*>/g)].map((m) => m[0]);
+    expect(panels.map((p) => p.includes("hidden"))).toEqual([true, false]);
   });
 });
