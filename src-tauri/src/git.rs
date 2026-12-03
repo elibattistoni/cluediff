@@ -2319,7 +2319,9 @@ fn opens_as_another_name(part: &str) -> bool {
 /// New content is read again the same way and copied into private staging
 /// files next to `objects`, which one git call writes as objects: a
 /// thousand new files cost one git process, not a thousand. A file that
-/// changes in between fails the snapshot ("try again").
+/// changes in between fails the snapshot ("try again"): git's id for the
+/// copy must be the id ClueDiff computed, so an edit that keeps the length
+/// is caught too.
 fn hash_entries(
     view: &View,
     disk: &mut OpenWorktree,
@@ -2328,8 +2330,10 @@ fn hash_entries(
 ) -> Result<Oids, String> {
     let mut oids = HashMap::new();
     let mut staging = Staging::new(objects)?;
-    // Paths whose content goes through `staging`, in staging order.
-    let mut staged: Vec<&Vec<u8>> = Vec::new();
+    // Paths whose content goes through `staging`, in staging order, with
+    // a file's own path and the id ClueDiff computed for it (`None` for a
+    // symlink).
+    let mut staged: Vec<(&Vec<u8>, Option<FileCheck>)> = Vec::new();
 
     let mut hashed: Vec<(&Vec<u8>, &OnDisk, String)> = Vec::new();
     for (path, entry) in entries {
@@ -2357,7 +2361,7 @@ fn hash_entries(
             if missing.contains(oid.as_str()) {
                 let file = disk.open_file(&found.native, &found.stat)?;
                 staging.add_file(file, &disk.root().join(&found.native))?;
-                staged.push(path);
+                staged.push((path, Some((&found.native, oid.as_str()))));
             } else {
                 oids.insert((*path).clone(), oid.clone());
             }
@@ -2372,16 +2376,24 @@ fn hash_entries(
             }
             Source::Bytes(bytes) => {
                 staging.add(bytes)?;
-                staged.push(path);
+                staged.push((path, None));
             }
         }
     }
 
-    for (path, oid) in staged.into_iter().zip(staging.hash(view, objects)?) {
+    for ((path, file), oid) in staged.into_iter().zip(staging.hash(view, objects)?) {
+        if let Some((native, expected)) = file
+            && oid != expected
+        {
+            return Err(disk::changed(&disk.root().join(native)));
+        }
         oids.insert(path.clone(), oid);
     }
     Ok(oids)
 }
+
+/// A staged file's own path and the id ClueDiff computed for it.
+type FileCheck<'a> = (&'a Path, &'a str);
 
 /// Private copies of checked content, hashed together by one git call.
 /// Removed when dropped.

@@ -241,7 +241,8 @@ Decisions:
   filters. Git only says which ids the repository already has. New content is read
   again the same way and copied into private staging files that one git call writes as
   objects, so many new files cost one git process; files over 5 MiB too, streamed, never
-  held in memory. A file that changes in between fails the comparison ("try again").
+  held in memory. Git's id for each copy must be the id ClueDiff computed: a file that
+  changes in between, even keeping its size, fails the comparison ("try again").
   New objects go to a temporary object directory, and a temporary index builds the tree
   there.
   Submodule entries and sparse-checkout (skip-worktree) files that aren't on disk come
