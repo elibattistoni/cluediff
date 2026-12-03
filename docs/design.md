@@ -79,6 +79,11 @@ in a pill 20 × 18 px with 6 px corners.
 
 Changed-word marks have 3 px corners.
 
+Every changed line also carries a **change marker** next to its line number: `−` on a
+removed line (left side), `+` on an added line (right side), in the `deleted` / `added`
+colour, Geist Mono 11.5 px. The marker says what happened without relying on colour (see
+"Accessibility rules").
+
 ### Syntax (for T120)
 
 | Token | Dark | Light |
@@ -153,10 +158,18 @@ The app icon is T130; it should use the same blue-black and the A/B violet and t
 ## Accessibility rules
 
 - Text at least 4.5 : 1 on its background, small grey labels included.
-- **Never colour alone.** Kind badges carry a letter (A, D, M, R); in the side-by-side
-  diff, removed lines are on the left and added lines on the right. This matters most in
-  the light theme, where `added` and `deleted` are equally light, so they look the same
-  to people with red–green colour blindness.
+- **Never colour alone.** Green and red look almost the same to people with red–green
+  colour blindness: simulated deuteranopia (the most common form) brings the line tints
+  down to a 1.01 : 1 (light) and 1.06 : 1 (dark) difference, about none. So:
+  - kind badges carry a letter (A, D, M, R, C, T);
+  - changed lines carry a `−` or `+` change marker (see "Diff");
+  - in the side-by-side diff, removed lines are always on the left and added lines on
+    the right.
+
+  The tints only show *where* the changes are, which still works for everyone, since a
+  tinted line stands out from `bg`. Making the greens and reds lighter or darker was
+  tested and doesn't fix it for deuteranopia. A later option: a "colour-blind friendly"
+  setting with blue for added and orange for removed.
 - Keyboard focus: 2 px `accent` ring with 2 px offset, on every control.
 - Icon-only buttons have an accessible name (`aria-label`).
 
@@ -174,8 +187,8 @@ In short, the comparison screen uses the tokens like this:
   Each row: kind badge, file name, folder in `muted`. The open file has the `selected`
   background and 600 weight.
 - **Diff:** `bg` background. Header with the side's badge, branch name and path in
-  `muted` Geist Mono. Changed lines get the line tint; changed words the stronger word
-  tint. Unchanged stretches fold into a "34 unchanged lines" bar.
+  `muted` Geist Mono. Changed lines get the line tint and a `−` or `+` marker; changed
+  words the stronger word tint. Unchanged stretches fold into a "34 unchanged lines" bar.
 
 ## For T100: token names
 
