@@ -201,6 +201,26 @@ CSS custom properties with the names above, set on `:root` for light and in
 `--syntax-function`, `--syntax-type`, `--syntax-comment`, plus `--font`, `--mono` and
 `--radius` (10 px), `--radius-small` (6 px), `--radius-large` (12 px).
 
+## In code (T100)
+
+- **Tokens:** `src/styles/tokens.css`, the names above plus type (`--text-body`,
+  `--text-code`…), spacing (`--space-4` … `--space-48`), sizes (`--control-height`,
+  `--row-height`…), `--radius-mark` and `--shadow-float`. Components use only these
+  variables, never raw colours. Page defaults and the focus ring: `src/styles/base.css`.
+- **Fonts:** `src/assets/fonts`, from the official vercel/geist-font release; source,
+  checksums and how to update them in its `README.md`. Not the `geist` npm package: it
+  requires Next.js.
+- **Base components:** `src/ui` (import from `./ui`): `Button` (also a toggle with
+  `pressed`), `IconButton` (needs a `label`), `Picker` (the native `<select>`, styled; a
+  custom menu is T140), `SelectList`, `Tabs`, `Toolbar`, `SideBadge`, `KindBadge`,
+  `CountPill`, and the icons.
+- **Keyboard:** every control is reachable with Tab and shows the focus ring. `SelectList`
+  and `Tabs` are one Tab stop each; arrows, Home and End move inside them
+  (`src/ui/keyboard.ts`, tested).
+- **Icons:** copied from Lucide into `src/ui/icons.tsx`, no dependency. Lucide's licence
+  (ISC, and MIT for icons from Feather) is `src/ui/icons-LICENSE.txt` and must stay with
+  them.
+
 ## Not decided here
 
 - Screen layout and navigation: T110 (comparison screen) and R0.4.
