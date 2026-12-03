@@ -95,6 +95,12 @@ impl Budget {
         Ok(())
     }
 
+    /// How many more files or folders [`Budget::file`] still counts.
+    #[cfg(unix)]
+    fn files_left(&self) -> usize {
+        self.max_files.saturating_sub(self.files)
+    }
+
     fn in_time(&self, path: &Path) -> Result<(), String> {
         if Instant::now() >= self.deadline {
             return Err(format!("{}: took too long to copy", path.display()));
@@ -833,7 +839,12 @@ impl View {
         create_dir(&common.join("objects"))?;
         create_dir(&common.join("objects").join("info"))?;
         #[cfg(unix)]
-        link_objects(&objects, &folders, &common.join("objects"), &mut budget)?;
+        link_objects(
+            &location.common,
+            &folders,
+            &common.join("objects"),
+            &mut budget,
+        )?;
         #[cfg(not(unix))]
         let _ = folders;
 
@@ -966,7 +977,12 @@ thread_local! {
 }
 
 /// Gives the view's object folder `to` the repository's object folders
-/// `folders` (checked by [`object_folders`]) of `objects`.
+/// `folders` (checked by [`object_folders`]) of `<common>/objects`.
+///
+/// `objects` is opened relative to the git folder `common`, itself opened
+/// without following a symlink: a `.git` or `objects` the agent swapped for
+/// a symlink since (to another repository on the same disk, or to one
+/// elsewhere to force the folder links) fails instead.
 ///
 /// Where hard links can be made, each folder is a private one of hard links
 /// to the files the repository's folder holds, made relative to folder
@@ -981,14 +997,16 @@ thread_local! {
 /// fall back to the live folders (an agent could make one fail on purpose).
 #[cfg(unix)]
 fn link_objects(
-    objects: &Path,
+    common: &Path,
     folders: &[String],
     to: &Path,
     budget: &mut Budget,
 ) -> Result<ObjectLinks, String> {
     let fail = |e: io::Error| e.to_string();
-    // `objects` was checked to be a real folder; one swapped since fails.
-    let from = Folder::open(objects).map_err(fail)?;
+    // `common` is canonical: no symlink above its last part.
+    let from = Folder::open(common)
+        .and_then(|common| common.folder(std::ffi::OsStr::new("objects")))
+        .map_err(fail)?;
     let into = Folder::open(to).map_err(fail)?;
     let how = object_links(&from, &into).map_err(fail)?;
     for name in folders {
@@ -1002,7 +1020,7 @@ fn link_objects(
             }
             ObjectLinks::Folders => {
                 let link = to.join(name);
-                std::os::unix::fs::symlink(objects.join(name), &link)
+                std::os::unix::fs::symlink(from.path().join(name), &link)
                     .map_err(|e| format!("{}: {e}", link.display()))?;
             }
         }
@@ -1041,7 +1059,11 @@ fn link_files(
     budget: &mut Budget,
 ) -> Result<(), String> {
     let fail = |e: io::Error| e.to_string();
-    for name in from.list().map_err(fail)? {
+    // At most what the budget still counts: past that it fails anyway.
+    let Some(names) = from.list(budget.files_left()).map_err(fail)? else {
+        return Err(format!("{}: too many files to copy", from.path().display()));
+    };
+    for name in names {
         let shown = from.path().join(&name);
         budget.file(&shown)?;
         if depth > 0 && from.stat(&name).map_err(fail)?.kind == Kind::Folder {

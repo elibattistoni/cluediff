@@ -134,8 +134,8 @@ impl OpenWorktree {
             let Some(folder) = self.folder(dir).map_err(cant)? else {
                 return Ok(None);
             };
-            match sys::list(folder) {
-                Ok(names) => Ok(Some(names.into_iter().collect())),
+            match sys::list(folder, usize::MAX) {
+                Ok(names) => Ok(Some(names.unwrap_or_default().into_iter().collect())),
                 Err(e) => Err(cant(e)),
             }
         }
@@ -403,9 +403,11 @@ impl Folder {
         self.folder(name)
     }
 
-    /// The names in the folder, without `.` and `..`.
-    pub(super) fn list(&self) -> io::Result<Vec<OsString>> {
-        sys::list(&self.fd).map_err(|e| with_path(&self.path, e))
+    /// The names in the folder, without `.` and `..`; `None` when it holds
+    /// more than `at_most` (the listing stops there, so a folder of millions
+    /// of entries never fills memory).
+    pub(super) fn list(&self, at_most: usize) -> io::Result<Option<Vec<OsString>>> {
+        sys::list(&self.fd, at_most).map_err(|e| with_path(&self.path, e))
     }
 
     /// What `name` is, without following a symlink.
@@ -759,8 +761,9 @@ mod sys {
         }
     }
 
-    /// The names in the open folder `folder`, without `.` and `..`.
-    pub(super) fn list(folder: &OwnedFd) -> io::Result<Vec<OsString>> {
+    /// The names in the open folder `folder`, without `.` and `..`; `None`
+    /// as soon as there are more than `at_most`.
+    pub(super) fn list(folder: &OwnedFd, at_most: usize) -> io::Result<Option<Vec<OsString>>> {
         // `fdopendir` takes over the descriptor it is given: a copy, so the
         // folder stays open for `openat`. The copy shares the read
         // position, so the listing starts with a rewind.
@@ -794,13 +797,16 @@ mod sys {
             if entry.is_null() {
                 let e = io::Error::last_os_error();
                 return match e.raw_os_error() {
-                    Some(0) => Ok(names),
+                    Some(0) => Ok(Some(names)),
                     _ => Err(e),
                 };
             }
             // SAFETY: `d_name` is a NUL-terminated name inside the entry.
             let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
             if name != b"." && name != b".." {
+                if names.len() == at_most {
+                    return Ok(None);
+                }
                 names.push(OsString::from_vec(name.to_vec()));
             }
         }
