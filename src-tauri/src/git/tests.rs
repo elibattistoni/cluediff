@@ -4404,7 +4404,11 @@ fn the_view_copy_stops_at_the_deadline_midway() {
     let budget = Budget::new(Instant::now() + Duration::from_millis(200));
     let err = View::of(&repo, budget).err().expect("past the deadline");
     assert!(err.contains("took too long"), "{err}");
-    assert!(err.contains("many"), "stopped among the refs: {err}");
+    // Inside `many`, at one of its refs, not at the folder itself.
+    assert!(
+        err.contains("many/r") || err.contains("many\\r"),
+        "stopped among the refs: {err}"
+    );
 }
 
 /// Git in the view ignores the object store's caches, which the repository
@@ -4708,8 +4712,18 @@ fn hard_linked_symlinks_are_never_read() {
     let s = sample();
     let outside = s.repo.parent().unwrap().join("outside-link");
     std::os::unix::fs::symlink("/private/target/name", &outside).unwrap();
-    // Links the symlink itself (`linkat` without following it).
-    fs::hard_link(&outside, s.agent.join("linked-link")).unwrap();
+    // Links the symlink itself (`linkat` without following it). Some file
+    // systems (e.g. HFS+) can't: nothing to test there.
+    if let Err(e) = fs::hard_link(&outside, s.agent.join("linked-link")) {
+        if matches!(
+            e.raw_os_error(),
+            Some(libc::EPERM | libc::ENOTSUP | libc::EOPNOTSUPP)
+        ) {
+            eprintln!("skipped: this file system can't hard-link a symlink: {e}");
+            return;
+        }
+        panic!("hard link to a symlink: {e}");
+    }
     assert!(
         fs::symlink_metadata(s.agent.join("linked-link"))
             .unwrap()
