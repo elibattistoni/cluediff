@@ -127,10 +127,14 @@ jobs:
           rustup default stable
           cargo --version
 
+      # One cache per runner image: ubuntu-latest and ubuntu-24.04 have
+      # different system libraries, and the cache holds compiled build
+      # scripts and proc macros.
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          key: ${{ matrix.os }}
 
       - name: Install npm packages
         run: npm ci
