@@ -61,8 +61,8 @@ export type DropdownAction =
   | { type: "move"; active: number }
   /** Pick this option and close; `keepDefault`: let the key do its usual job too (Tab). */
   | { type: "pick"; index: number; keepDefault?: boolean }
-  /** Close without picking. */
-  | { type: "close" };
+  /** Close without picking; `keepDefault`: let the key do its usual job too (Tab). */
+  | { type: "close"; keepDefault?: boolean };
 
 /** How far Page Up and Page Down move in a menu. */
 const PAGE = 10;
@@ -104,7 +104,8 @@ export function dropdownKey(
     }
   }
   const pick = (keepDefault?: boolean): DropdownAction =>
-    from === -1 ? { type: "close" } : { type: "pick", index: from, keepDefault };
+    // No active option (it left the list): close, and Tab still moves the focus.
+    from === -1 ? { type: "close", keepDefault } : { type: "pick", index: from, keepDefault };
   switch (event.key) {
     case "ArrowUp":
       return event.altKey ? pick() : { type: "move", active: from === -1 ? 0 : clamp(from - 1) };

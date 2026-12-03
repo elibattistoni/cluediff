@@ -116,6 +116,13 @@ describe("dropdownStep", () => {
     expect(state.open).toBe(false);
   });
 
+  it("lets Tab move the focus on when the active option left the list", () => {
+    // Shift+Tab is the same key ("Tab"), so it takes the same path.
+    const without = options.filter((o) => o.key !== "rev:agent/x");
+    const tab = dropdownStep(openOn("rev:agent/x"), key("Tab"), without, VALUE, true);
+    expect(tab).toEqual({ state: CLOSED, handled: false });
+  });
+
   it("does nothing when disabled or empty", () => {
     expect(dropdownStep(CLOSED, { type: "click" }, options, VALUE, false)).toEqual({
       state: CLOSED,

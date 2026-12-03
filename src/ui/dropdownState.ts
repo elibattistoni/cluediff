@@ -137,7 +137,7 @@ export function dropdownStep(
     case "pick":
       return { ...choose(options[action.index].key), handled: !action.keepDefault };
     case "close":
-      return { state: CLOSED, handled: true };
+      return { state: CLOSED, handled: !action.keepDefault };
   }
 }
 
