@@ -80,7 +80,9 @@ jobs:
         run: echo "$HOME/git-$GIT_VERSION/bin" >> "$GITHUB_PATH"
 
       # The Rust tests need git >= 2.45 (--no-lazy-fetch). With a built git,
-      # exactly that version, so the tests can't silently use another one.
+      # exactly that version, so the tests can't silently use another one,
+      # and the same major.minor as MIN_GIT_VERSION, so a changed minimum
+      # can't go untested.
       - name: Check git version
         shell: bash
         env:
@@ -89,9 +91,17 @@ jobs:
           out=$(git --version)
           echo "$out"
           echo "git: $(command -v git), helpers: $(git --exec-path)"
-          if [[ -n $EXPECTED_GIT && $out != "git version $EXPECTED_GIT" ]]; then
-            echo "::error::expected git $EXPECTED_GIT, found: $out"
-            exit 1
+          if [[ -n $EXPECTED_GIT ]]; then
+            if [[ $out != "git version $EXPECTED_GIT" ]]; then
+              echo "::error::expected git $EXPECTED_GIT, found: $out"
+              exit 1
+            fi
+            min=$(sed -nE 's/.*MIN_GIT_VERSION: \(u32, u32\) = \(([0-9]+), ([0-9]+)\);.*/\1.\2/p' \
+              src-tauri/src/git/runner.rs)
+            if [[ -z $min || $EXPECTED_GIT != "$min".* ]]; then
+              echo "::error::this run builds git $EXPECTED_GIT, but MIN_GIT_VERSION is ${min:-unreadable}"
+              exit 1
+            fi
           fi
           if [[ ! $out =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]]; then
             echo "::error::can't read the git version from: $out"
