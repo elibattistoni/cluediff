@@ -3672,6 +3672,10 @@ impl Tripwire {
 
     /// True when someone opened the FIFO (and the trap is reset).
     fn take(&self) -> bool {
+        // The helper records an open only after it returns, which can be
+        // after the git that opened the FIFO has exited (and git may open
+        // it more than once): give late records time to land first.
+        std::thread::sleep(Duration::from_millis(300));
         self.tripped
             .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
