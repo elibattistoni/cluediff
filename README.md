@@ -188,16 +188,21 @@ Decisions:
   private folders of hard links to their files, so git never reads its `info/alternates`,
   and a loose object or pack an agent swaps for a link or a FIFO once the view is built no
   longer reaches git: the private name still leads to the file that was checked. Each link
-  is made relative to folder handles without following a symlink, then checked to be a
-  regular file. Hard links stay on one disk: for a repository on another disk than
-  ClueDiff's private folder, or on one without hard links (exFAT, FAT), the view links the
-  repository's object folders instead, checked just before (see "Still open" below). That
-  choice depends only on the disks, never on one file: a file that can't be linked is an
-  error. Windows has no links without admin rights: git reads the object folder itself,
-  checked just before. A repository that borrows objects through alternates is
-  refused, and so is one with a format version or extension ClueDiff doesn't know (or a
-  version-1 extension in a version-0 repository, as git does). Nothing copied or linked
-  leads outside the repository: the metadata folders (`refs`, `reftable`, `info`,
+  is made relative to folder handles, from the git folder down, without following a
+  symlink (a `.git`, `objects` or object folder swapped for a link since fails), then
+  checked to be a regular file. A folder is listed only up to what the copy budget still
+  counts. Hard links stay on one disk: for a repository on another disk than ClueDiff's
+  private folder (on Linux, another mount: a bind mount of the same disk refuses them
+  too), or on one without hard links (exFAT, FAT), the view links the repository's object
+  folders instead, checked just before (see "Still open" below). That choice depends only
+  on the disks, never on one file: a file that can't be linked is an error. A repository
+  that holds ClueDiff's private folder (e.g. one whose worktree is the home folder) is
+  refused: the agent could change the view. Windows has no links without admin rights:
+  git reads the object folder itself, checked just before. A repository that borrows
+  objects through alternates is refused, and so is one with a format version or
+  extension ClueDiff doesn't know (or a version-1 extension in a version-0 repository,
+  as git does). Nothing copied or linked leads outside the repository: the metadata
+  folders (`refs`, `reftable`, `info`,
   `objects/info`, `worktrees`) must be real folders, not links; a reftable manifest
   (`tables.list`) may name only plain table files (git opens each name relative to the
   folder, so `../x` would lead outside), and the view writes its own; every entry of the
@@ -346,7 +351,8 @@ Decisions:
   The file list has no binary flag of its own.
 - **Temporary folders** live in one private folder per user: `cluediff-<uid>` in the
   user's cache folder on Unix (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or
-  `~/.cache` elsewhere; the system temp folder without a home folder), `cluediff` in the
+  `~/.cache` elsewhere; the system temp folder without a home folder, or when that path
+  holds a `:`, which git can't take in a list of object folders), `cluediff` in the
   temp folder on Windows. ClueDiff uses it only if it belongs to the user and is closed to
   others. The cache folder is usually on the same disk as the user's repositories, so a
   view can hard-link their object files; the system temp folder is in memory on many
@@ -505,7 +511,11 @@ The git core is a prototype:
 - A repository copied with hard links (`cp -al`, `rsync --link-dest`, some backup
   tools) can't be compared: its git metadata has more than one name, which ClueDiff
   refuses. `git clone --local` is fine: it hard-links only object files, which ClueDiff
-  never reads itself.
+  never reads itself. For the same reason, an object file that is also a name for a file
+  outside the repository is still given to git: an agent can hard-link another
+  repository's object file on the same disk into the object store, and git reads it like
+  its own (only a valid git object is readable this way; on macOS, even one the agent
+  can't read itself).
 - On Unix, a FIFO named `.gitignore` in the worktree blocks `git check-ignore` until its
   deadline (git opens ignore files without following symlinks, but waits on a FIFO): the
   comparison fails after 2 minutes. Nothing outside the worktree is read.
