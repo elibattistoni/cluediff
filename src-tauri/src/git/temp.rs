@@ -229,3 +229,25 @@ pub(crate) fn remove_stale_dirs(
     }
     removed
 }
+
+#[cfg(all(test, unix))]
+mod owner_tests {
+    use super::*;
+
+    /// Another user created the current user's private folder first, closed
+    /// (mode 0700) so that only the owner check can refuse it. Needs a second
+    /// user account, so it is ignored by default: CI creates that user and
+    /// the folder, then runs this test alone, with CLUEDIFF_FOREIGN_DIR set
+    /// to the folder's path.
+    #[test]
+    #[ignore = "needs a folder made by another user, see .github/workflows/ci.yml"]
+    fn the_private_folder_made_by_another_user_is_refused() {
+        let expected = std::env::var_os("CLUEDIFF_FOREIGN_DIR")
+            .expect("CLUEDIFF_FOREIGN_DIR must name the folder made by another user");
+        let path = std::env::temp_dir().join(private_dir_name());
+        assert_eq!(path, Path::new(&expected), "not the folder CI made");
+
+        let err = private_dir().expect_err("a folder owned by another user must be refused");
+        assert!(err.ends_with("owned by another user"), "{err}");
+    }
+}

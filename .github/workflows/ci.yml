@@ -1,5 +1,6 @@
 # Tests and build on macOS, Linux and Windows for every pull request to main,
-# plus one Linux run with the oldest git ClueDiff supports, built from source.
+# plus one Linux run with the oldest git ClueDiff supports, built from source,
+# and on Linux a test with a second user account (temporary folder owner).
 # Security: read-only token, no pull_request_target, actions pinned to commit
 # SHAs, checkout without stored credentials, downloads checked by sha256.
 name: CI
@@ -159,3 +160,30 @@ jobs:
 
       - name: Rust tests
         run: npm run test:rust
+
+      # The temporary folder's owner check needs a second user account. In a
+      # fresh shared temp folder, open to all users like /tmp (1777), it
+      # creates the runner user's private folder (cluediff-<uid>) first,
+      # closed (0700) so that only the owner check can refuse it, and the
+      # ignored test, pointed at that temp folder, must see it refused. On the
+      # Linux runner only, which has passwordless sudo. The test binary is
+      # already built by "Rust tests".
+      - name: Rust test of the temporary folder's owner check
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo useradd --no-create-home --shell /usr/sbin/nologin cluediff-other
+          parent=$(mktemp -d /tmp/cluediff-owner-XXXXXX)
+          chmod 1777 "$parent"
+          dir="$parent/cluediff-$(id -u)"
+          sudo -u cluediff-other mkdir -m 700 "$dir"
+          stat -c '%U %a %n' "$dir"
+          name=git::temp::owner_tests::the_private_folder_made_by_another_user_is_refused
+          # Only the test results are captured; build messages go to the log.
+          out=$(TMPDIR="$parent" CLUEDIFF_FOREIGN_DIR="$dir" cargo test \
+            --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact "$name") \
+            || { echo "$out"; exit 1; }
+          echo "$out"
+          if ! grep -Fxq "test $name ... ok" <<< "$out"; then
+            echo "::error::the owner-check test did not run"
+            exit 1
+          fi
