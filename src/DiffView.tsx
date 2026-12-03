@@ -78,6 +78,9 @@ const sideExtensions: Extension = [
   EditorView.theme({
     // Colours and sizes come from the design tokens (src/styles/tokens.css).
     "&": { backgroundColor: "var(--bg)", color: "var(--text)" },
+    // The Night Lens focus ring, inside the editor so the scroll area doesn't
+    // cut it; replaces CodeMirror's 1 px dotted outline.
+    "&.cm-focused": { outline: "2px solid var(--accent)", outlineOffset: "-2px" },
     ".cm-scroller": { font: "var(--text-code)" },
     ".cm-gutters": {
       backgroundColor: "var(--panel)",
