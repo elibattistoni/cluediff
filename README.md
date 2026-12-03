@@ -108,7 +108,7 @@ git 2.54.0, from commit `62030f7` plus this build's changes:
 | Command | What it runs |
 | --- | --- |
 | `npm test` | Frontend tests (Vitest). |
-| `npm run test:rust` | Rust tests (`cargo test`). They need `git` installed; they build sample repos in the system temp folder. |
+| `npm run test:rust` | Rust tests (`cargo test`). They need `git` installed; they build sample repos in the system temp folder, and ClueDiff's private folder in the user's cache folder (see "Temporary folders"). |
 | `npm run build` | Type check and frontend build. |
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
@@ -334,9 +334,13 @@ Decisions:
   makes, without the repository's attributes (`binary`, `-diff`): those are the
   repository's to set, and an agent could use them to keep a text change out of the diff.
   The file list has no binary flag of its own.
-- **Temporary folders** live in one private folder per user in the system temp folder
-  (`cluediff-<uid>` on Unix, where ClueDiff uses it only if it belongs to the user and is
-  closed to others). A snapshot folder lives as long as its comparison is kept (see the
+- **Temporary folders** live in one private folder per user: `cluediff-<uid>` in the
+  user's cache folder on Unix (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or
+  `~/.cache` elsewhere; the system temp folder without a home folder), `cluediff` in the
+  temp folder on Windows. ClueDiff uses it only if it belongs to the user and is closed to
+  others. The cache folder is usually on the same disk as the user's repositories, so a
+  view can hard-link their object files; the system temp folder is in memory on many
+  Linux systems. A snapshot folder lives as long as its comparison is kept (see the
   previews above) and is deleted when it is dropped, also on errors. Each preview marks
   it as used (an `in-use` file's time). Quitting the app drops every kept comparison
   (`RunEvent::Exit` in `lib.rs`, on the main thread). This cleanup is best effort: a

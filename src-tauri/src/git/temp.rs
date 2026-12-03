@@ -1,11 +1,12 @@
 //! ClueDiff's temporary folders.
 //!
-//! Everything lives in one private folder per user inside the system temp
-//! folder (`cluediff-<uid>` on Unix, `cluediff` on Windows, whose temp folder
-//! is already per user). On a shared `/tmp`, another user could create that
-//! folder first to read or swap what ClueDiff puts there, so ClueDiff uses it
-//! only if it is a real folder owned by the current user and closed to
-//! everyone else.
+//! Everything lives in one private folder per user: `cluediff-<uid>` in the
+//! user's cache folder on Unix (see [`private_base`]), `cluediff` in the
+//! system temp folder on Windows, which is already per user. Where that
+//! folder is shared (a `/tmp` without a home folder), another user could
+//! create it first to read or swap what ClueDiff puts there, so ClueDiff
+//! uses it only if it is a real folder owned by the current user and closed
+//! to everyone else.
 
 use std::fs;
 use std::io;
@@ -28,8 +29,43 @@ const IN_USE: &str = "in-use";
 /// The current user's private ClueDiff folder, created on first use.
 pub(crate) fn private_dir() -> Result<PathBuf, String> {
     static DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    DIR.get_or_init(|| ensure_private_dir(&std::env::temp_dir().join(private_dir_name())))
+    DIR.get_or_init(|| ensure_private_dir(&private_base().join(private_dir_name())))
         .clone()
+}
+
+/// Where the private folder lives. On Unix, the user's cache folder
+/// (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache`
+/// elsewhere): it is usually on the same disk as the user's repositories,
+/// so a view can hard-link their object files (see `view.rs`), which the
+/// system temp folder may not allow (on many Linux systems it is in
+/// memory). The system temp folder without a usable home folder, and on
+/// Windows.
+fn private_base() -> PathBuf {
+    #[cfg(unix)]
+    if let Some(cache) = user_cache_dir() {
+        // `~/.cache` may not exist yet: created closed to others, as the
+        // XDG specification asks.
+        let mut builder = private_dir_builder();
+        builder.recursive(true);
+        if builder.create(&cache).is_ok() {
+            return cache;
+        }
+    }
+    std::env::temp_dir()
+}
+
+/// The user's cache folder, if the environment names an absolute one.
+#[cfg(unix)]
+fn user_cache_dir() -> Option<PathBuf> {
+    let absolute = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    if cfg!(target_os = "macos") {
+        return absolute("HOME").map(|home| home.join("Library").join("Caches"));
+    }
+    absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))
 }
 
 #[cfg(unix)]
