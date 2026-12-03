@@ -177,6 +177,31 @@
   overflow: auto;
   /* CodeMirror's gutters stack at z-index 200: keep them under the menus. */
   isolation: isolate;
+  display: flex;
+  flex-direction: column;
+}
+
+/*
+ * A short diff still fills the pane: both sides, their line-number columns
+ * and the line between them run to the bottom instead of stopping after the
+ * last line.
+ */
+.merge > .cm-mergeView,
+.merge .cm-mergeViewEditors,
+.merge .cm-mergeViewEditor > .cm-editor,
+.merge .cm-editor > .cm-scroller {
+  flex: 1 0 auto;
+}
+
+/* CodeMirror tops its gutters; stretched, they reach the bottom too. */
+.merge .cm-editor > .cm-scroller {
+  align-items: stretch !important;
+}
+
+.merge > .cm-mergeView,
+.merge .cm-mergeViewEditor {
+  display: flex;
+  flex-direction: column;
 }
 
 /* File names in the list: the body font; cut with "…" when too long. */
