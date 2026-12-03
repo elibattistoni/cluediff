@@ -1,6 +1,7 @@
-# Tests and build on macOS, Linux and Windows for every pull request to main.
+# Tests and build on macOS, Linux and Windows for every pull request to main,
+# plus one Linux run with the oldest git ClueDiff supports, built from source.
 # Security: read-only token, no pull_request_target, actions pinned to commit
-# SHAs, checkout without stored credentials.
+# SHAs, checkout without stored credentials, downloads checked by sha256.
 name: CI
 
 on:
@@ -20,25 +21,90 @@ concurrency:
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
+    name: test (${{ matrix.os }}${{ matrix.git && format(', git {0}', matrix.git) || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
+        # Empty: the runner's own git. A version: git built from source.
+        git: ['']
+        include:
+          # The oldest git ClueDiff supports: keep it in step with
+          # MIN_GIT_VERSION in src-tauri/src/git/runner.rs. The sha256 is
+          # kernel.org's, from its sha256sums.asc. A fixed Ubuntu version,
+          # so the cached git always matches the system libraries it uses.
+          - os: ubuntu-24.04
+            git: '2.45.4'
+            git-sha256: 93f82ed1cab772acf3167db3be2bd2e54876e0ab53c6a9af744940752b961d88
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The Rust tests need git >= 2.45 (--no-lazy-fetch).
+      # Raise the build number in the key whenever "Build git" changes
+      # (options, packages), so runs don't keep the old build.
+      - name: Cache git ${{ matrix.git }}
+        if: matrix.git
+        id: git-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/git-${{ matrix.git }}
+          key: git-build1-${{ matrix.git }}-${{ matrix.git-sha256 }}-${{ matrix.os }}-${{ runner.arch }}
+
+      # Only the tarball whose sha256 is written above is built. Same
+      # transports as a distribution's git (curl for http), no GUI, no
+      # translations.
+      - name: Build git ${{ matrix.git }}
+        if: matrix.git && steps.git-cache.outputs.cache-hit != 'true'
+        env:
+          GIT_VERSION: ${{ matrix.git }}
+          GIT_SHA256: ${{ matrix.git-sha256 }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libcurl4-openssl-dev libexpat1-dev zlib1g-dev
+          cd "$RUNNER_TEMP"
+          curl -fsSLo git.tar.xz \
+            "https://www.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.xz"
+          echo "$GIT_SHA256  git.tar.xz" | sha256sum -c -
+          tar -xJf git.tar.xz
+          cd "git-$GIT_VERSION"
+          make -j"$(nproc)" prefix="$HOME/git-$GIT_VERSION" \
+            NO_TCLTK=1 NO_GETTEXT=1 install
+
+      - name: Use git ${{ matrix.git }}
+        if: matrix.git
+        env:
+          GIT_VERSION: ${{ matrix.git }}
+        run: echo "$HOME/git-$GIT_VERSION/bin" >> "$GITHUB_PATH"
+
+      # The Rust tests need git >= 2.45 (--no-lazy-fetch). With a built git,
+      # exactly that version, so the tests can't silently use another one,
+      # and the same major.minor as MIN_GIT_VERSION, so a changed minimum
+      # can't go untested.
       - name: Check git version
         shell: bash
+        env:
+          EXPECTED_GIT: ${{ matrix.git }}
         run: |
           out=$(git --version)
           echo "$out"
+          echo "git: $(command -v git), helpers: $(git --exec-path)"
+          if [[ -n $EXPECTED_GIT ]]; then
+            if [[ $out != "git version $EXPECTED_GIT" ]]; then
+              echo "::error::expected git $EXPECTED_GIT, found: $out"
+              exit 1
+            fi
+            min=$(sed -nE 's/.*MIN_GIT_VERSION: \(u32, u32\) = \(([0-9]+), ([0-9]+)\);.*/\1.\2/p' \
+              src-tauri/src/git/runner.rs)
+            if [[ -z $min || $EXPECTED_GIT != "$min".* ]]; then
+              echo "::error::this run builds git $EXPECTED_GIT, but MIN_GIT_VERSION is ${min:-unreadable}"
+              exit 1
+            fi
+          fi
           if [[ ! $out =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]]; then
             echo "::error::can't read the git version from: $out"
             exit 1
@@ -73,10 +139,14 @@ jobs:
           rustup default stable
           cargo --version
 
+      # One cache per runner image: ubuntu-latest and ubuntu-24.04 have
+      # different system libraries, and the cache holds compiled build
+      # scripts and proc macros.
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          key: ${{ matrix.os }}
 
       - name: Install npm packages
         run: npm ci
