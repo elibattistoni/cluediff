@@ -333,37 +333,61 @@ impl OpenWorktree {
 /// `format` (`sha1` or `sha256`): the hash of `blob <len>\0` and the bytes.
 /// An `InvalidData` error when `content` doesn't hold exactly `len` bytes
 /// (a file that changed while being read).
+///
+/// SHA-1 detects collision attacks, as git's own SHA-1 does: content
+/// crafted to share its id with other content (which would then look
+/// unchanged) is an error, never an id.
 pub(super) fn blob_id(format: &str, len: u64, content: &mut impl Read) -> io::Result<String> {
-    use sha1::Digest;
-    fn run<D: Digest>(len: u64, content: &mut impl Read) -> io::Result<String> {
-        let mut hasher = D::new();
-        hasher.update(format!("blob {len}\0").as_bytes());
-        let mut buf = vec![0; 64 * 1024];
-        let mut read = 0u64;
-        let mut limited = content.take(len.saturating_add(1));
-        loop {
-            let n = match limited.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e),
-            };
-            hasher.update(&buf[..n]);
-            read += n as u64;
+    let header = format!("blob {len}\0");
+    let hash = match format {
+        "sha256" => {
+            use sha2::Digest;
+            let mut hasher = sha2::Sha256::new();
+            hasher.update(header.as_bytes());
+            read_exactly(len, content, |chunk| hasher.update(chunk))?;
+            hasher.finalize().to_vec()
         }
-        if read != len {
-            return Err(io::ErrorKind::InvalidData.into());
+        _ => {
+            use sha1_checked::Digest;
+            let mut hasher = sha1_checked::Sha1::new();
+            Digest::update(&mut hasher, header.as_bytes());
+            read_exactly(len, content, |chunk| Digest::update(&mut hasher, chunk))?;
+            let result = hasher.try_finalize();
+            if result.has_collision() {
+                return Err(io::Error::other(
+                    "looks like part of a SHA-1 collision attack; not compared",
+                ));
+            }
+            result.hash().to_vec()
         }
-        Ok(hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect())
+    };
+    Ok(hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Feeds exactly `len` bytes of `content` to `consume`; `InvalidData` when
+/// it holds fewer or more.
+fn read_exactly(
+    len: u64,
+    content: &mut impl Read,
+    mut consume: impl FnMut(&[u8]),
+) -> io::Result<()> {
+    let mut buf = vec![0; 64 * 1024];
+    let mut read = 0u64;
+    let mut limited = content.take(len.saturating_add(1));
+    loop {
+        let n = match limited.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        consume(&buf[..n]);
+        read += n as u64;
     }
-    match format {
-        "sha256" => run::<sha2::Sha256>(len, content),
-        _ => run::<sha1::Sha1>(len, content),
+    if read != len {
+        return Err(io::ErrorKind::InvalidData.into());
     }
+    Ok(())
 }
 
 /// `path` as its folder and its name; `None` for an empty or unusual path.

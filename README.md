@@ -236,9 +236,11 @@ Decisions:
   becomes a tree without touching the repository. Git never opens a worktree file: git
   would hash a file by its path, following a symlink (or a folder swapped for one) that
   an agent puts there mid-way. ClueDiff computes each file's git id itself (`blob <size>`,
-  a NUL, the bytes; SHA-1 or SHA-256 as the repository uses, with RustCrypto's `sha1` and
-  `sha2`), from the file it opened through folder handles (see below), without clean
-  filters. Git only says which ids the repository already has. New content is read
+  a NUL, the bytes; SHA-1 or SHA-256 as the repository uses, with RustCrypto's
+  `sha1-checked` and `sha2`), from the file it opened through folder handles (see below),
+  without clean filters. SHA-1 detects collision attacks, as git's own SHA-1 does: a file
+  crafted to share its id with other content fails the comparison instead of looking
+  unchanged. Git only says which ids the repository already has. New content is read
   again the same way and copied into private staging files that one git call writes as
   objects, so many new files cost one git process; files over 5 MiB too, streamed, never
   held in memory. Git's id for each copy must be the id ClueDiff computed: a file that

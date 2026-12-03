@@ -27,9 +27,11 @@ serde_json = "1"
 rfd = { version = "=0.18.0", default-features = false, features = ["gtk3"] }
 # Git's object ids of worktree files, computed by ClueDiff from files it
 # opened itself, so git never opens worktree files by path (RustCrypto;
-# sha2 is already in Cargo.lock through Tauri's dependencies).
-sha1 = { version = "0.11", default-features = false }
+# sha2 is already in Cargo.lock through Tauri's dependencies). SHA-1 with
+# collision detection, as git itself uses it: a file crafted to collide
+# with another fails instead of taking that file's id.
 sha2 = { version = "0.11", default-features = false }
+sha1-checked = { version = "=0.10.0", default-features = false }
 
 # Unix system calls for safe file reads (no-follow, non-blocking opens),
 # killing git's whole process group, and the user id of the private temp
