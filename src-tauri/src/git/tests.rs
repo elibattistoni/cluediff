@@ -4664,3 +4664,54 @@ fn ignored_names_with_wildcards_stay_ignored() {
         "{listed:?}"
     );
 }
+
+/// Git metadata an agent can write (a main worktree's `.git` folder) is
+/// never read through a second name: a hard-linked index or ref fails the
+/// comparison instead of copying a file that may live outside.
+#[cfg(unix)]
+#[test]
+fn hard_linked_git_metadata_is_never_read() {
+    let s = sample();
+    let outside = s.repo.parent().unwrap();
+    fs::hard_link(s.repo.join(".git/index"), outside.join("index-elsewhere")).unwrap();
+    let err = compare(&s.repo, &rev("main"), &wt(&s.repo))
+        .err()
+        .expect("a hard-linked index is refused");
+    assert!(err.contains("more than one name"), "{err}");
+    fs::remove_file(outside.join("index-elsewhere")).unwrap();
+    compare(&s.repo, &rev("main"), &wt(&s.repo)).unwrap();
+
+    fs::hard_link(
+        s.repo.join(".git/refs/heads/main"),
+        outside.join("ref-elsewhere"),
+    )
+    .unwrap();
+    let err = list_branches(&s.repo).unwrap_err();
+    assert!(err.contains("more than one name"), "{err}");
+}
+
+/// A hard link to a symlink would show the target of a symlink outside the
+/// worktree: it is left out and named, like a hard-linked file.
+#[cfg(unix)]
+#[test]
+fn hard_linked_symlinks_are_never_read() {
+    let s = sample();
+    let outside = s.repo.parent().unwrap().join("outside-link");
+    std::os::unix::fs::symlink("/private/target/name", &outside).unwrap();
+    // Links the symlink itself (`linkat` without following it).
+    fs::hard_link(&outside, s.agent.join("linked-link")).unwrap();
+    assert!(
+        fs::symlink_metadata(s.agent.join("linked-link"))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "sanity: the hard link is to the symlink itself"
+    );
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(c.linked_files().b, ["linked-link"]);
+    let listed = summary(c.files());
+    assert!(
+        !listed.iter().any(|l| l.contains("linked-link")),
+        "{listed:?}"
+    );
+}

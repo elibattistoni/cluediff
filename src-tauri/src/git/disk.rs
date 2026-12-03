@@ -46,8 +46,8 @@ pub(super) struct Stat {
     pub(super) len: u64,
     /// The owner's execute bit, the one git looks at (never set on Windows).
     pub(super) executable: bool,
-    /// How many names (hard links) the file has. Only a file with exactly
-    /// one is read. Always 1 on Windows, where std can't tell (a known
+    /// How many names (hard links) the entry has. Only a file or symlink
+    /// with exactly one is read. Always 1 on Windows, where std can't tell (a known
     /// limit).
     pub(super) links: u64,
     id: FileId,

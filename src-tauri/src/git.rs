@@ -850,8 +850,8 @@ impl Comparison {
         }
     }
 
-    /// Each side's files with more than one name (hard links): never read,
-    /// since one can be a file outside the worktree. A tracked one keeps the
+    /// Each side's files and symlinks with more than one name (hard links):
+    /// never read, since one can be a file outside the worktree. A tracked one keeps the
     /// content the index has; an untracked one is left out.
     pub fn linked_files(&self) -> PerSide {
         let labels = |side: &Resolved| side.linked.iter().map(|p| label(p)).collect();
@@ -2097,7 +2097,8 @@ fn add_from_disk(
         return Ok(OnDiskAs::Absent);
     };
     let entry = match stat.kind {
-        Kind::File if stat.links != 1 => return Ok(OnDiskAs::Linked),
+        // A hard link to a symlink would show another symlink's target.
+        Kind::File | Kind::Symlink if stat.links != 1 => return Ok(OnDiskAs::Linked),
         Kind::Symlink => Entry {
             mode: "120000",
             source: Source::Bytes(path_bytes(&disk.read_link(&native)?)),
@@ -2119,7 +2120,7 @@ enum OnDiskAs {
     Absent,
     /// A file or symlink, now an entry.
     Added,
-    /// A file with more than one name: not added.
+    /// A file or symlink with more than one name: not added.
     Linked,
     /// A folder or a special file: not added.
     Other,

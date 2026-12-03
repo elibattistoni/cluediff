@@ -367,7 +367,12 @@ fn copy_capped(from: &Path, to: &Path, budget: &mut Budget) -> Result<(), String
 }
 
 /// The regular file `from`, opened without following a symlink or waiting
-/// on a pipe, and its size; `None` when it doesn't exist.
+/// on a pipe, and its size; `None` when it doesn't exist. A file with more
+/// than one name (a hard link) is an error: an agent can write in a main
+/// worktree's `.git` folder, and a hard link there can be another name for
+/// a file outside it. Git writes these files under a new name and renames
+/// them, so it never leaves one with a second name (Unix; Windows can't
+/// tell, see `disk.rs`).
 fn open_regular(from: &Path) -> Result<Option<(fs::File, u64)>, String> {
     let failed = |e: io::Error| format!("{}: {e}", from.display());
     match fs::symlink_metadata(from) {
@@ -387,6 +392,16 @@ fn open_regular(from: &Path) -> Result<Option<(fs::File, u64)>, String> {
     let meta = file.metadata().map_err(failed)?;
     if !meta.is_file() {
         return Err(format!("{}: not a regular file", from.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(format!(
+                "{}: has more than one name (a hard link); ClueDiff doesn't read it",
+                from.display()
+            ));
+        }
     }
     Ok(Some((file, meta.len())))
 }

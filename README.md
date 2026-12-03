@@ -385,10 +385,12 @@ Decisions:
   open another file or the device. Every file read is checked to be the one listed
   before (same file id), since an agent may be changing files while ClueDiff reads. A
   hard link is no symlink: a worktree file can be another name for a file outside the
-  worktree, and no open can tell them apart. So on Unix a file with more than one name
-  is never read, even if it gains the second name after it was listed: a tracked one
-  keeps the content the index has, an untracked one is left out, and the page names both
-  under "Not compared". In a preview, files over 5 MiB come back as "too large", binary
+  worktree, and no open can tell them apart. So on Unix a file or symlink with more than
+  one name is never read, even if it gains the second name after it was listed: a
+  tracked one keeps the content the index has, an untracked one is left out, and the
+  page names both under "Not compared". Git metadata copied from the repository (index,
+  `HEAD`, refs, `info/exclude`) with more than one name fails the comparison: git never
+  leaves one so, and an agent can write in a main worktree's `.git` folder. In a preview, files over 5 MiB come back as "too large", binary
   files as "binary".
 
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main
