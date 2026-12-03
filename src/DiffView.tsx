@@ -19,6 +19,7 @@ import {
   visibleText,
 } from "./compare";
 import { styleNonce } from "./cspNonce";
+import { SideBadge } from "./ui";
 
 const changedWord = Decoration.mark({ class: "wl-changedWord" });
 
@@ -178,11 +179,11 @@ function describe(kind: "missing" | "text" | "binary" | "tooLarge"): string {
   return kind === "missing" ? "not in this side" : "text";
 }
 
-function SideHeader({ label, path, missing }: { label: string; path: string; missing: boolean }) {
+function SideHeader({ label, path, missing }: { label: "A" | "B"; path: string; missing: boolean }) {
   return (
     <div className="diff-header">
-      <span className="side-badge">{label}</span>
-      <span className="path">{visibleText(path)}</span>
+      <SideBadge side={label} />
+      <span className="path muted">{visibleText(path)}</span>
       {missing && <span className="muted"> (not in {label})</span>}
     </div>
   );
