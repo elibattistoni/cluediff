@@ -29,8 +29,24 @@ const IN_USE: &str = "in-use";
 /// The current user's private ClueDiff folder, created on first use.
 pub(crate) fn private_dir() -> Result<PathBuf, String> {
     static DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    DIR.get_or_init(|| ensure_private_dir(&private_base().join(private_dir_name())))
-        .clone()
+    DIR.get_or_init(|| {
+        let base = private_base();
+        if !fit_for_git(&base) {
+            return Err(format!(
+                "temporary folder {}: its path holds a character git can't take in a list \
+                 of folders (a newline, or `{}`)",
+                base.display(),
+                LIST_SEPARATOR as char
+            ));
+        }
+        let dir = ensure_private_dir(&base.join(private_dir_name()))?;
+        // One path for every use: the folder checked is the one used, even
+        // if a symlink above it changes later.
+        #[cfg(unix)]
+        let dir = fs::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(dir)
+    })
+    .clone()
 }
 
 /// Where the private folder lives. On Unix, the user's cache folder
@@ -71,12 +87,19 @@ fn user_cache_dir() -> Option<PathBuf> {
     cache.filter(|cache| fit_for_git(cache))
 }
 
-/// False for a folder whose path holds `:`: git takes lists of object
-/// folders separated by `:` (`GIT_ALTERNATE_OBJECT_DIRECTORIES`), so a
-/// comparison's object folder in it couldn't be passed on.
-#[cfg(unix)]
+/// What separates the folders in git's lists of them (`PATH`-style).
+const LIST_SEPARATOR: u8 = if cfg!(windows) { b';' } else { b':' };
+
+/// False for a folder whose path git couldn't be given: one holding the
+/// list separator (git takes lists of object folders,
+/// `GIT_ALTERNATE_OBJECT_DIRECTORIES`) or a newline (`git hash-object
+/// --stdin-paths` reads one path per line).
 pub(crate) fn fit_for_git(path: &Path) -> bool {
-    !path.as_os_str().as_encoded_bytes().contains(&b':')
+    !path
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .any(|&b| b == LIST_SEPARATOR || b == b'\n')
 }
 
 #[cfg(unix)]

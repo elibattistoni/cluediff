@@ -3988,13 +3988,17 @@ fn the_view_hard_links_the_object_files() {
     assert!(private_dir().unwrap().starts_with(&cache), "{cache:?}");
 }
 
-/// A cache folder whose path holds `:` isn't used: git couldn't be given
-/// the object folders of a comparison made in it.
+/// A cache folder whose path holds `:` or a newline isn't used: git
+/// couldn't be given the object folders of a comparison made in it.
 #[cfg(unix)]
 #[test]
 fn a_cache_folder_with_a_colon_is_not_used() {
     assert!(fit_for_git(Path::new("/home/me/.cache")));
     assert!(!fit_for_git(Path::new("/home/me/a:b/.cache")));
+    assert!(!fit_for_git(Path::new("/home/me/a\nb/.cache")));
+    // The private folder is used by its resolved path.
+    let private = private_dir().unwrap();
+    assert_eq!(fs::canonicalize(&private).unwrap(), private);
 }
 
 /// Where hard links can't be made, the view links the repository's folders,
