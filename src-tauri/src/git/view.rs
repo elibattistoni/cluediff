@@ -981,10 +981,14 @@ thread_local! {
 /// Gives the view's object folder `to` the repository's object folders
 /// `folders` (checked by [`object_folders`]) of `<common>/objects`.
 ///
-/// `objects` is opened relative to the git folder `common`, itself opened
-/// without following a symlink: a `.git` or `objects` the agent swapped for
-/// a symlink since (to another repository on the same disk, or to one
-/// elsewhere to force the folder links) fails instead.
+/// `common` (canonical, so free of symlinks when the repository was found)
+/// is opened one part at a time from `/` without following a symlink, and
+/// `objects` relative to it: a `.git`, a folder above it (e.g. the
+/// superproject's `.git/modules` of a submodule) or `objects` the agent
+/// swapped for a symlink since (to another repository on the same disk, or
+/// to one elsewhere to force the folder links) fails instead. An `objects`
+/// on another disk than its git folder (something mounted there) is
+/// refused too.
 ///
 /// Where hard links can be made, each folder is a private one of hard links
 /// to the files the repository's folder holds, made relative to folder
@@ -1005,10 +1009,16 @@ fn link_objects(
     budget: &mut Budget,
 ) -> Result<ObjectLinks, String> {
     let fail = |e: io::Error| e.to_string();
-    // `common` is canonical: no symlink above its last part.
-    let from = Folder::open(common)
-        .and_then(|common| common.folder(std::ffi::OsStr::new("objects")))
+    let git_folder = Folder::open_without_links(common).map_err(fail)?;
+    let from = git_folder
+        .folder(std::ffi::OsStr::new("objects"))
         .map_err(fail)?;
+    if from.device().map_err(fail)? != git_folder.device().map_err(fail)? {
+        return Err(format!(
+            "{}: on another disk than its git folder; ClueDiff doesn't open such repositories",
+            from.path().display()
+        ));
+    }
     let into = Folder::open(to).map_err(fail)?;
     let how = object_links(&from, &into).map_err(fail)?;
     for name in folders {
@@ -1394,11 +1404,12 @@ mod tests {
     #[test]
     fn refuses_a_git_folder_swapped_for_a_link() {
         let tmp = TempDir::new("cluediff-test").unwrap();
-        let (theirs, _) = store(tmp.path(), "other");
-        let (common, view) = store(tmp.path(), "repo");
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let (theirs, _) = store(&root, "other");
+        let (common, view) = store(&root, "repo");
         let linked = link_objects(&common, &folders(), &view, &mut budget());
         assert_eq!(linked, Ok(ObjectLinks::Files), "sanity");
-        let (common, view) = store(tmp.path(), "swapped");
+        let (common, view) = store(&root, "swapped");
         fs::remove_dir_all(&common).unwrap();
         std::os::unix::fs::symlink(&theirs, &common).unwrap();
         let linked = link_objects(&common, &folders(), &view, &mut budget());
@@ -1411,14 +1422,19 @@ mod tests {
     #[test]
     fn refuses_object_folders_swapped_for_links() {
         let tmp = TempDir::new("cluediff-test").unwrap();
-        let elsewhere = tmp.path().join("elsewhere");
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let elsewhere = root.join("elsewhere");
         fs::create_dir(&elsewhere).unwrap();
         fs::write(elsewhere.join("cdef"), "not an object").unwrap();
         for (n, swapped) in ["objects", "objects/ab", "objects/pack/multi-pack-index.d"]
             .into_iter()
             .enumerate()
         {
-            let (common, view) = store(tmp.path(), &format!("repo-{n}"));
+            let (common, view) = store(&root, &format!("repo-{n}"));
+            let linked = link_objects(&common, &folders(), &view, &mut budget());
+            assert_eq!(linked, Ok(ObjectLinks::Files), "sanity");
+            let view = root.join(format!("view-again-{n}"));
+            fs::create_dir(&view).unwrap();
             fs::remove_dir_all(common.join(swapped)).unwrap();
             std::os::unix::fs::symlink(&elsewhere, common.join(swapped)).unwrap();
             let linked = link_objects(&common, &folders(), &view, &mut budget());

@@ -384,6 +384,27 @@ impl Folder {
         })
     }
 
+    /// Opens the folder at the absolute path `path` one part at a time from
+    /// `/`, following no symlink on the way: for a path found free of them
+    /// (canonical), a part swapped for one since fails instead of leading
+    /// elsewhere.
+    pub(super) fn open_without_links(path: &Path) -> io::Result<Self> {
+        use std::path::Component;
+        let refused = || with_path(path, io::ErrorKind::InvalidInput.into());
+        let mut parts = path.components();
+        if parts.next() != Some(Component::RootDir) {
+            return Err(refused());
+        }
+        let mut folder = Self::open(Path::new("/"))?;
+        for part in parts {
+            let Component::Normal(name) = part else {
+                return Err(refused());
+            };
+            folder = folder.folder(name)?;
+        }
+        Ok(folder)
+    }
+
     /// The path the folder was opened at (for messages).
     pub(super) fn path(&self) -> &Path {
         &self.path
