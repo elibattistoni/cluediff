@@ -137,6 +137,8 @@ pub(crate) struct Git {
     /// Any output on stderr fails the call (see [`Git::fail_on_stderr`]),
     /// except lines this accepts.
     fail_on_stderr: Option<fn(&str) -> bool>,
+    /// Exit codes that count as success.
+    success_codes: &'static [i32],
 }
 
 impl Git {
@@ -151,6 +153,7 @@ impl Git {
             deadline: None,
             max_output: MAX_OUTPUT,
             fail_on_stderr: None,
+            success_codes: &[0],
         }
     }
 
@@ -201,6 +204,13 @@ impl Git {
     /// Fails the call when git writes anything to stderr, even if it exits
     /// with success: some git commands report a problem (e.g. an object they
     /// couldn't read) and carry on with part of the result.
+    /// Exit codes that count as success, for a command that also answers
+    /// with its exit code (e.g. `check-ignore`: 1 when nothing matched).
+    pub(crate) fn success_codes(mut self, codes: &'static [i32]) -> Self {
+        self.success_codes = codes;
+        self
+    }
+
     pub(crate) fn fail_on_stderr(mut self) -> Self {
         self.fail_on_stderr = Some(|_| false);
         self
@@ -354,7 +364,10 @@ impl Git {
                 .lines()
                 .any(|line| !line.is_empty() && !harmless(line))
         });
-        if !status.success() || complained {
+        let succeeded = status
+            .code()
+            .is_some_and(|code| self.success_codes.contains(&code));
+        if !succeeded || complained {
             return Err(format!(
                 "git {name} failed: {}",
                 String::from_utf8_lossy(&stderr.bytes).trim()

@@ -836,8 +836,8 @@ impl View {
         self.git_in(self.tmp.path())
     }
 
-    /// Git in this view, run in `dir` (e.g. a worktree, to hash its files
-    /// by path).
+    /// Git in this view, run in `dir` (e.g. a worktree, to match its ignore
+    /// rules).
     pub(crate) fn git_in(&self, dir: &Path) -> Git {
         self.git_with(dir, &self.git_dir)
     }

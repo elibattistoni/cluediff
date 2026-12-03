@@ -1251,7 +1251,7 @@ fn never_fetches_missing_objects() {
     let side = || Resolved {
         tree: tree.clone(),
         snapshot: None,
-        unchecked: HashSet::new(),
+        nested: Vec::new(),
         disk: None,
     };
     let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
@@ -1663,34 +1663,68 @@ fn commit_fields_stay_in_place() {
 fn reads_only_the_file_that_was_checked() {
     let tmp = TempDir::new("cluediff-test").unwrap();
     let dir = fs::canonicalize(tmp.path()).unwrap();
-    let file = dir.join("f.txt");
-    write(&file, "real\n");
-    let checked = fs::symlink_metadata(&file).unwrap();
-    assert_eq!(read_checked(&dir, &file, &checked, 100).unwrap(), b"real\n");
+    let mut wt = OpenWorktree::open(&dir).unwrap();
+    let file = Path::new("f.txt");
+    write(&dir.join(file), "real\n");
+    let checked = wt.stat(file).unwrap().unwrap();
+    assert_eq!(wt.read(file, &checked, 100).unwrap(), b"real\n");
     // Only `cap + 1` bytes are read.
-    assert_eq!(read_checked(&dir, &file, &checked, 2).unwrap(), b"rea");
+    assert_eq!(wt.read(file, &checked, 2).unwrap(), b"rea");
 
     // Replaced by another file after the check.
     write(&dir.join("other.txt"), "other\n");
-    fs::rename(dir.join("other.txt"), &file).unwrap();
-    assert!(read_checked(&dir, &file, &checked, 100).is_err());
+    fs::rename(dir.join("other.txt"), dir.join(file)).unwrap();
+    assert!(wt.read(file, &checked, 100).is_err());
 
     // Replaced by a symlink to a file outside.
-    let checked = fs::symlink_metadata(&file).unwrap();
+    let checked = wt.stat(file).unwrap().unwrap();
     write(&dir.join("secret.txt"), "secret\n");
-    fs::remove_file(&file).unwrap();
-    std::os::unix::fs::symlink(dir.join("secret.txt"), &file).unwrap();
-    assert!(read_checked(&dir, &file, &checked, 100).is_err());
+    fs::remove_file(dir.join(file)).unwrap();
+    std::os::unix::fs::symlink(dir.join("secret.txt"), dir.join(file)).unwrap();
+    assert!(wt.read(file, &checked, 100).is_err());
 
     // A FIFO doesn't block the read.
     let fifo = dir.join("fifo");
     let c_path = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
     // SAFETY: valid NUL-terminated path.
     assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
-    let checked = fs::symlink_metadata(&fifo).unwrap();
+    let checked = wt.stat(Path::new("fifo")).unwrap().unwrap();
+    assert_eq!(checked.kind, Kind::Other);
     let start = Instant::now();
-    assert!(read_checked(&dir, &fifo, &checked, 100).is_err());
+    assert!(wt.read(Path::new("fifo"), &checked, 100).is_err());
     assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+/// A folder of the path swapped for a symlink after the file was checked
+/// is never followed, even to the very same file (a hard link of it,
+/// outside the worktree): every part is opened from the folder before it,
+/// without following a symlink.
+#[cfg(unix)]
+#[test]
+fn never_follows_a_folder_swapped_for_a_symlink() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let dir = base.join("worktree");
+    write(&dir.join("sub/f.txt"), "inside\n");
+    let file = Path::new("sub/f.txt");
+    let checked = OpenWorktree::open(&dir)
+        .unwrap()
+        .stat(file)
+        .unwrap()
+        .unwrap();
+
+    // `sub` now points outside, to a folder holding the same file.
+    let outside = base.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::hard_link(dir.join(file), outside.join("f.txt")).unwrap();
+    fs::remove_dir_all(dir.join("sub")).unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("sub")).unwrap();
+
+    let mut wt = OpenWorktree::open(&dir).unwrap();
+    let err = wt.read(file, &checked, 100).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+    assert_eq!(wt.stat(file).unwrap().map(|s| s.kind), None);
+    assert_eq!(wt.list(Path::new("sub")).unwrap(), None);
 }
 
 // --- Review round 2 (PR #7) -----------------------------------------------
@@ -1825,7 +1859,8 @@ fn changed_submodules_are_never_hidden() {
 }
 
 /// New content swapped for a symlink after the file was checked never
-/// enters the snapshot: ClueDiff reads it itself, with its checks.
+/// enters the snapshot: ClueDiff reads it itself, through folder handles,
+/// large files included, which git used to hash by path.
 #[cfg(unix)]
 #[test]
 fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
@@ -1835,80 +1870,88 @@ fn new_content_swapped_for_a_symlink_never_enters_the_snapshot() {
     let objects = s.tmp.path().join("objects");
     fs::create_dir(&objects).unwrap();
     let (_, view) = open(&s.agent).unwrap();
-
-    let checked_then_swapped = |name: &str, content: Vec<u8>| {
-        let file = s.agent.join(name);
-        write(&file, content);
-        let meta = fs::symlink_metadata(&file).unwrap();
-        fs::remove_file(&file).unwrap();
-        std::os::unix::fs::symlink(&outside, &file).unwrap();
+    let worktree = fs::canonicalize(&s.agent).unwrap();
+    let mut disk = OpenWorktree::open(&worktree).unwrap();
+    let entry = |disk: &mut OpenWorktree, name: &str| {
+        let stat = disk.stat(Path::new(name)).unwrap().unwrap();
         BTreeMap::from([(
             name.as_bytes().to_vec(),
             Entry {
                 mode: "100644",
                 source: Source::File(OnDisk {
                     native: PathBuf::from(name),
-                    meta,
+                    stat,
                 }),
             },
         )])
     };
+    let checked_then_swapped = |disk: &mut OpenWorktree, name: &str, content: Vec<u8>| {
+        let file = s.agent.join(name);
+        write(&file, content);
+        let entries = entry(disk, name);
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&outside, &file).unwrap();
+        entries
+    };
 
-    let entries = checked_then_swapped("swap.txt", b"inside\n".to_vec());
-    let err = hash_entries(&view, &s.agent, &objects, &entries).unwrap_err();
+    let entries = checked_then_swapped(&mut disk, "swap.txt", b"inside\n".to_vec());
+    let err = hash_entries(&view, &mut disk, &objects, &entries).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
     assert!(tree_state(&objects).is_empty(), "nothing was written");
 
-    // Too large to preview, so hashed by path: what git read is small, so
-    // the file changed (here: swapped for a symlink to a small file).
+    // Too large to preview: read by ClueDiff too.
     let big = vec![b'x'; MAX_FILE_SIZE as usize + 1];
-    let entries = checked_then_swapped("big.bin", big);
-    let err = hash_entries(&view, &s.agent, &objects, &entries).unwrap_err();
+    let entries = checked_then_swapped(&mut disk, "big.bin", big);
+    let err = hash_entries(&view, &mut disk, &objects, &entries).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
+    assert!(tree_state(&objects).is_empty(), "nothing was written");
 
-    // Still large when hashed: written by path, marked as unchecked.
-    let big = s.agent.join("still-big.bin");
-    write(&big, vec![b'y'; MAX_FILE_SIZE as usize + 1]);
-    let entries = BTreeMap::from([(
-        b"still-big.bin".to_vec(),
-        Entry {
-            mode: "100644",
-            source: Source::File(OnDisk {
-                native: PathBuf::from("still-big.bin"),
-                meta: fs::symlink_metadata(&big).unwrap(),
-            }),
-        },
-    )]);
-    let (_, unchecked) = hash_entries(&view, &s.agent, &objects, &entries).unwrap();
-    assert!(unchecked.contains(b"still-big.bin".as_slice()));
+    // Unchanged: the id git gives the file, its content in the private store.
+    write(
+        &s.agent.join("still-big.bin"),
+        vec![b'y'; MAX_FILE_SIZE as usize + 1],
+    );
+    let entries = entry(&mut disk, "still-big.bin");
+    let oids = hash_entries(&view, &mut disk, &objects, &entries).unwrap();
+    let oid = &oids[b"still-big.bin".as_slice()];
+    assert_eq!(oid, &setup_git(&s.agent, &["hash-object", "still-big.bin"]));
+    let stored = plain_git(&s.agent)
+        .args(["cat-file", "-s", oid])
+        .env("GIT_OBJECT_DIRECTORY", &objects)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&stored.stdout).trim(),
+        (MAX_FILE_SIZE + 1).to_string()
+    );
 }
 
-/// A preview never shows the content of an unchecked file.
+/// Git's ids, computed by ClueDiff, match git's for both object formats,
+/// and content shorter or longer than announced counts as changed.
 #[test]
-fn previews_refuse_unchecked_content() {
-    let s = sample();
-    let tree = |r: &str| setup_git(&s.repo, &["rev-parse", &format!("{r}^{{tree}}")]);
-    let comparison = Comparison {
-        view: open(&s.repo).unwrap().1,
-        a: Resolved {
-            tree: tree("main"),
-            snapshot: None,
-            unchecked: HashSet::new(),
-            disk: None,
-        },
-        b: Resolved {
-            tree: tree("feature"),
-            snapshot: None,
-            unchecked: HashSet::from([b"a.txt".to_vec()]),
-            disk: None,
-        },
-        alternates: None,
-        files: compare(&s.repo, &rev("main"), &rev("feature"))
-            .unwrap()
-            .files,
-    };
-    let err = comparison.file_contents_at("a.txt", None).unwrap_err();
-    assert!(err.contains("changed while being read"), "{err}");
+fn computes_blob_ids_like_git() {
+    for (format, empty, hello) in [
+        (
+            "sha1",
+            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+            "ce013625030ba8dba906f756967f9e9ca394464a",
+        ),
+        (
+            "sha256",
+            "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
+            "2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+        ),
+    ] {
+        assert_eq!(disk::blob_id(format, 0, &mut &b""[..]).unwrap(), empty);
+        assert_eq!(
+            disk::blob_id(format, 6, &mut &b"hello\n"[..]).unwrap(),
+            hello
+        );
+        for wrong in [5, 7] {
+            let err = disk::blob_id(format, wrong, &mut &b"hello\n"[..]).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        }
+    }
 }
 
 /// Runs `f` with path resolutions on this thread counted in `own`, not in
@@ -2758,7 +2801,8 @@ fn never_lists_a_folder_outside_the_worktree() {
     std::os::unix::fs::symlink(&outside, s.agent.join("linked")).unwrap();
     let worktree = fs::canonicalize(&s.agent).unwrap();
     let mut lookups = Lookups::default();
-    let found = on_disk(&worktree, Path::new("linked/file.txt"), None, &mut lookups).unwrap();
+    let mut disk = OpenWorktree::open(&worktree).unwrap();
+    let found = on_disk(&mut disk, Path::new("linked/file.txt"), None, &mut lookups).unwrap();
     assert_eq!(found, None);
     // Only the worktree itself was listed; the symlink is known, not listed.
     let listed: Vec<&PathBuf> = lookups
@@ -2767,8 +2811,8 @@ fn never_lists_a_folder_outside_the_worktree() {
         .filter(|(_, names)| names.is_some())
         .map(|(dir, _)| dir)
         .collect();
-    assert_eq!(listed, [&worktree.join("")], "{listed:?}");
-    assert_eq!(lookups.listings[&worktree.join("linked")], None);
+    assert_eq!(listed, [&PathBuf::new()], "{listed:?}");
+    assert_eq!(lookups.listings[Path::new("linked")], None);
 }
 
 /// A folder whose files can be opened by name but that can't be listed is
@@ -2900,7 +2944,8 @@ fn uses_the_spelling_found_on_disk() {
     let worktree = fs::canonicalize(&s.agent).unwrap();
     let mut lookups = Lookups::default();
     let git_name = Path::new("dir-\u{e9}/caf\u{e9}.txt");
-    let found = on_disk(&worktree, git_name, git_spelling(), &mut lookups).unwrap();
+    let mut disk = OpenWorktree::open(&worktree).unwrap();
+    let found = on_disk(&mut disk, git_name, git_spelling(), &mut lookups).unwrap();
     if cfg!(target_os = "macos") {
         assert_eq!(found, Some(PathBuf::from("dir-e\u{301}/cafe\u{301}.txt")));
     } else {
@@ -2910,7 +2955,7 @@ fn uses_the_spelling_found_on_disk() {
     // Without git's conversion, only the exact spelling matches.
     let mut lookups = Lookups::default();
     assert_eq!(
-        on_disk(&worktree, git_name, None, &mut lookups).unwrap(),
+        on_disk(&mut disk, git_name, None, &mut lookups).unwrap(),
         None
     );
 }
@@ -2971,7 +3016,7 @@ fn a_converted_match_must_be_the_same_file() {
     };
     let mut lookups = Lookups::default();
     let found = on_disk(
-        &worktree,
+        &mut OpenWorktree::open(&worktree).unwrap(),
         Path::new("caf\u{e9}.log"),
         Some(&compose),
         &mut lookups,
@@ -3004,7 +3049,7 @@ fn never_reads_a_path_with_empty_or_dot_parts() {
         let mut entries = Entries::new();
         let mut lookups = Lookups::default();
         add_from_disk(
-            &worktree,
+            &mut OpenWorktree::open(&worktree).unwrap(),
             path,
             Some("100644"),
             checkout,
@@ -4361,4 +4406,180 @@ fn the_view_turns_off_the_object_store_caches() {
         let value = view.git().args(["config", "--bool", key]).run().unwrap();
         assert_eq!(output_line(&value), "false", "{key}");
     }
+}
+
+// --- S3: worktree files through folder handles ------------------------------
+
+/// A FIFO at `path`.
+#[cfg(unix)]
+fn mkfifo(path: &Path) {
+    let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+}
+
+/// A folder outside the worktree that looks like a git folder whose `HEAD`
+/// is a FIFO: git blocks on it until its deadline.
+#[cfg(unix)]
+fn fifo_trap(s: &Sample) -> PathBuf {
+    let trap = s.tmp.path().join("trap");
+    fs::create_dir_all(trap.join("objects")).unwrap();
+    fs::create_dir_all(trap.join("refs")).unwrap();
+    mkfifo(&trap.join("HEAD"));
+    trap
+}
+
+/// A `.git` file in an untracked folder never makes git open what it
+/// points to: git's own scan of untracked files would open `HEAD` there
+/// and block on the FIFO until its deadline.
+#[cfg(unix)]
+#[test]
+fn a_nested_git_file_never_blocks_the_comparison() {
+    let s = sample();
+    let trap = fifo_trap(&s);
+    write(
+        &s.agent.join("nested/.git"),
+        format!("gitdir: {}\n", trap.display()),
+    );
+    write(&s.agent.join("nested/inside.txt"), "inside\n");
+    write(&s.agent.join("new.txt"), "new\n");
+    let start = Instant::now();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
+    let listed = summary(c.files());
+    assert!(listed.contains(&"Added new.txt".to_owned()), "{listed:?}");
+    assert!(!listed.iter().any(|l| l.contains("inside")), "{listed:?}");
+}
+
+/// Every untracked folder holding a `.git` (a repository, a fake one, or
+/// another letter case) is left out and named, never hidden silently. In a
+/// folder with tracked files, or an ignored one, git never looks for one.
+#[cfg(unix)]
+#[test]
+fn folders_holding_a_git_entry_are_named_not_compared() {
+    let s = sample();
+    let trap = fifo_trap(&s);
+    // A valid nested repository, which git hides silently.
+    setup_git(&s.agent, &["init", "-q", "repo-inside"]);
+    write(&s.agent.join("repo-inside/a.txt"), "a\n");
+    // A fake one, whose files git lists.
+    write(&s.agent.join("fake/.git"), "");
+    write(&s.agent.join("fake/evil.sh"), "evil\n");
+    write(&s.agent.join("deep/er/.GIT"), "gitdir: x\n");
+    write(&s.agent.join("deep/next.txt"), "next\n");
+    // Under an ignored folder: never walked.
+    write(&s.agent.join(".gitignore"), "ignored/\n");
+    write(
+        &s.agent.join("ignored/repo/.git"),
+        format!("gitdir: {}\n", trap.display()),
+    );
+    // A folder with tracked files: walked; its `.git` entry is skipped.
+    write(&s.agent.join("tracked/.git"), "gitdir: x\n");
+    write(&s.agent.join("tracked/kept.txt"), "kept\n");
+    setup_git(&s.agent, &["add", "tracked/kept.txt"]);
+    write(&s.agent.join("tracked/new.txt"), "new\n");
+
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let nested = c.nested_folders();
+    assert_eq!(nested.a, Vec::<String>::new());
+    assert_eq!(nested.b, ["deep/er", "fake", "repo-inside"]);
+    let listed = summary(c.files());
+    for expected in [
+        "Added deep/next.txt",
+        "Added tracked/kept.txt",
+        "Added tracked/new.txt",
+    ] {
+        assert!(listed.contains(&expected.to_owned()), "{listed:?}");
+    }
+    for left_out in ["repo-inside", "fake", "deep/er", "ignored", "tracked/.git"] {
+        assert!(!listed.iter().any(|l| l.contains(left_out)), "{listed:?}");
+    }
+}
+
+/// Untracked names are asked about literally: git reads a path starting
+/// with `:` as a pattern with options, so `:/secret` would be asked as the
+/// ignored top-level `secret`, and `:(glob)*` as a pattern.
+#[test]
+fn untracked_names_that_look_like_patterns_are_listed() {
+    let s = sample();
+    write(&s.agent.join(".gitignore"), "/secret\n");
+    write(&s.agent.join("secret"), "ignored\n");
+    write(&s.agent.join(":/secret"), "not ignored\n");
+    write(&s.agent.join(":(glob)x"), "glob\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let listed = summary(c.files());
+    for expected in ["Added :(glob)x", "Added :/secret"] {
+        assert!(listed.contains(&expected.to_owned()), "{listed:?}");
+    }
+    assert!(!listed.contains(&"Added secret".to_owned()), "{listed:?}");
+}
+
+/// The worktree's own `.git` is never listed, nor a FIFO or a folder that
+/// only holds ignored files; untracked symlinks are.
+#[cfg(unix)]
+#[test]
+fn untracked_listing_matches_git() {
+    let s = sample();
+    write(&s.agent.join(".gitignore"), "*.log\n");
+    write(&s.agent.join("logs/a.log"), "ignored\n");
+    write(&s.agent.join("sub/dir/new.txt"), "new\n");
+    mkfifo(&s.agent.join("pipe"));
+    std::os::unix::fs::symlink("sub", s.agent.join("link")).unwrap();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    // New paths: added, or the new name of a rename.
+    let mut added: Vec<String> = c
+        .files()
+        .iter()
+        .filter(|f| matches!(f.kind, ChangeKind::Added | ChangeKind::Renamed))
+        .map(|f| label(&f.path))
+        .collect();
+    added.sort();
+    // What git itself lists, plus the files staged since `main`.
+    let mut expected: Vec<String> =
+        setup_git(&s.agent, &["ls-files", "--others", "--exclude-standard"])
+            .lines()
+            .map(str::to_owned)
+            .chain(
+                setup_git(
+                    &s.agent,
+                    &["diff", "--cached", "--name-only", "--diff-filter=A", "main"],
+                )
+                .lines()
+                .map(str::to_owned),
+            )
+            .collect();
+    expected.sort();
+    assert_eq!(added, expected);
+    for listed in ["link", "sub/dir/new.txt"] {
+        assert!(added.contains(&listed.to_owned()), "{added:?}");
+    }
+    for left_out in ["pipe", "logs/a.log"] {
+        assert!(!added.contains(&left_out.to_owned()), "{added:?}");
+    }
+}
+
+/// An ignored folder is never listed: one that can't be read (e.g. owned
+/// by another user) doesn't fail the comparison, as with git.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_ignored_folder_is_never_listed() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sample();
+    write(&s.agent.join(".gitignore"), "private/\n");
+    write(&s.agent.join("private/data.txt"), "data\n");
+    let private = s.agent.join("private");
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = fs::read_dir(&private).is_ok();
+    let result = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    if readable {
+        eprintln!("running as root: every folder can be listed, nothing to check");
+        return;
+    }
+    let listed = summary(result.unwrap().files());
+    assert!(!listed.iter().any(|l| l.contains("private")), "{listed:?}");
 }

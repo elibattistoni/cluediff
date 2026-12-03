@@ -1,0 +1,611 @@
+//! A worktree's files, read through folder handles.
+//!
+//! An agent may run while ClueDiff reads its worktree, and can swap a folder
+//! for a symlink (and back) between two steps. Opening a file by its full
+//! path follows such a symlink anywhere on the disk. So on Unix ClueDiff
+//! opens the worktree folder once, and every folder and file below it
+//! relative to a folder it already holds open (`openat` with `O_NOFOLLOW`):
+//! a part that is a symlink at that moment fails instead of being followed,
+//! and a folder moved after it was opened still only lists what it holds.
+//! Nothing is opened that could block (`O_NONBLOCK`: a FIFO opens at once,
+//! and is then refused for not being a regular file).
+//!
+//! Windows has no such calls in std: there every part is checked not to be
+//! a symlink right before it is used, a file is opened without following a
+//! reparse point, and the file opened must still be inside the worktree.
+//!
+//! Paths given to [`OpenWorktree`] are relative to the worktree, spelled as its
+//! folders list them (see `on_disk` in the parent module), and made only of
+//! plain names.
+
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+
+/// What a worktree entry is, without following a symlink.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    File,
+    Symlink,
+    Folder,
+    /// A FIFO, socket or device: never read.
+    Other,
+}
+
+/// A worktree entry as it was found.
+#[derive(Clone, Debug)]
+pub(super) struct Stat {
+    pub(super) kind: Kind,
+    pub(super) len: u64,
+    /// The owner's execute bit, the one git looks at (never set on Windows).
+    pub(super) executable: bool,
+    id: FileId,
+}
+
+impl Stat {
+    /// True when both describe the same file.
+    pub(super) fn same_file(&self, other: &Stat) -> bool {
+        self.id == other.id
+    }
+}
+
+/// Which file an entry is: a file opened later must be the same one.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileId {
+    dev: u64,
+    ino: u64,
+}
+
+/// Without file ids in std on Windows: what is available.
+#[cfg(not(unix))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileId {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+/// The message for a file that was swapped or changed between the moment
+/// it was listed and the moment it was read.
+pub(super) fn changed(path: &Path) -> String {
+    format!("{} changed while being read; try again", path.display())
+}
+
+/// One worktree, opened once (see the module comment).
+pub(super) struct OpenWorktree {
+    root: PathBuf,
+    #[cfg(unix)]
+    fd: std::os::fd::OwnedFd,
+    /// The folders below the root opened last, outermost first, by name:
+    /// files are read in path order, so most need no new open. Holds as
+    /// many handles as the deepest path has parts.
+    #[cfg(unix)]
+    open: Vec<(OsString, std::os::fd::OwnedFd)>,
+}
+
+impl OpenWorktree {
+    /// Opens the worktree folder `root` (canonical).
+    pub(super) fn open(root: &Path) -> Result<Self, String> {
+        let fail = |e: io::Error| format!("can't open worktree {}: {e}", root.display());
+        #[cfg(unix)]
+        {
+            Ok(Self {
+                root: root.to_path_buf(),
+                fd: sys::open_root(root).map_err(fail)?,
+                open: Vec::new(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let meta = std::fs::symlink_metadata(root).map_err(fail)?;
+            if !meta.is_dir() {
+                return Err(format!("{} is not a folder", root.display()));
+            }
+            Ok(Self {
+                root: root.to_path_buf(),
+            })
+        }
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The names in folder `dir` (`""` for the worktree itself), without
+    /// `.` and `..`; `None` when some part of `dir` isn't a folder (missing,
+    /// a file, or a symlink). A folder that can't be listed completely is an
+    /// error: its files may still be readable by name.
+    pub(super) fn list(&mut self, dir: &Path) -> Result<Option<HashSet<OsString>>, String> {
+        let shown = self.root.join(dir);
+        let cant = |e: io::Error| format!("can't list folder {}: {e}", shown.display());
+        #[cfg(unix)]
+        {
+            let Some(folder) = self.folder(dir).map_err(cant)? else {
+                return Ok(None);
+            };
+            match sys::list(folder) {
+                Ok(names) => Ok(Some(names.into_iter().collect())),
+                Err(e) => Err(cant(e)),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let Some(folder) = self.folder(dir).map_err(cant)? else {
+                return Ok(None);
+            };
+            let entries = match std::fs::read_dir(&folder) {
+                Ok(entries) => entries,
+                Err(e) if is_gone(&e) => return Ok(None),
+                Err(e) => return Err(cant(e)),
+            };
+            entries
+                .map(|entry| entry.map(|e| e.file_name()).map_err(cant))
+                .collect::<Result<_, _>>()
+                .map(Some)
+        }
+    }
+
+    /// What is at `path`, without following a symlink; `None` when nothing
+    /// is there, or a part of its folder isn't a folder.
+    pub(super) fn stat(&mut self, path: &Path) -> Result<Option<Stat>, String> {
+        let shown = self.root.join(path);
+        let fail = |e: io::Error| format!("{}: {e}", shown.display());
+        let Some((dir, name)) = split(path) else {
+            return Ok(None);
+        };
+        #[cfg(unix)]
+        {
+            let Some(folder) = self.folder(dir).map_err(fail)? else {
+                return Ok(None);
+            };
+            match sys::stat_at(folder, name) {
+                Ok(stat) => Ok(Some(stat)),
+                Err(e) if is_gone(&e) => Ok(None),
+                Err(e) => Err(fail(e)),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let Some(folder) = self.folder(dir).map_err(fail)? else {
+                return Ok(None);
+            };
+            match std::fs::symlink_metadata(folder.join(name)) {
+                Ok(meta) => Ok(Some(Stat::of(&meta))),
+                Err(e) if is_gone(&e) => Ok(None),
+                Err(e) => Err(fail(e)),
+            }
+        }
+    }
+
+    /// The target of the symlink at `path`.
+    pub(super) fn read_link(&mut self, path: &Path) -> Result<PathBuf, String> {
+        let shown = self.root.join(path);
+        let fail = |e: io::Error| format!("{}: {e}", shown.display());
+        let (dir, name) = split(path).ok_or_else(|| fail(io::ErrorKind::NotFound.into()))?;
+        #[cfg(unix)]
+        {
+            let folder = self
+                .folder(dir)
+                .map_err(fail)?
+                .ok_or_else(|| fail(io::ErrorKind::NotFound.into()))?;
+            sys::read_link_at(folder, name)
+                .map(PathBuf::from)
+                .map_err(fail)
+        }
+        #[cfg(not(unix))]
+        {
+            let folder = self
+                .folder(dir)
+                .map_err(fail)?
+                .ok_or_else(|| fail(io::ErrorKind::NotFound.into()))?;
+            std::fs::read_link(folder.join(name)).map_err(fail)
+        }
+    }
+
+    /// The regular file at `path`, opened, only if it is still the file
+    /// `checked` describes (when it was listed); else a "changed" error.
+    pub(super) fn open_file(&mut self, path: &Path, checked: &Stat) -> Result<File, String> {
+        let shown = self.root.join(path);
+        let changed = || changed(&shown);
+        let (dir, name) = split(path).ok_or_else(changed)?;
+        #[cfg(unix)]
+        let file = {
+            let folder = self.folder(dir).ok().flatten().ok_or_else(changed)?;
+            sys::open_file_at(folder, name).map_err(|_| changed())?
+        };
+        #[cfg(not(unix))]
+        let file = {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Opens a symlink or junction itself, never what it points to.
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            let folder = self.folder(dir).ok().flatten().ok_or_else(changed)?;
+            let full = folder.join(name);
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(&full)
+                .map_err(|_| changed())?;
+            // A parent folder swapped for a link would put the file elsewhere.
+            let canonical = std::fs::canonicalize(&full).map_err(|_| changed())?;
+            if !canonical.starts_with(&self.root) {
+                return Err(changed());
+            }
+            file
+        };
+        let opened = file.metadata().map_err(|_| changed())?;
+        if !opened.is_file() || FileId::of(&opened) != checked.id || checked.kind != Kind::File {
+            return Err(changed());
+        }
+        Ok(file)
+    }
+
+    /// At most `cap + 1` bytes of the regular file at `path` (see
+    /// [`open_file`](Self::open_file)).
+    pub(super) fn read(
+        &mut self,
+        path: &Path,
+        checked: &Stat,
+        cap: u64,
+    ) -> Result<Vec<u8>, String> {
+        let file = self.open_file(path, checked)?;
+        let mut bytes = Vec::new();
+        file.take(cap + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{}: {e}", self.root.join(path).display()))?;
+        Ok(bytes)
+    }
+
+    /// Git's object id (in object format `format`) for the regular file at
+    /// `path`, read from the file opened by [`open_file`](Self::open_file).
+    pub(super) fn blob_id(
+        &mut self,
+        path: &Path,
+        checked: &Stat,
+        format: &str,
+    ) -> Result<String, String> {
+        let mut file = self.open_file(path, checked)?;
+        let len = file
+            .metadata()
+            .map_err(|_| changed(&self.root.join(path)))?
+            .len();
+        blob_id(format, len, &mut file).map_err(|e| match e.kind() {
+            io::ErrorKind::InvalidData => changed(&self.root.join(path)),
+            _ => format!("{}: {e}", self.root.join(path).display()),
+        })
+    }
+
+    /// The open handle of folder `dir`, opened part by part from the
+    /// worktree, each part without following a symlink; `None` when a part
+    /// isn't a folder.
+    #[cfg(unix)]
+    fn folder(&mut self, dir: &Path) -> io::Result<Option<&std::os::fd::OwnedFd>> {
+        let mut names = Vec::new();
+        for component in dir.components() {
+            let Component::Normal(name) = component else {
+                return Ok(None);
+            };
+            names.push(name);
+        }
+        let kept = self
+            .open
+            .iter()
+            .zip(&names)
+            .take_while(|((open, _), name)| open == *name)
+            .count();
+        self.open.truncate(kept);
+        for name in &names[kept..] {
+            let parent = self.open.last().map_or(&self.fd, |(_, fd)| fd);
+            match sys::open_folder_at(parent, name) {
+                Ok(fd) => self.open.push((name.to_os_string(), fd)),
+                Err(e) if is_gone(&e) => {
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Some(self.open.last().map_or(&self.fd, |(_, fd)| fd)))
+    }
+
+    /// The path of folder `dir`, once each of its parts was checked to be a
+    /// folder, not a symlink or junction; `None` when a part isn't one.
+    #[cfg(not(unix))]
+    fn folder(&mut self, dir: &Path) -> io::Result<Option<PathBuf>> {
+        let mut path = self.root.clone();
+        for component in dir.components() {
+            let Component::Normal(name) = component else {
+                return Ok(None);
+            };
+            path.push(name);
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
+                Ok(_) => return Ok(None),
+                Err(e) if is_gone(&e) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Some(path))
+    }
+}
+
+/// Git's id for a blob of `len` bytes read from `content`, in object format
+/// `format` (`sha1` or `sha256`): the hash of `blob <len>\0` and the bytes.
+/// An `InvalidData` error when `content` doesn't hold exactly `len` bytes
+/// (a file that changed while being read).
+pub(super) fn blob_id(format: &str, len: u64, content: &mut impl Read) -> io::Result<String> {
+    use sha1::Digest;
+    fn run<D: Digest>(len: u64, content: &mut impl Read) -> io::Result<String> {
+        let mut hasher = D::new();
+        hasher.update(format!("blob {len}\0").as_bytes());
+        let mut buf = vec![0; 64 * 1024];
+        let mut read = 0u64;
+        let mut limited = content.take(len.saturating_add(1));
+        loop {
+            let n = match limited.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            hasher.update(&buf[..n]);
+            read += n as u64;
+        }
+        if read != len {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect())
+    }
+    match format {
+        "sha256" => run::<sha2::Sha256>(len, content),
+        _ => run::<sha1::Sha1>(len, content),
+    }
+}
+
+/// `path` as its folder and its name; `None` for an empty or unusual path.
+fn split(path: &Path) -> Option<(&Path, &std::ffi::OsStr)> {
+    match path.components().next_back()? {
+        Component::Normal(name) => Some((path.parent().unwrap_or(Path::new("")), name)),
+        _ => None,
+    }
+}
+
+/// Nothing there, or a part of the path isn't a folder (or, with
+/// `O_NOFOLLOW`, is a symlink): as if the path didn't exist.
+fn is_gone(e: &io::Error) -> bool {
+    if matches!(
+        e.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        // A symlink opened with `O_NOFOLLOW` (FreeBSD: `EMLINK`).
+        matches!(
+            e.raw_os_error(),
+            Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK)
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+impl FileId {
+    #[cfg(unix)]
+    fn of(meta: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn of(meta: &std::fs::Metadata) -> Self {
+        Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        }
+    }
+}
+
+#[cfg(not(unix))]
+impl Stat {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        let kind = if meta.file_type().is_symlink() {
+            Kind::Symlink
+        } else if meta.is_file() {
+            Kind::File
+        } else if meta.is_dir() {
+            Kind::Folder
+        } else {
+            Kind::Other
+        };
+        Self {
+            kind,
+            len: meta.len(),
+            executable: false,
+            id: FileId::of(meta),
+        }
+    }
+}
+
+/// The system calls behind [`OpenWorktree`] on Unix.
+#[cfg(unix)]
+mod sys {
+    use super::{FileId, Kind, Stat};
+    use std::ffi::{CStr, CString, OsStr, OsString};
+    use std::fs::File;
+    use std::io;
+    use std::mem::MaybeUninit;
+    use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use std::path::Path;
+
+    fn c_name(name: &OsStr) -> io::Result<CString> {
+        CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
+    }
+
+    fn owned(fd: libc::c_int) -> io::Result<OwnedFd> {
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a new descriptor that nothing else owns.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    const FOLDER: libc::c_int =
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+
+    pub(super) fn open_root(path: &Path) -> io::Result<OwnedFd> {
+        let path = c_name(path.as_os_str())?;
+        // The worktree path is canonical: no symlink in it to refuse.
+        let flags = FOLDER & !libc::O_NOFOLLOW;
+        // SAFETY: a valid C string; the result is checked.
+        owned(unsafe { libc::open(path.as_ptr(), flags) })
+    }
+
+    pub(super) fn open_folder_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
+        let name = c_name(name)?;
+        // SAFETY: an open descriptor and a valid C string; checked.
+        owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), FOLDER) })
+    }
+
+    pub(super) fn open_file_at(parent: &OwnedFd, name: &OsStr) -> io::Result<File> {
+        let name = c_name(name)?;
+        let flags =
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
+        // SAFETY: an open descriptor and a valid C string; checked.
+        owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) }).map(File::from)
+    }
+
+    #[allow(clippy::unnecessary_cast)] // The field types differ by system.
+    pub(super) fn stat_at(parent: &OwnedFd, name: &OsStr) -> io::Result<Stat> {
+        let name = c_name(name)?;
+        let mut st = MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: an open descriptor, a valid C string and room for the
+        // result, which is only read on success.
+        let st = unsafe {
+            if libc::fstatat(
+                parent.as_raw_fd(),
+                name.as_ptr(),
+                st.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            ) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            st.assume_init()
+        };
+        let kind = match st.st_mode & libc::S_IFMT {
+            libc::S_IFREG => Kind::File,
+            libc::S_IFLNK => Kind::Symlink,
+            libc::S_IFDIR => Kind::Folder,
+            _ => Kind::Other,
+        };
+        Ok(Stat {
+            kind,
+            len: st.st_size as u64,
+            executable: st.st_mode & 0o100 != 0,
+            id: FileId {
+                dev: st.st_dev as u64,
+                ino: st.st_ino as u64,
+            },
+        })
+    }
+
+    pub(super) fn read_link_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OsString> {
+        let name = c_name(name)?;
+        let mut buf: Vec<u8> = Vec::with_capacity(256);
+        loop {
+            // SAFETY: an open descriptor, a valid C string and a buffer of
+            // `capacity` bytes; at most that many are written.
+            let n = unsafe {
+                libc::readlinkat(
+                    parent.as_raw_fd(),
+                    name.as_ptr(),
+                    buf.as_mut_ptr().cast(),
+                    buf.capacity(),
+                )
+            };
+            if n < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let n = n as usize;
+            if n < buf.capacity() {
+                // SAFETY: `readlinkat` wrote `n` bytes.
+                unsafe { buf.set_len(n) };
+                return Ok(OsString::from_vec(buf));
+            }
+            // Possibly cut: try again with more room.
+            buf.reserve(buf.capacity() * 2);
+        }
+    }
+
+    /// The names in the open folder `folder`, without `.` and `..`.
+    pub(super) fn list(folder: &OwnedFd) -> io::Result<Vec<OsString>> {
+        // `fdopendir` takes over the descriptor it is given: a copy, so the
+        // folder stays open for `openat`. The copy shares the read
+        // position, so the listing starts with a rewind.
+        // SAFETY: an open descriptor; checked.
+        let copy = owned(unsafe { libc::fcntl(folder.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) })?;
+        let raw = copy.into_raw_fd();
+        // SAFETY: `raw` is open and owned here.
+        let dir = unsafe { libc::fdopendir(raw) };
+        if dir.is_null() {
+            let e = io::Error::last_os_error();
+            // SAFETY: `fdopendir` failed, so `raw` is still ours to close.
+            unsafe { libc::close(raw) };
+            return Err(e);
+        }
+        struct Dir(*mut libc::DIR);
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                // SAFETY: opened by `fdopendir`, closed once.
+                unsafe { libc::closedir(self.0) };
+            }
+        }
+        let dir = Dir(dir);
+        // SAFETY: an open directory stream.
+        unsafe { libc::rewinddir(dir.0) };
+        let mut names = Vec::new();
+        loop {
+            set_errno(0);
+            // SAFETY: an open directory stream; the entry is read before
+            // the next call.
+            let entry = unsafe { libc::readdir(dir.0) };
+            if entry.is_null() {
+                let e = io::Error::last_os_error();
+                return match e.raw_os_error() {
+                    Some(0) => Ok(names),
+                    _ => Err(e),
+                };
+            }
+            // SAFETY: `d_name` is a NUL-terminated name inside the entry.
+            let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+            if name != b"." && name != b".." {
+                names.push(OsString::from_vec(name.to_vec()));
+            }
+        }
+    }
+
+    fn set_errno(value: libc::c_int) {
+        // SAFETY: the calling thread's errno.
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+        unsafe {
+            *libc::__error() = value;
+        }
+        // SAFETY: the calling thread's errno.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        unsafe {
+            *libc::__errno_location() = value;
+        }
+    }
+}
