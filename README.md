@@ -188,16 +188,20 @@ Decisions:
   private folders of hard links to their files, so git never reads its `info/alternates`,
   and a loose object or pack an agent swaps for a link or a FIFO once the view is built no
   longer reaches git: the private name still leads to the file that was checked. Each link
-  is made relative to folder handles, from the git folder down, without following a
-  symlink (a `.git`, `objects` or object folder swapped for a link since fails), then
-  checked to be a regular file. A folder is listed only up to what the copy budget still
-  counts. Hard links stay on one disk: for a repository on another disk than ClueDiff's
+  is made relative to folder handles, opened one path part at a time from `/` without
+  following a symlink (a `.git`, a folder above it such as a submodule's `.git/modules`,
+  `objects` or an object folder swapped for a link since fails), then checked to be a
+  regular file. An `objects` on another disk than its git folder is refused. A folder is
+  listed only up to the object-file limit (200,000 per request; past it, `git gc` packs
+  them). Hard links stay on one disk: for a repository on another disk than ClueDiff's
   private folder (on Linux, another mount: a bind mount of the same disk refuses them
   too), or on one without hard links (exFAT, FAT), the view links the repository's object
   folders instead, checked just before (see "Still open" below). That choice depends only
   on the disks, never on one file: a file that can't be linked is an error. A repository
-  that holds ClueDiff's private folder (e.g. one whose worktree is the home folder) is
-  refused: the agent could change the view. Windows has no links without admin rights:
+  that holds ClueDiff's private folder (e.g. one whose worktree is the home folder), or a
+  compared worktree that holds it, is refused: the agent could change the view. Folders
+  are compared by disk and file id, since one folder can have two resolved paths (macOS
+  firmlinks). Windows has no links without admin rights:
   git reads the object folder itself, checked just before. A repository that borrows
   objects through alternates is refused, and so is one with a format version or
   extension ClueDiff doesn't know (or a version-1 extension in a version-0 repository,
@@ -225,7 +229,9 @@ Decisions:
   -- --ignored --nocapture view_cost`); packs are a few files each. Still open: where the
   view falls back to folder links (another disk, no hard links) or on Windows, a checked
   loose object or pack that an agent swaps for a link while the review runs (git follows
-  links in the live object store); and a drive that stops answering in the middle of a
+  links in the live object store); an agent that can mount a file system (a disk image
+  on macOS, FUSE on Linux) over a folder above the git folder can force that fallback; and a drive that stops
+  answering in the middle of a
   copy (a system call that never returns outlives the deadline).
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
@@ -352,8 +358,10 @@ Decisions:
 - **Temporary folders** live in one private folder per user: `cluediff-<uid>` in the
   user's cache folder on Unix (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or
   `~/.cache` elsewhere; the system temp folder without a home folder, or when that path
-  holds a `:`, which git can't take in a list of object folders), `cluediff` in the
-  temp folder on Windows. ClueDiff uses it only if it belongs to the user and is closed to
+  holds a `:` or a newline, which git can't take in a list of folders or paths),
+  `cluediff` in the temp folder on Windows, which must be free of them too (`;` there).
+  ClueDiff resolves its path once and uses only that. ClueDiff uses it only if it
+  belongs to the user and is closed to
   others. The cache folder is usually on the same disk as the user's repositories, so a
   view can hard-link their object files; the system temp folder is in memory on many
   Linux systems. A snapshot folder lives as long as its comparison is kept (see the
