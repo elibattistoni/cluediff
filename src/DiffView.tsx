@@ -78,9 +78,10 @@ const sideExtensions: Extension = [
   EditorView.theme({
     // Colours and sizes come from the design tokens (src/styles/tokens.css).
     "&": { backgroundColor: "var(--bg)", color: "var(--text)" },
-    // The Night Lens focus ring, inside the editor so the scroll area doesn't
-    // cut it; replaces CodeMirror's 1 px dotted outline.
-    "&.cm-focused": { outline: "2px solid var(--accent)", outlineOffset: "-2px" },
+    // No ring around the editor: it is as tall as the file, so the window
+    // showed only part of one. The focused side's header gets an accent line
+    // instead (App.css); this replaces CodeMirror's 1 px dotted outline.
+    "&.cm-focused": { outline: "none" },
     ".cm-scroller": { font: "var(--text-code)" },
     ".cm-gutters": {
       backgroundColor: "var(--panel)",
@@ -226,7 +227,10 @@ function SideHeader({
   missing: boolean;
 }) {
   return (
-    <div className="diff-header" title={name ? `${label}: ${name}` : undefined}>
+    <div
+      className={`diff-header diff-header-${label.toLowerCase()}`}
+      title={name ? `${label}: ${name}` : undefined}
+    >
       <SideBadge side={label} />
       {name && <span className="diff-side-name">{name}</span>}
       <span className="path muted">{visibleText(path)}</span>
