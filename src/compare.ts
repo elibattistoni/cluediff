@@ -13,6 +13,12 @@ export interface SideOption {
   label: string;
   group: "Worktrees" | "Local branches" | "Remote branches";
   side: Side;
+  /**
+   * Short words shown next to the label in the menu: "opened" (the worktree
+   * of the picked folder), "main worktree", "current" (the branch checked
+   * out there).
+   */
+  tags: string[];
 }
 
 /**
@@ -50,7 +56,8 @@ export function sideOptions(worktrees: Worktree[], branches: Branch[]): SideOpti
     const side: Side = { kind: "worktree", path: w.path };
     const what = w.branch ?? (w.head ? `detached at ${w.head.slice(0, 7)}` : "no commits");
     const label = visibleText(`${what} · ${splitPath(w.path).name}`);
-    return { key: sideKey(side), label, group: "Worktrees", side };
+    const tags = [w.opened && "opened", w.main && "main worktree"].filter((t) => t !== false);
+    return { key: sideKey(side), label, group: "Worktrees", side, tags };
   };
   const fromBranch = (b: Branch): SideOption => {
     const side: Side = { kind: "rev", rev: b.refname };
@@ -59,6 +66,7 @@ export function sideOptions(worktrees: Worktree[], branches: Branch[]): SideOpti
       label: visibleText(b.name),
       group: b.remote ? "Remote branches" : "Local branches",
       side,
+      tags: b.current && !b.remote ? ["current"] : [],
     };
   };
   return [
