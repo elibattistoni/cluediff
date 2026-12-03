@@ -78,10 +78,12 @@ const sideExtensions: Extension = [
   EditorView.theme({
     // Colours and sizes come from the design tokens (src/styles/tokens.css).
     "&": { backgroundColor: "var(--bg)", color: "var(--text)" },
-    // No ring around the editor: it is as tall as the file, so the window
-    // showed only part of one. The focused side's header gets an accent line
-    // instead (App.css); this replaces CodeMirror's 1 px dotted outline.
-    "&.cm-focused": { outline: "none" },
+    // The Night Lens focus ring, inside the editor; replaces CodeMirror's
+    // 1 px dotted outline. Only where :has() is missing (WebKit before Safari
+    // 15.4, macOS before 12.3): elsewhere App.css removes it for a line under
+    // the focused side's header, since the editor is as tall as the file and
+    // the window showed only part of the ring.
+    "&.cm-focused": { outline: "2px solid var(--accent)", outlineOffset: "-2px" },
     ".cm-scroller": { font: "var(--text-code)" },
     ".cm-gutters": {
       backgroundColor: "var(--panel)",

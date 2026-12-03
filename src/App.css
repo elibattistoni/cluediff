@@ -138,10 +138,20 @@
   text-overflow: ellipsis;
 }
 
-/* The side that has the focus: a 2 px accent line under its header. */
+/*
+ * The side that has the focus: a 2 px accent line under its header, instead
+ * of the ring around its editor (DiffView.tsx). Needs :has(): without it
+ * (WebKit before Safari 15.4) the ring stays.
+ */
 .diff:has(.cm-merge-a.cm-focused) .diff-header-a,
 .diff:has(.cm-merge-b.cm-focused) .diff-header-b {
   box-shadow: inset 0 -2px var(--accent);
+}
+
+@supports selector(:has(*)) {
+  .merge .cm-editor.cm-focused {
+    outline: none;
+  }
 }
 
 @media (forced-colors: active) {
