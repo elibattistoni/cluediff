@@ -1421,7 +1421,6 @@ struct IndexEntry<'a> {
     tag: &'a str,
     mode: &'a str,
     oid: &'a str,
-    stage: &'a str,
     path: &'a [u8],
 }
 
@@ -1441,7 +1440,6 @@ fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
         tag,
         mode,
         oid,
-        stage,
         path,
     })
 }
@@ -1488,7 +1486,6 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
                 path: entry.path.to_vec(),
                 mode: entry.mode.to_string(),
                 oid: entry.oid.to_string(),
-                stage: entry.stage.to_string(),
                 skip_worktree: entry.tag == "S",
             });
         }
@@ -1539,21 +1536,9 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
         }
     }
 
-    // Untracked files, without ignored ones (see `untracked`). Git's ignore
-    // rules can read the index (a `.gitignore` outside the sparse checkout
-    // comes from it): it reads a private, full index of the files just read
-    // instead of the repository's (see `read_index`), merge stages kept.
-    let full = tmp.path().join("tracked-index");
-    let mut info = Vec::new();
-    for entry in &tracked {
-        let record = format!("{} {} {}\t", entry.mode, entry.oid, entry.stage);
-        info.extend_from_slice(record.as_bytes());
-        info.extend_from_slice(&entry.path);
-        info.push(0);
-    }
-    write_index(tmp.path(), &git_dir, &full, info)?;
+    // Untracked files, without ignored ones (see `untracked`).
     let found = untracked(&mut disk, &tracked, checkout, &mut lookups, |paths| {
-        check_ignore(view, wt, &full, paths)
+        check_ignore(view, wt, tmp.path(), paths)
     })?;
     for path in &found.files {
         if entries.contains_key(path) {
@@ -1767,10 +1752,13 @@ fn git_name(name: &std::ffi::OsStr, checkout: Checkout) -> Option<Vec<u8>> {
 /// Which of `paths` (as git stores them) the ignore rules of worktree `wt`
 /// ignore, as `git check-ignore` says: the worktree's `.gitignore` files,
 /// the view's copy of `info/exclude`, and the user's own
-/// `core.excludesFile`, never one the repository's config names. `index` is
-/// the snapshot's private index of the tracked files (see [`snapshot`]);
-/// `index.sparse=false` keeps git from making it sparse (which can write
-/// trees to the object store). The view's config holds the opened
+/// `core.excludesFile`, never one the repository's config names.
+/// `--no-index`: every path asked about is untracked, and git otherwise
+/// skips the rules for a path that matches a tracked file as a pattern
+/// (`a*` matches a tracked `ab`), so an ignored file would be listed. Git
+/// reads no index at all; `GIT_INDEX_FILE` names a file in the snapshot's
+/// private folder `private` that doesn't exist, so even a git that did
+/// would never read the repository's. The view's config holds the opened
 /// worktree's settings; names are matched with this worktree's own
 /// (`config.worktree` can differ). Each path is sent as `./<path>`: git
 /// reads a path that starts with `:` as a pattern with options (`:/foo`
@@ -1780,7 +1768,7 @@ fn git_name(name: &std::ffi::OsStr, checkout: Checkout) -> Option<Vec<u8>> {
 fn check_ignore(
     view: &View,
     wt: &Repo,
-    index: &Path,
+    private: &Path,
     paths: &[Vec<u8>],
 ) -> Result<HashSet<Vec<u8>>, String> {
     let worktree = wt
@@ -1797,14 +1785,13 @@ fn check_ignore(
     let out = view
         .git_in(worktree)
         .env("GIT_WORK_TREE", git_arg(worktree))
-        .env("GIT_INDEX_FILE", index)
+        .env("GIT_INDEX_FILE", private.join("no-index"))
         .env("GIT_LITERAL_PATHSPECS", "0")
-        .args(["-c", "index.sparse=false"])
         .arg("-c")
         .arg(format!("core.precomposeUnicode={}", wt.settings.precompose))
         .arg("-c")
         .arg(format!("core.ignoreCase={}", wt.settings.ignore_case))
-        .args(["check-ignore", "--stdin", "-z"])
+        .args(["check-ignore", "--no-index", "--stdin", "-z"])
         .stdin(stdin)
         .timeout(SNAPSHOT_TIMEOUT)
         // 1: none of the paths is ignored.
@@ -1937,8 +1924,6 @@ struct Tracked {
     path: Vec<u8>,
     mode: String,
     oid: String,
-    /// The merge stage: "0", or "1" to "3" for a conflicted file.
-    stage: String,
     /// Not expected on disk: outside the sparse-checkout patterns.
     skip_worktree: bool,
 }
@@ -1978,7 +1963,6 @@ fn expand_sparse(
                 path,
                 mode: mode.to_string(),
                 oid: oid.to_string(),
-                stage: "0".to_string(),
                 skip_worktree: true,
             });
         }

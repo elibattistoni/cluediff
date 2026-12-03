@@ -281,8 +281,7 @@ Decisions:
   index fails on stderr output too: git leaves out a path its rules reject (e.g.
   `git~1/x`), says `Ignoring path` and exits with success. Sparse folders' trees are copied and listed in the
   snapshot's private folder, like the revision sides' trees. Untracked files are listed
-  against a private, full index of the files read (merge stages kept,
-  `index.sparse=false`). A path the index holds that git never checks out (e.g. `..` or
+  without any index (see "Untracked files are found by ClueDiff"). A path the index holds that git never checks out (e.g. `..` or
   `.git`) fails the snapshot, and a file (or symlink) that replaced a folder known only
   from the index wins over it.
 - **Previews come from the comparison that listed the files.** `changed_files` keeps the
@@ -346,7 +345,9 @@ Decisions:
   handles, and asks `git check-ignore` which of the paths it found are ignored (it never
   looks for nested repositories), once per folder depth, so an ignored folder such as
   `node_modules` is never walked. Paths go to git as `./<path>`, since git reads a path
-  starting with `:` as a pattern with options (`:/foo` would ask about `foo`). As git
+  starting with `:` as a pattern with options (`:/foo` would ask about `foo`), and with
+  `--no-index` and no index file: git otherwise skips the rules for a name that, read as
+  a pattern, matches a tracked file (`a*` matches a tracked `ab`). As git
   does, entries named `.git` are skipped and submodules and ignored folders aren't walked;
   FIFOs, sockets and devices are left out. Unlike git, every untracked folder that holds
   an entry named `.git` (any letter case; a real repository or a fake one) is left out

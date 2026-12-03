@@ -4585,3 +4585,24 @@ fn an_unreadable_ignored_folder_is_never_listed() {
     let listed = summary(result.unwrap().files());
     assert!(!listed.iter().any(|l| l.contains("private")), "{listed:?}");
 }
+
+// --- Review round 1 (PR #13) ----------------------------------------------
+
+/// An untracked name with a wildcard is checked against the ignore rules
+/// even when, read as a pattern, it matches a tracked file (`a*` matches
+/// the tracked `a.txt`): git would then skip the rules and call it not
+/// ignored. (Unix only: Windows allows no `*` in a file name.)
+#[cfg(unix)]
+#[test]
+fn ignored_names_with_wildcards_stay_ignored() {
+    let s = sample();
+    write(&s.agent.join(".gitignore"), "*.log\n/a[*]\n");
+    write(&s.agent.join("a*"), "ignored\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let listed = summary(c.files());
+    assert!(!listed.contains(&"Added a*".to_owned()), "{listed:?}");
+    assert!(
+        listed.contains(&"Added untracked.txt".to_owned()),
+        "{listed:?}"
+    );
+}
