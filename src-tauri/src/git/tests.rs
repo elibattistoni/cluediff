@@ -4503,6 +4503,8 @@ fn folders_holding_a_git_entry_are_named_not_compared() {
 /// Untracked names are asked about literally: git reads a path starting
 /// with `:` as a pattern with options, so `:/secret` would be asked as the
 /// ignored top-level `secret`, and `:(glob)*` as a pattern.
+/// (Unix only: Windows allows no `:` in a file name.)
+#[cfg(unix)]
 #[test]
 fn untracked_names_that_look_like_patterns_are_listed() {
     let s = sample();
