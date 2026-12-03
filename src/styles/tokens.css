@@ -28,6 +28,15 @@
   --deleted: #c92a48;
   --modified: #8f6200;
   --renamed: #3b5bdb;
+  /*
+   * Badge letters: a little darker than the kind colours in light, so they
+   * reach 4.5 : 1 on their own tint in any row, selected included. In dark
+   * the kind colours already do.
+   */
+  --added-text: #0a6c49;
+  --deleted-text: #b22540;
+  --modified-text: #805800;
+  --renamed-text: #2e50d9;
 
   /* Diff */
   --diff-added-line: #e7f6ef;
@@ -110,6 +119,10 @@
     --deleted: #ff6b81;
     --modified: #ffc857;
     --renamed: #7aa2ff;
+    --added-text: var(--added);
+    --deleted-text: var(--deleted);
+    --modified-text: var(--modified);
+    --renamed-text: var(--renamed);
 
     --diff-added-line: #0e2620;
     --diff-added-word: #134030;

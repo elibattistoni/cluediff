@@ -165,26 +165,33 @@
 /* The letter in the kind's colour on a 12 % tint of it. */
 .kind-badge {
   --kind: var(--modified);
+  --kind-text: var(--modified-text);
   width: 20px;
   font-family: var(--mono);
-  color: var(--kind);
+  color: var(--kind-text);
+  /* WebKit before Safari 16.2 has no color-mix(): a plain control background. */
+  background: var(--raised);
   background: color-mix(in srgb, var(--kind) 12%, transparent);
 }
 
 .kind-added {
   --kind: var(--added);
+  --kind-text: var(--added-text);
 }
 
 .kind-deleted {
   --kind: var(--deleted);
+  --kind-text: var(--deleted-text);
 }
 
 .kind-modified {
   --kind: var(--modified);
+  --kind-text: var(--modified-text);
 }
 
 .kind-renamed {
   --kind: var(--renamed);
+  --kind-text: var(--renamed-text);
 }
 
 .count-pill {
@@ -221,6 +228,8 @@
 }
 
 .list-row:hover {
+  /* Fallback for WebKit before Safari 16.2 (no color-mix()). */
+  background: var(--selected);
   background: color-mix(in srgb, var(--selected) 60%, transparent);
 }
 

@@ -67,6 +67,12 @@ background it sits on, the diff tints included.
 The badge is the letter in that colour on a 12 % tint of the same colour (hex + `1F`),
 in a pill 20 × 18 px with 6 px corners.
 
+In light, the letter uses a slightly darker shade (`added-text` `#0A6C49`, `deleted-text`
+`#B22540`, `modified-text` `#805800`, `renamed-text` `#2E50D9`): on its tint inside a grey
+or selected row the colours above reach only 3.9–4.4 : 1. The darker shades reach at least
+4.66 : 1 on every row. In dark, `*-text` is the kind colour itself. A test checks this on
+the token values (`src/styles/tokens.test.ts`).
+
 ### Diff
 
 | Token | Use | Dark | Light |
