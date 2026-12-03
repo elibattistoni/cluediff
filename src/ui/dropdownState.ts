@@ -171,8 +171,8 @@ export function menuPlacement(
 ): { left: number; maxHeight: number } {
   const overflow = trigger.left + menuWidth - (viewport.width - margin);
   const left = Math.max(overflow > 0 ? -overflow : 0, margin - trigger.left);
-  // At least 3 rows, even in a window too short for them.
-  const maxHeight = Math.max(viewport.height - trigger.bottom - gap - margin, 120);
+  // Never past the window's bottom, even in a window too short for a row.
+  const maxHeight = Math.max(viewport.height - trigger.bottom - gap - margin, 0);
   return { left, maxHeight };
 }
 

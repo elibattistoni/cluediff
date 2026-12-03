@@ -167,8 +167,12 @@ describe("menuPlacement", () => {
     expect(menuPlacement({ left: 40, bottom: 46 }, 900, viewport).left).toBe(16 - 40);
   });
 
-  it("keeps room for 3 rows in a very short window", () => {
-    expect(menuPlacement({ left: 0, bottom: 46 }, 300, { width: 800, height: 150 }).maxHeight).toBe(120);
+  it("never reaches past the window's bottom, even in a very short window", () => {
+    for (const height of [150, 60, 40]) {
+      const { maxHeight } = menuPlacement({ left: 0, bottom: 46 }, 300, { width: 800, height });
+      expect(maxHeight).toBeGreaterThanOrEqual(0);
+      if (maxHeight > 0) expect(46 + 4 + maxHeight).toBeLessThanOrEqual(height - 16);
+    }
   });
 });
 
