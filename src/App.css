@@ -56,8 +56,16 @@
 
 .empty {
   margin: auto;
-  max-width: 48ch;
+  max-width: 60ch;
+  padding: 0 var(--space-24);
   text-align: center;
+}
+
+.empty-title {
+  margin: 0 0 var(--space-12);
+  text-wrap: balance;
+  font: var(--text-title);
+  letter-spacing: -0.01em;
 }
 
 .body {

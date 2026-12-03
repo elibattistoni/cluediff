@@ -155,7 +155,8 @@ function App() {
 
       {!repo ? (
         <div className="empty">
-          <p>Open a git repository to compare two of its versions side by side.</p>
+          <h1 className="empty-title">Compare two versions of a repository</h1>
+          <p>Open a git repository to see two of its versions side by side.</p>
           <p className="muted">
             By default, A is the <code>main</code> branch and B is the worktree you open, with
             its uncommitted and untracked files.
