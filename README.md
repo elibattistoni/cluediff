@@ -113,9 +113,10 @@ git 2.54.0, from commit `62030f7` plus this build's changes:
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
 
-CI (`.github/workflows/ci.yml`) runs these on macOS, Linux and Windows with each
-runner's own git, plus once on Ubuntu 24.04 with git 2.45.4, the oldest version
-ClueDiff supports, built from kernel.org's source (checked by sha256, then cached). When
+CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the
+Rust tests (not the advisory scans) on macOS, Linux and Windows with each runner's own
+git, plus once on Ubuntu 24.04 with git 2.45.4, the latest patch of 2.45, the oldest
+series ClueDiff supports, built from kernel.org's source (checked by sha256, then cached). When
 `MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs` changes, change that run's version and
 sha256 with it (from kernel.org's `sha256sums.asc`); CI fails until they match. When
 GitHub retires the `ubuntu-24.04` image, move that run to a newer fixed Ubuntu version and
