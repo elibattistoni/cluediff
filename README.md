@@ -474,6 +474,10 @@ The git core is a prototype:
 - A worktree that changes while it is read gives a mix of moments: a folder ClueDiff
   already opened is read as it is, even if the agent swapped it for another since, and a
   file deleted and written again meanwhile can show as deleted. Refresh reads it again.
+- A repository copied with hard links (`cp -al`, `rsync --link-dest`, some backup
+  tools) can't be compared: its git metadata has more than one name, which ClueDiff
+  refuses. `git clone --local` is fine: it hard-links only object files, which ClueDiff
+  never reads itself.
 - On Unix, a FIFO named `.gitignore` in the worktree blocks `git check-ignore` until its
   deadline (git opens ignore files without following symlinks, but waits on a FIFO): the
   comparison fails after 2 minutes. Nothing outside the worktree is read.
