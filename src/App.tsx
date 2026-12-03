@@ -251,9 +251,18 @@ function FileList({
     return <p className="muted pad">Comparing…</p>;
   }
   if (state.status === "error") return <p className="error">Couldn't compare: {state.error}</p>;
-  if (state.data.files.length === 0) return <p className="muted pad">No differences.</p>;
+  const nested = <NestedFolders nested={state.data.nested} />;
+  if (state.data.files.length === 0) {
+    return (
+      <>
+        {nested}
+        <p className="muted pad">No differences.</p>
+      </>
+    );
+  }
   return (
     <>
+      {nested}
       <p className="muted pad count">
         {state.data.files.length} changed {state.data.files.length === 1 ? "file" : "files"}
       </p>
@@ -273,6 +282,28 @@ function FileList({
         ))}
       </ul>
     </>
+  );
+}
+
+/**
+ * Untracked folders left out because they hold a `.git` (e.g. a nested
+ * repository): said, never hidden silently, since their files aren't in
+ * the list.
+ */
+function NestedFolders({ nested }: { nested: ChangedFiles["nested"] }) {
+  const sides = (["a", "b"] as const).filter((side) => nested[side].length > 0);
+  if (sides.length === 0) return null;
+  return (
+    <p className="notice pad nested">
+      Not compared, folders holding a <code>.git</code>:{" "}
+      {sides.map((side, i) => (
+        <span key={side}>
+          {i > 0 && "; "}
+          {side.toUpperCase()}: {nested[side].map((path) => `${visibleText(path)}/`).join(", ")}
+        </span>
+      ))}
+      .
+    </p>
   );
 }
 

@@ -129,6 +129,12 @@ export interface ChangedFiles {
   /** Pass it to `fileContents` for the files below. */
   comparison: ComparisonId;
   files: ChangedFile[];
+  /**
+   * Untracked folders of a worktree side (A or B) that hold an entry named
+   * `.git`, e.g. a nested repository: left out of the comparison. Display
+   * labels, like `ChangedFile.path`.
+   */
+  nested: { a: string[]; b: string[] };
 }
 
 export type FileContent =
