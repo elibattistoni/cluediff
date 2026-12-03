@@ -54,7 +54,8 @@ fn private_base() -> PathBuf {
     std::env::temp_dir()
 }
 
-/// The user's cache folder, if the environment names an absolute one.
+/// The user's cache folder, if the environment names an absolute one that
+/// git can be given (see [`fit_for_git`]).
 #[cfg(unix)]
 fn user_cache_dir() -> Option<PathBuf> {
     let absolute = |name: &str| {
@@ -62,10 +63,20 @@ fn user_cache_dir() -> Option<PathBuf> {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
     };
-    if cfg!(target_os = "macos") {
-        return absolute("HOME").map(|home| home.join("Library").join("Caches"));
-    }
-    absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))
+    let cache = if cfg!(target_os = "macos") {
+        absolute("HOME").map(|home| home.join("Library").join("Caches"))
+    } else {
+        absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))
+    };
+    cache.filter(|cache| fit_for_git(cache))
+}
+
+/// False for a folder whose path holds `:`: git takes lists of object
+/// folders separated by `:` (`GIT_ALTERNATE_OBJECT_DIRECTORIES`), so a
+/// comparison's object folder in it couldn't be passed on.
+#[cfg(unix)]
+pub(crate) fn fit_for_git(path: &Path) -> bool {
+    !path.as_os_str().as_encoded_bytes().contains(&b':')
 }
 
 #[cfg(unix)]

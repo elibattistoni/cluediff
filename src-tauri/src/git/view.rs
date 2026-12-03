@@ -789,7 +789,9 @@ impl View {
     pub(crate) fn of(repo: &Repo, mut budget: Budget) -> Result<Self, String> {
         let location = &repo.location;
         let settings = &repo.settings;
-        let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
+        let private = private_dir()?;
+        outside_repository(&private, location)?;
+        let tmp = TempDir::new_in(&private, SNAPSHOT_PREFIX)
             .map_err(|e| format!("temporary folder: {e}"))?;
         let common = tmp.path().join("common");
         create_dir(&common)?;
@@ -1097,6 +1099,29 @@ fn not_plain(path: &Path) -> String {
         "{}: not a regular file; ClueDiff reads only plain files in the object store",
         path.display()
     )
+}
+
+/// Refuses a repository that holds ClueDiff's private folder `private`,
+/// e.g. one whose worktree is the home folder (holding `~/.cache`): the
+/// agent could change the view while git reads it.
+fn outside_repository(private: &Path, location: &Location) -> Result<(), String> {
+    let private = fs::canonicalize(private).map_err(|e| format!("{}: {e}", private.display()))?;
+    let holders = location
+        .worktree
+        .iter()
+        .chain([&location.git_dir, &location.common]);
+    for holder in holders {
+        if private.starts_with(holder) {
+            return Err(format!(
+                "ClueDiff keeps its private files in {}, inside this repository ({}), \
+                 where the agent could change them; ClueDiff doesn't open such repositories \
+                 (on Linux, set XDG_CACHE_HOME to a folder outside it)",
+                private.display(),
+                holder.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The repository's object folder, checked: a real folder (not a symlink),
