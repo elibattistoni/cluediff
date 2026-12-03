@@ -197,13 +197,12 @@ Decisions:
   own global config; its `includeIf "gitdir:…"` rules no longer match, since git sees the
   private folder. Settings are read per worktree: with `extensions.worktreeConfig`, the
   untracked files of a compared worktree are named with that worktree's
-  `core.precomposeUnicode` and `core.ignoreCase`. Still open: while listing untracked
-  files, git looks inside a nested `.git` file's target to tell whether the folder is a
-  nested repository (no setting turns this off); handled with the folder-by-folder reading
-  of worktrees (S3). Also open: a checked loose object or pack that an agent swaps for a
-  link while the review runs (git follows links in the live object store), and a drive
-  that stops answering in the middle of a copy (a system call that never returns
-  outlives the deadline).
+  `core.precomposeUnicode` and `core.ignoreCase`. Git never scans a worktree for
+  untracked files (see "Untracked files"), so it never looks inside a nested `.git`.
+  Still open: a checked loose object or pack that an agent swaps for a link while the
+  review runs (git follows links in the live object store), and a drive that stops
+  answering in the middle of a copy (a system call that never returns outlives the
+  deadline).
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
@@ -234,17 +233,17 @@ Decisions:
 - **Comparison: A and B are both git trees.** A side is a revision (branch, tag, commit;
   use a branch's full ref, e.g. `refs/heads/main`) or a worktree, with its uncommitted
   and untracked files (ignored files are left out, like `git status`). A worktree
-  becomes a tree without touching the repository: git hashes its files by path with
-  `--no-filters` (paths sent as `./<path>`, since git unquotes a line starting with `"`),
-  but only to learn which content the repository already has. New content, the only
-  content that goes into the snapshot, is read by ClueDiff itself with the checks below
-  and handed to git as bytes: an agent swapping a file for a symlink mid-way can't get a
-  file from outside the worktree in. The checked bytes go to private staging files that
-  one git call hashes, so many new files cost one git process. Files too large to preview
-  (over 5 MiB) are still hashed by path, and previews never show their content: the
-  object git wrote must still be over 5 MiB, else the file changed while being read and
-  the comparison fails (so it can't be previewed as another file either). New objects go
-  to a temporary object directory, and a temporary index builds the tree there.
+  becomes a tree without touching the repository. Git never opens a worktree file: git
+  would hash a file by its path, following a symlink (or a folder swapped for one) that
+  an agent puts there mid-way. ClueDiff computes each file's git id itself (`blob <size>`,
+  a NUL, the bytes; SHA-1 or SHA-256 as the repository uses, with RustCrypto's `sha1` and
+  `sha2`), from the file it opened through folder handles (see below), without clean
+  filters. Git only says which ids the repository already has. New content is read
+  again the same way and copied into private staging files that one git call writes as
+  objects, so many new files cost one git process; files over 5 MiB too, streamed, never
+  held in memory. A file that changes in between fails the comparison ("try again").
+  New objects go to a temporary object directory, and a temporary index builds the tree
+  there.
   Submodule entries and sparse-checkout (skip-worktree) files that aren't on disk come
   from the index; a skip-worktree file on disk anyway is read from disk, as git does in
   a sparse checkout, and one with a folder (or a special file) at its path is deleted, as
@@ -338,7 +337,22 @@ Decisions:
   If the start-up cleanup removes the folder of a comparison another window still shows,
   its previews ask for a Refresh. Deleting large folders at quit is synchronous; how long
   it takes on a large worktree isn't measured yet.
-- **A worktree file is read only if git lists it** (tracked or untracked, not ignored),
+- **Untracked files are found by ClueDiff, not by git's scan.** While scanning, git
+  checks every untracked folder for a nested repository: it follows a `.git` file there
+  to any path and opens `HEAD` where it points (a FIFO there blocks git; on Windows a
+  `//server/share` path makes the system connect to that server), and no setting turns
+  this off. Telling git to skip such folders isn't enough, since an agent can add one
+  after ClueDiff looked. So ClueDiff walks the worktree itself, folder by folder through
+  handles, and asks `git check-ignore` which of the paths it found are ignored (it never
+  looks for nested repositories), once per folder depth, so an ignored folder such as
+  `node_modules` is never walked. Paths go to git as `./<path>`, since git reads a path
+  starting with `:` as a pattern with options (`:/foo` would ask about `foo`). As git
+  does, entries named `.git` are skipped and submodules and ignored folders aren't walked;
+  FIFOs, sockets and devices are left out. Unlike git, every untracked folder that holds
+  an entry named `.git` (any letter case; a real repository or a fake one) is left out
+  and named on the page ("Not compared"): git leaves out only real repositories, and
+  silently, while a fake `.git` would otherwise hide nothing.
+- **A worktree file is read only if it is tracked, or untracked and not ignored,**
   only under its own name, never through a symlink (at the end of the path or in a
   parent folder), and never from a FIFO or device. "Its own name": every part of the
   path must be spelled exactly as in its folder's listing, because opening a path also
@@ -353,16 +367,20 @@ Decisions:
   file, as git checks a tracked file. Git's own name is never converted. Before any path
   is built, every `/`-separated part of git's path must be a name: not empty, `.` or
   `..` (an index file can hold `a/`, `a//b` or `a/./b`, which a path would turn into
-  another file). Every disk access (metadata, reads, git's hashing by path) then uses the spelling the folder
-  lists, never git's, so the file system never resolves a name to another file. Each
-  folder is checked not to be a symlink before it is listed, so no folder outside the
-  worktree is listed, and a folder that can't be listed is an error, not a folder of
-  deleted files. On Windows a
-  name ending in a dot or space, or naming a device (`CON`, `nul.txt`, `COM1`), is never
-  opened: Windows would open another file or the device. On Unix, when ClueDiff reads a file itself, it also checks that the file
-  it opened is the one it checked before (an agent may be changing files while ClueDiff
-  reads). In a preview, files over 5 MiB come back as "too large", binary files as
-  "binary".
+  another file). Every disk access (metadata, listings, reads) then uses the spelling the
+  folder lists, never git's, so the file system never resolves a name to another file.
+  On Unix, ClueDiff opens the worktree folder once and every folder and file below it
+  relative to a folder it already holds open (`openat` with `O_NOFOLLOW` and
+  `O_NONBLOCK`; `src-tauri/src/git/disk.rs`): a part that is a symlink at that moment
+  fails instead of being followed, even if it was a real folder a moment before, and
+  nothing that opens can block. On Windows (no such calls in Rust's standard library)
+  every part is checked not to be a symlink right before use, a file is opened without
+  following a reparse point, and must still be inside the worktree. A folder that can't
+  be listed is an error, not a folder of deleted files. On Windows a name ending in a dot
+  or space, or naming a device (`CON`, `nul.txt`, `COM1`), is never opened: Windows would
+  open another file or the device. Every file read is checked to be the one listed
+  before (same file id), since an agent may be changing files while ClueDiff reads. In a
+  preview, files over 5 MiB come back as "too large", binary files as "binary".
 
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main
   window may call only what `capabilities/default.json` grants: the app's own commands,
@@ -427,6 +445,11 @@ The git core is a prototype:
   files.
 - Ignore rules are the repository's own (`.gitignore`, `.git/info/exclude`,
   `core.excludesFile`): an agent can hide a new file from the list with them.
+- An untracked folder that holds an entry named `.git` (a nested repository, or a fake
+  one) isn't compared: the page names it under "Not compared".
+- On Unix, a FIFO named `.gitignore` in the worktree blocks `git check-ignore` until its
+  deadline (git opens ignore files without following symlinks, but waits on a FIFO): the
+  comparison fails after 2 minutes. Nothing outside the worktree is read.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
