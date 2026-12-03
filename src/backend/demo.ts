@@ -219,7 +219,7 @@ export function createDemoBackend(): Backend {
       // so changing them can't unlock another file.
       kept.push({ id, a: before, b: after, files: files.map((f) => ({ ...f })) });
       if (kept.length > KEPT) kept.shift();
-      return { comparison: id, files, nested: { a: [], b: [] } };
+      return { comparison: id, files, nested: { a: [], b: [] }, linked: { a: [], b: [] } };
     },
     fileContents: async (comparison, file) => {
       const found = kept.find((k) => k.id === comparison);

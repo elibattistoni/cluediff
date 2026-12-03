@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { createBackend } from "./backend";
 import type { ChangedFile, ChangedFiles, PickedRepo, Side } from "./backend";
 import {
@@ -251,7 +251,20 @@ function FileList({
     return <p className="muted pad">Comparing…</p>;
   }
   if (state.status === "error") return <p className="error">Couldn't compare: {state.error}</p>;
-  const nested = <NestedFolders nested={state.data.nested} />;
+  const nested = (
+    <>
+      <NotCompared
+        paths={state.data.nested}
+        what={
+          <>
+            folders holding a <code>.git</code>
+          </>
+        }
+        suffix="/"
+      />
+      <NotCompared paths={state.data.linked} what="files with more than one name (hard links)" />
+    </>
+  );
   if (state.data.files.length === 0) {
     return (
       <>
@@ -286,20 +299,28 @@ function FileList({
 }
 
 /**
- * Untracked folders left out because they hold a `.git` (e.g. a nested
- * repository): said, never hidden silently, since their files aren't in
- * the list.
+ * Paths left out of the comparison: untracked folders that hold a `.git`
+ * (e.g. a nested repository), and files with more than one name (a hard
+ * link can be a file outside the worktree). Said, never hidden silently.
  */
-function NestedFolders({ nested }: { nested: ChangedFiles["nested"] }) {
-  const sides = (["a", "b"] as const).filter((side) => nested[side].length > 0);
+function NotCompared({
+  paths,
+  what,
+  suffix = "",
+}: {
+  paths: ChangedFiles["nested"];
+  what: ReactNode;
+  suffix?: string;
+}) {
+  const sides = (["a", "b"] as const).filter((side) => paths[side].length > 0);
   if (sides.length === 0) return null;
   return (
     <p className="notice pad nested">
-      Not compared, folders holding a <code>.git</code>:{" "}
+      Not compared, {what}:{" "}
       {sides.map((side, i) => (
         <span key={side}>
           {i > 0 && "; "}
-          {side.toUpperCase()}: {nested[side].map((path) => `${visibleText(path)}/`).join(", ")}
+          {side.toUpperCase()}: {paths[side].map((path) => `${visibleText(path)}${suffix}`).join(", ")}
         </span>
       ))}
       .
