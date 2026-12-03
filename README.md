@@ -455,10 +455,19 @@ The git core is a prototype:
 - In a sparse checkout, a `.gitignore` that isn't on disk doesn't apply to untracked
   files.
 - Ignore rules are the repository's own (`.gitignore`, `.git/info/exclude`,
-  `core.excludesFile`): an agent can hide a new file from the list with them.
+  `core.excludesFile`): an agent can hide a new file from the list with them. So is
+  `core.ignoreCase`: set on a disk that tells letter case apart, it hides a new file
+  named like a tracked one in another case (`Readme.md` next to `README.md`), as git
+  does.
 - An untracked folder that holds an entry named `.git` (a nested repository, or a fake
   one) isn't compared: the page names it under "Not compared". So isn't a file with more
   than one name (hard links), e.g. one a tool shares between folders to save space.
+- The hard-link check is a check, not isolation: an agent that removes and adds a link
+  at exactly the right moments, in a race it may win now and then, can still get a file
+  outside the worktree read. On Linux the default `fs.protected_hardlinks` already stops
+  hard links to files the agent can't read or write itself; macOS has no such guard.
+  Strict isolation needs a sandbox that stops the agent from hard-linking files from
+  outside its worktree.
 - A worktree that changes while it is read gives a mix of moments: a folder ClueDiff
   already opened is read as it is, even if the agent swapped it for another since, and a
   file deleted and written again meanwhile can show as deleted. Refresh reads it again.
