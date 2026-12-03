@@ -2,7 +2,6 @@ import { type ReactNode, useMemo, useState } from "react";
 import { createBackend } from "./backend";
 import type { ChangedFile, ChangedFiles, PickedRepo, Side } from "./backend";
 import {
-  KIND_BADGE,
   type SideOption,
   defaultSides,
   errorMessage,
@@ -11,6 +10,22 @@ import {
   visibleText,
 } from "./compare";
 import { DiffView } from "./DiffView";
+import {
+  ArrowIcon,
+  BranchIcon,
+  Button,
+  IconButton,
+  KindBadge,
+  Picker,
+  RefreshIcon,
+  RepoIcon,
+  SelectList,
+  SideBadge,
+  Toolbar,
+  ToolbarSpacer,
+  WorktreeIcon,
+  WrapIcon,
+} from "./ui";
 import { type AsyncState, useAsync } from "./useAsync";
 import "./App.css";
 
@@ -86,12 +101,12 @@ function App() {
 
   return (
     <div className="app">
-      <header className="toolbar">
-        <button type="button" onClick={openRepo} disabled={picking}>
+      <Toolbar>
+        <Button icon={<RepoIcon />} onClick={openRepo} disabled={picking}>
           Open repository…
-        </button>
+        </Button>
         {picked && (
-          <span className="path repo-path" title={visibleText(picked.path)}>
+          <span className="repo-path" title={visibleText(picked.path)}>
             {visibleText(splitPath(picked.path).name)}
           </span>
         )}
@@ -104,8 +119,8 @@ function App() {
               loading={repoInfo.status === "loading"}
               onChange={setChosenA}
             />
-            <span className="arrow" aria-hidden>
-              →
+            <span className="arrow">
+              <ArrowIcon />
             </span>
             <SidePicker
               label="B"
@@ -114,17 +129,19 @@ function App() {
               loading={repoInfo.status === "loading"}
               onChange={setChosenB}
             />
-            <button type="button" onClick={() => setRefresh((n) => n + 1)}>
-              Refresh
-            </button>
-            <label className="toggle">
-              <input type="checkbox" checked={wrap} onChange={(e) => toggleWrap(e.target.checked)} />
+            <ToolbarSpacer />
+            <Button icon={<WrapIcon />} pressed={wrap} onClick={() => toggleWrap(!wrap)}>
               Wrap lines
-            </label>
+            </Button>
+            <IconButton
+              icon={<RefreshIcon />}
+              label="Refresh"
+              onClick={() => setRefresh((n) => n + 1)}
+            />
           </>
         )}
         {backend.kind === "demo" && <span className="demo-badge">demo data</span>}
-      </header>
+      </Toolbar>
 
       {pickError && <p className="error">Couldn't open the folder picker: {pickError}</p>}
       {repoInfo.status === "error" && (
@@ -195,7 +212,7 @@ function SidePicker({
   loading,
   onChange,
 }: {
-  label: string;
+  label: "A" | "B";
   options: SideOption[];
   value: SideOption | undefined;
   loading: boolean;
@@ -203,13 +220,19 @@ function SidePicker({
 }) {
   const groups = ["Worktrees", "Local branches", "Remote branches"] as const;
   return (
-    <label className="side-picker">
-      <span className="side-badge">{label}</span>
-      <select
-        value={value?.key ?? ""}
-        onChange={(e) => onChange(e.target.value)}
-        disabled={options.length === 0}
-      >
+    <Picker
+      className="side-picker"
+      label={`Side ${label}`}
+      leading={
+        <>
+          <SideBadge side={label} />
+          {value?.group === "Worktrees" ? <WorktreeIcon size={14} /> : <BranchIcon size={14} />}
+        </>
+      }
+      value={value?.key ?? ""}
+      onChange={onChange}
+      disabled={options.length === 0}
+    >
         {!value && (
           <option value="">{loading ? "Loading…" : options.length ? "Choose…" : "—"}</option>
         )}
@@ -225,8 +248,7 @@ function SidePicker({
             </optgroup>
           );
         })}
-      </select>
-    </label>
+    </Picker>
   );
 }
 
@@ -279,21 +301,22 @@ function FileList({
       <p className="muted pad count">
         {state.data.files.length} changed {state.data.files.length === 1 ? "file" : "files"}
       </p>
-      <ul>
-        {state.data.files.map((file) => (
-          <li key={file.id}>
-            <button
-              type="button"
-              className={file === selected ? "file selected" : "file"}
-              onClick={() => onSelect(file)}
-              title={visibleText(file.oldPath ? `${file.oldPath} → ${file.path}` : file.path)}
-            >
-              <span className={`kind kind-${file.kind}`}>{KIND_BADGE[file.kind]}</span>
-              <FileName file={file} />
-            </button>
-          </li>
-        ))}
-      </ul>
+      <SelectList
+        label="Changed files"
+        items={state.data.files}
+        itemKey={(file) => file.id}
+        selectedKey={selected?.id}
+        onSelect={onSelect}
+        itemTitle={(file) =>
+          visibleText(file.oldPath ? `${file.oldPath} → ${file.path}` : file.path)
+        }
+        renderItem={(file) => (
+          <>
+            <KindBadge kind={file.kind} />
+            <FileName file={file} />
+          </>
+        )}
+      />
     </>
   );
 }
@@ -337,7 +360,7 @@ function FileName({ file }: { file: ChangedFile }) {
   const old = file.oldPath ? splitPath(file.oldPath) : null;
   const oldLabel = old && (old.dir === dir ? old.name : file.oldPath);
   return (
-    <span className="path file-name">
+    <span className="file-name">
       {visibleText(name)}
       {dir && <span className="muted"> {visibleText(dir)}</span>}
       {oldLabel && <span className="muted"> ← {visibleText(oldLabel)}</span>}

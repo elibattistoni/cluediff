@@ -67,6 +67,12 @@ background it sits on, the diff tints included.
 The badge is the letter in that colour on a 12 % tint of the same colour (hex + `1F`),
 in a pill 20 × 18 px with 6 px corners.
 
+In light, the letter uses a slightly darker shade (`added-text` `#0A6C49`, `deleted-text`
+`#B22540`, `modified-text` `#805800`, `renamed-text` `#2E50D9`): on its tint inside a grey
+or selected row the colours above reach only 3.9–4.4 : 1. The darker shades reach at least
+4.66 : 1 on every row. In dark, `*-text` is the kind colour itself. A test checks this on
+the token values (`src/styles/tokens.test.ts`).
+
 ### Diff
 
 | Token | Use | Dark | Light |
@@ -200,6 +206,26 @@ CSS custom properties with the names above, set on `:root` for light and in
 `--diff-deleted-line`, `--diff-deleted-word`, `--syntax-keyword`, `--syntax-string`,
 `--syntax-function`, `--syntax-type`, `--syntax-comment`, plus `--font`, `--mono` and
 `--radius` (10 px), `--radius-small` (6 px), `--radius-large` (12 px).
+
+## In code (T100)
+
+- **Tokens:** `src/styles/tokens.css`, the names above plus type (`--text-body`,
+  `--text-code`…), spacing (`--space-4` … `--space-48`), sizes (`--control-height`,
+  `--row-height`…), `--radius-mark` and `--shadow-float`. Components use only these
+  variables, never raw colours. Page defaults and the focus ring: `src/styles/base.css`.
+- **Fonts:** `src/assets/fonts`, from the official vercel/geist-font release; source,
+  checksums and how to update them in its `README.md`. Not the `geist` npm package: it
+  requires Next.js.
+- **Base components:** `src/ui` (import from `./ui`): `Button` (also a toggle with
+  `pressed`), `IconButton` (needs a `label`), `Picker` (the native `<select>`, styled; a
+  custom menu is T140), `SelectList`, `Tabs`, `Toolbar`, `SideBadge`, `KindBadge`,
+  `CountPill`, and the icons.
+- **Keyboard:** every control is reachable with Tab and shows the focus ring. `SelectList`
+  and `Tabs` are one Tab stop each; arrows, Home and End move inside them
+  (`src/ui/keyboard.ts`, tested).
+- **Icons:** copied from Lucide into `src/ui/icons.tsx`, no dependency. Lucide's licence
+  (ISC, and MIT for icons from Feather) is `src/ui/icons-LICENSE.txt` and must stay with
+  them.
 
 ## Not decided here
 

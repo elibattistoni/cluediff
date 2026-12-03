@@ -1,0 +1,142 @@
+/*
+ * Night Lens design tokens: every colour, font, size and corner of the UI.
+ * Values and their use: docs/design.md. Light on :root, dark when the system
+ * is dark; components use only these variables, never raw colours.
+ */
+:root {
+  /* Base */
+  --bg: #ffffff;
+  --panel: #f4f5f9;
+  --raised: #ffffff;
+  --border: #e1e4ec;
+  --text: #121521;
+  --muted: #585f73;
+  --accent: #3b5bdb;
+  --accent-text: #ffffff;
+  --selected: #e8edfd;
+  --error: #c92a48;
+  --error-bg: #fcebee;
+
+  /* Sides A and B */
+  --side-a-bg: #efe7fe;
+  --side-a-text: #5b21b6;
+  --side-b-bg: #ddf5f1;
+  --side-b-text: #0b6156;
+
+  /* Change kinds (file list badges) */
+  --added: #0b7a52;
+  --deleted: #c92a48;
+  --modified: #8f6200;
+  --renamed: #3b5bdb;
+  /*
+   * Badge letters: a little darker than the kind colours in light, so they
+   * reach 4.5 : 1 on their own tint in any row, selected included. In dark
+   * the kind colours already do.
+   */
+  --added-text: #0a6c49;
+  --deleted-text: #b22540;
+  --modified-text: #805800;
+  --renamed-text: #2e50d9;
+
+  /* Diff */
+  --diff-added-line: #e7f6ef;
+  --diff-added-word: #cdecdd;
+  --diff-deleted-line: #fcebee;
+  --diff-deleted-word: #f8d4db;
+  --diff-filler: var(--panel);
+
+  /* Syntax (used from T120) */
+  --syntax-keyword: #7031d6;
+  --syntax-string: #0a6250;
+  --syntax-function: #2f4fc9;
+  --syntax-type: #8f4200;
+  --syntax-comment: #555b6e;
+
+  /* Shadow of floating things (menus, popovers) */
+  --shadow-float: 0 1px 2px rgb(0 0 0 / 0.06), 0 16px 40px rgb(0 0 0 / 0.12);
+
+  /* Type */
+  --font: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+  --text-title: 600 24px / 30px var(--font);
+  --text-heading: 600 15px / 20px var(--font);
+  --text-body: 400 13px / 18px var(--font);
+  --text-label: 400 12px / 16px var(--font);
+  --text-code: 400 12.5px / 22px var(--mono);
+  --text-line-number: 400 11.5px / 22px var(--mono);
+
+  /* Spacing: a 4 px grid */
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+
+  /* Sizes */
+  --toolbar-height: 52px;
+  --control-height: 30px;
+  --sidebar-width: 272px;
+  --row-height: 32px;
+  --diff-header-height: 40px;
+  --line-height-code: 22px;
+  --line-number-width: 44px;
+  --icon-size: 16px;
+
+  /* Corners */
+  --radius: 10px;
+  --radius-small: 6px;
+  --radius-large: 12px;
+  --radius-mark: 3px;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b0d12;
+    --panel: #10131a;
+    --raised: #171b24;
+    --border: #232838;
+    --text: #e8eaf0;
+    --muted: #9aa1b3;
+    --accent: #7aa2ff;
+    --accent-text: #0b0d12;
+    --selected: #1c2540;
+    --error: #ff6b81;
+    --error-bg: #2a1220;
+
+    --side-a-bg: #2a2147;
+    --side-a-text: #cdb8ff;
+    --side-b-bg: #123a37;
+    --side-b-text: #7ee7d8;
+
+    --added: #3ddc97;
+    --deleted: #ff6b81;
+    --modified: #ffc857;
+    --renamed: #7aa2ff;
+    --added-text: var(--added);
+    --deleted-text: var(--deleted);
+    --modified-text: var(--modified);
+    --renamed-text: var(--renamed);
+
+    --diff-added-line: #0e2620;
+    --diff-added-word: #134030;
+    --diff-deleted-line: #2a1220;
+    --diff-deleted-word: #4a1c2d;
+
+    --syntax-keyword: #c4a7ff;
+    --syntax-string: #7ee7c3;
+    --syntax-function: #8fb0ff;
+    --syntax-type: #ffb38a;
+    --syntax-comment: #9aa1b5;
+
+    --shadow-float: 0 1px 2px rgb(0 0 0 / 0.4), 0 16px 40px rgb(0 0 0 / 0.5);
+
+    color-scheme: dark;
+  }
+}

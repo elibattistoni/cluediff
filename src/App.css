@@ -1,110 +1,25 @@
-:root {
-  --bg: #ffffff;
-  --bg-soft: #f6f8fa;
-  --fg: #1f2328;
-  --muted: #656d76;
-  --border: #d0d7de;
-  --accent: #0969da;
-  --selected: #ddf4ff;
-  --error: #cf222e;
-  --error-bg: #ffebe9;
-  --added: #1a7f37;
-  --deleted: #cf222e;
-  --modified: #9a6700;
-  /* Diff tints: whole changed lines, and the changed words on top of them. */
-  --diff-deleted-line: rgba(255, 129, 130, 0.2);
-  --diff-deleted-word: rgba(255, 129, 130, 0.45);
-  --diff-added-line: rgba(74, 194, 107, 0.18);
-  --diff-added-word: rgba(74, 194, 107, 0.42);
-  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 14px;
-  color: var(--fg);
-  background-color: var(--bg);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0d1117;
-    --bg-soft: #161b22;
-    --fg: #e6edf3;
-    --muted: #8d96a0;
-    --border: #30363d;
-    --accent: #4493f8;
-    --selected: #1f2d3d;
-    --error: #ff7b72;
-    --error-bg: #3b1219;
-    --added: #3fb950;
-    --deleted: #f85149;
-    --modified: #d29922;
-    --diff-deleted-line: rgba(248, 81, 73, 0.15);
-    --diff-deleted-word: rgba(248, 81, 73, 0.4);
-    --diff-added-line: rgba(46, 160, 67, 0.15);
-    --diff-added-word: rgba(46, 160, 67, 0.4);
-  }
-}
-
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-}
-
-button,
-select {
-  font: inherit;
-  color: inherit;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 4px 10px;
-}
-
-button:hover {
-  border-color: var(--muted);
-}
-
 .app {
   display: flex;
   flex-direction: column;
   height: 100%;
 }
 
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-
 .repo-path {
+  font-weight: 600;
   max-width: 28ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.side-picker {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.side-picker select {
-  max-width: 34ch;
-}
-
-.side-badge {
-  font-weight: 600;
-  font-size: 12px;
-  color: var(--muted);
-}
-
 .arrow {
+  display: flex;
   color: var(--muted);
+}
+
+/* Room for a long branch name, without pushing the toolbar off the window. */
+.side-picker {
+  max-width: 34ch;
 }
 
 .demo-badge {
@@ -112,13 +27,13 @@ button:hover {
   font-size: 12px;
   color: var(--muted);
   border: 1px dashed var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-small);
   padding: 2px 8px;
 }
 
 .path {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .muted {
@@ -135,7 +50,7 @@ button:hover {
   padding: 8px 12px;
   color: var(--error);
   background: var(--error-bg);
-  border-radius: 6px;
+  border-radius: var(--radius);
   white-space: pre-wrap;
 }
 
@@ -152,78 +67,15 @@ button:hover {
 }
 
 .files {
-  width: 300px;
+  width: var(--sidebar-width);
+  background: var(--panel);
   flex-shrink: 0;
   overflow: auto;
   border-right: 1px solid var(--border);
 }
 
-.files ul {
-  list-style: none;
-  margin: 0;
-  padding: 0 0 8px;
-}
-
 .count {
-  font-size: 12px;
-}
-
-.file {
-  display: flex;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  padding: 3px 12px;
-  cursor: pointer;
-}
-
-.file:hover {
-  background: var(--bg-soft);
-}
-
-.file.selected {
-  background: var(--selected);
-}
-
-.toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 13px;
-}
-
-.file .path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.kind {
-  font-family: var(--mono);
-  font-weight: 600;
-  width: 1ch;
-  flex-shrink: 0;
-}
-
-.kind-added {
-  color: var(--added);
-}
-
-.kind-deleted {
-  color: var(--deleted);
-}
-
-.kind-modified,
-.kind-typeChanged {
-  color: var(--modified);
-}
-
-.kind-renamed,
-.kind-copied {
-  color: var(--accent);
+  font: var(--text-label);
 }
 
 .viewer {
@@ -244,14 +96,16 @@ button:hover {
   display: grid;
   grid-template-columns: 1fr 1fr;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-soft);
+  background: var(--panel);
 }
 
 .diff-header {
-  padding: 6px 12px;
+  height: var(--diff-header-height);
+  padding: 0 14px;
+  box-sizing: border-box;
   display: flex;
-  gap: 6px;
-  align-items: baseline;
+  gap: var(--space-8);
+  align-items: center;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -265,7 +119,7 @@ button:hover {
   margin: 0;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-soft);
+  background: var(--panel);
 }
 
 /* The merge view scrolls as one: both sides stay lined up. */
@@ -273,4 +127,11 @@ button:hover {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+/* File names in the list: the body font; cut with "…" when too long. */
+.file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
