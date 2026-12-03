@@ -237,14 +237,35 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   badge. The menu is 12 px corners with the float shadow; the picked option has a check.
 - **Dropdown accessibility:** a WAI-ARIA "select-only combobox". Focus stays on the
   dropdown; the menu is a grouped listbox; the active option is announced through
-  `aria-activedescendant`. Keys (`dropdownKey` and `typeAheadIndex` in
-  `src/ui/keyboard.ts`, tested): Down, Up, Enter, Space open; Up/Down, Home, End,
-  Page Up/Down move; Enter, Space, Alt+Up pick; Tab picks and moves on; Escape closes
-  without picking; typing jumps to the option that starts with the letters. The side
-  badge in the dropdown is hidden from screen readers: its name ("Side A") says it.
+  `aria-activedescendant`. What keys, clicks and blur do is plain functions in
+  `src/ui/dropdownState.ts` (on top of `dropdownKey` and `typeAheadIndex` in
+  `src/ui/keyboard.ts`), tested without a browser: Down, Up, Enter, Space open; Up/Down,
+  Home, End, Page Up/Down move; Enter, Space, Alt+Up pick; Tab picks and moves on;
+  Escape closes without picking; typing letters within 500 ms jumps to the option that
+  starts with them. Space is never part of a search, so it always picks. A click
+  elsewhere or a window switch closes **without** picking, as a Mac menu does, so a
+  stray click never reloads the diff. The active option is kept by key, so an option
+  list that changes while the menu is open can't move it. Without options the dropdown
+  is disabled: no Tab stop, no menu.
+- **Side badge in the dropdown:** drawn over the dropdown's left padding but outside its
+  element, and hidden from screen readers: the dropdown's name ("Side A") says it, and
+  WebKit could otherwise read the letter as part of the value.
+- **Menu placement:** below the dropdown, as tall as the room down to 16 px above the
+  window's bottom, shifted left when it would pass 16 px from the right edge
+  (`menuPlacement`). Keys scroll only the menu (`revealScrollTop`), never
+  `scrollIntoView`, which also scrolls every container around it, the window included.
+- **The window never scrolls:** `html` and `body` are `overflow: hidden`; only the
+  panels scroll. Without it, Space with nothing focused scrolled the whole app in WebKit.
+- **Open repository** stays enabled while the folder dialog is open (a second click is
+  ignored): a disabled button loses the keyboard focus, and it didn't come back.
 - **File list:** a "Changed files" heading with a `CountPill`, as tall as the diff
   headers; it names the sidebar for screen readers.
 - **Diff headers:** side badge, the side's name, then the path in muted Geist Mono.
+- **Focus in the diff:** the side that has the focus gets a 2 px `accent` line under its
+  header, instead of a ring around its editor: the editor is as tall as the file, so a
+  ring showed only in part.
+- **Short diffs** fill the pane: both sides, their line-number columns and the line
+  between them run to the bottom (`.merge` rules in `src/App.css`).
 - **Change markers:** drawn by CSS on CodeMirror's change gutter (one marker per
   changed line), 16 px wide (`--change-marker-width`), on the line tint, in
   `deleted-text` / `added-text`. `src/styles/tokens.test.ts` checks they reach
