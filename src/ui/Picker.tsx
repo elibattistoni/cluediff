@@ -13,13 +13,14 @@ interface PickerProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, "onC
 }
 
 /**
- * A 30 px dropdown. The browser's own `<select>`, styled: it keeps the native
- * keyboard handling (arrows, type to search, Enter, Escape) and menu. A custom
- * menu with icons inside it is T140.
+ * A 30 px dropdown: the browser's own `<select>`, styled. It keeps the native
+ * keyboard handling (arrows, type to search, Enter, Escape) and menu; a custom
+ * menu with icons inside it is T140. Wrapped in a `<label>`, so a click on the
+ * badge or icon focuses the select too.
  */
 export function Picker({ label, leading, onChange, className, children, ...rest }: PickerProps) {
   return (
-    <span className={classes("picker", rest.disabled && "picker-disabled", className)}>
+    <label className={classes("picker", rest.disabled && "picker-disabled", className)}>
       {leading}
       <select {...rest} aria-label={label} onChange={(e) => onChange(e.target.value)}>
         {children}
@@ -27,6 +28,6 @@ export function Picker({ label, leading, onChange, className, children, ...rest 
       <span className="picker-chevron">
         <ChevronIcon size={14} />
       </span>
-    </span>
+    </label>
   );
 }
