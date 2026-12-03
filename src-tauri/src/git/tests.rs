@@ -7,6 +7,8 @@
 
 use super::runner::*;
 use super::temp::*;
+#[cfg(unix)]
+use super::view::NO_HARD_LINKS;
 use super::*;
 use std::ffi::OsStr;
 use std::process::Command;
@@ -3884,6 +3886,142 @@ fn the_view_never_reads_the_repository_alternates() {
     assert!(err.contains("cat-file failed"), "{err}");
     // The repository's own objects are there.
     view.git().args(["cat-file", "-e", &s.base]).run().unwrap();
+}
+
+/// Swaps the file at `path` for `replacement`, as an agent can: the
+/// replacement is made first under another name, then renamed over it
+/// (atomic; Linux would hand a freed inode number to the replacement).
+#[cfg(unix)]
+fn swap_for(path: &Path, replacement: impl FnOnce(&Path)) {
+    let staged = path.with_extension("swap");
+    replacement(&staged);
+    fs::rename(&staged, path).unwrap();
+}
+
+/// A loose object or pack that an agent swaps for a symlink or a FIFO after
+/// the view was built never reaches git: the view holds hard links to the
+/// files it checked, so git still reads those.
+#[cfg(unix)]
+#[test]
+fn a_swapped_object_file_never_reaches_git() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = sample();
+    let outside = s.tmp.path().join("outside");
+    write(&outside, "not an object\n");
+    let loose = |repo: &Path, oid: &str| repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+    let to_outside = |at: &Path| std::os::unix::fs::symlink(&outside, at).unwrap();
+    let to_fifo = |at: &Path| {
+        let name = std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a valid C string.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    };
+    // Bounded, so the unfixed code fails instead of waiting on the FIFO.
+    let cat = |view: &View, oid: &str| {
+        view.git()
+            .args(["cat-file", "-p", oid])
+            .deadline(Instant::now() + Duration::from_secs(10))
+            .run()
+            .map(|out| String::from_utf8_lossy(&out).into_owned())
+    };
+
+    // Loose objects: a commit swapped for a symlink, a blob for a FIFO.
+    let (_, view) = open(&s.repo).unwrap();
+    let blob = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+    swap_for(&loose(&s.repo, &s.base), to_outside);
+    swap_for(&loose(&s.repo, &blob), to_fifo);
+    assert!(
+        plain_git(&s.repo)
+            .args(["cat-file", "-p", &s.base])
+            .output()
+            .is_ok_and(|out| !out.status.success()),
+        "sanity: git in the repository follows the symlink"
+    );
+    assert!(cat(&view, &s.base).unwrap().contains("first commit"));
+    assert_eq!(cat(&view, &blob).unwrap(), "alpha\n");
+
+    // A pack swapped for a symlink.
+    let s = sample();
+    setup_git(&s.repo, &["repack", "-a", "-d", "-q"]);
+    let (_, view) = open(&s.repo).unwrap();
+    let pack = fs::read_dir(s.repo.join(".git/objects/pack"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "pack"))
+        .expect("sanity: a pack");
+    swap_for(&pack, to_outside);
+    assert!(cat(&view, &s.base).unwrap().contains("first commit"));
+}
+
+/// The view's objects are hard links to the repository's files, in real
+/// folders of its own (the sample repositories and the private folder are
+/// on one disk).
+#[cfg(unix)]
+#[test]
+fn the_view_hard_links_the_object_files() {
+    use std::os::unix::fs::MetadataExt;
+    let s = sample();
+    let (_, view) = open(&s.repo).unwrap();
+    let name = |oid: &str| PathBuf::from(&oid[..2]).join(&oid[2..]);
+    let theirs = fs::symlink_metadata(s.repo.join(".git/objects").join(name(&s.base))).unwrap();
+    let folder = fs::symlink_metadata(view.private_objects().join(&s.base[..2])).unwrap();
+    assert!(folder.is_dir(), "a real folder, not a link");
+    let ours = fs::symlink_metadata(view.private_objects().join(name(&s.base))).unwrap();
+    assert!(ours.is_file());
+    assert_eq!((ours.dev(), ours.ino()), (theirs.dev(), theirs.ino()));
+    // The private folder is in the user's cache folder, not the temp folder.
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|_| !cfg!(target_os = "macos"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()));
+    assert!(private_dir().unwrap().starts_with(&cache), "{cache:?}");
+}
+
+/// Where hard links can't be made, the view links the repository's folders,
+/// as before, and git still reads the objects.
+#[cfg(unix)]
+#[test]
+fn without_hard_links_the_view_links_the_object_folders() {
+    let s = sample();
+    NO_HARD_LINKS.with(|no| no.set(true));
+    let opened = open(&s.repo);
+    NO_HARD_LINKS.with(|no| no.set(false));
+    let (_, view) = opened.unwrap();
+    let folder = view.private_objects().join(&s.base[..2]);
+    assert!(fs::symlink_metadata(&folder).unwrap().is_symlink());
+    view.git().args(["cat-file", "-e", &s.base]).run().unwrap();
+}
+
+/// Time to build a view of a repository with many loose objects, with hard
+/// links and with folder links. Run with
+/// `cargo test --release -- --ignored --nocapture view_cost`.
+#[cfg(unix)]
+#[test]
+#[ignore = "a measurement, not a check"]
+fn view_cost_with_many_loose_objects() {
+    for count in [1_000, 5_000] {
+        let s = sample();
+        for i in 0..count {
+            write(
+                &s.repo.join(format!("many/{:03}/{i}.txt", i % 256)),
+                format!("{i}\n"),
+            );
+        }
+        setup_git(&s.repo, &["add", "many"]);
+        let loose = setup_git(&s.repo, &["count-objects"]);
+        for (label, no_links) in [("hard links", false), ("folder links", true)] {
+            NO_HARD_LINKS.with(|no| no.set(no_links));
+            let runs = 5;
+            let start = Instant::now();
+            for _ in 0..runs {
+                drop(open(&s.repo).unwrap());
+            }
+            NO_HARD_LINKS.with(|no| no.set(false));
+            println!(
+                "{loose}: {label}: {} ms per view",
+                start.elapsed().as_millis() / runs
+            );
+        }
+    }
 }
 
 /// No git call can run without a private git folder: git would look for the

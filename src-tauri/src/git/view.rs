@@ -937,6 +937,12 @@ impl View {
     pub(crate) fn bytes_used(&self) -> u64 {
         self.budget.lock().unwrap().bytes_used()
     }
+
+    /// The view's own object folder.
+    #[cfg(all(test, unix))]
+    pub(crate) fn private_objects(&self) -> PathBuf {
+        self.common.join("objects")
+    }
 }
 
 /// How the view reaches the repository's object folders (Unix).
