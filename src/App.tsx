@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { createBackend } from "./backend";
 import type { ChangedFile, ChangedFiles, PickedRepo, Side } from "./backend";
 import {
@@ -39,7 +39,10 @@ function App() {
   const repo = picked?.id ?? null;
   const [pickError, setPickError] = useState<string | null>(null);
   /** A folder picker is open: "Open repository…" waits for it. */
-  const [picking, setPicking] = useState(false);
+  // The folder dialog is open: a second click does nothing. Not a disabled
+  // button: that would drop the keyboard focus to the page while the dialog
+  // is open, and it wouldn't come back when the dialog closes.
+  const picking = useRef(false);
   /** Bumped by "Refresh": every list and the open diff load again. */
   const [refresh, setRefresh] = useState(0);
   /** The user's A/B choice; `null` means the default. */
@@ -55,8 +58,9 @@ function App() {
   const gitVersion = useAsync(() => backend.gitVersion(), [backend]);
 
   const openRepo = async () => {
+    if (picking.current) return;
+    picking.current = true;
     setPickError(null);
-    setPicking(true);
     try {
       const chosen = await backend.pickRepo();
       if (chosen === null) return;
@@ -67,7 +71,7 @@ function App() {
     } catch (error) {
       setPickError(errorMessage(error));
     } finally {
-      setPicking(false);
+      picking.current = false;
     }
   };
 
@@ -105,7 +109,7 @@ function App() {
   return (
     <div className="app">
       <Toolbar>
-        <Button icon={<RepoIcon />} onClick={openRepo} disabled={picking}>
+        <Button icon={<RepoIcon />} onClick={openRepo}>
           Open repository…
         </Button>
         {picked && (
