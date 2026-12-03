@@ -4394,7 +4394,13 @@ fn the_view_copy_stops_at_the_deadline_midway() {
     for n in 0..30_000 {
         write(&many.join(format!("r{n}")), format!("{}\n", s.base));
     }
-    let (repo, _) = open(&s.repo).unwrap();
+    // The repository only: `open` would copy the refs too, within its own
+    // deadline, which a slow machine can miss with this many.
+    let deadline = Instant::now() + DEFAULT_TIMEOUT;
+    let (_, location) = locate_by(&s.repo, deadline)
+        .map_err(|e| e.to_string())
+        .unwrap();
+    let repo = Repo::at(location, deadline).unwrap();
     let budget = Budget::new(Instant::now() + Duration::from_millis(200));
     let err = View::of(&repo, budget).err().expect("past the deadline");
     assert!(err.contains("took too long"), "{err}");
