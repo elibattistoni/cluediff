@@ -55,6 +55,10 @@ const MAX_SMALL_FILE: u64 = 1024 * 1024;
 /// Most refs copied (loose ref files and folders), so a repository with
 /// millions of crafted ref files can't fill the disk or stall the copy.
 const MAX_REF_FILES: usize = 200_000;
+/// Most object files and folders hard-linked into one view (Unix), so a
+/// store of millions of loose objects can't fill memory or stall the view.
+/// Git packs loose objects itself long before (`gc.auto`, about 6,700).
+const MAX_OBJECT_FILES: usize = 200_000;
 /// Deepest ref folder copied.
 const MAX_REF_DEPTH: usize = 64;
 /// Most bytes copied into one view (`HEAD`, refs, reftable tables,
@@ -68,9 +72,14 @@ const MAX_COPY_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) struct Budget {
     pub max_files: usize,
     pub max_bytes: u64,
+    /// Unix: object files are hard-linked (on Windows git reads them).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub max_objects: usize,
     pub deadline: Instant,
     files: usize,
     bytes: u64,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    objects: usize,
 }
 
 impl Budget {
@@ -78,9 +87,11 @@ impl Budget {
         Self {
             max_files: MAX_REF_FILES,
             max_bytes: MAX_COPY_BYTES,
+            max_objects: MAX_OBJECT_FILES,
             deadline,
             files: 0,
             bytes: 0,
+            objects: 0,
         }
     }
 
@@ -95,10 +106,32 @@ impl Budget {
         Ok(())
     }
 
-    /// How many more files or folders [`Budget::file`] still counts.
+    /// Counts one more object file or folder at `path`; an error past the
+    /// deadline or the object limit.
     #[cfg(unix)]
-    fn files_left(&self) -> usize {
-        self.max_files.saturating_sub(self.files)
+    fn object(&mut self, path: &Path) -> Result<(), String> {
+        self.in_time(path)?;
+        self.objects += 1;
+        if self.objects > self.max_objects {
+            return Err(self.too_many_objects(path));
+        }
+        Ok(())
+    }
+
+    /// How many more object files or folders [`Budget::object`] still
+    /// counts.
+    #[cfg(unix)]
+    fn objects_left(&self) -> usize {
+        self.max_objects.saturating_sub(self.objects)
+    }
+
+    #[cfg(unix)]
+    fn too_many_objects(&self, path: &Path) -> String {
+        format!(
+            "{}: more than {} object files; run `git gc` in the repository to pack them",
+            path.display(),
+            self.max_objects
+        )
     }
 
     fn in_time(&self, path: &Path) -> Result<(), String> {
@@ -1117,12 +1150,12 @@ fn link_files(
 ) -> Result<(), String> {
     let fail = |e: io::Error| e.to_string();
     // At most what the budget still counts: past that it fails anyway.
-    let Some(names) = from.list(budget.files_left()).map_err(fail)? else {
-        return Err(format!("{}: too many files to copy", from.path().display()));
+    let Some(names) = from.list(budget.objects_left()).map_err(fail)? else {
+        return Err(budget.too_many_objects(from.path()));
     };
     for name in names {
         let shown = from.path().join(&name);
-        budget.file(&shown)?;
+        budget.object(&shown)?;
         if depth > 0 && from.stat(&name).map_err(fail)?.kind == Kind::Folder {
             // Opened without following: one swapped for a link fails.
             let inner = from.folder(&name).map_err(fail)?;
@@ -1505,18 +1538,90 @@ mod tests {
     #[test]
     fn stops_listing_at_the_file_limit() {
         let tmp = TempDir::new("cluediff-test").unwrap();
+        let from = tmp.path().join("from");
+        fs::create_dir(&from).unwrap();
         for i in 0..3 {
-            fs::write(tmp.path().join(i.to_string()), "").unwrap();
+            fs::write(from.join(i.to_string()), "").unwrap();
         }
-        let folder = Folder::open(tmp.path()).unwrap();
+        let folder = Folder::open(&from).unwrap();
         assert_eq!(folder.list(3).unwrap().map(|names| names.len()), Some(3));
         assert_eq!(folder.list(2).unwrap(), None);
-        let into = tmp.path().join("into");
-        fs::create_dir(&into).unwrap();
-        let into = Folder::open(&into).unwrap();
-        let mut small = Budget::limited(2, u64::MAX, Instant::now() + Duration::from_secs(60));
-        let err = link_files(&folder, &into, 0, &mut small).unwrap_err();
-        assert!(err.contains("too many files"), "{err}");
+        let into = |name: &str| {
+            fs::create_dir(tmp.path().join(name)).unwrap();
+            Folder::open(&tmp.path().join(name)).unwrap()
+        };
+        let mut small = budget();
+        small.max_objects = 2;
+        let err = link_files(&folder, &into("small"), 0, &mut small).unwrap_err();
+        assert!(
+            err.contains("more than 2 object files; run `git gc`"),
+            "{err}"
+        );
+        // Object files have a limit of their own: the refs' doesn't count.
+        let mut no_refs_left = budget();
+        no_refs_left.max_files = 0;
+        link_files(&folder, &into("separate"), 0, &mut no_refs_left).unwrap();
+    }
+
+    /// A folder above the git folder swapped for a symlink after the
+    /// repository was found (here `meta` of a git folder at `meta/git`, as
+    /// for a submodule's in `.git/modules`) is refused, not followed.
+    #[test]
+    fn refuses_a_folder_above_the_git_folder_swapped_for_a_link() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        // Another repository's real git folder, at `elsewhere/git`.
+        fs::create_dir(root.join("elsewhere")).unwrap();
+        store(&root.join("elsewhere"), "git");
+        fs::create_dir(root.join("meta")).unwrap();
+        let (common, view) = store(&root.join("meta"), "git");
+        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        assert_eq!(linked, Ok(ObjectLinks::Files), "sanity");
+        // `meta` swapped for a symlink: `meta/git` is now that real folder.
+        fs::rename(root.join("meta"), root.join("meta-old")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join("meta")).unwrap();
+        let view = root.join("view-again");
+        fs::create_dir(&view).unwrap();
+        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        assert!(linked.is_err(), "{linked:?}");
+    }
+
+    /// Each fact about the disks can rule out hard links on its own; a
+    /// mount the system doesn't report doesn't.
+    #[test]
+    fn hard_links_need_every_fact_about_the_disks() {
+        let linkable = Disks {
+            same_device: true,
+            link_max: 65_000,
+            same_mount: Some(true),
+            no_hard_links: false,
+        };
+        assert_eq!(choose_links(linkable), ObjectLinks::Files);
+        let unknown_mount = Disks {
+            same_mount: None,
+            ..linkable
+        };
+        assert_eq!(choose_links(unknown_mount), ObjectLinks::Files);
+        for disks in [
+            Disks {
+                same_device: false,
+                ..linkable
+            },
+            Disks {
+                link_max: 1,
+                ..linkable
+            },
+            Disks {
+                same_mount: Some(false),
+                ..linkable
+            },
+            Disks {
+                no_hard_links: true,
+                ..linkable
+            },
+        ] {
+            assert_eq!(choose_links(disks), ObjectLinks::Folders, "{disks:?}");
+        }
     }
 
     /// Hard links between folders of one disk; folder links across disks.
