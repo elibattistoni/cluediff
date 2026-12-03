@@ -1474,8 +1474,12 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
         .worktree
         .as_deref()
         .ok_or_else(|| "not a worktree".to_owned())?;
-    let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
-        .map_err(|e| format!("temporary folder: {e}"))?;
+    // The view checked the repository it was opened for; this worktree may
+    // be another of its worktrees.
+    let private = private_dir()?;
+    view::outside_repository(&private, &wt.location)?;
+    let tmp =
+        TempDir::new_in(&private, SNAPSHOT_PREFIX).map_err(|e| format!("temporary folder: {e}"))?;
     let git_dir = private_git_dir(view.object_format(), tmp.path(), "git")?;
     let objects = git_dir.join("objects");
     let index = tmp.path().join("index");
