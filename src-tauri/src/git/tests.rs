@@ -2516,7 +2516,10 @@ fn refuses_a_tree_that_lists_a_path_twice() {
 }
 
 /// The repository can put other bytes under a listed object id (git doesn't
-/// check content against ids when reading): the preview refuses them.
+/// check content against ids when reading): the preview refuses them. The
+/// object is rewritten in place, the same file, which the view's hard link
+/// still reaches (a file swapped for another one no longer does, see
+/// `a_swapped_object_file_never_reaches_git`).
 #[test]
 fn previews_refuse_content_that_does_not_match_its_object_id() {
     let s = sample();
@@ -2524,13 +2527,12 @@ fn previews_refuse_content_that_does_not_match_its_object_id() {
     let object = |oid: &str| s.repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
     let listed = setup_git(&s.repo, &["rev-parse", "feature:a.txt"]);
     let forged = blob(&s.repo, "forged\n");
-    // Loose objects are read-only; Windows won't remove a read-only file.
+    // Loose objects are read-only; Windows won't write a read-only file.
     let mut writable = fs::metadata(object(&listed)).unwrap().permissions();
     #[allow(clippy::permissions_set_readonly_false)]
     writable.set_readonly(false);
     fs::set_permissions(object(&listed), writable).unwrap();
-    fs::remove_file(object(&listed)).unwrap();
-    fs::copy(object(&forged), object(&listed)).unwrap();
+    fs::write(object(&listed), fs::read(object(&forged)).unwrap()).unwrap();
     assert_eq!(
         setup_git(&s.repo, &["cat-file", "blob", &listed]),
         "forged",
@@ -3074,9 +3076,10 @@ enum Plant {
 
 /// Puts the bytes of the repository's loose object `decoy` under the id
 /// `target`, as an agent could: git doesn't check that an object's content
-/// matches its id when it reads it. A loose plant replaces any loose
-/// object `target`; a packed one gets a pack whose index lists the decoy
-/// under `target` (SHA-1 repositories).
+/// matches its id when it reads it. A loose plant rewrites any loose
+/// object `target` in place (the same file, so a view built before reads
+/// it too: its hard link is another name for that file); a packed one gets
+/// a pack whose index lists the decoy under `target` (SHA-1 repositories).
 fn plant(repo: &Path, target: &str, decoy: &str, how: Plant) {
     let objects = repo.join(".git/objects");
     let loose = |oid: &str| objects.join(&oid[..2]).join(&oid[2..]);
@@ -3093,10 +3096,10 @@ fn plant(repo: &Path, target: &str, decoy: &str, how: Plant) {
             let to = loose(target);
             if to.exists() {
                 writable(&to);
-                fs::remove_file(&to).unwrap();
             }
             fs::create_dir_all(to.parent().unwrap()).unwrap();
-            fs::copy(loose(decoy), &to).unwrap();
+            // Truncated and rewritten: the same file.
+            fs::write(&to, fs::read(loose(decoy)).unwrap()).unwrap();
         }
         Plant::Packed => {
             let base = objects.join("pack").join("planted");

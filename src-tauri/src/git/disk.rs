@@ -360,6 +360,85 @@ impl OpenWorktree {
     }
 }
 
+/// A folder held open, for work relative to it (Unix): each name in it is
+/// looked up at the moment it is used, without following a symlink, so a
+/// part swapped for a symlink fails instead of leading elsewhere, and a
+/// folder moved after it was opened still only reaches what it holds. Used
+/// for the repository's object store (see `view.rs`); fit for any git
+/// metadata folder.
+#[cfg(unix)]
+pub(super) struct Folder {
+    path: PathBuf,
+    fd: std::os::fd::OwnedFd,
+}
+
+#[cfg(unix)]
+impl Folder {
+    /// Opens the folder at `path`, whose last part must be a real folder
+    /// (not a symlink); the parts above it are followed, so `path` should be
+    /// canonical or private.
+    pub(super) fn open(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            path: path.to_path_buf(),
+            fd: sys::open_root(path).map_err(|e| with_path(path, e))?,
+        })
+    }
+
+    /// The path the folder was opened at (for messages).
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The folder `name` inside this one, opened without following a symlink.
+    pub(super) fn folder(&self, name: &std::ffi::OsStr) -> io::Result<Self> {
+        let path = self.path.join(name);
+        let fd = sys::open_folder_at(&self.fd, name).map_err(|e| with_path(&path, e))?;
+        Ok(Self { path, fd })
+    }
+
+    /// Creates the folder `name` inside this one (mode 0700) and opens it.
+    pub(super) fn create_folder(&self, name: &std::ffi::OsStr) -> io::Result<Self> {
+        let path = self.path.join(name);
+        sys::create_folder_at(&self.fd, name).map_err(|e| with_path(&path, e))?;
+        self.folder(name)
+    }
+
+    /// The names in the folder, without `.` and `..`.
+    pub(super) fn list(&self) -> io::Result<Vec<OsString>> {
+        sys::list(&self.fd).map_err(|e| with_path(&self.path, e))
+    }
+
+    /// What `name` is, without following a symlink.
+    pub(super) fn stat(&self, name: &std::ffi::OsStr) -> io::Result<Stat> {
+        sys::stat_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
+    }
+
+    /// Gives the entry `name` of this folder a second name, the same, in
+    /// `into` (a hard link). A symlink there is linked itself, never
+    /// followed (`linkat` without `AT_SYMLINK_FOLLOW`): check what the new
+    /// name is with [`Folder::stat`] on `into`, which nothing else changes.
+    pub(super) fn link_into(&self, name: &std::ffi::OsStr, into: &Folder) -> io::Result<()> {
+        sys::link_at(&self.fd, name, &into.fd).map_err(|e| with_path(&self.path.join(name), e))
+    }
+
+    /// The id of the disk (file system) the folder is on.
+    pub(super) fn device(&self) -> io::Result<u64> {
+        sys::device(&self.fd).map_err(|e| with_path(&self.path, e))
+    }
+
+    /// How many names a file on this folder's file system may have: 1 or
+    /// less where there are no hard links (e.g. exFAT, FAT).
+    pub(super) fn link_max(&self) -> io::Result<i64> {
+        sys::link_max(&self.fd).map_err(|e| with_path(&self.path, e))
+    }
+}
+
+/// `e`, with `path` in its message.
+#[cfg(unix)]
+fn with_path(path: &Path, e: io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+}
+
 /// Git's id for a blob of `len` bytes read from `content`, in object format
 /// `format` (`sha1` or `sha256`): the hash of `blob <len>\0` and the bytes.
 /// An `InvalidData` error when `content` doesn't hold exactly `len` bytes
@@ -556,6 +635,64 @@ mod sys {
             libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
         // SAFETY: an open descriptor and a valid C string; checked.
         owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) }).map(File::from)
+    }
+
+    pub(super) fn create_folder_at(parent: &OwnedFd, name: &OsStr) -> io::Result<()> {
+        let name = c_name(name)?;
+        // SAFETY: an open descriptor and a valid C string; checked.
+        if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// A hard link `into/name` to `from/name`. Flags 0: a symlink is
+    /// linked itself, never followed (POSIX `linkat`).
+    pub(super) fn link_at(from: &OwnedFd, name: &OsStr, into: &OwnedFd) -> io::Result<()> {
+        let name = c_name(name)?;
+        // SAFETY: open descriptors and a valid C string; checked.
+        let done = unsafe {
+            libc::linkat(
+                from.as_raw_fd(),
+                name.as_ptr(),
+                into.as_raw_fd(),
+                name.as_ptr(),
+                0,
+            )
+        };
+        if done != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::unnecessary_cast)] // The field type differs by system.
+    pub(super) fn device(folder: &OwnedFd) -> io::Result<u64> {
+        let mut st = MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: an open descriptor and room for the result, which is only
+        // read on success.
+        unsafe {
+            if libc::fstat(folder.as_raw_fd(), st.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(st.assume_init().st_dev as u64)
+        }
+    }
+
+    #[allow(clippy::useless_conversion)] // `c_long` is 32 bits on some systems.
+    pub(super) fn link_max(folder: &OwnedFd) -> io::Result<i64> {
+        set_errno(0);
+        // SAFETY: an open descriptor.
+        let max = unsafe { libc::fpathconf(folder.as_raw_fd(), libc::_PC_LINK_MAX) };
+        if max < 0 {
+            let e = io::Error::last_os_error();
+            // -1 with errno untouched: no limit.
+            return match e.raw_os_error() {
+                Some(0) => Ok(i64::MAX),
+                _ => Err(e),
+            };
+        }
+        Ok(i64::from(max))
     }
 
     #[allow(clippy::unnecessary_cast)] // The field types differ by system.

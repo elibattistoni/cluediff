@@ -184,10 +184,17 @@ Decisions:
   `core.precomposeUnicode`, `core.ignoreCase`). Every git call then runs with a private
   git folder: a config ClueDiff writes from those settings, copies of `HEAD`, the refs
   (loose, packed or reftable), the reflogs (for `HEAD@{1}`), `shallow` and
-  `info/exclude`, and on Unix links to the
-  repository's object folders (`00`…`ff`, `pack`), so git never reads its
-  `info/alternates`. Windows has no links without admin rights: git reads the object folder
-  itself, checked just before. A repository that borrows objects through alternates is
+  `info/exclude`, and on Unix the repository's object folders (`00`…`ff`, `pack`) as
+  private folders of hard links to their files, so git never reads its `info/alternates`,
+  and a loose object or pack an agent swaps for a link or a FIFO once the view is built no
+  longer reaches git: the private name still leads to the file that was checked. Each link
+  is made relative to folder handles without following a symlink, then checked to be a
+  regular file. Hard links stay on one disk: for a repository on another disk than
+  ClueDiff's private folder, or on one without hard links (exFAT, FAT), the view links the
+  repository's object folders instead, checked just before (see "Still open" below). That
+  choice depends only on the disks, never on one file: a file that can't be linked is an
+  error. Windows has no links without admin rights: git reads the object folder itself,
+  checked just before. A repository that borrows objects through alternates is
   refused, and so is one with a format version or extension ClueDiff doesn't know (or a
   version-1 extension in a version-0 repository, as git does). Nothing copied or linked
   leads outside the repository: the metadata folders (`refs`, `reftable`, `info`,
@@ -208,10 +215,13 @@ Decisions:
   untracked files of a compared worktree are named with that worktree's
   `core.precomposeUnicode` and `core.ignoreCase`. Git never scans a worktree for
   untracked files (see "Untracked files"), so it never looks inside a nested `.git`.
-  Still open: a checked loose object or pack that an agent swaps for a link while the
-  review runs (git follows links in the live object store), and a drive that stops
-  answering in the middle of a copy (a system call that never returns outlives the
-  deadline).
+  Hard-linking costs about 0.33 ms per object file on APFS, for each request (5,013
+  loose objects: 1.7 s per view, against 52 ms with folder links; `cargo test --release
+  -- --ignored --nocapture view_cost`); packs are a few files each. Still open: where the
+  view falls back to folder links (another disk, no hard links) or on Windows, a checked
+  loose object or pack that an agent swaps for a link while the review runs (git follows
+  links in the live object store); and a drive that stops answering in the middle of a
+  copy (a system call that never returns outlives the deadline).
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git

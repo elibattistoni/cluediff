@@ -19,11 +19,14 @@
 //!   settings it needs ([`Settings`]).
 //! - Every git call runs with a private git folder ([`View`]): a config
 //!   ClueDiff writes from those settings, copies of `HEAD`, the refs,
-//!   `shallow` and `info/exclude`, and on Unix the objects through links to
-//!   the repository's object folders, so git never reads the repository's
-//!   `objects/info/alternates` (on Windows, which has no links without admin
-//!   rights, git reads the object folder itself, checked just before). A
-//!   repository that borrows objects through alternates is refused.
+//!   `shallow` and `info/exclude`, and on Unix the object folders as private
+//!   folders of hard links to the files checked ([`link_objects`]), so git
+//!   never reads the repository's `objects/info/alternates`, and a file
+//!   swapped afterwards no longer reaches git. Where hard links can't be
+//!   made (another disk), the view links the repository's folders; on
+//!   Windows, which has no links without admin rights, git reads the object
+//!   folder itself, checked just before. A repository that borrows objects
+//!   through alternates is refused.
 //! - Nothing copied or linked leads outside the repository: the metadata
 //!   folders (`refs`, `reftable`, `info`, `objects/info`, `worktrees`) must
 //!   be real folders, not links; a reftable manifest (`tables.list`) may
@@ -35,6 +38,8 @@
 //! repository's objects and the worktree's files. The user's `includeIf
 //! "gitdir:…"` rules no longer match, since git sees the private folder.
 
+#[cfg(unix)]
+use super::disk::{Folder, Kind};
 use super::runner::Git;
 use super::temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
 use std::ffi::OsString;
@@ -828,11 +833,7 @@ impl View {
         create_dir(&common.join("objects"))?;
         create_dir(&common.join("objects").join("info"))?;
         #[cfg(unix)]
-        for name in &folders {
-            let to = common.join("objects").join(name);
-            std::os::unix::fs::symlink(objects.join(name), &to)
-                .map_err(|e| format!("{}: {e}", to.display()))?;
-        }
+        link_objects(&objects, &folders, &common.join("objects"), &mut budget)?;
         #[cfg(not(unix))]
         let _ = folders;
 
@@ -938,6 +939,128 @@ impl View {
     }
 }
 
+/// How the view reaches the repository's object folders (Unix).
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ObjectLinks {
+    /// Private folders holding hard links to the object files: a file the
+    /// agent swaps afterwards no longer changes what git reads.
+    Files,
+    /// Symlinks to the repository's own folders, where hard links can't be
+    /// made (another disk, or a file system without them): git reads the
+    /// live folders, checked just before (see the README's open points).
+    Folders,
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    /// Tests: views built on this thread act as if hard links were
+    /// impossible.
+    pub(crate) static NO_HARD_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Gives the view's object folder `to` the repository's object folders
+/// `folders` (checked by [`object_folders`]) of `objects`.
+///
+/// Where hard links can be made, each folder is a private one of hard links
+/// to the files the repository's folder holds, made relative to folder
+/// handles without following a symlink. Each new name is then checked to be
+/// a regular file: it sits in the private folder, which nothing else
+/// changes, so this check holds for as long as git reads it. A file the
+/// agent swaps between the listing and the link is caught there; one it
+/// swaps after it no longer matters.
+///
+/// Whether hard links are used depends only on the two disks, never on a
+/// single file: a file that can't be linked is an error, never a reason to
+/// fall back to the live folders (an agent could make one fail on purpose).
+#[cfg(unix)]
+fn link_objects(
+    objects: &Path,
+    folders: &[String],
+    to: &Path,
+    budget: &mut Budget,
+) -> Result<ObjectLinks, String> {
+    let fail = |e: io::Error| e.to_string();
+    // `objects` was checked to be a real folder; one swapped since fails.
+    let from = Folder::open(objects).map_err(fail)?;
+    let into = Folder::open(to).map_err(fail)?;
+    let how = object_links(&from, &into).map_err(fail)?;
+    for name in folders {
+        match how {
+            ObjectLinks::Files => {
+                let name = std::ffi::OsStr::new(name);
+                let source = from.folder(name).map_err(fail)?;
+                let copy = into.create_folder(name).map_err(fail)?;
+                let depth = if name == "pack" { 1 } else { 0 };
+                link_files(&source, &copy, depth, budget)?;
+            }
+            ObjectLinks::Folders => {
+                let link = to.join(name);
+                std::os::unix::fs::symlink(objects.join(name), &link)
+                    .map_err(|e| format!("{}: {e}", link.display()))?;
+            }
+        }
+    }
+    Ok(how)
+}
+
+/// Hard links where both folders are on one disk that has them.
+#[cfg(unix)]
+fn object_links(from: &Folder, into: &Folder) -> io::Result<ObjectLinks> {
+    #[cfg(test)]
+    if NO_HARD_LINKS.with(std::cell::Cell::get) {
+        return Ok(ObjectLinks::Folders);
+    }
+    let one_disk = from.device()? == into.device()?;
+    if one_disk && from.link_max()? > 1 {
+        Ok(ObjectLinks::Files)
+    } else {
+        Ok(ObjectLinks::Folders)
+    }
+}
+
+/// Hard links in `into` to every file of `from` and, `depth` levels down,
+/// of its real folders (see [`link_objects`]), each checked to be a regular
+/// file once linked.
+///
+/// The links give the repository's object files a second name. Object
+/// files never go through [`one_name`] (nor [`read_small`] or
+/// [`open_regular`], which use it): only git reads them. Keep it so, or
+/// these links would make ClueDiff refuse the repository.
+#[cfg(unix)]
+fn link_files(
+    from: &Folder,
+    into: &Folder,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<(), String> {
+    let fail = |e: io::Error| e.to_string();
+    for name in from.list().map_err(fail)? {
+        let shown = from.path().join(&name);
+        budget.file(&shown)?;
+        if depth > 0 && from.stat(&name).map_err(fail)?.kind == Kind::Folder {
+            // Opened without following: one swapped for a link fails.
+            let inner = from.folder(&name).map_err(fail)?;
+            let copy = into.create_folder(&name).map_err(fail)?;
+            link_files(&inner, &copy, depth - 1, budget)?;
+            continue;
+        }
+        from.link_into(&name, into).map_err(fail)?;
+        if into.stat(&name).map_err(fail)?.kind != Kind::File {
+            return Err(not_plain(&shown));
+        }
+    }
+    Ok(())
+}
+
+/// The error for an entry of the object store that isn't a regular file.
+fn not_plain(path: &Path) -> String {
+    format!(
+        "{}: not a regular file; ClueDiff reads only plain files in the object store",
+        path.display()
+    )
+}
+
 /// The repository's object folder, checked: a real folder (not a symlink),
 /// borrowing no objects from another store.
 fn objects_folder(common: &Path, budget: &Budget) -> Result<PathBuf, String> {
@@ -980,9 +1103,10 @@ fn objects_folder(common: &Path, budget: &Budget) -> Result<PathBuf, String> {
 /// git open a file outside the store (a FIFO stalls it, another
 /// repository's objects appear). Each is looked up by the exact name git
 /// opens, so on a volume that ignores letter case a `Pack` link is found
-/// too. On Unix the view links these folders; on Windows git reads them in
-/// place. (A file swapped for a link after this check is the race of
-/// reading files folder by folder, see the README.)
+/// too. On Unix the view then hard-links their files, each checked again
+/// once linked (see [`link_objects`]); where it links the folders
+/// themselves, or on Windows where git reads them in place, a file swapped
+/// for a link after this check is still followed (see the README).
 fn object_folders(objects: &Path, budget: &Budget) -> Result<Vec<String>, String> {
     let names = std::iter::once("pack".to_owned()).chain((0..=255u8).map(|n| format!("{n:02x}")));
     let mut folders = Vec::new();
@@ -1018,10 +1142,7 @@ fn check_plain(dir: &Path, depth: usize, budget: &Budget) -> Result<(), String> 
             check_plain(&path, depth - 1, budget)?;
             continue;
         }
-        return Err(format!(
-            "{}: not a regular file; ClueDiff reads only plain files in the object store",
-            path.display()
-        ));
+        return Err(not_plain(&path));
     }
     Ok(())
 }
@@ -1134,5 +1255,51 @@ pub(crate) fn git_text(path: &Path) -> String {
         plain.replace('\\', "/")
     } else {
         text.into_owned()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+    use std::time::Duration;
+
+    /// `link_files` from a folder holding only `make("entry")` into a new
+    /// folder.
+    fn link_one(make: impl FnOnce(&Path)) -> (TempDir, Result<(), String>) {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let (from, into) = (tmp.path().join("from"), tmp.path().join("into"));
+        fs::create_dir(&from).unwrap();
+        fs::create_dir(&into).unwrap();
+        make(&from.join("entry"));
+        let mut budget = Budget::new(Instant::now() + Duration::from_secs(60));
+        let (from, into) = (Folder::open(&from).unwrap(), Folder::open(&into).unwrap());
+        let linked = link_files(&from, &into, 0, &mut budget);
+        (tmp, linked)
+    }
+
+    /// A regular file gets a second name in the private folder.
+    #[test]
+    fn links_a_regular_file() {
+        let (tmp, linked) = link_one(|at| fs::write(at, "object").unwrap());
+        linked.unwrap();
+        let theirs = fs::symlink_metadata(tmp.path().join("from/entry")).unwrap();
+        let ours = fs::symlink_metadata(tmp.path().join("into/entry")).unwrap();
+        assert_eq!(ours.ino(), theirs.ino());
+    }
+
+    /// An entry that is a symlink or a FIFO when it is linked (swapped after
+    /// `object_folders` checked it) is caught by the check of the new name.
+    #[test]
+    fn refuses_a_link_to_anything_but_a_regular_file() {
+        let (_tmp, linked) = link_one(|at| std::os::unix::fs::symlink("/etc/hosts", at).unwrap());
+        assert!(linked.unwrap_err().contains("not a regular file"));
+        let (_tmp, linked) = link_one(|at| {
+            use std::os::unix::ffi::OsStrExt;
+            let name = std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap();
+            // SAFETY: a valid C string.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        });
+        assert!(linked.unwrap_err().contains("not a regular file"));
     }
 }
