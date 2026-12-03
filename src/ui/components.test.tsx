@@ -5,7 +5,17 @@
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Button, IconButton, KindBadge, Picker, RefreshIcon, SelectList, SideBadge, Tabs } from ".";
+import {
+  Button,
+  Dropdown,
+  IconButton,
+  KindBadge,
+  Picker,
+  RefreshIcon,
+  SelectList,
+  SideBadge,
+  Tabs,
+} from ".";
 
 const html = (node: React.ReactNode) => renderToStaticMarkup(node);
 
@@ -63,6 +73,59 @@ describe("Picker", () => {
       </Picker>,
     );
     expect(markup).toMatch(/<select[^>]*aria-label="Side A"/);
+  });
+});
+
+describe("Dropdown", () => {
+  const options = [
+    { key: "wt:/a", label: "main · app", group: "Worktrees" },
+    { key: "rev:main", label: "main", group: "Local branches" },
+    { key: "rev:dev", label: "dev", group: "Local branches" },
+  ];
+  const render = (props: Partial<Parameters<typeof Dropdown>[0]> = {}) =>
+    html(
+      <Dropdown label="Side A" options={options} value="rev:main" onChange={() => {}} {...props} />,
+    );
+
+  it("is a named, closed combobox that controls its listbox", () => {
+    const markup = render();
+    const combo = /<div[^>]*role="combobox"[^>]*>/.exec(markup)?.[0] ?? "";
+    expect(combo).toContain('aria-label="Side A"');
+    expect(combo).toContain('aria-expanded="false"');
+    expect(combo).toContain('aria-haspopup="listbox"');
+    expect(combo).toContain('tabindex="0"');
+    expect(combo).not.toContain("aria-activedescendant");
+    const listId = /aria-controls="([^"]+)"/.exec(combo)?.[1];
+    expect(markup).toMatch(new RegExp(`<ul id="${listId}"[^>]*role="listbox"[^>]*hidden`));
+  });
+
+  it("shows the picked option's label, else the placeholder", () => {
+    expect(render()).toMatch(/class="dropdown-value">main</);
+    expect(render({ value: undefined, placeholder: "Loading…" })).toContain(
+      'class="dropdown-value placeholder">Loading…<',
+    );
+  });
+
+  it("lists every option once, in named groups", () => {
+    const markup = render();
+    expect(markup.match(/role="option"/g)).toHaveLength(3);
+    const groups = [...markup.matchAll(/role="group" aria-labelledby="([^"]+)"/g)];
+    expect(groups).toHaveLength(2);
+    for (const [, nameId] of groups) {
+      expect(markup).toMatch(new RegExp(`id="${nameId}"[^>]*>(Worktrees|Local branches)<`));
+    }
+  });
+
+  it("marks the picked option with a check", () => {
+    const markup = render();
+    expect(markup.match(/dropdown-option picked/g)).toHaveLength(1);
+    expect(markup.match(/<svg/g)).toHaveLength(2); // the check and the chevron
+  });
+
+  it("leaves the Tab order when disabled", () => {
+    const combo = /<div[^>]*role="combobox"[^>]*>/.exec(render({ disabled: true }))?.[0] ?? "";
+    expect(combo).toContain('tabindex="-1"');
+    expect(combo).toContain('aria-disabled="true"');
   });
 });
 

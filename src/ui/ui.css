@@ -138,6 +138,164 @@
   pointer-events: none;
 }
 
+/*
+ * Dropdown: the same 30 px control as the picker, with its own floating menu
+ * (12 px corners, the float shadow) listing icons, tags and groups.
+ */
+.dropdown {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.dropdown-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 28px 0 var(--space-6);
+  box-sizing: border-box;
+  font: var(--text-body);
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.dropdown-button:hover:not([aria-disabled]) {
+  border-color: var(--muted);
+}
+
+.dropdown-button[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.dropdown-button > .icon {
+  color: var(--muted);
+}
+
+.dropdown-disabled {
+  opacity: 0.5;
+}
+
+.dropdown-disabled .dropdown-button {
+  cursor: default;
+}
+
+.dropdown-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dropdown-value.placeholder {
+  color: var(--muted);
+}
+
+.dropdown-chevron {
+  position: absolute;
+  right: var(--space-8);
+  top: 50%;
+  translate: 0 -50%;
+  display: flex;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.dropdown-menu {
+  position: absolute;
+  top: calc(100% + var(--space-4));
+  left: 0;
+  /* Above the diff, whose gutters CodeMirror stacks at z-index 200. */
+  z-index: 300;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(32rem, calc(100vw - 2 * var(--space-16)));
+  max-height: min(24rem, 70vh);
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-4);
+  box-sizing: border-box;
+  list-style: none;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-large);
+  box-shadow: var(--shadow-float);
+}
+
+.dropdown-menu[hidden] {
+  display: none;
+}
+
+.dropdown-group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dropdown-menu > li + li > .dropdown-group {
+  margin-top: var(--space-4);
+}
+
+.dropdown-group-name {
+  padding: var(--space-8) var(--space-8) var(--space-4);
+  font: var(--text-label);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dropdown-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--row-height);
+  padding: 0 var(--space-8) 0 var(--space-4);
+  border-radius: var(--radius);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dropdown-option > .icon {
+  color: var(--muted);
+}
+
+/* The option the keys or the mouse are on. */
+.dropdown-option.active {
+  background: var(--selected);
+}
+
+.dropdown-option.picked {
+  font-weight: 600;
+}
+
+/* Room for the check, so labels line up whether picked or not. */
+.dropdown-check {
+  display: flex;
+  justify-content: center;
+  width: 16px;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.dropdown-option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Windows High Contrast and other forced colours: keep the active option visible. */
+@media (forced-colors: active) {
+  .dropdown-option.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
 /* Badges */
 .badge {
   display: inline-flex;
@@ -192,6 +350,20 @@
 .kind-renamed {
   --kind: var(--renamed);
   --kind-text: var(--renamed-text);
+}
+
+/* A short word next to a name, e.g. "opened": muted, in a hairline box. */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 var(--space-6);
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  font: 400 11px / 1 var(--font);
+  color: var(--muted);
 }
 
 .count-pill {

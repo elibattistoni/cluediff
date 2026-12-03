@@ -52,3 +52,101 @@ export function nextIndex(
 export function tabStopIndex(selected: number, count: number): number {
   return selected >= 0 && selected < count ? selected : 0;
 }
+
+/** What a key does to a dropdown (see `dropdownKey`). */
+export type DropdownAction =
+  /** Open the menu with this option active. */
+  | { type: "open"; active: number }
+  /** Make another option active (the menu stays open). */
+  | { type: "move"; active: number }
+  /** Pick this option and close; `keepDefault`: let the key do its usual job too (Tab). */
+  | { type: "pick"; index: number; keepDefault?: boolean }
+  /** Close without picking. */
+  | { type: "close" };
+
+/** How far Page Up and Page Down move in a menu. */
+const PAGE = 10;
+
+/**
+ * The keyboard of a dropdown (a "select-only combobox" in WAI-ARIA terms):
+ * focus stays on the dropdown, and the active option is the one the keys
+ * move between. `active` is the active option when open, else the picked
+ * one (-1: none). Typing to search is `typeAheadIndex`.
+ *
+ * Closed: Down, Up, Enter, Space (and Alt+Down) open it on the picked
+ * option; Home and End open it on the first and last. Open: Up/Down, Home,
+ * End, Page Up/Down move; Enter, Space and Alt+Up pick and close; Tab picks
+ * and moves on; Escape closes without picking.
+ */
+export function dropdownKey(
+  event: { key: string; altKey: boolean },
+  open: boolean,
+  active: number,
+  count: number,
+): DropdownAction | null {
+  if (count <= 0) return open ? { type: "close" } : null;
+  const last = count - 1;
+  const from = active >= 0 && active < count ? active : -1;
+  const clamp = (i: number) => Math.min(Math.max(i, 0), last);
+  if (!open) {
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowUp":
+      case "Enter":
+      case " ":
+        return { type: "open", active: from === -1 ? 0 : from };
+      case "Home":
+        return { type: "open", active: 0 };
+      case "End":
+        return { type: "open", active: last };
+      default:
+        return null;
+    }
+  }
+  const pick = (keepDefault?: boolean): DropdownAction =>
+    from === -1 ? { type: "close" } : { type: "pick", index: from, keepDefault };
+  switch (event.key) {
+    case "ArrowUp":
+      return event.altKey ? pick() : { type: "move", active: from === -1 ? 0 : clamp(from - 1) };
+    case "ArrowDown":
+      return { type: "move", active: from === -1 ? 0 : clamp(from + 1) };
+    case "Home":
+      return { type: "move", active: 0 };
+    case "End":
+      return { type: "move", active: last };
+    case "PageUp":
+      return { type: "move", active: clamp(from - PAGE) };
+    case "PageDown":
+      return { type: "move", active: clamp(from + PAGE) };
+    case "Enter":
+    case " ":
+      return pick();
+    case "Tab":
+      return pick(true);
+    case "Escape":
+      return { type: "close" };
+    default:
+      return null;
+  }
+}
+
+/**
+ * The option that typed text goes to, or -1: the next label that starts with
+ * `query` (case ignored), from `from`. One letter, or the same letter typed
+ * again ("mmm"), goes to the next match after `from`, so repeating a letter
+ * cycles through the options that start with it; longer text may stay on
+ * `from` while it still matches.
+ */
+export function typeAheadIndex(labels: readonly string[], query: string, from: number): number {
+  const count = labels.length;
+  if (count === 0 || query === "") return -1;
+  const q = query.toLowerCase();
+  const repeated = [...q].every((c) => c === q[0]);
+  const search = repeated ? q[0] : q;
+  const start = (repeated ? from + 1 : Math.max(from, 0)) % count;
+  for (let i = 0; i < count; i++) {
+    const index = (((start + i) % count) + count) % count;
+    if (labels[index].toLowerCase().startsWith(search)) return index;
+  }
+  return -1;
+}

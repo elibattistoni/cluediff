@@ -2,7 +2,7 @@
  * Outline icons: 24 px grid, 2 px stroke, round caps and joins, drawn in
  * `currentColor` (docs/design.md, "Icons"). Shapes copied unchanged from
  * Lucide 1.86.0 (https://lucide.dev): ISC licence, and MIT for the icons
- * Lucide took from Feather (here arrow-right and chevron-down). Full text,
+ * Lucide took from Feather (here arrow-right, check and chevron-down). Full text,
  * which must stay with these icons: icons-LICENSE.txt.
  *
  * To add one: copy the shapes inside <svg> from icons/<name>.svg in the
@@ -103,6 +103,13 @@ export const ArrowIcon = ({ size }: IconProps) => (
 export const ChevronIcon = ({ size }: IconProps) => (
   <Icon size={size}>
     <path d="m6 9 6 6 6-6" />
+  </Icon>
+);
+
+/** The picked option in a menu (Lucide "check"). */
+export const CheckIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M20 6 9 17l-5-5" />
   </Icon>
 );
 
