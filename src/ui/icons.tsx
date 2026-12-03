@@ -1,0 +1,115 @@
+/*
+ * Outline icons: 24 px grid, 2 px stroke, round caps and joins, drawn in
+ * `currentColor` (docs/design.md, "Icons"). Shapes copied unchanged from
+ * Lucide 1.86.0 (https://lucide.dev): ISC licence, and MIT for the icons
+ * Lucide took from Feather (here arrow-right and chevron-down). Full text,
+ * which must stay with these icons: icons-LICENSE.txt.
+ *
+ * To add one: copy the shapes inside <svg> from icons/<name>.svg in the
+ * lucide-icons/lucide repository, at a release tag, and check that
+ * icons-LICENSE.txt still matches that tag's LICENSE.
+ */
+import type { ReactNode } from "react";
+
+/** Icons are decoration: the control around them carries the name. */
+function Icon({ children, size = 16 }: { children: ReactNode; size?: number }) {
+  return (
+    <svg
+      className="icon"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
+
+interface IconProps {
+  size?: number;
+}
+
+/** Repository (Lucide "folder"). */
+export const RepoIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+  </Icon>
+);
+
+/** Branch (Lucide "git-branch"). */
+export const BranchIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M15 6a9 9 0 0 0-9 9V3" />
+    <circle cx="18" cy="6" r="3" />
+    <circle cx="6" cy="18" r="3" />
+  </Icon>
+);
+
+/** Worktree (Lucide "folder-git-2"). */
+export const WorktreeIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M18 19a5 5 0 0 1-5-5v8" />
+    <path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5" />
+    <circle cx="13" cy="12" r="2" />
+    <circle cx="20" cy="19" r="2" />
+  </Icon>
+);
+
+/** Commit (Lucide "git-commit-horizontal"). */
+export const CommitIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="3" />
+    <line x1="3" x2="9" y1="12" y2="12" />
+    <line x1="15" x2="21" y1="12" y2="12" />
+  </Icon>
+);
+
+/** Refresh (Lucide "refresh-cw"). */
+export const RefreshIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+    <path d="M21 3v5h-5" />
+    <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+    <path d="M8 16H3v5" />
+  </Icon>
+);
+
+/** Wrap lines (Lucide "text-wrap"). */
+export const WrapIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="m16 16-3 3 3 3" />
+    <path d="M3 12h14.5a1 1 0 0 1 0 7H13" />
+    <path d="M3 19h6" />
+    <path d="M3 5h18" />
+  </Icon>
+);
+
+/** "Compare to" (Lucide "arrow-right"). */
+export const ArrowIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M5 12h14" />
+    <path d="m12 5 7 7-7 7" />
+  </Icon>
+);
+
+/** Chevron (Lucide "chevron-down"). */
+export const ChevronIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="m6 9 6 6 6-6" />
+  </Icon>
+);
+
+/** Collapse (Lucide "chevrons-down-up"). */
+export const CollapseIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="m7 20 5-5 5 5" />
+    <path d="m7 4 5 5 5-5" />
+  </Icon>
+);

@@ -1,0 +1,291 @@
+/* Base components (src/ui). Sizes and colours: tokens.css, docs/design.md. */
+
+.icon {
+  flex-shrink: 0;
+}
+
+/* Buttons */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  height: var(--control-height);
+  padding: 0 10px;
+  box-sizing: border-box;
+  font: var(--text-body);
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.button .icon {
+  color: var(--muted);
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+.button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* A toggle that is on: accent text and icon on the selected tint. */
+.button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--selected);
+  border-color: var(--accent);
+}
+
+.button[aria-pressed="true"] .icon {
+  color: var(--accent);
+}
+
+.button-primary {
+  color: var(--accent-text);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.button-primary .icon {
+  color: var(--accent-text);
+}
+
+.icon-button {
+  width: var(--control-height);
+  padding: 0;
+}
+
+.icon-button .icon {
+  color: var(--text);
+}
+
+/* Picker: a styled native <select> with a badge or icon before it. */
+.picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--control-height);
+  padding: 0 0 0 var(--space-6);
+  box-sizing: border-box;
+  max-width: 100%;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.picker:hover:not(.picker-disabled) {
+  border-color: var(--muted);
+}
+
+/* The ring goes around the whole picker, badge included. */
+.picker:has(select:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.picker select:focus-visible {
+  outline: none;
+}
+
+.picker > .icon {
+  color: var(--muted);
+}
+
+.picker select {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  /* Room for the chevron drawn on top. */
+  padding: 0 28px 0 0;
+  font: var(--text-body);
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.picker select:disabled {
+  cursor: default;
+}
+
+.picker-disabled {
+  opacity: 0.5;
+}
+
+/* The menu itself is the system's; give its options the theme colours. */
+.picker option,
+.picker optgroup {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.picker-chevron {
+  position: absolute;
+  right: var(--space-8);
+  display: flex;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* Badges */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 18px;
+  min-width: 20px;
+  padding: 0 var(--space-4);
+  box-sizing: border-box;
+  border-radius: var(--radius-small);
+  font: 700 11px / 1 var(--font);
+}
+
+.side-a {
+  color: var(--side-a-text);
+  background: var(--side-a-bg);
+}
+
+.side-b {
+  color: var(--side-b-text);
+  background: var(--side-b-bg);
+}
+
+/* The letter in the kind's colour on a 12 % tint of it. */
+.kind-badge {
+  --kind: var(--modified);
+  width: 20px;
+  font-family: var(--mono);
+  color: var(--kind);
+  background: color-mix(in srgb, var(--kind) 12%, transparent);
+}
+
+.kind-added {
+  --kind: var(--added);
+}
+
+.kind-deleted {
+  --kind: var(--deleted);
+}
+
+.kind-modified {
+  --kind: var(--modified);
+}
+
+.kind-renamed {
+  --kind: var(--renamed);
+}
+
+.count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 var(--space-6);
+  box-sizing: border-box;
+  border-radius: 999px;
+  font: 600 11px / 1 var(--font);
+  color: var(--muted);
+  background: var(--border);
+}
+
+/* Select list: 32 px rows, inset 8 px from the panel's edges. */
+.select-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--space-8);
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--row-height);
+  padding: 0 var(--space-8);
+  border-radius: var(--radius);
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.list-row:hover {
+  background: color-mix(in srgb, var(--selected) 60%, transparent);
+}
+
+.list-row.selected {
+  background: var(--selected);
+  font-weight: 600;
+}
+
+/* Focus ring inside the row, so the panel's edge doesn't cut it. */
+.list-row:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Tabs */
+.tab-list {
+  display: flex;
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--border);
+  padding: 0 var(--space-8);
+}
+
+.tab {
+  height: var(--control-height);
+  padding: 0 10px;
+  margin-bottom: -1px;
+  font: var(--text-body);
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.selected {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+.tab:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--radius-small);
+}
+
+.tab-panel:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Toolbar: also the window's title bar. */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--toolbar-height);
+  padding: 0 var(--space-16);
+  box-sizing: border-box;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.toolbar-spacer {
+  flex: 1;
+}
