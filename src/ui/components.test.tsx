@@ -10,7 +10,6 @@ import {
   Dropdown,
   IconButton,
   KindBadge,
-  Picker,
   RefreshIcon,
   SelectList,
   SideBadge,
@@ -62,17 +61,6 @@ describe("KindBadge", () => {
 describe("SideBadge", () => {
   it("has the side's colour class", () => {
     expect(html(<SideBadge side="B" />)).toContain("side-b");
-  });
-});
-
-describe("Picker", () => {
-  it("names the select", () => {
-    const markup = html(
-      <Picker label="Side A" value="x" onChange={() => {}}>
-        <option value="x">main</option>
-      </Picker>,
-    );
-    expect(markup).toMatch(/<select[^>]*aria-label="Side A"/);
   });
 });
 

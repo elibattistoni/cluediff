@@ -14,13 +14,15 @@ import {
   ArrowIcon,
   BranchIcon,
   Button,
+  Dropdown,
+  type DropdownOption,
   IconButton,
   KindBadge,
-  Picker,
   RefreshIcon,
   RepoIcon,
   SelectList,
   SideBadge,
+  Tag,
   Toolbar,
   ToolbarSpacer,
   WorktreeIcon,
@@ -116,6 +118,7 @@ function App() {
               label="A"
               options={options}
               value={optionA}
+              other={optionB}
               loading={repoInfo.status === "loading"}
               onChange={setChosenA}
             />
@@ -126,6 +129,7 @@ function App() {
               label="B"
               options={options}
               value={optionB}
+              other={optionA}
               loading={repoInfo.status === "loading"}
               onChange={setChosenB}
             />
@@ -209,46 +213,52 @@ function SidePicker({
   label,
   options,
   value,
+  other,
   loading,
   onChange,
 }: {
   label: "A" | "B";
   options: SideOption[];
   value: SideOption | undefined;
+  /** What the other side picked: its option shows that side's badge. */
+  other: SideOption | undefined;
   loading: boolean;
   onChange: (key: string) => void;
 }) {
-  const groups = ["Worktrees", "Local branches", "Remote branches"] as const;
+  const otherLabel = label === "A" ? "B" : "A";
+  const items: DropdownOption[] = options.map((o) => ({
+    key: o.key,
+    label: o.label,
+    group: o.group,
+    icon: o.group === "Worktrees" ? <WorktreeIcon size={14} /> : <BranchIcon size={14} />,
+    extra:
+      o.tags.length > 0 || o.key === other?.key ? (
+        <>
+          {o.tags.map((tag) => (
+            <Tag key={tag}>{tag}</Tag>
+          ))}
+          {o.key === other?.key && (
+            <span title={`Picked for side ${otherLabel}`}>
+              <span aria-hidden="true">
+                <SideBadge side={otherLabel} />
+              </span>
+              <span className="visually-hidden">picked for side {otherLabel}</span>
+            </span>
+          )}
+        </>
+      ) : undefined,
+  }));
   return (
-    <Picker
+    <Dropdown
       className="side-picker"
       label={`Side ${label}`}
-      leading={
-        <>
-          <SideBadge side={label} />
-          {value?.group === "Worktrees" ? <WorktreeIcon size={14} /> : <BranchIcon size={14} />}
-        </>
-      }
-      value={value?.key ?? ""}
+      leading={<SideBadge side={label} />}
+      options={items}
+      value={value?.key}
       onChange={onChange}
+      placeholder={loading ? "Loading…" : options.length ? "Choose…" : "—"}
       disabled={options.length === 0}
-    >
-        {!value && (
-          <option value="">{loading ? "Loading…" : options.length ? "Choose…" : "—"}</option>
-        )}
-        {groups.map((group) => {
-          const inGroup = options.filter((o) => o.group === group);
-          return inGroup.length === 0 ? null : (
-            <optgroup key={group} label={group}>
-              {inGroup.map((o) => (
-                <option key={o.key} value={o.key}>
-                  {o.label}
-                </option>
-              ))}
-            </optgroup>
-          );
-        })}
-    </Picker>
+    />
   );
 }
 

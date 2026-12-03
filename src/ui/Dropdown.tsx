@@ -178,7 +178,7 @@ export function Dropdown({
       <span className="dropdown-check">{index === picked && <CheckIcon size={14} />}</span>
       {option.icon}
       <span className="dropdown-option-label">{option.label}</span>
-      {option.extra}
+      {option.extra && <span className="dropdown-option-extra">{option.extra}</span>}
     </li>
   );
 
@@ -202,7 +202,8 @@ export function Dropdown({
         }}
         onBlur={() => setOpen(false)}
       >
-        {leading}
+        {/* The label already names it ("Side A"): the badge isn't read as part of the value. */}
+        {leading && <span className="dropdown-leading" aria-hidden="true">{leading}</span>}
         {pickedOption?.icon}
         <span className={classes("dropdown-value", !pickedOption && "placeholder")}>
           {pickedOption?.label ?? placeholder}

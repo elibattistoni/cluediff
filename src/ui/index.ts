@@ -9,7 +9,6 @@ export { CountPill, KIND_NAME, KindBadge, SideBadge, Tag } from "./Badge";
 export { Button, IconButton, classes } from "./Button";
 export { type DropdownOption, Dropdown } from "./Dropdown";
 export * from "./icons";
-export { Picker } from "./Picker";
 export { SelectList } from "./SelectList";
 export { type Tab, Tabs } from "./Tabs";
 export { Toolbar, ToolbarSpacer } from "./Toolbar";

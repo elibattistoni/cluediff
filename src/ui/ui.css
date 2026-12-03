@@ -66,80 +66,8 @@
   color: var(--text);
 }
 
-/* Picker: a styled native <select> with a badge or icon before it. */
-.picker {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-8);
-  height: var(--control-height);
-  padding: 0 0 0 var(--space-6);
-  box-sizing: border-box;
-  max-width: 100%;
-  color: var(--text);
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.picker:hover:not(.picker-disabled) {
-  border-color: var(--muted);
-}
-
-/* The ring goes around the whole picker, badge included. */
-.picker:has(select:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.picker select:focus-visible {
-  outline: none;
-}
-
-.picker > .icon {
-  color: var(--muted);
-}
-
-.picker select {
-  appearance: none;
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  /* Room for the chevron drawn on top. */
-  padding: 0 28px 0 0;
-  font: var(--text-body);
-  color: inherit;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  text-overflow: ellipsis;
-}
-
-.picker select:disabled {
-  cursor: default;
-}
-
-.picker-disabled {
-  opacity: 0.5;
-}
-
-/* The menu itself is the system's; give its options the theme colours. */
-.picker option,
-.picker optgroup {
-  color: var(--text);
-  background: var(--raised);
-}
-
-.picker-chevron {
-  position: absolute;
-  right: var(--space-8);
-  display: flex;
-  color: var(--muted);
-  pointer-events: none;
-}
-
 /*
- * Dropdown: the same 30 px control as the picker, with its own floating menu
+ * Dropdown: a 30 px control like a button, with its own floating menu
  * (12 px corners, the float shadow) listing icons, tags and groups.
  */
 .dropdown {
@@ -173,6 +101,10 @@
 
 .dropdown-button[aria-expanded="true"] {
   border-color: var(--accent);
+}
+
+.dropdown-leading {
+  display: contents;
 }
 
 .dropdown-button > .icon {
@@ -286,6 +218,16 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Tags and badges, pushed to the right edge of a wide menu. */
+.dropdown-option-extra {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-left: auto;
+  padding-left: var(--space-8);
+  font-weight: 400;
 }
 
 /* Windows High Contrast and other forced colours: keep the active option visible. */
