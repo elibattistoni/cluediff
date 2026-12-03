@@ -44,13 +44,15 @@ jobs:
         with:
           persist-credentials: false
 
+      # Raise the build number in the key whenever "Build git" changes
+      # (options, packages), so runs don't keep the old build.
       - name: Cache git ${{ matrix.git }}
         if: matrix.git
         id: git-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/git-${{ matrix.git }}
-          key: git-${{ matrix.git }}-${{ matrix.git-sha256 }}-${{ matrix.os }}-${{ runner.arch }}
+          key: git-build1-${{ matrix.git }}-${{ matrix.git-sha256 }}-${{ matrix.os }}-${{ runner.arch }}
 
       # Only the tarball whose sha256 is written above is built. Same
       # transports as a distribution's git (curl for http), no GUI, no
