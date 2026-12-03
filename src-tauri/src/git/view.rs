@@ -1040,27 +1040,63 @@ fn link_objects(
     Ok(how)
 }
 
+/// What decides between hard links and folder links: facts about the two
+/// disks only, never about one file.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+struct Disks {
+    /// Both folders are on one file system (`st_dev`).
+    same_device: bool,
+    /// The repository's file system's link limit (`_PC_LINK_MAX`).
+    link_max: i64,
+    /// Linux: both are reached through one mount; `None` where the system
+    /// doesn't say.
+    same_mount: Option<bool>,
+    /// Linux: a file system known to have no hard links (FAT, exFAT).
+    no_hard_links: bool,
+}
+
 /// Hard links where both folders are on one disk that has them (on Linux,
-/// reached through one mount).
+/// reached through one mount, as far as the system says).
 #[cfg(unix)]
 fn object_links(from: &Folder, into: &Folder) -> io::Result<ObjectLinks> {
     #[cfg(test)]
     if NO_HARD_LINKS.with(std::cell::Cell::get) {
         return Ok(ObjectLinks::Folders);
     }
+    if from.device()? != into.device()? {
+        return Ok(ObjectLinks::Folders);
+    }
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-    let mut linkable = from.device()? == into.device()? && from.link_max()? > 1;
+    let mut disks = Disks {
+        same_device: true,
+        link_max: from.link_max()?,
+        same_mount: None,
+        no_hard_links: false,
+    };
     #[cfg(target_os = "linux")]
     {
-        if let (Some(theirs), Some(ours)) = (from.mount_id()?, into.mount_id()?) {
-            linkable &= theirs == ours;
+        // A system that refuses the query (some sandboxes block `statx`)
+        // says nothing: the disk id decides, and a link that then fails is
+        // an error, never the live store.
+        if let (Ok(Some(theirs)), Ok(Some(ours))) = (from.mount_id(), into.mount_id()) {
+            disks.same_mount = Some(theirs == ours);
         }
-        linkable = linkable && !from.lacks_hard_links()?;
+        disks.no_hard_links = from.lacks_hard_links()?;
     }
+    Ok(choose_links(disks))
+}
+
+#[cfg(unix)]
+fn choose_links(disks: Disks) -> ObjectLinks {
+    let linkable = disks.same_device
+        && disks.link_max > 1
+        && disks.same_mount != Some(false)
+        && !disks.no_hard_links;
     if linkable {
-        Ok(ObjectLinks::Files)
+        ObjectLinks::Files
     } else {
-        Ok(ObjectLinks::Folders)
+        ObjectLinks::Folders
     }
 }
 
