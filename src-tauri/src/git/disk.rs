@@ -466,10 +466,11 @@ mod sys {
 
     pub(super) fn open_root(path: &Path) -> io::Result<OwnedFd> {
         let path = c_name(path.as_os_str())?;
-        // The worktree path is canonical: no symlink in it to refuse.
-        let flags = FOLDER & !libc::O_NOFOLLOW;
+        // The worktree path is canonical, so none of its parts was a
+        // symlink when it was checked. Its last part is the worktree
+        // itself, which an agent can swap for a symlink since: refused.
         // SAFETY: a valid C string; the result is checked.
-        owned(unsafe { libc::open(path.as_ptr(), flags) })
+        owned(unsafe { libc::open(path.as_ptr(), FOLDER) })
     }
 
     pub(super) fn open_folder_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {

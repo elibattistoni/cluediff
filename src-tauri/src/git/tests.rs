@@ -4588,6 +4588,19 @@ fn an_unreadable_ignored_folder_is_never_listed() {
 
 // --- Review round 1 (PR #13) ----------------------------------------------
 
+/// The worktree folder itself swapped for a symlink after it was checked
+/// is refused, not followed.
+#[cfg(unix)]
+#[test]
+fn a_worktree_swapped_for_a_symlink_is_never_opened() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    write(&base.join("elsewhere/f.txt"), "outside\n");
+    std::os::unix::fs::symlink(base.join("elsewhere"), base.join("worktree")).unwrap();
+    assert!(OpenWorktree::open(&base.join("worktree")).is_err());
+    assert!(OpenWorktree::open(&base.join("elsewhere")).is_ok());
+}
+
 /// An untracked name with a wildcard is checked against the ignore rules
 /// even when, read as a pattern, it matches a tracked file (`a*` matches
 /// the tracked `a.txt`): git would then skip the rules and call it not
