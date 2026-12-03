@@ -457,6 +457,9 @@ The git core is a prototype:
 - An untracked folder that holds an entry named `.git` (a nested repository, or a fake
   one) isn't compared: the page names it under "Not compared". So isn't a file with more
   than one name (hard links), e.g. one a tool shares between folders to save space.
+- A worktree that changes while it is read gives a mix of moments: a folder ClueDiff
+  already opened is read as it is, even if the agent swapped it for another since, and a
+  file deleted and written again meanwhile can show as deleted. Refresh reads it again.
 - On Unix, a FIFO named `.gitignore` in the worktree blocks `git check-ignore` until its
   deadline (git opens ignore files without following symlinks, but waits on a FIFO): the
   comparison fails after 2 minutes. Nothing outside the worktree is read.
