@@ -388,7 +388,8 @@ Decisions:
   worktree, and no open can tell them apart. So on Unix a file or symlink with more than
   one name is never read, even if it gains the second name after it was listed: a
   tracked one keeps the content the index has, an untracked one is left out, and the
-  page names both under "Not compared". Git metadata ClueDiff reads (index, `HEAD`,
+  page names both under "Not compared". A symlink is checked again after its target is
+  read: still the one listed, with one name. Git metadata ClueDiff reads (index, `HEAD`,
   refs, config, `info/exclude`, `.git` and `commondir` pointers, worktree records) with
   more than one name fails the comparison: git never leaves one so, and an agent can
   write in a main worktree's `.git` folder. In a preview, files over 5 MiB come back as "too large", binary
@@ -465,7 +466,8 @@ The git core is a prototype:
   than one name (hard links), e.g. one a tool shares between folders to save space.
 - The hard-link check is a check, not isolation: an agent that removes and adds a link
   at exactly the right moments, in a race it may win now and then, can still get a file
-  outside the worktree read. On Linux the default `fs.protected_hardlinks` already stops
+  outside the worktree read, or (swapping a symlink out and back between the two checks)
+  the target of a symlink outside it. On Linux the default `fs.protected_hardlinks` already stops
   hard links to files the agent can't read or write itself; macOS has no such guard.
   Strict isolation needs a sandbox that stops the agent from hard-linking files from
   outside its worktree.

@@ -4739,3 +4739,24 @@ fn a_hard_linked_git_config_is_never_read() {
     fs::remove_file(&outside).unwrap();
     list_branches(&s.repo).unwrap();
 }
+
+/// A symlink is read only while it is still the one that was listed: one
+/// swapped for another (here, a hard link to a symlink outside) between
+/// listing and reading is refused.
+#[cfg(unix)]
+#[test]
+fn a_symlink_swapped_before_it_is_read_is_refused() {
+    let s = sample();
+    std::os::unix::fs::symlink("inside-target", s.agent.join("swapped")).unwrap();
+    let mut disk = OpenWorktree::open(&s.agent).unwrap();
+    let checked = disk.stat(Path::new("swapped")).unwrap().unwrap();
+    assert_eq!(
+        disk.read_link(Path::new("swapped"), &checked).unwrap(),
+        Path::new("inside-target")
+    );
+    // Made before the old one goes, so it can't reuse its inode number.
+    std::os::unix::fs::symlink("/outside/target", s.agent.join("new")).unwrap();
+    fs::rename(s.agent.join("new"), s.agent.join("swapped")).unwrap();
+    let err = disk.read_link(Path::new("swapped"), &checked).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+}

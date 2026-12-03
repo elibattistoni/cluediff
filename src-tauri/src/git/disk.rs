@@ -188,8 +188,24 @@ impl OpenWorktree {
         }
     }
 
-    /// The target of the symlink at `path`.
-    pub(super) fn read_link(&mut self, path: &Path) -> Result<PathBuf, String> {
+    /// The target of the symlink at `path`, only if it is still the
+    /// symlink `checked` describes (with one name) after it was read; else a
+    /// "changed" error. The name is resolved twice, so an agent that swaps
+    /// it for another symlink and back in between can still win (see the
+    /// README's known limits); one swap is caught.
+    pub(super) fn read_link(&mut self, path: &Path, checked: &Stat) -> Result<PathBuf, String> {
+        let target = self.read_link_once(path)?;
+        let again = self.stat(path)?;
+        let same = again.is_some_and(|now| {
+            now.kind == Kind::Symlink && now.links == 1 && now.same_file(checked)
+        });
+        if checked.kind != Kind::Symlink || checked.links != 1 || !same {
+            return Err(changed(&self.root.join(path)));
+        }
+        Ok(target)
+    }
+
+    fn read_link_once(&mut self, path: &Path) -> Result<PathBuf, String> {
         let shown = self.root.join(path);
         let fail = |e: io::Error| format!("{}: {e}", shown.display());
         let (dir, name) = split(path).ok_or_else(|| fail(io::ErrorKind::NotFound.into()))?;

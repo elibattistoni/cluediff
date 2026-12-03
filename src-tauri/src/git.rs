@@ -2101,7 +2101,7 @@ fn add_from_disk(
         Kind::File | Kind::Symlink if stat.links != 1 => return Ok(OnDiskAs::Linked),
         Kind::Symlink => Entry {
             mode: "120000",
-            source: Source::Bytes(path_bytes(&disk.read_link(&native)?)),
+            source: Source::Bytes(path_bytes(&disk.read_link(&native, &stat)?)),
         },
         Kind::File => Entry {
             mode: file_mode(&stat, tracked_mode, checkout),
