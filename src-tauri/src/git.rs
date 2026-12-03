@@ -16,10 +16,14 @@
 //! from a diff in a private git folder that never reads it, and a second
 //! diff in the repository only pairs renames (see `changes`).
 //!
-//! Worktree files are read only if git lists them (tracked, or untracked
-//! and not ignored), never through a symlink, never from a FIFO or device,
-//! and only if the file opened is the one that was checked.
+//! Worktree files are read only if they are tracked, or untracked and not
+//! ignored, never through a symlink, never from a FIFO or device, and only
+//! if the file opened is the one that was checked. ClueDiff opens them
+//! itself, folder by folder through handles (see [`disk`]): git never
+//! hashes a worktree file or scans a worktree, and only reads its ignore
+//! files (see [`check_ignore`]).
 
+mod disk;
 mod runner;
 mod temp;
 mod view;
@@ -27,7 +31,8 @@ mod view;
 pub use runner::version;
 pub use temp::remove_stale_snapshots;
 
-use runner::{DEFAULT_TIMEOUT, DIFF_FLAGS, Git, MAX_OUTPUT, ensure_supported_git};
+use disk::{Kind, OpenWorktree, Stat};
+use runner::{DEFAULT_TIMEOUT, DIFF_FLAGS, Git, ensure_supported_git};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -821,10 +826,39 @@ pub fn compare(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
     })
 }
 
+/// Paths of each worktree side that were left out of the comparison, so
+/// the page names them. Labels, as for [`ChangedFile`] paths.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PerSide {
+    pub a: Vec<String>,
+    pub b: Vec<String>,
+}
+
 impl Comparison {
     /// The files that differ between A and B.
     pub fn files(&self) -> &[ChangedFile] {
         &self.files
+    }
+
+    /// Each side's untracked folders that hold an entry named `.git` (e.g.
+    /// a nested repository): neither walked nor compared.
+    pub fn nested_folders(&self) -> PerSide {
+        let labels = |side: &Resolved| side.nested.iter().map(|p| label(p)).collect();
+        PerSide {
+            a: labels(&self.a),
+            b: labels(&self.b),
+        }
+    }
+
+    /// Each side's files and symlinks with more than one name (hard links):
+    /// never read, since one can be a file outside the worktree. A tracked one keeps the
+    /// content the index has; an untracked one is left out.
+    pub fn linked_files(&self) -> PerSide {
+        let labels = |side: &Resolved| side.linked.iter().map(|p| label(p)).collect();
+        PerSide {
+            a: labels(&self.a),
+            b: labels(&self.b),
+        }
     }
 
     /// The old content (in A) and the new content (in B) of the file of
@@ -885,7 +919,7 @@ impl Comparison {
             info = Some(found);
         }
         let from_repository = store.is_none();
-        let outcome = self.read_object(side, store, info, blob, path);
+        let outcome = self.read_object(store, info, blob, path);
         // The repository's copy of a worktree file's object: the repository
         // can put other bytes, or another size, under that id (also after
         // the comparison). The file on disk is still the one the snapshot
@@ -909,7 +943,6 @@ impl Comparison {
     /// [`object_info`]: Self::object_info
     fn read_object(
         &self,
-        side: &Resolved,
         store: Option<&Path>,
         info: Option<Info>,
         blob: &Blob,
@@ -929,10 +962,6 @@ impl Comparison {
             return Ok(FileContent::TooLarge { size });
         }
         let changed = || format!("{} changed while being read; press Refresh", label(path));
-        if side.unchecked.contains(path) {
-            // Listed as too large, now small: it changed while being hashed.
-            return Err(changed());
-        }
         match self.read_blob(store, &blob.oid)? {
             Answer::Blob(bytes) => Ok(classify(bytes)),
             Answer::Missing => Err(not_available(path)),
@@ -940,8 +969,8 @@ impl Comparison {
         }
     }
 
-    /// The worktree file `found` read again from disk, with the checks of
-    /// [`read_checked`], if it is still object `oid`; else an error that
+    /// The worktree file `found` read again from disk, through folder
+    /// handles (see [`disk`]), if it is still object `oid`; else an error that
     /// asks for a Refresh. `found` was small enough to preview when it was
     /// listed, so a file now too large changed too: its size is never taken
     /// from the repository.
@@ -953,18 +982,16 @@ impl Comparison {
         path: &[u8],
     ) -> Result<FileContent, String> {
         let changed = || format!("{} changed while being read; press Refresh", label(path));
-        let full = disk.worktree.join(&found.native);
-        let bytes = read_checked(&disk.worktree, &full, &found.meta, MAX_FILE_SIZE)
+        let bytes = OpenWorktree::open(&disk.worktree)
+            .and_then(|mut wt| wt.read(&found.native, &found.stat, MAX_FILE_SIZE))
             .map_err(|_| changed())?;
         if bytes.len() as u64 > MAX_FILE_SIZE {
             return Err(changed());
         }
-        let hashed = self
-            .git()
-            .args(["hash-object", "--no-filters", "--stdin"])
-            .stdin(bytes.clone())
-            .run()?;
-        if output_line(&hashed) == oid {
+        let len = bytes.len() as u64;
+        let hashed = disk::blob_id(self.view.object_format(), len, &mut bytes.as_slice())
+            .map_err(|_| changed())?;
+        if hashed == oid {
             Ok(classify(bytes))
         } else {
             Err(changed())
@@ -1259,9 +1286,12 @@ fn diff(view: &View, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec
 struct Resolved {
     tree: String,
     snapshot: Option<TempDir>,
-    /// Worktree files written without ClueDiff's checks because they were too
-    /// large to preview (see [`hash_entries`]): previews never show them.
-    unchecked: HashSet<Vec<u8>>,
+    /// A worktree side's untracked folders that hold a `.git` entry, by
+    /// path as git stores it: left out of the snapshot (see [`untracked`]).
+    nested: Vec<Vec<u8>>,
+    /// A worktree side's files with more than one name (hard links), by
+    /// path as git stores it: never read (see [`Comparison::linked_files`]).
+    linked: Vec<Vec<u8>>,
     /// A worktree side's files, as the snapshot found them on disk.
     disk: Option<Disk>,
 }
@@ -1316,7 +1346,8 @@ fn resolve(repo: &Repo, view: &View, side: &Side) -> Result<Resolved, String> {
             Ok(Resolved {
                 tree: String::from_utf8_lossy(&out).trim().to_string(),
                 snapshot: None,
-                unchecked: HashSet::new(),
+                nested: Vec::new(),
+                linked: Vec::new(),
                 disk: None,
             })
         }
@@ -1372,18 +1403,11 @@ fn find_worktree(repo: &Repo, path: &str) -> Result<Repo, String> {
 enum Source {
     /// Already an object id: submodules and sparse (skip-worktree) entries.
     Oid(String),
-    /// A regular file. Git hashes it from its path to learn whether the
-    /// repository already has its content; content it doesn't have yet is
-    /// read by ClueDiff itself, with the checks of `read_checked` (see
-    /// [`hash_entries`]). Holds the metadata seen when the file was listed.
+    /// A regular file, read and hashed by ClueDiff itself, only if it is
+    /// still the file that was listed (see [`hash_entries`]).
     File(OnDisk),
     /// A symlink: its target, as git stores it.
     Bytes(Vec<u8>),
-    /// A regular file whose name git's `--stdin-paths` would change (a
-    /// newline or a carriage return in it): ClueDiff reads it itself, with
-    /// the checks of `read_checked`, when hashing. Holds the metadata seen
-    /// when the file was listed.
-    Checked(OnDisk),
 }
 
 /// A worktree file as found on disk.
@@ -1392,8 +1416,8 @@ struct OnDisk {
     /// (see [`on_disk`]): every disk access uses this spelling, never git's,
     /// so the file system never resolves a name to another file.
     native: PathBuf,
-    /// Its metadata when it was listed.
-    meta: fs::Metadata,
+    /// What it was when it was listed.
+    stat: Stat,
 }
 
 struct Entry {
@@ -1412,7 +1436,6 @@ struct IndexEntry<'a> {
     tag: &'a str,
     mode: &'a str,
     oid: &'a str,
-    stage: &'a str,
     path: &'a [u8],
 }
 
@@ -1432,7 +1455,6 @@ fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
         tag,
         mode,
         oid,
-        stage,
         path,
     })
 }
@@ -1459,8 +1481,10 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
     let index = tmp.path().join("index");
 
     let checkout = Checkout::of(&wt.settings);
+    let mut disk = OpenWorktree::open(worktree)?;
     let mut entries = Entries::new();
     let mut lookups = Lookups::default();
+    let mut linked = Vec::new();
 
     let cached = read_index(
         &wt.location.git_dir.join("index"),
@@ -1478,7 +1502,6 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
                 path: entry.path.to_vec(),
                 mode: entry.mode.to_string(),
                 oid: entry.oid.to_string(),
-                stage: entry.stage.to_string(),
                 skip_worktree: entry.tag == "S",
             });
         }
@@ -1499,10 +1522,10 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
         }
         // A skip-worktree file present on disk anyway is read from disk,
         // as git does in a sparse checkout.
-        let mut present = false;
+        let mut found = OnDiskAs::Absent;
         if entry.mode != "160000" {
-            present = add_from_disk(
-                worktree,
+            found = add_from_disk(
+                &mut disk,
                 &entry.path,
                 Some(index_mode(&entry.mode)),
                 checkout,
@@ -1510,6 +1533,20 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
                 &mut lookups,
             )?;
         }
+        // A file with more than one name is never read: it keeps the
+        // content the index has, and the page names it.
+        if found == OnDiskAs::Linked {
+            linked.push(entry.path.clone());
+            entries.insert(
+                entry.path.clone(),
+                Entry {
+                    mode: index_mode(&entry.mode),
+                    source: Source::Oid(entry.oid.clone()),
+                },
+            );
+            continue;
+        }
+        let present = found != OnDiskAs::Absent;
         // Submodules, and skip-worktree files with nothing at their path:
         // what the index says. Something else there (e.g. a folder) means
         // the file is gone, as git sees it.
@@ -1529,46 +1566,23 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
         }
     }
 
-    // Untracked files, without ignored ones. Nested repositories show up as
-    // "dir/" and are left out. Git would read the repository's index again
-    // to know which files are tracked, with the same risks as above (see
-    // `read_index`): it reads a private, full index of the files just read
-    // instead (merge stages kept), and `index.sparse=false` keeps git from
-    // making it sparse (which can write trees to the object store). Ignore
-    // rules: the worktree's `.gitignore` files, the view's copy of
-    // `info/exclude`, and the user's own `core.excludesFile`, never one the
-    // repository's config names.
-    let full = tmp.path().join("tracked-index");
-    let mut info = Vec::new();
-    for entry in &tracked {
-        let record = format!("{} {} {}\t", entry.mode, entry.oid, entry.stage);
-        info.extend_from_slice(record.as_bytes());
-        info.extend_from_slice(&entry.path);
-        info.push(0);
-    }
-    write_index(tmp.path(), &git_dir, &full, info)?;
-    // The view's config holds the opened worktree's settings; file names
-    // are read with this worktree's own (`config.worktree` can differ).
-    let others = view
-        .git_in(worktree)
-        .env("GIT_WORK_TREE", git_arg(worktree))
-        .env("GIT_INDEX_FILE", full)
-        .args(["-c", "index.sparse=false"])
-        .arg("-c")
-        .arg(format!("core.precomposeUnicode={}", wt.settings.precompose))
-        .arg("-c")
-        .arg(format!("core.ignoreCase={}", wt.settings.ignore_case))
-        .args(["ls-files", "-z", "--others", "--exclude-standard"])
-        .run()?;
-    for path in split_nul(&others) {
-        if path.ends_with(b"/") || entries.contains_key(path) {
+    // Untracked files, without ignored ones (see `untracked`).
+    let found = untracked(&mut disk, &tracked, checkout, &mut lookups, |paths| {
+        check_ignore(view, wt, tmp.path(), paths)
+    })?;
+    for path in &found.files {
+        if entries.contains_key(path) {
             continue;
         }
-        add_from_disk(worktree, path, None, checkout, &mut entries, &mut lookups)?;
+        let added = add_from_disk(&mut disk, path, None, checkout, &mut entries, &mut lookups)?;
+        if added == OnDiskAs::Linked {
+            linked.push(path.clone());
+        }
     }
+    linked.sort();
     drop_shadowed(&mut entries)?;
 
-    let (oids, unchecked) = hash_entries(view, worktree, &objects, &entries)?;
+    let oids = hash_entries(view, &mut disk, &objects, &entries)?;
 
     // Build the tree in a temporary index and object directory. Paths go in
     // as the exact bytes git listed.
@@ -1592,21 +1606,239 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
     let files = entries
         .into_iter()
         .filter_map(|(path, entry)| match entry.source {
-            Source::File(found) | Source::Checked(found) if found.meta.len() <= MAX_FILE_SIZE => {
-                Some((path, found))
-            }
+            Source::File(found) if found.stat.len <= MAX_FILE_SIZE => Some((path, found)),
             _ => None,
         })
         .collect();
     Ok(Resolved {
         tree: String::from_utf8_lossy(&tree).trim().to_string(),
         snapshot: Some(tmp),
-        unchecked,
+        nested: found.nested,
+        linked,
         disk: Some(Disk {
             worktree: worktree.to_path_buf(),
             files,
         }),
     })
+}
+
+/// What [`untracked`] found.
+#[derive(Default)]
+struct Untracked {
+    /// Untracked files and symlinks that aren't ignored, by path as git
+    /// stores it.
+    files: Vec<Vec<u8>>,
+    /// Untracked folders, not ignored, that hold an entry named `.git` (in
+    /// any letter case): neither walked nor compared.
+    nested: Vec<Vec<u8>>,
+}
+
+/// The worktree's untracked files that aren't ignored, as `git ls-files
+/// --others --exclude-standard` would list them, found by ClueDiff itself.
+///
+/// Git's own scan checks every untracked folder for a nested repository:
+/// it follows a `.git` file there to any path and opens `HEAD` where it
+/// points (a FIFO there blocks git; on Windows a `//server/share` path makes
+/// the system connect to that server), and no setting turns that off.
+/// Telling git to skip such folders isn't enough: the agent can add one
+/// after ClueDiff looked. So ClueDiff walks the worktree itself, through
+/// folder handles, and git only says which of the paths found are ignored
+/// (`is_ignored`, see [`check_ignore`], which never looks for nested
+/// repositories). One question per folder depth, so an ignored folder
+/// (e.g. `node_modules`) is never walked.
+///
+/// As git does: entries named `.git` are skipped (in any letter case with
+/// `core.ignoreCase`, also when matching tracked paths); folders that hold
+/// tracked files are walked; submodules and ignored folders are not; FIFOs,
+/// sockets and devices are left out. Unlike git, every untracked folder
+/// holding an entry named `.git` in any letter case is left out and listed
+/// in [`Untracked::nested`], so the page can say so: git leaves out only
+/// the valid repositories, silently.
+fn untracked(
+    disk: &mut OpenWorktree,
+    tracked: &[Tracked],
+    checkout: Checkout,
+    lookups: &mut Lookups,
+    mut is_ignored: impl FnMut(&[Vec<u8>]) -> Result<HashSet<Vec<u8>>, String>,
+) -> Result<Untracked, String> {
+    let fold = |path: &[u8]| {
+        if checkout.ignore_case {
+            path.to_ascii_lowercase()
+        } else {
+            path.to_vec()
+        }
+    };
+    let mut tracked_files = HashSet::new();
+    let mut tracked_dirs = HashSet::new();
+    let mut submodules = HashSet::new();
+    for entry in tracked {
+        tracked_files.insert(fold(&entry.path));
+        if entry.mode == "160000" {
+            submodules.insert(fold(&entry.path));
+        }
+        for (at, byte) in entry.path.iter().enumerate() {
+            if *byte == b'/' {
+                tracked_dirs.insert(fold(&entry.path[..at]));
+            }
+        }
+    }
+    let is_dot_git = |name: &std::ffi::OsStr, any_case: bool| {
+        name == ".git" || (any_case && name.eq_ignore_ascii_case(".git"))
+    };
+
+    let mut found = Untracked::default();
+    // The folders of one depth: (path on disk, path as git stores it).
+    let mut level: Vec<(PathBuf, Vec<u8>)> = vec![(PathBuf::new(), Vec::new())];
+    while !level.is_empty() {
+        // (path on disk, git path, untracked)
+        let mut dirs: Vec<(PathBuf, Vec<u8>, bool)> = Vec::new();
+        let mut files: Vec<Vec<u8>> = Vec::new();
+        for (native, git) in &level {
+            let Some(names) = listing(disk, &mut lookups.listings, native)? else {
+                continue; // Gone, or swapped for a symlink.
+            };
+            let mut names: Vec<OsString> = names.iter().cloned().collect();
+            names.sort();
+            for name in names {
+                if is_dot_git(&name, checkout.ignore_case) {
+                    continue;
+                }
+                let Some(git_name) = git_name(&name, checkout) else {
+                    continue;
+                };
+                let mut child = git.clone();
+                if !child.is_empty() {
+                    child.push(b'/');
+                }
+                child.extend_from_slice(&git_name);
+                let child_native = native.join(&name);
+                let Some(stat) = disk.stat(&child_native)? else {
+                    continue;
+                };
+                let key = fold(&child);
+                match stat.kind {
+                    Kind::Folder if submodules.contains(&key) => {}
+                    Kind::Folder => {
+                        dirs.push((child_native, child, !tracked_dirs.contains(&key)));
+                    }
+                    Kind::File | Kind::Symlink if !tracked_files.contains(&key) => {
+                        files.push(child);
+                    }
+                    Kind::File | Kind::Symlink | Kind::Other => {}
+                }
+            }
+        }
+        let asked: Vec<Vec<u8>> = dirs
+            .iter()
+            .map(|(_, git, _)| git.clone())
+            .chain(files.iter().cloned())
+            .collect();
+        let ignored = if asked.is_empty() {
+            HashSet::new()
+        } else {
+            is_ignored(&asked)?
+        };
+        found
+            .files
+            .extend(files.into_iter().filter(|f| !ignored.contains(f)));
+        level = Vec::new();
+        for (native, git, untracked) in dirs {
+            // An ignored folder is never listed (it may not be readable).
+            if ignored.contains(&git) {
+                continue;
+            }
+            let holds_git = untracked
+                && listing(disk, &mut lookups.listings, &native)?
+                    .is_some_and(|names| names.iter().any(|n| is_dot_git(n, true)));
+            if holds_git {
+                found.nested.push(git);
+            } else {
+                level.push((native, git));
+            }
+        }
+    }
+    found.files.sort();
+    found.nested.sort();
+    Ok(found)
+}
+
+/// The name git gives entry `name` of a worktree folder: converted as git
+/// does on macOS with `core.precomposeUnicode` (see [`git_precompose`]).
+/// `None` for a name git can't store (not UTF-8, on Windows).
+fn git_name(name: &std::ffi::OsStr, checkout: Checkout) -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    if checkout.precompose
+        && let Some(converted) = git_precompose(name)
+    {
+        return Some(path_bytes(Path::new(&converted)));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = checkout;
+    #[cfg(unix)]
+    {
+        Some(path_bytes(Path::new(name)))
+    }
+    #[cfg(not(unix))]
+    {
+        name.to_str().map(|n| n.as_bytes().to_vec())
+    }
+}
+
+/// Which of `paths` (as git stores them) the ignore rules of worktree `wt`
+/// ignore, as `git check-ignore` says: the worktree's `.gitignore` files,
+/// the view's copy of `info/exclude`, and the user's own
+/// `core.excludesFile`, never one the repository's config names.
+/// `--no-index`: every path asked about is untracked, and git otherwise
+/// skips the rules for a path that matches a tracked file as a pattern
+/// (`a*` matches a tracked `ab`), so an ignored file would be listed. Git
+/// reads no index at all; `GIT_INDEX_FILE` names a file in the snapshot's
+/// private folder `private` that doesn't exist, so even a git that did
+/// would never read the repository's. The view's config holds the opened
+/// worktree's settings; names are matched with this worktree's own
+/// (`config.worktree` can differ). Each path is sent as `./<path>`: git
+/// reads a path that starts with `:` as a pattern with options (`:/foo`
+/// would ask about `foo`), and `check-ignore` refuses literal paths
+/// (`GIT_LITERAL_PATHSPECS`, which the runner sets for every other call),
+/// so this call turns it off. It answers with the paths as sent.
+fn check_ignore(
+    view: &View,
+    wt: &Repo,
+    private: &Path,
+    paths: &[Vec<u8>],
+) -> Result<HashSet<Vec<u8>>, String> {
+    let worktree = wt
+        .location
+        .worktree
+        .as_deref()
+        .ok_or_else(|| "not a worktree".to_owned())?;
+    let mut stdin = Vec::new();
+    for path in paths {
+        stdin.extend_from_slice(b"./");
+        stdin.extend_from_slice(path);
+        stdin.push(0);
+    }
+    let out = view
+        .git_in(worktree)
+        .env("GIT_WORK_TREE", git_arg(worktree))
+        .env("GIT_INDEX_FILE", private.join("no-index"))
+        .env("GIT_LITERAL_PATHSPECS", "0")
+        .arg("-c")
+        .arg(format!("core.precomposeUnicode={}", wt.settings.precompose))
+        .arg("-c")
+        .arg(format!("core.ignoreCase={}", wt.settings.ignore_case))
+        .args(["check-ignore", "--no-index", "--stdin", "-z"])
+        .stdin(stdin)
+        .timeout(SNAPSHOT_TIMEOUT)
+        // 1: none of the paths is ignored.
+        .success_codes(&[0, 1])
+        .run()?;
+    split_nul(&out)
+        .map(|path| {
+            path.strip_prefix(b"./")
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| format!("unexpected git check-ignore output: {:?}", label(path)))
+        })
+        .collect()
 }
 
 /// The worktree's index as `git ls-files -z -s -t --sparse` lists it, read
@@ -1727,8 +1959,6 @@ struct Tracked {
     path: Vec<u8>,
     mode: String,
     oid: String,
-    /// The merge stage: "0", or "1" to "3" for a conflicted file.
-    stage: String,
     /// Not expected on disk: outside the sparse-checkout patterns.
     skip_worktree: bool,
 }
@@ -1768,7 +1998,6 @@ fn expand_sparse(
                 path,
                 mode: mode.to_string(),
                 oid: oid.to_string(),
-                stage: "0".to_string(),
                 skip_worktree: true,
             });
         }
@@ -1808,6 +2037,9 @@ struct Checkout {
     /// from disk to composed Unicode (see [`git_precompose`]). When false,
     /// git keeps each spelling as it is (see [`on_disk`]).
     precompose: bool,
+    /// `core.ignoreCase`: git matches tracked paths and ignore rules
+    /// without letter case, and skips `.git` entries in any letter case.
+    ignore_case: bool,
 }
 
 impl Checkout {
@@ -1817,6 +2049,7 @@ impl Checkout {
             file_mode: cfg!(unix) && settings.file_mode,
             symlinks: settings.symlinks,
             precompose: cfg!(target_os = "macos") && settings.precompose,
+            ignore_case: settings.ignore_case,
         }
     }
 }
@@ -1831,69 +2064,75 @@ fn index_mode(mode: &str) -> &'static str {
 
 /// Adds the file at `path` as it is on disk. Deleted files, directories,
 /// special files and files under a symlinked directory (outside the
-/// worktree) are skipped. `tracked_mode` is the index's mode, if tracked.
-/// True when something is at `path` (added or not).
+/// worktree) are skipped, and so is a file with more than one name (see
+/// [`Comparison::linked_files`]). `tracked_mode` is the index's mode, if
+/// tracked.
 fn add_from_disk(
-    worktree: &Path,
+    disk: &mut OpenWorktree,
     path: &[u8],
     tracked_mode: Option<&'static str>,
     checkout: Checkout,
     entries: &mut Entries,
     lookups: &mut Lookups,
-) -> Result<bool, String> {
+) -> Result<OnDiskAs, String> {
     if !is_plain_git_path(path) {
-        return Ok(false);
+        return Ok(OnDiskAs::Absent);
     }
     // A name this system can't have on disk isn't there, like a deleted file.
     let Some(relative) = disk_path(path) else {
-        return Ok(false);
+        return Ok(OnDiskAs::Absent);
     };
     if !is_safe_relative(&relative) {
-        return Ok(false);
+        return Ok(OnDiskAs::Absent);
     }
     let convert: Option<&GitSpelling> = if checkout.precompose {
         Some(&git_precompose)
     } else {
         None
     };
-    let Some(native) = on_disk(worktree, &relative, convert, lookups)? else {
-        return Ok(false);
+    let Some(native) = on_disk(disk, &relative, convert, lookups)? else {
+        return Ok(OnDiskAs::Absent);
     };
-    let full = worktree.join(&native);
-    let shown = || label(path);
-    let meta = match fs::symlink_metadata(&full) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(format!("{}: {e}", shown())),
+    let Some(stat) = disk.stat(&native)? else {
+        return Ok(OnDiskAs::Absent);
     };
-    let entry = if meta.file_type().is_symlink() {
-        let target = fs::read_link(&full).map_err(|e| format!("{}: {e}", shown()))?;
-        Entry {
+    let entry = match stat.kind {
+        // A hard link to a symlink would show another symlink's target.
+        Kind::File | Kind::Symlink if stat.links != 1 => return Ok(OnDiskAs::Linked),
+        Kind::Symlink => Entry {
             mode: "120000",
-            source: Source::Bytes(path_bytes(&target)),
-        }
-    } else if meta.is_file() {
-        let mode = file_mode(&meta, tracked_mode, checkout);
-        let found = OnDisk { native, meta };
-        let source = if path.contains(&b'\n') || path.contains(&b'\r') {
-            Source::Checked(found)
-        } else {
-            Source::File(found)
-        };
-        Entry { mode, source }
-    } else {
-        return Ok(true); // A folder or a special file.
+            source: Source::Bytes(path_bytes(&disk.read_link(&native, &stat)?)),
+        },
+        Kind::File => Entry {
+            mode: file_mode(&stat, tracked_mode, checkout),
+            source: Source::File(OnDisk { native, stat }),
+        },
+        Kind::Folder | Kind::Other => return Ok(OnDiskAs::Other),
     };
     entries.insert(path.to_vec(), entry);
-    Ok(true)
+    Ok(OnDiskAs::Added)
+}
+
+/// What [`add_from_disk`] found at a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnDiskAs {
+    /// Nothing (or nothing reachable without following a symlink).
+    Absent,
+    /// A file or symlink, now an entry.
+    Added,
+    /// A file or symlink with more than one name: not added.
+    Linked,
+    /// A folder or a special file: not added.
+    Other,
 }
 
 /// What the snapshot learned about the worktree's folders (see
 /// [`on_disk`]), each looked up once.
 #[derive(Default)]
 struct Lookups {
-    /// Each folder's listing: `None` for a path that isn't a folder of the
-    /// worktree (missing, a file, or a symlink).
+    /// Each folder's listing, by path relative to the worktree: `None` for
+    /// a path that isn't a folder of the worktree (missing, a file, or a
+    /// symlink).
     listings: HashMap<PathBuf, Option<HashSet<OsString>>>,
     /// For a folder whose entries git converts (macOS), the entries by the
     /// name git gives them.
@@ -1920,31 +2159,27 @@ type GitSpelling = dyn Fn(&std::ffi::OsStr) -> Option<OsString>;
 /// name is never converted.
 ///
 /// The caller then uses the returned spelling for every disk access, so the
-/// file system is never asked to resolve a name. Each folder is checked not
-/// to be a symlink before it is listed, so no folder outside the worktree is
-/// listed. A folder that exists but can't be listed completely is an error,
-/// not a missing file: its files may still be readable by name.
+/// file system is never asked to resolve a name. Folders are opened and
+/// listed through handles (see [`disk`]), so no folder outside the
+/// worktree is listed. A folder that exists but can't be listed completely
+/// is an error, not a missing file: its files may still be readable by name.
 fn on_disk(
-    worktree: &Path,
+    disk: &mut OpenWorktree,
     relative: &Path,
     convert: Option<&GitSpelling>,
     lookups: &mut Lookups,
 ) -> Result<Option<PathBuf>, String> {
-    let Lookups {
-        listings,
-        by_git_name,
-    } = lookups;
     let mut native = PathBuf::new();
     for component in relative.components() {
         let Component::Normal(name) = component else {
             return Ok(None);
         };
-        let dir = worktree.join(&native);
-        if !listings.contains_key(&dir) {
-            let listing = list_folder(&dir, dir == worktree)?;
-            listings.insert(dir.clone(), listing);
-        }
-        let Some(names) = &listings[&dir] else {
+        let dir = native.clone();
+        let Lookups {
+            listings,
+            by_git_name,
+        } = &mut *lookups;
+        let Some(names) = listing(disk, listings, &dir)? else {
             return Ok(None);
         };
         let found = if names.contains(name) {
@@ -1965,53 +2200,36 @@ fn on_disk(
             let [entry] = converted.get(name).map(Vec::as_slice).unwrap_or_default() else {
                 return Ok(None);
             };
-            if !same_entry(&dir.join(name), &dir.join(entry)) {
+            let entry = entry.clone();
+            if !same_entry(disk, &dir.join(name), &dir.join(&entry)) {
                 return Ok(None);
             }
-            entry.clone()
+            entry
         };
         native.push(found);
     }
     Ok(Some(native))
 }
 
-/// True when both paths (not following a final symlink) are the same file.
-fn same_entry(a: &Path, b: &Path) -> bool {
-    match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
-        (Ok(a), Ok(b)) => same_file(&a, &b),
-        _ => false,
+/// The listing of folder `dir` (relative to the worktree), listed once.
+fn listing<'a>(
+    disk: &mut OpenWorktree,
+    listings: &'a mut HashMap<PathBuf, Option<HashSet<OsString>>>,
+    dir: &Path,
+) -> Result<Option<&'a HashSet<OsString>>, String> {
+    if !listings.contains_key(dir) {
+        let listed = disk.list(dir)?;
+        listings.insert(dir.to_path_buf(), listed);
     }
+    Ok(listings[dir].as_ref())
 }
 
-/// The complete listing of folder `dir`; `None` when it doesn't exist, isn't
-/// a folder, or is a symlink (checked before listing, except for the
-/// worktree itself, which is canonical); an error when it can't be listed
-/// completely.
-fn list_folder(dir: &Path, is_worktree: bool) -> Result<Option<HashSet<OsString>>, String> {
-    let cant_list = |e: io::Error| format!("can't list folder {}: {e}", dir.display());
-    let absent = |e: &io::Error| {
-        matches!(
-            e.kind(),
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-        )
-    };
-    if !is_worktree {
-        match fs::symlink_metadata(dir) {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(_) => return Ok(None),
-            Err(e) if absent(&e) => return Ok(None),
-            Err(e) => return Err(cant_list(e)),
-        }
+/// True when both paths (not following a final symlink) are the same file.
+fn same_entry(disk: &mut OpenWorktree, a: &Path, b: &Path) -> bool {
+    match (disk.stat(a), disk.stat(b)) {
+        (Ok(Some(a)), Ok(Some(b))) => a.same_file(&b),
+        _ => false,
     }
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if absent(&e) => return Ok(None),
-        Err(e) => return Err(cant_list(e)),
-    };
-    entries
-        .map(|entry| entry.map(|e| e.file_name()).map_err(cant_list))
-        .collect::<Result<_, _>>()
-        .map(Some)
 }
 
 /// The name git gives a file it reads from disk, when it differs from the
@@ -2140,42 +2358,45 @@ fn opens_as_another_name(part: &str) -> bool {
     })
 }
 
-/// Object ids for every entry, and the paths whose content could not be
-/// checked (see below). Content the repository doesn't have yet is written
-/// to the temporary object directory `objects`, never to the repository.
+/// Object ids for every entry. Content the repository doesn't have yet is
+/// written to the temporary object directory `objects`, never to the
+/// repository.
 ///
-/// Git hashes regular files by path, which follows a symlink an agent may
-/// swap in after the file was checked. That first pass only tells which
-/// content the repository already has (its own objects, nothing new). New
-/// content, the only content that goes into the snapshot, is read by
-/// ClueDiff with the checks of `read_checked` and copied into private
-/// staging files next to `objects`, which one git call then hashes: a file
-/// from outside the worktree can't get in, and a thousand new files cost
-/// one git process, not a thousand. Files too large to preview are still
-/// written by path and listed as unchecked: previews never show them.
+/// Git would hash a worktree file by its path, which follows a symlink (or
+/// a folder swapped for one) that an agent puts there after the file was
+/// checked. So ClueDiff hashes every file itself, from the file it opened
+/// through folder handles (see [`disk`]), only if it is still the file that
+/// was listed. Git then only says which ids the repository already has.
+/// New content is read again the same way and copied into private staging
+/// files next to `objects`, which one git call writes as objects: a
+/// thousand new files cost one git process, not a thousand. A file that
+/// changes in between fails the snapshot ("try again"): git's id for the
+/// copy must be the id ClueDiff computed, so an edit that keeps the length
+/// is caught too.
 fn hash_entries(
     view: &View,
-    worktree: &Path,
+    disk: &mut OpenWorktree,
     objects: &Path,
     entries: &Entries,
-) -> Result<(Oids, HashSet<Vec<u8>>), String> {
+) -> Result<Oids, String> {
     let mut oids = HashMap::new();
-    let mut unchecked = HashSet::new();
     let mut staging = Staging::new(objects)?;
-    // Paths whose content goes through `staging`, in staging order.
-    let mut staged: Vec<&Vec<u8>> = Vec::new();
+    // Paths whose content goes through `staging`, in staging order, with
+    // a file's own path and the id ClueDiff computed for it (`None` for a
+    // symlink).
+    let mut staged: Vec<(&Vec<u8>, Option<FileCheck>)> = Vec::new();
 
-    let files: Vec<(&Vec<u8>, &OnDisk)> = entries
-        .iter()
-        .filter_map(|(p, e)| match &e.source {
-            Source::File(found) => Some((p, found)),
-            _ => None,
-        })
-        .collect();
-    if !files.is_empty() {
-        let natives: Vec<&Path> = files.iter().map(|(_, f)| f.native.as_path()).collect();
-        let hashed = hash_paths(view, worktree, None, &natives)?;
-        let stdin = hashed.iter().fold(String::new(), |s, oid| s + oid + "\n");
+    let mut hashed: Vec<(&Vec<u8>, &OnDisk, String)> = Vec::new();
+    for (path, entry) in entries {
+        if let Source::File(found) = &entry.source {
+            let oid = disk.blob_id(&found.native, &found.stat, view.object_format())?;
+            hashed.push((path, found, oid));
+        }
+    }
+    if !hashed.is_empty() {
+        let stdin = hashed
+            .iter()
+            .fold(String::new(), |s, (_, _, oid)| s + oid + "\n");
         let check = view
             .git()
             .args(["cat-file", "--batch-check"])
@@ -2187,107 +2408,43 @@ fn hash_entries(
             .lines()
             .filter_map(|l| l.strip_suffix(" missing"))
             .collect();
-        let mut large: Vec<(&Vec<u8>, &Path)> = Vec::new();
-        for ((path, found), oid) in files.iter().zip(&hashed) {
-            if !missing.contains(oid.as_str()) {
+        for (path, found, oid) in &hashed {
+            if missing.contains(oid.as_str()) {
+                let file = disk.open_file(&found.native, &found.stat)?;
+                staging.add_file(file, &disk.root().join(&found.native))?;
+                staged.push((path, Some((&found.native, oid.as_str()))));
+            } else {
                 oids.insert((*path).clone(), oid.clone());
-                continue;
-            }
-            if found.meta.len() > MAX_FILE_SIZE {
-                large.push((path, &found.native));
-                continue;
-            }
-            let full = worktree.join(&found.native);
-            let bytes = read_checked(worktree, &full, &found.meta, MAX_FILE_SIZE)?;
-            if bytes.len() as u64 > MAX_FILE_SIZE {
-                // It grew since it was listed.
-                large.push((path, &found.native));
-                continue;
-            }
-            staging.add(&bytes)?;
-            staged.push(path);
-        }
-        if !large.is_empty() {
-            let natives: Vec<&Path> = large.iter().map(|(_, n)| *n).collect();
-            let written = hash_paths(view, worktree, Some(objects), &natives)?;
-            let large: Vec<&Vec<u8>> = large.into_iter().map(|(p, _)| p).collect();
-            check_still_large(view, objects, &large, &written)?;
-            for (path, oid) in large.into_iter().zip(written) {
-                oids.insert(path.clone(), oid);
-                unchecked.insert(path.clone());
             }
         }
     }
 
-    // One at a time: at most one such file is in memory.
     for (path, entry) in entries {
-        let bytes = match &entry.source {
-            Source::File(_) => continue,
+        match &entry.source {
+            Source::File(_) => {}
             Source::Oid(oid) => {
                 oids.insert(path.clone(), oid.clone());
-                continue;
             }
-            Source::Bytes(bytes) => bytes.clone(),
-            Source::Checked(found) => {
-                let full = worktree.join(&found.native);
-                let bytes = read_checked(worktree, &full, &found.meta, MAX_OUTPUT as u64)?;
-                if bytes.len() > MAX_OUTPUT {
-                    return Err(format!("{}: larger than {MAX_OUTPUT} bytes", label(path)));
-                }
-                bytes
+            Source::Bytes(bytes) => {
+                staging.add(bytes)?;
+                staged.push((path, None));
             }
-        };
-        staging.add(&bytes)?;
-        staged.push(path);
-    }
-
-    for (path, oid) in staged.into_iter().zip(staging.hash(view, objects)?) {
-        oids.insert(path.clone(), oid);
-    }
-    Ok((oids, unchecked))
-}
-
-/// Fails unless every object written by path for a file too large to
-/// preview is still larger than [`MAX_FILE_SIZE`]: such an object is never
-/// shown, on either side. A file that shrank while git read it (e.g. swapped
-/// for a symlink to a small file elsewhere) would otherwise be an unchecked
-/// object small enough to preview, also as another file with the same
-/// content.
-fn check_still_large(
-    view: &View,
-    objects: &Path,
-    paths: &[&Vec<u8>],
-    oids: &[String],
-) -> Result<(), String> {
-    let stdin = oids.iter().fold(String::new(), |s, oid| s + oid + "\n");
-    // Only the private folder the objects were written to.
-    let out = view
-        .git()
-        .args(["cat-file", "--batch-check"])
-        .env("GIT_OBJECT_DIRECTORY", objects)
-        .stdin(stdin.into_bytes())
-        .run()?;
-    let out = String::from_utf8_lossy(&out);
-    let lines: Vec<&str> = out.lines().collect();
-    if lines.len() != oids.len() {
-        return Err(format!("unexpected git cat-file output: {out:?}"));
-    }
-    for ((path, oid), line) in paths.iter().zip(oids).zip(lines) {
-        let large = match line.split(' ').collect::<Vec<_>>()[..] {
-            [found, "blob", size] => {
-                found == oid && size.parse::<u64>().is_ok_and(|n| n > MAX_FILE_SIZE)
-            }
-            _ => false,
-        };
-        if !large {
-            return Err(format!(
-                "{} changed while being read; try again",
-                label(path)
-            ));
         }
     }
-    Ok(())
+
+    for ((path, file), oid) in staged.into_iter().zip(staging.hash(view, objects)?) {
+        if let Some((native, expected)) = file
+            && oid != expected
+        {
+            return Err(disk::changed(&disk.root().join(native)));
+        }
+        oids.insert(path.clone(), oid);
+    }
+    Ok(oids)
 }
+
+/// A staged file's own path and the id ClueDiff computed for it.
+type FileCheck<'a> = (&'a Path, &'a str);
 
 /// Private copies of checked content, hashed together by one git call.
 /// Removed when dropped.
@@ -2312,6 +2469,23 @@ impl Staging {
         let file = self.dir.join(self.files.len().to_string());
         fs::write(&file, bytes).map_err(|e| format!("temporary file {}: {e}", file.display()))?;
         self.files.push(file);
+        Ok(())
+    }
+
+    /// Copies the open worktree file `source` (at `shown`, for messages),
+    /// as long as it was when opened: one that grows or shrinks while
+    /// being copied changed.
+    fn add_file(&mut self, source: fs::File, shown: &Path) -> Result<(), String> {
+        let len = source.metadata().map_err(|_| disk::changed(shown))?.len();
+        let file = self.dir.join(self.files.len().to_string());
+        let mut copy = fs::File::create_new(&file)
+            .map_err(|e| format!("temporary file {}: {e}", file.display()))?;
+        self.files.push(file);
+        let copied = io::copy(&mut source.take(len.saturating_add(1)), &mut copy)
+            .map_err(|e| format!("{}: {e}", shown.display()))?;
+        if copied != len {
+            return Err(disk::changed(shown));
+        }
         Ok(())
     }
 
@@ -2355,47 +2529,6 @@ impl Drop for Staging {
     }
 }
 
-/// `git hash-object --no-filters` on many paths: no clean filters run.
-/// With `write_to`, objects are written there instead of the repository.
-///
-/// Each path is sent as `./<path>`: git's `--stdin-paths` unquotes a line
-/// that starts with `"`, which would let a file named `"../x"` make git
-/// read `../x`, outside the worktree. Paths with a newline or a carriage
-/// return (which git would also change) never get here: see [`Source`].
-fn hash_paths(
-    view: &View,
-    worktree: &Path,
-    write_to: Option<&Path>,
-    paths: &[&Path],
-) -> Result<Vec<String>, String> {
-    // The names as the folders spell them (see `on_disk`), `/`-separated.
-    let mut stdin = Vec::new();
-    for path in paths {
-        stdin.extend_from_slice(b"./");
-        stdin.extend_from_slice(&path_bytes(path));
-        stdin.push(b'\n');
-    }
-    let mut git = view
-        .git_in(worktree)
-        .args(["hash-object", "--no-filters", "--stdin-paths"]);
-    if let Some(objects) = write_to {
-        git = git.arg("-w").env("GIT_OBJECT_DIRECTORY", objects);
-    }
-    let out = git.stdin(stdin).timeout(SNAPSHOT_TIMEOUT).run()?;
-    let oids: Vec<String> = String::from_utf8_lossy(&out)
-        .lines()
-        .map(str::to_string)
-        .collect();
-    if oids.len() != paths.len() {
-        return Err(format!(
-            "git hash-object returned {} ids for {} files",
-            oids.len(),
-            paths.len()
-        ));
-    }
-    Ok(oids)
-}
-
 // ---------------------------------------------------------------------------
 // Reading files
 // ---------------------------------------------------------------------------
@@ -2412,56 +2545,6 @@ fn submodule(oid: &str) -> FileContent {
     FileContent::Text {
         text: format!("Subproject commit {oid}\n"),
     }
-}
-
-/// Reads at most `cap + 1` bytes of the regular file at `full`, which
-/// `checked` (from `symlink_metadata`) described. Between that check and
-/// the read, a running agent could swap the file. So the file is opened
-/// without following a symlink and without blocking on a FIFO, and must be
-/// the same regular file, still inside `worktree` (canonical).
-fn read_checked(
-    worktree: &Path,
-    full: &Path,
-    checked: &fs::Metadata,
-    cap: u64,
-) -> Result<Vec<u8>, String> {
-    let changed = || format!("{} changed while being read; try again", full.display());
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(full).map_err(|_| changed())?;
-    let opened = file.metadata().map_err(|_| changed())?;
-    if !opened.is_file() || !same_file(&opened, checked) {
-        return Err(changed());
-    }
-    // A parent folder swapped for a symlink would put the file elsewhere.
-    let canonical = fs::canonicalize(full).map_err(|_| changed())?;
-    let still_here = canonical.starts_with(worktree)
-        && fs::metadata(&canonical).is_ok_and(|m| same_file(&m, &opened));
-    if !still_here {
-        return Err(changed());
-    }
-    let mut bytes = Vec::new();
-    file.take(cap + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("{}: {e}", full.display()))?;
-    Ok(bytes)
-}
-
-#[cfg(unix)]
-fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    a.dev() == b.dev() && a.ino() == b.ino()
-}
-
-/// Without file ids in std on Windows, compare what is available.
-#[cfg(not(unix))]
-fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
-    a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 
 /// The one rule for "binary": a NUL byte in the first 8000 bytes, the check
@@ -2594,21 +2677,13 @@ fn is_safe_relative(path: &Path) -> bool {
 }
 
 /// Git mode of a regular file on disk, as `git status` sees it.
-fn file_mode(
-    meta: &fs::Metadata,
-    tracked_mode: Option<&'static str>,
-    checkout: Checkout,
-) -> &'static str {
+fn file_mode(stat: &Stat, tracked_mode: Option<&'static str>, checkout: Checkout) -> &'static str {
     // A symlink checked out as a plain file (`core.symlinks=false`).
     if !checkout.symlinks && tracked_mode == Some("120000") {
         return "120000";
     }
     if checkout.file_mode {
-        return if is_executable(meta) {
-            "100755"
-        } else {
-            "100644"
-        };
+        return if stat.executable { "100755" } else { "100644" };
     }
     // Without a trusted executable bit (Windows, `core.fileMode=false`), git
     // keeps the index's mode; otherwise every committed script would look
@@ -2617,18 +2692,6 @@ fn file_mode(
         Some("100755") => "100755",
         _ => "100644",
     }
-}
-
-#[cfg(unix)]
-fn is_executable(meta: &fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    // Like git: only the owner's execute bit counts.
-    meta.permissions().mode() & 0o100 != 0
-}
-
-#[cfg(not(unix))]
-fn is_executable(_meta: &fs::Metadata) -> bool {
-    false
 }
 
 #[cfg(unix)]

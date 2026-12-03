@@ -129,6 +129,18 @@ export interface ChangedFiles {
   /** Pass it to `fileContents` for the files below. */
   comparison: ComparisonId;
   files: ChangedFile[];
+  /**
+   * Untracked folders of a worktree side (A or B) that hold an entry named
+   * `.git`, e.g. a nested repository: left out of the comparison. Display
+   * labels, like `ChangedFile.path`.
+   */
+  nested: { a: string[]; b: string[] };
+  /**
+   * Files of a worktree side with more than one name (hard links): never
+   * read, since one can be a file outside the worktree. A tracked one keeps
+   * the content the index has; an untracked one is left out. Display labels.
+   */
+  linked: { a: string[]; b: string[] };
 }
 
 export type FileContent =
