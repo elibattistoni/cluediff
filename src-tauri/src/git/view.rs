@@ -1028,15 +1028,24 @@ fn link_objects(
     Ok(how)
 }
 
-/// Hard links where both folders are on one disk that has them.
+/// Hard links where both folders are on one disk that has them (on Linux,
+/// reached through one mount).
 #[cfg(unix)]
 fn object_links(from: &Folder, into: &Folder) -> io::Result<ObjectLinks> {
     #[cfg(test)]
     if NO_HARD_LINKS.with(std::cell::Cell::get) {
         return Ok(ObjectLinks::Folders);
     }
-    let one_disk = from.device()? == into.device()?;
-    if one_disk && from.link_max()? > 1 {
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut linkable = from.device()? == into.device()? && from.link_max()? > 1;
+    #[cfg(target_os = "linux")]
+    {
+        if let (Some(theirs), Some(ours)) = (from.mount_id()?, into.mount_id()?) {
+            linkable &= theirs == ours;
+        }
+        linkable = linkable && !from.lacks_hard_links()?;
+    }
+    if linkable {
         Ok(ObjectLinks::Files)
     } else {
         Ok(ObjectLinks::Folders)
@@ -1073,7 +1082,8 @@ fn link_files(
             link_files(&inner, &copy, depth - 1, budget)?;
             continue;
         }
-        from.link_into(&name, into).map_err(fail)?;
+        from.link_into(&name, into)
+            .map_err(|e| format!("can't give git a hard link to an object file: {e}"))?;
         if into.stat(&name).map_err(fail)?.kind != Kind::File {
             return Err(not_plain(&shown));
         }

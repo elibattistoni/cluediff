@@ -433,6 +433,23 @@ impl Folder {
     pub(super) fn link_max(&self) -> io::Result<i64> {
         sys::link_max(&self.fd).map_err(|e| with_path(&self.path, e))
     }
+
+    /// Linux: the id of the mount the folder is reached through, `None`
+    /// where the system doesn't say (before Linux 5.8). Hard links never
+    /// cross two mounts, even of one file system (a bind mount, as in many
+    /// dev containers), which the disk id alone doesn't show.
+    #[cfg(target_os = "linux")]
+    pub(super) fn mount_id(&self) -> io::Result<Option<u64>> {
+        sys::mount_id(&self.fd).map_err(|e| with_path(&self.path, e))
+    }
+
+    /// Linux: true when the folder's file system has no hard links though
+    /// the system reports a link limit for it (FAT, exFAT: glibc gives a
+    /// default for file systems it doesn't know).
+    #[cfg(target_os = "linux")]
+    pub(super) fn lacks_hard_links(&self) -> io::Result<bool> {
+        sys::lacks_hard_links(&self.fd).map_err(|e| with_path(&self.path, e))
+    }
 }
 
 /// `e`, with `path` in its message.
@@ -695,6 +712,46 @@ mod sys {
             };
         }
         Ok(i64::from(max))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn mount_id(folder: &OwnedFd) -> io::Result<Option<u64>> {
+        let mut st = MaybeUninit::<libc::statx>::uninit();
+        // SAFETY: an open descriptor, an empty C string (the descriptor
+        // itself, with `AT_EMPTY_PATH`) and room for the result, which is
+        // only read on success.
+        let st = unsafe {
+            if libc::statx(
+                folder.as_raw_fd(),
+                c"".as_ptr(),
+                libc::AT_EMPTY_PATH | libc::AT_SYMLINK_NOFOLLOW,
+                libc::STATX_MNT_ID,
+                st.as_mut_ptr(),
+            ) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            st.assume_init()
+        };
+        Ok((st.stx_mask & libc::STATX_MNT_ID != 0).then_some(st.stx_mnt_id))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::unnecessary_cast)] // The field type differs by system.
+    pub(super) fn lacks_hard_links(folder: &OwnedFd) -> io::Result<bool> {
+        /// `MSDOS_SUPER_MAGIC` (FAT) and `EXFAT_SUPER_MAGIC`, from
+        /// `linux/magic.h`.
+        const NO_HARD_LINKS: [u64; 2] = [0x4d44, 0x2011_bab0];
+        let mut st = MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: an open descriptor and room for the result, which is only
+        // read on success.
+        let st = unsafe {
+            if libc::fstatfs(folder.as_raw_fd(), st.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            st.assume_init()
+        };
+        Ok(NO_HARD_LINKS.contains(&(st.f_type as u64)))
     }
 
     #[allow(clippy::unnecessary_cast)] // The field types differ by system.
