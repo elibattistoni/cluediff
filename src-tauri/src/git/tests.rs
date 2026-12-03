@@ -95,7 +95,17 @@ fn file_url(path: &Path) -> String {
 }
 
 fn sample() -> Sample {
-    let tmp = TempDir::new("cluediff-test").unwrap();
+    sample_in(TempDir::new("cluediff-test").unwrap())
+}
+
+/// A sample on the private folder's disk, where the view can hard-link its
+/// objects (the temp folder may be on another one, e.g. in memory on Linux).
+#[cfg(unix)]
+fn sample_on_private_disk() -> Sample {
+    sample_in(TempDir::new_in(&private_dir().unwrap(), "test").unwrap())
+}
+
+fn sample_in(tmp: TempDir) -> Sample {
     let root = fs::canonicalize(tmp.path()).unwrap();
     let repo = root.join("repo");
     let agent = root.join("agent");
@@ -3385,7 +3395,10 @@ fn a_file_that_grew_asks_for_a_refresh() {
     drop(file);
 
     let err = c.file_contents_at("a.txt", None).unwrap_err();
-    assert!(err.contains("press Refresh"), "{err}");
+    assert!(
+        err.contains("a.txt changed while being read; press Refresh"),
+        "{err}"
+    );
 }
 
 /// A sparse folder of `dir` (branch "sparse"): `in/` checked out, `out/`
@@ -3905,7 +3918,7 @@ fn swap_for(path: &Path, replacement: impl FnOnce(&Path)) {
 #[test]
 fn a_swapped_object_file_never_reaches_git() {
     use std::os::unix::ffi::OsStrExt;
-    let s = sample();
+    let s = sample_on_private_disk();
     let outside = s.tmp.path().join("outside");
     write(&outside, "not an object\n");
     let loose = |repo: &Path, oid: &str| repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
@@ -3940,7 +3953,7 @@ fn a_swapped_object_file_never_reaches_git() {
     assert_eq!(cat(&view, &blob).unwrap(), "alpha\n");
 
     // A pack swapped for a symlink.
-    let s = sample();
+    let s = sample_on_private_disk();
     setup_git(&s.repo, &["repack", "-a", "-d", "-q"]);
     let (_, view) = open(&s.repo).unwrap();
     let pack = fs::read_dir(s.repo.join(".git/objects/pack"))
@@ -3953,13 +3966,12 @@ fn a_swapped_object_file_never_reaches_git() {
 }
 
 /// The view's objects are hard links to the repository's files, in real
-/// folders of its own (the sample repositories and the private folder are
-/// on one disk).
+/// folders of its own.
 #[cfg(unix)]
 #[test]
 fn the_view_hard_links_the_object_files() {
     use std::os::unix::fs::MetadataExt;
-    let s = sample();
+    let s = sample_on_private_disk();
     let (_, view) = open(&s.repo).unwrap();
     let name = |oid: &str| PathBuf::from(&oid[..2]).join(&oid[2..]);
     let theirs = fs::symlink_metadata(s.repo.join(".git/objects").join(name(&s.base))).unwrap();
@@ -3974,6 +3986,15 @@ fn the_view_hard_links_the_object_files() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()));
     assert!(private_dir().unwrap().starts_with(&cache), "{cache:?}");
+}
+
+/// A cache folder whose path holds `:` isn't used: git couldn't be given
+/// the object folders of a comparison made in it.
+#[cfg(unix)]
+#[test]
+fn a_cache_folder_with_a_colon_is_not_used() {
+    assert!(fit_for_git(Path::new("/home/me/.cache")));
+    assert!(!fit_for_git(Path::new("/home/me/a:b/.cache")));
 }
 
 /// Where hard links can't be made, the view links the repository's folders,

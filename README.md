@@ -108,7 +108,7 @@ git 2.54.0, from commit `62030f7` plus this build's changes:
 | Command | What it runs |
 | --- | --- |
 | `npm test` | Frontend tests (Vitest). |
-| `npm run test:rust` | Rust tests (`cargo test`). They need `git` installed; they build sample repos in the system temp folder, and ClueDiff's private folder in the user's cache folder (see "Temporary folders"). |
+| `npm run test:rust` | Rust tests (`cargo test`). They need `git` installed; they build sample repos in the system temp folder (those that test hard links in ClueDiff's private folder, on its disk), and ClueDiff's private folder in the user's cache folder (see "Temporary folders"). |
 | `npm run build` | Type check and frontend build. |
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |

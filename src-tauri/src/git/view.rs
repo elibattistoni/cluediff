@@ -1365,4 +1365,117 @@ mod tests {
         });
         assert!(linked.unwrap_err().contains("not a regular file"));
     }
+
+    fn budget() -> Budget {
+        Budget::new(Instant::now() + Duration::from_secs(60))
+    }
+
+    /// A git folder `<root>/<name>` holding the loose object `ab/cdef` and
+    /// a pack folder with a `multi-pack-index.d` folder, and an empty
+    /// private object folder `<root>/view-<name>`.
+    fn store(root: &Path, name: &str) -> (PathBuf, PathBuf) {
+        let common = root.join(name);
+        let objects = common.join("objects");
+        fs::create_dir_all(objects.join("ab")).unwrap();
+        fs::create_dir_all(objects.join("pack/multi-pack-index.d")).unwrap();
+        fs::write(objects.join("ab/cdef"), "object").unwrap();
+        fs::write(objects.join("pack/multi-pack-index.d/x.midx"), "index").unwrap();
+        let view = root.join(format!("view-{name}"));
+        fs::create_dir(&view).unwrap();
+        (common, view)
+    }
+
+    fn folders() -> Vec<String> {
+        vec!["ab".to_owned(), "pack".to_owned()]
+    }
+
+    /// A git folder swapped for a symlink after it was checked (here, to
+    /// another repository's on the same disk) is refused, not followed.
+    #[test]
+    fn refuses_a_git_folder_swapped_for_a_link() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let (theirs, _) = store(tmp.path(), "other");
+        let (common, view) = store(tmp.path(), "repo");
+        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        assert_eq!(linked, Ok(ObjectLinks::Files), "sanity");
+        let (common, view) = store(tmp.path(), "swapped");
+        fs::remove_dir_all(&common).unwrap();
+        std::os::unix::fs::symlink(&theirs, &common).unwrap();
+        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        assert!(linked.is_err(), "{linked:?}");
+        assert!(!view.join("ab").exists());
+    }
+
+    /// The object folder, a fan-out folder or a `pack` folder swapped for a
+    /// symlink after `object_folders` checked it is refused, not followed.
+    #[test]
+    fn refuses_object_folders_swapped_for_links() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("cdef"), "not an object").unwrap();
+        for (n, swapped) in ["objects", "objects/ab", "objects/pack/multi-pack-index.d"]
+            .into_iter()
+            .enumerate()
+        {
+            let (common, view) = store(tmp.path(), &format!("repo-{n}"));
+            fs::remove_dir_all(common.join(swapped)).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, common.join(swapped)).unwrap();
+            let linked = link_objects(&common, &folders(), &view, &mut budget());
+            assert!(linked.is_err(), "{swapped}: {linked:?}");
+        }
+    }
+
+    /// A folder with more entries than the budget still counts is refused
+    /// without listing them all.
+    #[test]
+    fn stops_listing_at_the_file_limit() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        for i in 0..3 {
+            fs::write(tmp.path().join(i.to_string()), "").unwrap();
+        }
+        let folder = Folder::open(tmp.path()).unwrap();
+        assert_eq!(folder.list(3).unwrap().map(|names| names.len()), Some(3));
+        assert_eq!(folder.list(2).unwrap(), None);
+        let into = tmp.path().join("into");
+        fs::create_dir(&into).unwrap();
+        let into = Folder::open(&into).unwrap();
+        let mut small = Budget::limited(2, u64::MAX, Instant::now() + Duration::from_secs(60));
+        let err = link_files(&folder, &into, 0, &mut small).unwrap_err();
+        assert!(err.contains("too many files"), "{err}");
+    }
+
+    /// Hard links between folders of one disk; folder links across disks.
+    #[test]
+    fn hard_links_only_within_one_disk() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let ours = Folder::open(tmp.path()).unwrap();
+        assert_eq!(object_links(&ours, &ours).unwrap(), ObjectLinks::Files);
+        // `/dev` is a file system of its own on macOS and Linux.
+        let elsewhere = Folder::open(Path::new("/dev")).unwrap();
+        assert_eq!(
+            object_links(&elsewhere, &ours).unwrap(),
+            ObjectLinks::Folders
+        );
+    }
+
+    /// A repository that holds the private folder is refused.
+    #[test]
+    fn refuses_a_repository_holding_the_private_folder() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let home = root.join("home");
+        let private = home.join(".cache/cluediff");
+        fs::create_dir_all(&private).unwrap();
+        let location = Location {
+            worktree: Some(home.clone()),
+            git_dir: home.join(".git"),
+            common: home.join(".git"),
+        };
+        let err = outside_repository(&private, &location).unwrap_err();
+        assert!(err.contains("inside this repository"), "{err}");
+        let elsewhere = root.join("private");
+        fs::create_dir(&elsewhere).unwrap();
+        outside_repository(&elsewhere, &location).unwrap();
+    }
 }
