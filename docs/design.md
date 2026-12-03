@@ -1,0 +1,208 @@
+# ClueDiff design direction: Night Lens
+
+The look of ClueDiff: colours, fonts, spacing, corners, icons, and the light and dark
+themes. Chosen in T090 (R0.3) from three directions; this file is the reference that
+T100 turns into design tokens and base components in code.
+
+Today's app (`src/App.css`) still uses plain GitHub-like colours and the system font.
+Everything below replaces them.
+
+## Character
+
+- **Dark first.** A deep blue-black that is easy on the eyes during long reviews. Dark is
+  the reference theme: designed and checked first. The light theme uses the same rules.
+- **Rounder and roomier** than a classic diff tool: 10 px corners, 32 px rows in lists.
+- **A and B have their own colour.** Side A is violet, side B is teal, from the picker in
+  the toolbar to the diff headers, so you always know which side you are looking at.
+  These colours never appear inside the code, so they never clash with the diff colours.
+- **One accent** (periwinkle blue) for focus, the selected file and the few controls that
+  need it. Everything else is greys.
+- **No decoration:** no gradients, no glow, no coloured borders on cards. Hairline borders
+  separate areas; shadows only on things that float (menus, popovers).
+
+References: Raycast (dark, rounded, product feel) and GitKraken (bold colour on dark).
+Nothing is copied from them.
+
+## Themes
+
+The app follows the system setting (light or dark). A manual choice can come later.
+
+## Colour
+
+All values are final. Every text colour reaches at least **4.5 : 1** contrast on the
+background it sits on, the diff tints included.
+
+### Base
+
+| Token | Use | Dark | Light |
+|---|---|---|---|
+| `bg` | Main background: the diff, empty states | `#0B0D12` | `#FFFFFF` |
+| `panel` | Toolbar, sidebar, diff headers, collapsed lines | `#10131A` | `#F4F5F9` |
+| `raised` | Controls: buttons, pickers, inputs | `#171B24` | `#FFFFFF` |
+| `border` | Hairlines between areas, control outlines | `#232838` | `#E1E4EC` |
+| `text` | Main text and code | `#E8EAF0` | `#121521` |
+| `muted` | Secondary text, line numbers, folder names, icons | `#9AA1B3` | `#585F73` |
+| `accent` | Focus ring, checkboxes, links | `#7AA2FF` | `#3B5BDB` |
+| `accent-text` | Text on an `accent` background | `#0B0D12` | `#FFFFFF` |
+| `selected` | Selected row (e.g. the open file) | `#1C2540` | `#E8EDFD` |
+| `error` | Error text | `#FF6B81` | `#C92A48` |
+| `error-bg` | Error box background | `#2A1220` | `#FCEBEE` |
+
+### Sides A and B
+
+| Token | Use | Dark | Light |
+|---|---|---|---|
+| `side-a-bg` / `side-a-text` | The "A" badge | `#2A2147` / `#CDB8FF` | `#EFE7FE` / `#5B21B6` |
+| `side-b-bg` / `side-b-text` | The "B" badge | `#123A37` / `#7EE7D8` | `#DDF5F1` / `#0B6156` |
+
+### Change kinds (file list badges)
+
+| Token | Badge | Dark | Light |
+|---|---|---|---|
+| `added` | A | `#3DDC97` | `#0B7A52` |
+| `deleted` | D | `#FF6B81` | `#C92A48` |
+| `modified` | M, T (type changed) | `#FFC857` | `#8F6200` |
+| `renamed` | R, C (copied) | `#7AA2FF` | `#3B5BDB` |
+
+The badge is the letter in that colour on a 12 % tint of the same colour (hex + `1F`),
+in a pill 20 × 18 px with 6 px corners.
+
+### Diff
+
+| Token | Use | Dark | Light |
+|---|---|---|---|
+| `diff-added-line` | Whole added line | `#0E2620` | `#E7F6EF` |
+| `diff-added-word` | Changed words on an added line | `#134030` | `#CDECDD` |
+| `diff-deleted-line` | Whole removed line | `#2A1220` | `#FCEBEE` |
+| `diff-deleted-word` | Changed words on a removed line | `#4A1C2D` | `#F8D4DB` |
+| `diff-filler` | The empty side across from an added or removed line | `panel` | `panel` |
+
+Changed-word marks have 3 px corners.
+
+Every changed line also carries a **change marker** next to its line number: `−` on a
+removed line (left side), `+` on an added line (right side), in the `deleted` / `added`
+colour, Geist Mono 11.5 px. The marker says what happened without relying on colour (see
+"Accessibility rules").
+
+### Syntax (for T120)
+
+| Token | Dark | Light |
+|---|---|---|
+| `syntax-keyword` | `#C4A7FF` | `#7031D6` |
+| `syntax-string` | `#7EE7C3` | `#0A6250` |
+| `syntax-function` | `#8FB0FF` | `#2F4FC9` |
+| `syntax-type` | `#FFB38A` | `#8F4200` |
+| `syntax-comment` | `#9AA1B5` | `#555B6E` |
+| everything else | `text` | `text` |
+
+All five reach 4.5 : 1 on `bg` and on all four diff tints, in both themes.
+
+## Type
+
+| Role | Font | Size / line height | Weight |
+|---|---|---|---|
+| Title (empty state, dialogs) | Geist | 24 / 30 px, letter spacing −0.01 em | 600 |
+| Section heading | Geist | 15 / 20 px | 600 |
+| Body, controls, file names (base) | Geist | 13 / 18 px | 400; 600 for the selected file |
+| Labels, counts, secondary text | Geist | 12 / 16 px | 400–600 |
+| Badges | Geist (A/B), Geist Mono (kind letters) | 11 px | 700 |
+| Code | Geist Mono | 12.5 / 22 px | 400 |
+| Line numbers | Geist Mono | 11.5 / 22 px | 400, `muted` |
+
+**Bundle the fonts with the app** (woff2 in the frontend), don't load them from Google
+Fonts: the app's CSP is `default-src 'self'`, and the app must work offline. Geist and
+Geist Mono are under the SIL Open Font License; ship the licence file with them. Fallback
+stack: `Geist, system-ui, sans-serif` and `"Geist Mono", ui-monospace, monospace`.
+
+## Spacing and sizes
+
+Spacing follows a 4 px grid: **2, 4, 6, 8, 12, 16, 20, 24, 32, 48**.
+
+| Element | Size |
+|---|---|
+| Toolbar (also the window's title bar) | 52 px tall, 16 px side padding, 10 px between items |
+| Buttons and pickers | 30 px tall, 10 px side padding, 8 px between icon and label |
+| Icon-only button | 30 × 30 px |
+| Sidebar | 272 px wide; rows 32 px tall, inset 8 px from the edges |
+| Diff header | 40 px tall, 14 px side padding |
+| Code line | 22 px; line-number column 44 px |
+| Collapsed unchanged lines | 30 px bar in `panel`, centred `muted` text |
+
+## Corners
+
+| Element | Radius |
+|---|---|
+| Buttons, pickers, list rows, cards, code boxes | 10 px |
+| A/B badges, kind badges | 6 px |
+| Menus, popovers, dialogs | 12 px |
+| Changed-word marks | 3 px |
+| Count pills | fully round |
+
+## Icons
+
+Outline icons on a 24 px grid, **2 px stroke**, round caps and joins, drawn in
+`currentColor`. Shown at 14–16 px in controls (`muted` next to text, `text` on
+icon-only buttons). The style matches the open-source Lucide set (ISC licence), a good
+candidate for T100. Icons in use so far: repository (folder), branch, worktree, commit,
+refresh, wrap lines, "compare to" arrow, chevron, collapse.
+
+The app icon is T130; it should use the same blue-black and the A/B violet and teal.
+
+## Elevation
+
+- Areas are separated by 1 px `border` lines, not shadows.
+- Only floating things get a shadow: menus and popovers
+  `0 1px 2px rgb(0 0 0 / 0.06), 0 16px 40px rgb(0 0 0 / 0.12)` (in dark, use 0.4 and
+  0.5 alpha so the shadow stays visible).
+
+## Accessibility rules
+
+- Text at least 4.5 : 1 on its background, small grey labels included.
+- **Never colour alone.** Green and red look almost the same to people with red–green
+  colour blindness: simulated deuteranopia (the most common form) brings the line tints
+  down to a 1.01 : 1 (light) and 1.06 : 1 (dark) difference, about none. So:
+  - kind badges carry a letter (A, D, M, R, C, T);
+  - changed lines carry a `−` or `+` change marker (see "Diff");
+  - in the side-by-side diff, removed lines are always on the left and added lines on
+    the right.
+
+  The tints only show *where* the changes are, which still works for everyone, since a
+  tinted line stands out from `bg`. Making the greens and reds lighter or darker was
+  tested and doesn't fix it for deuteranopia. A later option: a "colour-blind friendly"
+  setting with blue for added and orange for removed.
+- Keyboard focus: 2 px `accent` ring with 2 px offset, on every control.
+- Icon-only buttons have an accessible name (`aria-label`).
+
+## Examples
+
+The canvas "ClueDiff — design directions" (a private Claude artifact, shared on request)
+shows the comparison screen in both themes, with this spec sheet: board "C — Night Lens".
+In short, the comparison screen uses the tokens like this:
+
+- **Toolbar:** `panel` background, `border` line below. Repository name in 600 weight.
+  Two pickers (`raised`, `border`, 10 px corners), each starting with its A or B badge,
+  then the branch or worktree icon, the name and a chevron. An arrow icon between them.
+  "Wrap lines" and Refresh on the right.
+- **File list:** `panel` background. "Changed files" label in `muted` with a count pill.
+  Each row: kind badge, file name, folder in `muted`. The open file has the `selected`
+  background and 600 weight.
+- **Diff:** `bg` background. Header with the side's badge, branch name and path in
+  `muted` Geist Mono. Changed lines get the line tint and a `−` or `+` marker; changed
+  words the stronger word tint. Unchanged stretches fold into a "34 unchanged lines" bar.
+
+## For T100: token names
+
+CSS custom properties with the names above, set on `:root` for light and in
+`@media (prefers-color-scheme: dark)` for dark: `--bg`, `--panel`, `--raised`,
+`--border`, `--text`, `--muted`, `--accent`, `--accent-text`, `--selected`, `--error`,
+`--error-bg`, `--side-a-bg`, `--side-a-text`, `--side-b-bg`, `--side-b-text`, `--added`,
+`--deleted`, `--modified`, `--renamed`, `--diff-added-line`, `--diff-added-word`,
+`--diff-deleted-line`, `--diff-deleted-word`, `--syntax-keyword`, `--syntax-string`,
+`--syntax-function`, `--syntax-type`, `--syntax-comment`, plus `--font`, `--mono` and
+`--radius` (10 px), `--radius-small` (6 px), `--radius-large` (12 px).
+
+## Not decided here
+
+- Screen layout and navigation: T110 (comparison screen) and R0.4.
+- Custom dropdowns and finer polish: T140.
+- A manual light/dark switch.

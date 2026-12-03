@@ -393,6 +393,11 @@ Decisions:
   one. CodeMirror packages are pinned to exact versions, with `overrides` in
   `package.json` for their shared dependencies.
 
+## Design
+
+The look of the app (colours, fonts, spacing, corners, icons, light and dark themes) is
+specified in [docs/design.md](docs/design.md). New UI follows it.
+
 ## Known limits
 
 The git core is a prototype:
