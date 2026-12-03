@@ -78,8 +78,11 @@ const sideExtensions: Extension = [
   EditorView.theme({
     // Colours and sizes come from the design tokens (src/styles/tokens.css).
     "&": { backgroundColor: "var(--bg)", color: "var(--text)" },
-    // The Night Lens focus ring, inside the editor so the scroll area doesn't
-    // cut it; replaces CodeMirror's 1 px dotted outline.
+    // The Night Lens focus ring, inside the editor; replaces CodeMirror's
+    // 1 px dotted outline. Only where :has() is missing (WebKit before Safari
+    // 15.4, macOS before 12.3): elsewhere App.css removes it for a line under
+    // the focused side's header, since the editor is as tall as the file and
+    // the window showed only part of the ring.
     "&.cm-focused": { outline: "2px solid var(--accent)", outlineOffset: "-2px" },
     ".cm-scroller": { font: "var(--text-code)" },
     ".cm-gutters": {
@@ -119,8 +122,26 @@ const sideExtensions: Extension = [
       textAlign: "center",
       "&:before, &:after": { content: "none" },
     },
-    "&.cm-merge-a .cm-changedLineGutter": { background: "var(--deleted)" },
-    "&.cm-merge-b .cm-changedLineGutter": { background: "var(--added)" },
+    // The change marker next to the line numbers: − on a removed line (A),
+    // + on an added line (B), so a change never shows by colour alone.
+    // CodeMirror's change gutter holds one marker per changed line; the sign
+    // is drawn on it, on the line's tint.
+    ".cm-changeGutter": {
+      width: "var(--change-marker-width)",
+      padding: "0",
+      font: "var(--text-line-number)",
+      textAlign: "center",
+    },
+    "&.cm-merge-a .cm-changedLineGutter": {
+      background: "var(--diff-deleted-line)",
+      color: "var(--deleted-text)",
+      "&::before": { content: '"\u2212"' },
+    },
+    "&.cm-merge-b .cm-changedLineGutter": {
+      background: "var(--diff-added-line)",
+      color: "var(--added-text)",
+      "&::before": { content: '"+"' },
+    },
   }),
   changedWords,
 ];
@@ -149,13 +170,15 @@ const DIFF_CONFIG = { scanLimit: 500, timeout: 2000 };
 
 interface Props {
   file: ChangedFile;
+  /** What A and B are (branch or worktree names), shown in the headers. */
+  sideNames: { a: string | undefined; b: string | undefined };
   contents: FileContents;
   /** Wrap long lines instead of scrolling sideways. */
   wrap: boolean;
 }
 
 /** Side-by-side diff of one file: A on the left, B on the right. */
-export function DiffView({ file, contents, wrap }: Props) {
+export function DiffView({ file, contents, sideNames, wrap }: Props) {
   const oldReason = notShownReason(contents.old);
   const newReason = notShownReason(contents.new);
   const oldPath = file.oldPath ?? file.path;
@@ -163,8 +186,18 @@ export function DiffView({ file, contents, wrap }: Props) {
   return (
     <div className="diff">
       <div className="diff-headers">
-        <SideHeader label="A" path={oldPath} missing={contents.old.kind === "missing"} />
-        <SideHeader label="B" path={file.path} missing={contents.new.kind === "missing"} />
+        <SideHeader
+          label="A"
+          name={sideNames.a}
+          path={oldPath}
+          missing={contents.old.kind === "missing"}
+        />
+        <SideHeader
+          label="B"
+          name={sideNames.b}
+          path={file.path}
+          missing={contents.new.kind === "missing"}
+        />
       </div>
       {oldReason || newReason ? (
         <p className="notice">
@@ -182,10 +215,26 @@ function describe(kind: "missing" | "text" | "binary" | "tooLarge"): string {
   return kind === "missing" ? "not in this side" : "text";
 }
 
-function SideHeader({ label, path, missing }: { label: "A" | "B"; path: string; missing: boolean }) {
+/** The side's badge and name, then the file's path in that side. */
+function SideHeader({
+  label,
+  name,
+  path,
+  missing,
+}: {
+  label: "A" | "B";
+  /** Already made visible (`SideOption.label`). */
+  name: string | undefined;
+  path: string;
+  missing: boolean;
+}) {
   return (
-    <div className="diff-header">
+    <div
+      className={`diff-header diff-header-${label.toLowerCase()}`}
+      title={name ? `${label}: ${name}` : undefined}
+    >
       <SideBadge side={label} />
+      {name && <span className="diff-side-name">{name}</span>}
       <span className="path muted">{visibleText(path)}</span>
       {missing && <span className="muted"> (not in {label})</span>}
     </div>

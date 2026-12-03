@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { createBackend } from "./backend";
 import type { ChangedFile, ChangedFiles, PickedRepo, Side } from "./backend";
 import {
@@ -14,13 +14,16 @@ import {
   ArrowIcon,
   BranchIcon,
   Button,
+  CountPill,
+  Dropdown,
+  type DropdownOption,
   IconButton,
   KindBadge,
-  Picker,
   RefreshIcon,
   RepoIcon,
   SelectList,
   SideBadge,
+  Tag,
   Toolbar,
   ToolbarSpacer,
   WorktreeIcon,
@@ -36,7 +39,10 @@ function App() {
   const repo = picked?.id ?? null;
   const [pickError, setPickError] = useState<string | null>(null);
   /** A folder picker is open: "Open repository…" waits for it. */
-  const [picking, setPicking] = useState(false);
+  // The folder dialog is open: a second click does nothing. Not a disabled
+  // button: that would drop the keyboard focus to the page while the dialog
+  // is open, and it wouldn't come back when the dialog closes.
+  const picking = useRef(false);
   /** Bumped by "Refresh": every list and the open diff load again. */
   const [refresh, setRefresh] = useState(0);
   /** The user's A/B choice; `null` means the default. */
@@ -52,8 +58,9 @@ function App() {
   const gitVersion = useAsync(() => backend.gitVersion(), [backend]);
 
   const openRepo = async () => {
+    if (picking.current) return;
+    picking.current = true;
     setPickError(null);
-    setPicking(true);
     try {
       const chosen = await backend.pickRepo();
       if (chosen === null) return;
@@ -64,7 +71,7 @@ function App() {
     } catch (error) {
       setPickError(errorMessage(error));
     } finally {
-      setPicking(false);
+      picking.current = false;
     }
   };
 
@@ -102,7 +109,7 @@ function App() {
   return (
     <div className="app">
       <Toolbar>
-        <Button icon={<RepoIcon />} onClick={openRepo} disabled={picking}>
+        <Button icon={<RepoIcon />} onClick={openRepo}>
           Open repository…
         </Button>
         {picked && (
@@ -116,6 +123,7 @@ function App() {
               label="A"
               options={options}
               value={optionA}
+              other={optionB}
               loading={repoInfo.status === "loading"}
               onChange={setChosenA}
             />
@@ -126,6 +134,7 @@ function App() {
               label="B"
               options={options}
               value={optionB}
+              other={optionA}
               loading={repoInfo.status === "loading"}
               onChange={setChosenB}
             />
@@ -150,7 +159,8 @@ function App() {
 
       {!repo ? (
         <div className="empty">
-          <p>Open a git repository to compare two of its versions side by side.</p>
+          <h1 className="empty-title">Compare two versions of a repository</h1>
+          <p>Open a git repository to see two of its versions side by side.</p>
           <p className="muted">
             By default, A is the <code>main</code> branch and B is the worktree you open, with
             its uncommitted and untracked files.
@@ -160,7 +170,11 @@ function App() {
         </div>
       ) : (
         <div className="body">
-          <aside className="files" aria-label="Changed files">
+          <aside className="files" aria-labelledby="files-heading">
+            <h2 className="files-header" id="files-heading">
+              Changed files
+              {files.status === "ok" && <CountPill count={fileList.length} />}
+            </h2>
             <FileList
               state={files}
               selected={selected}
@@ -177,7 +191,12 @@ function App() {
                 Couldn't read {visibleText(selected.path)}: {contents.error}
               </p>
             ) : contents.status === "ok" ? (
-              <DiffView file={selected} contents={contents.data} wrap={wrap} />
+              <DiffView
+                file={selected}
+                contents={contents.data}
+                sideNames={{ a: optionA?.label, b: optionB?.label }}
+                wrap={wrap}
+              />
             ) : null}
           </section>
         </div>
@@ -209,46 +228,52 @@ function SidePicker({
   label,
   options,
   value,
+  other,
   loading,
   onChange,
 }: {
   label: "A" | "B";
   options: SideOption[];
   value: SideOption | undefined;
+  /** What the other side picked: its option shows that side's badge. */
+  other: SideOption | undefined;
   loading: boolean;
   onChange: (key: string) => void;
 }) {
-  const groups = ["Worktrees", "Local branches", "Remote branches"] as const;
+  const otherLabel = label === "A" ? "B" : "A";
+  const items: DropdownOption[] = options.map((o) => ({
+    key: o.key,
+    label: o.label,
+    group: o.group,
+    icon: o.group === "Worktrees" ? <WorktreeIcon size={14} /> : <BranchIcon size={14} />,
+    extra:
+      o.tags.length > 0 || o.key === other?.key ? (
+        <>
+          {o.tags.map((tag) => (
+            <Tag key={tag}>{tag}</Tag>
+          ))}
+          {o.key === other?.key && (
+            <span title={`Picked for side ${otherLabel}`}>
+              <span aria-hidden="true">
+                <SideBadge side={otherLabel} />
+              </span>
+              <span className="visually-hidden">picked for side {otherLabel}</span>
+            </span>
+          )}
+        </>
+      ) : undefined,
+  }));
   return (
-    <Picker
+    <Dropdown
       className="side-picker"
       label={`Side ${label}`}
-      leading={
-        <>
-          <SideBadge side={label} />
-          {value?.group === "Worktrees" ? <WorktreeIcon size={14} /> : <BranchIcon size={14} />}
-        </>
-      }
-      value={value?.key ?? ""}
+      leading={<SideBadge side={label} />}
+      options={items}
+      value={value?.key}
       onChange={onChange}
+      placeholder={loading ? "Loading…" : options.length ? "Choose…" : "—"}
       disabled={options.length === 0}
-    >
-        {!value && (
-          <option value="">{loading ? "Loading…" : options.length ? "Choose…" : "—"}</option>
-        )}
-        {groups.map((group) => {
-          const inGroup = options.filter((o) => o.group === group);
-          return inGroup.length === 0 ? null : (
-            <optgroup key={group} label={group}>
-              {inGroup.map((o) => (
-                <option key={o.key} value={o.key}>
-                  {o.label}
-                </option>
-              ))}
-            </optgroup>
-          );
-        })}
-    </Picker>
+    />
   );
 }
 
@@ -298,9 +323,6 @@ function FileList({
   return (
     <>
       {nested}
-      <p className="muted pad count">
-        {state.data.files.length} changed {state.data.files.length === 1 ? "file" : "files"}
-      </p>
       <SelectList
         label="Changed files"
         items={state.data.files}

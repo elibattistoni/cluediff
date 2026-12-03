@@ -5,7 +5,16 @@
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Button, IconButton, KindBadge, Picker, RefreshIcon, SelectList, SideBadge, Tabs } from ".";
+import {
+  Button,
+  Dropdown,
+  IconButton,
+  KindBadge,
+  RefreshIcon,
+  SelectList,
+  SideBadge,
+  Tabs,
+} from ".";
 
 const html = (node: React.ReactNode) => renderToStaticMarkup(node);
 
@@ -55,14 +64,78 @@ describe("SideBadge", () => {
   });
 });
 
-describe("Picker", () => {
-  it("names the select", () => {
-    const markup = html(
-      <Picker label="Side A" value="x" onChange={() => {}}>
-        <option value="x">main</option>
-      </Picker>,
+describe("Dropdown", () => {
+  const options = [
+    { key: "wt:/a", label: "main · app", group: "Worktrees" },
+    { key: "rev:main", label: "main", group: "Local branches" },
+    { key: "rev:dev", label: "dev", group: "Local branches" },
+  ];
+  const render = (props: Partial<Parameters<typeof Dropdown>[0]> = {}) =>
+    html(
+      <Dropdown label="Side A" options={options} value="rev:main" onChange={() => {}} {...props} />,
     );
-    expect(markup).toMatch(/<select[^>]*aria-label="Side A"/);
+
+  it("is a named, closed combobox that controls its listbox", () => {
+    const markup = render();
+    const combo = /<div[^>]*role="combobox"[^>]*>/.exec(markup)?.[0] ?? "";
+    expect(combo).toContain('aria-label="Side A"');
+    expect(combo).toContain('aria-expanded="false"');
+    expect(combo).toContain('aria-haspopup="listbox"');
+    expect(combo).toContain('tabindex="0"');
+    expect(combo).not.toContain("aria-activedescendant");
+    const listId = /aria-controls="([^"]+)"/.exec(combo)?.[1];
+    expect(markup).toMatch(new RegExp(`<ul id="${listId}"[^>]*role="listbox"[^>]*hidden`));
+  });
+
+  it("shows the picked option's label, else the placeholder", () => {
+    expect(render()).toMatch(/class="dropdown-value">main</);
+    expect(render({ value: undefined, placeholder: "Loading…" })).toContain(
+      'class="dropdown-value placeholder">Loading…<',
+    );
+  });
+
+  it("lists every option once, in named groups", () => {
+    const markup = render();
+    expect(markup.match(/role="option"/g)).toHaveLength(3);
+    const groups = [...markup.matchAll(/role="group" aria-labelledby="([^"]+)"/g)];
+    expect(groups).toHaveLength(2);
+    for (const [, nameId] of groups) {
+      expect(markup).toMatch(new RegExp(`id="${nameId}"[^>]*>(Worktrees|Local branches)<`));
+    }
+  });
+
+  it("marks the picked option with a check", () => {
+    const markup = render();
+    expect(markup.match(/dropdown-option picked/g)).toHaveLength(1);
+    expect(markup.match(/<svg/g)).toHaveLength(2); // the check and the chevron
+  });
+
+  it("leaves the Tab order when disabled or without options", () => {
+    for (const markup of [render({ disabled: true }), render({ options: [] })]) {
+      const combo = /<div[^>]*role="combobox"[^>]*>/.exec(markup)?.[0] ?? "";
+      expect(combo).toContain('tabindex="-1"');
+      expect(combo).toContain('aria-disabled="true"');
+    }
+  });
+
+  it("keeps the leading badge outside the combobox, hidden from screen readers", () => {
+    const markup = render({ leading: <SideBadge side="A" /> });
+    const combo = /<div[^>]*role="combobox"[^>]*>([\s\S]*?)<\/div>/.exec(markup)?.[1] ?? "";
+    expect(combo).not.toContain("side-badge");
+    expect(markup).toMatch(/<span class="dropdown-leading" aria-hidden="true"><span class="badge side-badge/);
+  });
+
+  it("lists groups together even when their options come mixed", () => {
+    const mixed = [
+      { key: "1", label: "one", group: "G1" },
+      { key: "2", label: "two", group: "G2" },
+      { key: "3", label: "three", group: "G1" },
+    ];
+    const markup = render({ options: mixed, value: "3" });
+    const labels = [...markup.matchAll(/dropdown-option-label">([^<]+)</g)].map((m) => m[1]);
+    expect(labels).toEqual(["one", "three", "two"]);
+    // Option ids follow the shown order, as the keys do.
+    expect(markup).toMatch(/id="[^"]*-option-1"[^>]*title="three"/);
   });
 });
 

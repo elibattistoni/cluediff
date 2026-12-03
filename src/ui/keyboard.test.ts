@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextIndex, tabStopIndex } from "./keyboard";
+import { dropdownKey, nextIndex, tabStopIndex, typeAheadIndex } from "./keyboard";
 
 describe("nextIndex", () => {
   it("moves with Up/Down in a vertical group", () => {
@@ -58,5 +58,95 @@ describe("tabStopIndex", () => {
   it("is the first item when nothing (valid) is selected", () => {
     expect(tabStopIndex(-1, 5)).toBe(0);
     expect(tabStopIndex(7, 5)).toBe(0);
+  });
+});
+
+describe("dropdownKey", () => {
+  const key = (k: string, altKey = false) => ({ key: k, altKey });
+
+  it("opens on the picked option with Down, Up, Enter, Space and Alt+Down", () => {
+    for (const k of ["ArrowDown", "ArrowUp", "Enter", " "]) {
+      expect(dropdownKey(key(k), false, 2, 5)).toEqual({ type: "open", active: 2 });
+    }
+    expect(dropdownKey(key("ArrowDown", true), false, 2, 5)).toEqual({ type: "open", active: 2 });
+  });
+
+  it("opens on the first option when none is picked", () => {
+    expect(dropdownKey(key("ArrowDown"), false, -1, 5)).toEqual({ type: "open", active: 0 });
+  });
+
+  it("opens on the first or last option with Home and End", () => {
+    expect(dropdownKey(key("Home"), false, 2, 5)).toEqual({ type: "open", active: 0 });
+    expect(dropdownKey(key("End"), false, 2, 5)).toEqual({ type: "open", active: 4 });
+  });
+
+  it("ignores Escape, Tab and other keys while closed", () => {
+    expect(dropdownKey(key("Escape"), false, 2, 5)).toBeNull();
+    expect(dropdownKey(key("Tab"), false, 2, 5)).toBeNull();
+    expect(dropdownKey(key("ArrowRight"), false, 2, 5)).toBeNull();
+  });
+
+  it("moves with the arrows, stopping at the ends", () => {
+    expect(dropdownKey(key("ArrowDown"), true, 2, 5)).toEqual({ type: "move", active: 3 });
+    expect(dropdownKey(key("ArrowUp"), true, 2, 5)).toEqual({ type: "move", active: 1 });
+    expect(dropdownKey(key("ArrowDown"), true, 4, 5)).toEqual({ type: "move", active: 4 });
+    expect(dropdownKey(key("ArrowUp"), true, 0, 5)).toEqual({ type: "move", active: 0 });
+  });
+
+  it("jumps with Home, End, Page Up and Page Down", () => {
+    expect(dropdownKey(key("Home"), true, 3, 30)).toEqual({ type: "move", active: 0 });
+    expect(dropdownKey(key("End"), true, 3, 30)).toEqual({ type: "move", active: 29 });
+    expect(dropdownKey(key("PageDown"), true, 3, 30)).toEqual({ type: "move", active: 13 });
+    expect(dropdownKey(key("PageDown"), true, 25, 30)).toEqual({ type: "move", active: 29 });
+    expect(dropdownKey(key("PageUp"), true, 3, 30)).toEqual({ type: "move", active: 0 });
+  });
+
+  it("picks the active option with Enter, Space and Alt+Up", () => {
+    expect(dropdownKey(key("Enter"), true, 3, 5)).toEqual({ type: "pick", index: 3 });
+    expect(dropdownKey(key(" "), true, 3, 5)).toEqual({ type: "pick", index: 3 });
+    expect(dropdownKey(key("ArrowUp", true), true, 3, 5)).toEqual({ type: "pick", index: 3 });
+  });
+
+  it("picks with Tab and lets focus move on", () => {
+    expect(dropdownKey(key("Tab"), true, 3, 5)).toEqual({
+      type: "pick",
+      index: 3,
+      keepDefault: true,
+    });
+  });
+
+  it("closes without picking on Escape", () => {
+    expect(dropdownKey(key("Escape"), true, 3, 5)).toEqual({ type: "close" });
+  });
+
+  it("closes an open menu that has no options, and never opens an empty one", () => {
+    expect(dropdownKey(key("ArrowDown"), false, -1, 0)).toBeNull();
+    expect(dropdownKey(key("Enter"), true, -1, 0)).toEqual({ type: "close" });
+  });
+});
+
+describe("typeAheadIndex", () => {
+  const labels = ["main · app", "agent/x · app-agent", "main", "origin/main", "Agent/y"];
+
+  it("goes to the next label that starts with the letter, case ignored", () => {
+    expect(typeAheadIndex(labels, "a", -1)).toBe(1);
+    expect(typeAheadIndex(labels, "o", 0)).toBe(3);
+  });
+
+  it("cycles through the matches when the same letter is typed again", () => {
+    expect(typeAheadIndex(labels, "m", 0)).toBe(2);
+    expect(typeAheadIndex(labels, "mm", 2)).toBe(0);
+    expect(typeAheadIndex(labels, "a", 1)).toBe(4);
+  });
+
+  it("stays on the current option while longer text still matches it", () => {
+    expect(typeAheadIndex(labels, "ma", 0)).toBe(0);
+    expect(typeAheadIndex(labels, "main ", 2)).toBe(0);
+  });
+
+  it("is -1 when nothing matches", () => {
+    expect(typeAheadIndex(labels, "zz", 0)).toBe(-1);
+    expect(typeAheadIndex(labels, "x", 0)).toBe(-1);
+    expect(typeAheadIndex([], "a", -1)).toBe(-1);
   });
 });
