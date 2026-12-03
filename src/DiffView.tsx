@@ -75,22 +75,46 @@ const sideExtensions: Extension = [
   EditorState.readOnly.of(true),
   EditorView.cspNonce.of(styleNonce() ?? ""),
   EditorView.theme({
-    "&": { backgroundColor: "var(--bg)", color: "var(--fg)" },
-    ".cm-scroller": { fontFamily: "var(--mono)", fontSize: "12.5px", lineHeight: "1.5" },
+    // Colours and sizes come from the design tokens (src/styles/tokens.css).
+    "&": { backgroundColor: "var(--bg)", color: "var(--text)" },
+    ".cm-scroller": { font: "var(--text-code)" },
     ".cm-gutters": {
-      backgroundColor: "var(--bg-soft)",
+      backgroundColor: "var(--panel)",
       color: "var(--muted)",
       borderRight: "1px solid var(--border)",
     },
-    // Change colors, GitHub-style: A (old) red, B (new) green; whole changed
+    ".cm-lineNumbers .cm-gutterElement": {
+      font: "var(--text-line-number)",
+      minWidth: "var(--line-number-width)",
+      boxSizing: "border-box",
+    },
+    // A (old) on the left in red, B (new) on the right in green; whole changed
     // lines get a light tint, changed words a stronger one on top, with no
     // underline. Same specificity as CodeMirror's own merge rules (its
     // `&light` is one class, like this theme's `&`); these win because the
     // base theme is mounted first.
     "&.cm-merge-a .cm-changedLine": { backgroundColor: "var(--diff-deleted-line)" },
     "&.cm-merge-b .cm-changedLine": { backgroundColor: "var(--diff-added-line)" },
-    "&.cm-merge-a .wl-changedWord": { backgroundColor: "var(--diff-deleted-word)", borderRadius: "2px" },
-    "&.cm-merge-b .wl-changedWord": { backgroundColor: "var(--diff-added-word)", borderRadius: "2px" },
+    "&.cm-merge-a .wl-changedWord": {
+      backgroundColor: "var(--diff-deleted-word)",
+      borderRadius: "var(--radius-mark)",
+    },
+    "&.cm-merge-b .wl-changedWord": {
+      backgroundColor: "var(--diff-added-word)",
+      borderRadius: "var(--radius-mark)",
+    },
+    // The empty side across from added or removed lines.
+    ".cm-mergeSpacer": { backgroundColor: "var(--diff-filler)" },
+    // Folded unchanged lines: a 30 px bar with centred grey text.
+    "& .cm-collapsedLines": {
+      background: "var(--panel)",
+      color: "var(--muted)",
+      font: "var(--text-label)",
+      lineHeight: "20px",
+      padding: "5px",
+      textAlign: "center",
+      "&:before, &:after": { content: "none" },
+    },
     "&.cm-merge-a .cm-changedLineGutter": { background: "var(--deleted)" },
     "&.cm-merge-b .cm-changedLineGutter": { background: "var(--added)" },
   }),
