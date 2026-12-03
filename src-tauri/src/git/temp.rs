@@ -244,7 +244,7 @@ mod owner_tests {
     fn the_private_folder_made_by_another_user_is_refused() {
         let expected = std::env::var_os("CLUEDIFF_FOREIGN_DIR")
             .expect("CLUEDIFF_FOREIGN_DIR must name the folder made by another user");
-        let path = std::env::temp_dir().join(private_dir_name());
+        let path = private_base().join(private_dir_name());
         assert_eq!(path, Path::new(&expected), "not the folder CI made");
 
         let err = private_dir().expect_err("a folder owned by another user must be refused");
