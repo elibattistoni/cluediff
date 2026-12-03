@@ -252,7 +252,7 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   WebKit could otherwise read the letter as part of the value.
 - **Menu placement:** below the dropdown, as tall as the room down to 16 px above the
   window's bottom, shifted left when it would pass 16 px from the right edge
-  (`menuPlacement`). Keys scroll only the menu (`revealScrollTop`), never
+  (`menuPlacement`); placed again when the window is resized or the options change. Keys scroll only the menu (`revealScrollTop`), never
   `scrollIntoView`, which also scrolls every container around it, the window included.
 - **The window never scrolls:** `html` and `body` are `overflow: hidden`; only the
   panels scroll. Without it, Space with nothing focused scrolled the whole app in WebKit.
@@ -263,7 +263,8 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
 - **Diff headers:** side badge, the side's name, then the path in muted Geist Mono.
 - **Focus in the diff:** the side that has the focus gets a 2 px `accent` line under its
   header, instead of a ring around its editor: the editor is as tall as the file, so a
-  ring showed only in part.
+  ring showed only in part. The line needs `:has()`; where it is missing (WebKit before
+  Safari 15.4, macOS before 12.3) the ring stays.
 - **Short diffs** fill the pane: both sides, their line-number columns and the line
   between them run to the bottom (`.merge` rules in `src/App.css`).
 - **Change markers:** drawn by CSS on CodeMirror's change gutter (one marker per
