@@ -4725,3 +4725,17 @@ fn hard_linked_symlinks_are_never_read() {
         "{listed:?}"
     );
 }
+
+/// Every git metadata file ClueDiff reads, not only the copied ones, is
+/// refused through a second name: here the repository's config.
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_git_config_is_never_read() {
+    let s = sample();
+    let outside = s.repo.parent().unwrap().join("config-elsewhere");
+    fs::hard_link(s.repo.join(".git/config"), &outside).unwrap();
+    let err = list_branches(&s.repo).unwrap_err();
+    assert!(err.contains("more than one name"), "{err}");
+    fs::remove_file(&outside).unwrap();
+    list_branches(&s.repo).unwrap();
+}

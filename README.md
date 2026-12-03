@@ -388,9 +388,10 @@ Decisions:
   worktree, and no open can tell them apart. So on Unix a file or symlink with more than
   one name is never read, even if it gains the second name after it was listed: a
   tracked one keeps the content the index has, an untracked one is left out, and the
-  page names both under "Not compared". Git metadata copied from the repository (index,
-  `HEAD`, refs, `info/exclude`) with more than one name fails the comparison: git never
-  leaves one so, and an agent can write in a main worktree's `.git` folder. In a preview, files over 5 MiB come back as "too large", binary
+  page names both under "Not compared". Git metadata ClueDiff reads (index, `HEAD`,
+  refs, config, `info/exclude`, `.git` and `commondir` pointers, worktree records) with
+  more than one name fails the comparison: git never leaves one so, and an agent can
+  write in a main worktree's `.git` folder. In a preview, files over 5 MiB come back as "too large", binary
   files as "binary".
 
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main

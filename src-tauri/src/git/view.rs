@@ -303,7 +303,8 @@ fn invalid(message: String) -> io::Error {
 
 /// The content of the regular file at `path` (at most [`MAX_SMALL_FILE`]
 /// bytes), or `None` when there is none. Never waits on a FIFO or device;
-/// with `follow` false, a symlink is an error.
+/// with `follow` false, a symlink is an error; a file with more than one
+/// name is an error (see [`one_name`]).
 pub(crate) fn read_small(path: &Path, follow: bool) -> io::Result<Option<Vec<u8>>> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
@@ -322,9 +323,11 @@ pub(crate) fn read_small(path: &Path, follow: bool) -> io::Result<Option<Vec<u8>
         Err(e) if is_absent(&e) => return Ok(None),
         Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
     };
-    if !file.metadata()?.is_file() {
+    let meta = file.metadata()?;
+    if !meta.is_file() {
         return Err(invalid(format!("{}: not a regular file", path.display())));
     }
+    one_name(&meta, path)?;
     let mut bytes = Vec::new();
     file.take(MAX_SMALL_FILE + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_SMALL_FILE {
@@ -368,11 +371,7 @@ fn copy_capped(from: &Path, to: &Path, budget: &mut Budget) -> Result<(), String
 
 /// The regular file `from`, opened without following a symlink or waiting
 /// on a pipe, and its size; `None` when it doesn't exist. A file with more
-/// than one name (a hard link) is an error: an agent can write in a main
-/// worktree's `.git` folder, and a hard link there can be another name for
-/// a file outside it. Git writes these files under a new name and renames
-/// them, so it never leaves one with a second name (Unix; Windows can't
-/// tell, see `disk.rs`).
+/// than one name is an error (see [`one_name`]).
 fn open_regular(from: &Path) -> Result<Option<(fs::File, u64)>, String> {
     let failed = |e: io::Error| format!("{}: {e}", from.display());
     match fs::symlink_metadata(from) {
@@ -393,17 +392,30 @@ fn open_regular(from: &Path) -> Result<Option<(fs::File, u64)>, String> {
     if !meta.is_file() {
         return Err(format!("{}: not a regular file", from.display()));
     }
+    one_name(&meta, from).map_err(|e| e.to_string())?;
+    Ok(Some((file, meta.len())))
+}
+
+/// An error for an opened git metadata file with more than one name (a
+/// hard link): an agent can write in a main worktree's `.git` folder, and
+/// a hard link there can be another name for a file outside it. Git
+/// writes these files under a new name and renames them, so it never
+/// leaves one with a second name. Unix only: Windows can't tell (see
+/// `disk.rs`).
+fn one_name(meta: &fs::Metadata, path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if meta.nlink() != 1 {
-            return Err(format!(
+            return Err(invalid(format!(
                 "{}: has more than one name (a hard link); ClueDiff doesn't read it",
-                from.display()
-            ));
+                path.display()
+            )));
         }
     }
-    Ok(Some((file, meta.len())))
+    #[cfg(not(unix))]
+    let _ = (meta, path);
+    Ok(())
 }
 
 /// True when `path` is a real folder, false when nothing is there. A
