@@ -128,6 +128,8 @@ update this paragraph.
 src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
   DiffView.tsx        Side-by-side diff (CodeMirror merge view)
+  ui/                 Base components (Button, Dropdown, SelectList…), see docs/design.md
+  styles/             Design tokens, fonts and page defaults
   compare.ts          A/B options, defaults and labels (no React; tested)
   cspNonce.ts         Style nonce for CodeMirror under the strict CSP
   useAsync.ts         Loading/error state of backend calls
