@@ -79,10 +79,15 @@ export function Dropdown({
   // Keys and clicks follow the order the menu shows, groups together.
   const groups = groupOptions(options);
   const ordered = groups.flatMap((g) => g.items);
+  // Each option's place in that order, found once per render.
+  const indexOf = new Map(ordered.map((o, i) => [o.key, i] as const));
   const open = state.open && enabled;
-  const active = open ? ordered.findIndex((o) => o.key === state.activeKey) : -1;
+  const active =
+    open && state.activeKey !== null ? (indexOf.get(state.activeKey) ?? -1) : -1;
   const pickedOption = ordered.find((o) => o.key === value);
   const optionId = (index: number) => `${id}-option-${index}`;
+  // Changes when an option is added, removed, moved or renamed.
+  const layoutKey = ordered.map((o) => `${o.key}\t${o.label}`).join("\n");
 
   // A dropdown that becomes disabled or loses its options closes.
   useEffect(() => {
@@ -96,32 +101,25 @@ export function Dropdown({
     return step.handled;
   };
 
-  // On open: below the dropdown, inside the window, as tall as the room down
-  // to the window's bottom; again when the window is resized.
-  useLayoutEffect(() => {
+  // Below the dropdown, inside the window, as tall as the room down to the
+  // window's bottom.
+  const place = () => {
     const list = menu.current;
     const trigger = button.current;
-    if (!open || !list || !trigger) return;
-    const place = () => {
-      list.style.left = "0px";
-      const rect = trigger.getBoundingClientRect();
-      const { left, maxHeight } = menuPlacement(rect, list.offsetWidth, {
-        width: window.innerWidth,
-        height: window.innerHeight,
-      });
-      list.style.left = `${left}px`;
-      list.style.maxHeight = `${maxHeight}px`;
-    };
-    place();
-    list.scrollTop = 0;
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [open]);
+    if (!list || !trigger) return;
+    list.style.left = "0px";
+    const { left, maxHeight } = menuPlacement(trigger.getBoundingClientRect(), list.offsetWidth, {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    });
+    list.style.left = `${left}px`;
+    list.style.maxHeight = `${maxHeight}px`;
+  };
 
-  // Keep the active option in view, with its group's name if it is the
-  // group's first. Scrolls the menu only: `scrollIntoView` would also scroll
-  // every container around it, the window included.
-  useLayoutEffect(() => {
+  // The active option in view, with its group's name if it is the group's
+  // first. Scrolls the menu only: `scrollIntoView` would also scroll every
+  // container around it, the window included.
+  const reveal = () => {
     const list = menu.current;
     const el = active >= 0 ? optionEls.current.get(ordered[active].key) : undefined;
     if (!list || !el) return;
@@ -137,8 +135,37 @@ export function Dropdown({
       Math.max(top - pad, 0),
       el.offsetTop + el.offsetHeight + pad,
     );
-    // Only when the active option changes: a wheel or scrollbar scroll stays.
-  }, [open, state.activeKey]);
+  };
+
+  // The latest of both, for the resize listener.
+  const latest = useRef({ place, reveal });
+  useLayoutEffect(() => {
+    latest.current = { place, reveal };
+  });
+
+  // On open: from the top of the menu. While open, a window resize places it
+  // again and brings the active option back into view.
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (menu.current) menu.current.scrollTop = 0;
+    const onResize = () => {
+      latest.current.place();
+      latest.current.reveal();
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [open]);
+
+  // Placed on open, and again when the options change (their width may).
+  useLayoutEffect(() => {
+    if (open) place();
+  }, [open, layoutKey]);
+
+  // Revealed when the active option changes or moves; a wheel or scrollbar
+  // scroll stays.
+  useLayoutEffect(() => {
+    if (open) reveal();
+  }, [open, state.activeKey, active, layoutKey]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const handled = send({
@@ -153,7 +180,7 @@ export function Dropdown({
   };
 
   const renderOption = (option: DropdownOption) => {
-    const index = ordered.indexOf(option);
+    const index = indexOf.get(option.key) ?? -1;
     return (
       <li
         key={option.key}
