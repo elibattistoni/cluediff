@@ -110,10 +110,32 @@ describe("Dropdown", () => {
     expect(markup.match(/<svg/g)).toHaveLength(2); // the check and the chevron
   });
 
-  it("leaves the Tab order when disabled", () => {
-    const combo = /<div[^>]*role="combobox"[^>]*>/.exec(render({ disabled: true }))?.[0] ?? "";
-    expect(combo).toContain('tabindex="-1"');
-    expect(combo).toContain('aria-disabled="true"');
+  it("leaves the Tab order when disabled or without options", () => {
+    for (const markup of [render({ disabled: true }), render({ options: [] })]) {
+      const combo = /<div[^>]*role="combobox"[^>]*>/.exec(markup)?.[0] ?? "";
+      expect(combo).toContain('tabindex="-1"');
+      expect(combo).toContain('aria-disabled="true"');
+    }
+  });
+
+  it("keeps the leading badge outside the combobox, hidden from screen readers", () => {
+    const markup = render({ leading: <SideBadge side="A" /> });
+    const combo = /<div[^>]*role="combobox"[^>]*>([\s\S]*?)<\/div>/.exec(markup)?.[1] ?? "";
+    expect(combo).not.toContain("side-badge");
+    expect(markup).toMatch(/<span class="dropdown-leading" aria-hidden="true"><span class="badge side-badge/);
+  });
+
+  it("lists groups together even when their options come mixed", () => {
+    const mixed = [
+      { key: "1", label: "one", group: "G1" },
+      { key: "2", label: "two", group: "G2" },
+      { key: "3", label: "three", group: "G1" },
+    ];
+    const markup = render({ options: mixed, value: "3" });
+    const labels = [...markup.matchAll(/dropdown-option-label">([^<]+)</g)].map((m) => m[1]);
+    expect(labels).toEqual(["one", "three", "two"]);
+    // Option ids follow the shown order, as the keys do.
+    expect(markup).toMatch(/id="[^"]*-option-1"[^>]*title="three"/);
   });
 });
 

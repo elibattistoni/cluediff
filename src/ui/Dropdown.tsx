@@ -8,8 +8,15 @@ import {
   useState,
 } from "react";
 import { classes } from "./Button";
+import {
+  CLOSED,
+  type DropdownInput,
+  dropdownStep,
+  groupOptions,
+  menuPlacement,
+  revealScrollTop,
+} from "./dropdownState";
 import { CheckIcon, ChevronIcon } from "./icons";
-import { dropdownKey, typeAheadIndex } from "./keyboard";
 
 /** One entry of a dropdown's menu. */
 export interface DropdownOption {
@@ -34,21 +41,22 @@ interface DropdownProps {
   onChange: (key: string) => void;
   /** Shown when nothing is picked, e.g. "Loading…". */
   placeholder?: string;
-  /** Before the value: a side badge. The picked option's icon follows it. */
+  /**
+   * Before the value: a side badge. Decoration only: drawn over the
+   * dropdown, outside it, so it is never read as part of the value.
+   */
   leading?: ReactNode;
   disabled?: boolean;
   className?: string;
 }
 
-/** How long typed letters add up to one search, as in a native menu. */
-const TYPE_AHEAD_MS = 500;
-
 /**
  * A 30 px dropdown with its own menu, so the menu can show icons, tags and
  * groups in the Night Lens look. Built as a WAI-ARIA "select-only combobox":
  * focus stays on the dropdown, the menu is a listbox and the active option is
- * announced through `aria-activedescendant`. Keys: see `dropdownKey`; typing
- * jumps to the option that starts with the letters, open or closed.
+ * announced through `aria-activedescendant`. What keys, clicks and blur do is
+ * `dropdownStep` (dropdownState.ts). Without options it is disabled: no Tab
+ * stop, no menu.
  */
 export function Dropdown({
   label,
@@ -62,150 +70,144 @@ export function Dropdown({
 }: DropdownProps) {
   const id = useId();
   const listId = `${id}-list`;
-  const optionId = (index: number) => `${id}-option-${index}`;
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(-1);
-  const optionEls = useRef<(HTMLLIElement | null)[]>([]);
-  const typed = useRef({ text: "", timer: 0 });
+  const [state, setState] = useState(CLOSED);
+  const button = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLUListElement>(null);
+  const optionEls = useRef(new Map<string, HTMLLIElement>());
 
-  const picked = options.findIndex((o) => o.key === value);
-  const pickedOption = picked === -1 ? undefined : options[picked];
-  const shown = open ? Math.min(active, options.length - 1) : -1;
+  const enabled = !disabled && options.length > 0;
+  // Keys and clicks follow the order the menu shows, groups together.
+  const groups = groupOptions(options);
+  const ordered = groups.flatMap((g) => g.items);
+  const open = state.open && enabled;
+  const active = open ? ordered.findIndex((o) => o.key === state.activeKey) : -1;
+  const pickedOption = ordered.find((o) => o.key === value);
+  const optionId = (index: number) => `${id}-option-${index}`;
 
   // A dropdown that becomes disabled or loses its options closes.
-  const canOpen = !disabled && options.length > 0;
   useEffect(() => {
-    if (!canOpen) setOpen(false);
-  }, [canOpen]);
+    if (!enabled) setState(CLOSED);
+  }, [enabled]);
 
-  useEffect(() => () => window.clearTimeout(typed.current.timer), []);
+  const send = (input: DropdownInput) => {
+    const step = dropdownStep(state, input, ordered, value, enabled);
+    setState(step.state);
+    if (step.commit !== undefined) onChange(step.commit);
+    return step.handled;
+  };
 
-  // Keep the active option in view while the keys move through a long menu.
+  // On open: below the dropdown, inside the window, as tall as the room down
+  // to the window's bottom; again when the window is resized.
   useLayoutEffect(() => {
-    if (shown >= 0) optionEls.current[shown]?.scrollIntoView?.({ block: "nearest" });
-  }, [shown]);
+    const list = menu.current;
+    const trigger = button.current;
+    if (!open || !list || !trigger) return;
+    const place = () => {
+      list.style.left = "0px";
+      const rect = trigger.getBoundingClientRect();
+      const { left, maxHeight } = menuPlacement(rect, list.offsetWidth, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      list.style.left = `${left}px`;
+      list.style.maxHeight = `${maxHeight}px`;
+    };
+    place();
+    list.scrollTop = 0;
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
 
-  const openAt = (index: number) => {
-    setActive(index);
-    setOpen(true);
-  };
-  const pick = (index: number) => {
-    setOpen(false);
-    const option = options[index];
-    if (option && option.key !== value) onChange(option.key);
-  };
-
-  /**
-   * Typing a letter: opens the menu on the matching option; no match changes
-   * nothing. A space counts only within a search ("main · app").
-   */
-  const typeAhead = (char: string): boolean => {
-    const state = typed.current;
-    if (char === " " && state.text === "") return false;
-    window.clearTimeout(state.timer);
-    state.text += char;
-    state.timer = window.setTimeout(() => {
-      state.text = "";
-    }, TYPE_AHEAD_MS);
-    const from = open ? shown : picked;
-    const match = typeAheadIndex(
-      options.map((o) => o.label),
-      state.text,
-      from,
+  // Keep the active option in view, with its group's name if it is the
+  // group's first. Scrolls the menu only: `scrollIntoView` would also scroll
+  // every container around it, the window included.
+  useLayoutEffect(() => {
+    const list = menu.current;
+    const el = active >= 0 ? optionEls.current.get(ordered[active].key) : undefined;
+    if (!list || !el) return;
+    const name = el.previousElementSibling;
+    const top = name?.classList.contains("dropdown-group-name")
+      ? (name as HTMLElement).offsetTop
+      : el.offsetTop;
+    // The menu's 4 px padding, so the row doesn't touch its edge.
+    const pad = 4;
+    list.scrollTop = revealScrollTop(
+      list.scrollTop,
+      list.clientHeight,
+      Math.max(top - pad, 0),
+      el.offsetTop + el.offsetHeight + pad,
     );
-    if (match !== -1) openAt(match);
-    return true;
-  };
+    // Only when the active option changes: a wheel or scrollbar scroll stays.
+  }, [open, state.activeKey]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!canOpen) return;
-    const printable =
-      event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
-    if (printable && typeAhead(event.key)) {
-      event.preventDefault();
-      return;
-    }
-    const action = dropdownKey(event, open, open ? shown : picked, options.length);
-    if (!action) return;
-    if (!(action.type === "pick" && action.keepDefault)) event.preventDefault();
-    switch (action.type) {
-      case "open":
-        openAt(action.active);
-        break;
-      case "move":
-        setActive(action.active);
-        break;
-      case "pick":
-        pick(action.index);
-        break;
-      case "close":
-        setOpen(false);
-        break;
-    }
+    const handled = send({
+      type: "key",
+      key: event.key,
+      altKey: event.altKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      now: event.timeStamp,
+    });
+    if (handled) event.preventDefault();
   };
 
-  // Groups in the order their first option comes; options keep their index.
-  const groups: { name: string | undefined; items: { option: DropdownOption; index: number }[] }[] =
-    [];
-  options.forEach((option, index) => {
-    let group = groups.find((g) => g.name === option.group);
-    if (!group) {
-      group = { name: option.group, items: [] };
-      groups.push(group);
-    }
-    group.items.push({ option, index });
-  });
-
-  const renderOption = ({ option, index }: { option: DropdownOption; index: number }) => (
-    <li
-      key={option.key}
-      ref={(el) => {
-        optionEls.current[index] = el;
-      }}
-      id={optionId(index)}
-      role="option"
-      aria-selected={index === shown}
-      // The whole label when the menu cuts a long one.
-      title={option.label}
-      className={classes(
-        "dropdown-option",
-        index === shown && "active",
-        index === picked && "picked",
-      )}
-      onMouseMove={() => {
-        if (index !== shown) setActive(index);
-      }}
-      onClick={() => pick(index)}
-    >
-      <span className="dropdown-check">{index === picked && <CheckIcon size={14} />}</span>
-      {option.icon}
-      <span className="dropdown-option-label">{option.label}</span>
-      {option.extra && <span className="dropdown-option-extra">{option.extra}</span>}
-    </li>
-  );
+  const renderOption = (option: DropdownOption) => {
+    const index = ordered.indexOf(option);
+    return (
+      <li
+        key={option.key}
+        ref={(el) => {
+          if (el) optionEls.current.set(option.key, el);
+          else optionEls.current.delete(option.key);
+        }}
+        id={optionId(index)}
+        role="option"
+        aria-selected={index === active}
+        // The whole label when the menu cuts a long one.
+        title={option.label}
+        className={classes(
+          "dropdown-option",
+          index === active && "active",
+          option === pickedOption && "picked",
+        )}
+        onMouseMove={() => {
+          if (index !== active) send({ type: "hover", key: option.key });
+        }}
+        onClick={() => send({ type: "choose", key: option.key })}
+      >
+        <span className="dropdown-check">{option === pickedOption && <CheckIcon size={14} />}</span>
+        {option.icon}
+        <span className="dropdown-option-label">{option.label}</span>
+        {option.extra && <span className="dropdown-option-extra">{option.extra}</span>}
+      </li>
+    );
+  };
 
   return (
-    <div className={classes("dropdown", disabled && "dropdown-disabled", className)}>
+    <div
+      className={classes(
+        "dropdown",
+        !enabled && "dropdown-disabled",
+        leading !== undefined && "dropdown-with-leading",
+        className,
+      )}
+    >
       <div
+        ref={button}
         className="dropdown-button"
         role="combobox"
-        tabIndex={disabled ? -1 : 0}
+        tabIndex={enabled ? 0 : -1}
         aria-label={label}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listId}
-        aria-activedescendant={shown >= 0 ? optionId(shown) : undefined}
-        aria-disabled={disabled || undefined}
+        aria-activedescendant={active >= 0 ? optionId(active) : undefined}
+        aria-disabled={!enabled || undefined}
         onKeyDown={onKeyDown}
-        onClick={() => {
-          if (!canOpen) return;
-          if (open) setOpen(false);
-          else openAt(Math.max(picked, 0));
-        }}
-        onBlur={() => setOpen(false)}
+        onClick={() => send({ type: "click" })}
+        onBlur={() => send({ type: "blur" })}
       >
-        {/* The label already names it ("Side A"): the badge isn't read as part of the value. */}
-        {leading && <span className="dropdown-leading" aria-hidden="true">{leading}</span>}
         {pickedOption?.icon}
         <span className={classes("dropdown-value", !pickedOption && "placeholder")}>
           {pickedOption?.label ?? placeholder}
@@ -214,7 +216,14 @@ export function Dropdown({
           <ChevronIcon size={14} />
         </span>
       </div>
+      {/* After the button in the page, drawn over its left padding (ui.css). */}
+      {leading !== undefined && (
+        <span className="dropdown-leading" aria-hidden="true">
+          {leading}
+        </span>
+      )}
       <ul
+        ref={menu}
         id={listId}
         className="dropdown-menu"
         role="listbox"

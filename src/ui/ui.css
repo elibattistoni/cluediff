@@ -103,8 +103,25 @@
   border-color: var(--accent);
 }
 
+/*
+ * A side badge, drawn over the dropdown's left padding: outside the
+ * combobox element, so screen readers never read it as part of the value.
+ * Clicks go through to the dropdown.
+ */
 .dropdown-leading {
-  display: contents;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* The dropdown's border and left padding. */
+  left: calc(1px + var(--space-6));
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+/* Room for the 20 px badge and the gap after it. */
+.dropdown-with-leading .dropdown-button {
+  padding-left: calc(var(--space-6) + 20px + var(--space-8));
 }
 
 .dropdown-button > .icon {
@@ -148,7 +165,8 @@
   min-width: 100%;
   width: max-content;
   max-width: min(32rem, calc(100vw - 2 * var(--space-16)));
-  max-height: min(24rem, 70vh);
+  /* Until the dropdown measures the room below it (menuPlacement). */
+  max-height: 70vh;
   overflow: auto;
   margin: 0;
   padding: var(--space-4);
