@@ -3,7 +3,7 @@ mod git;
 mod repos;
 
 use comparisons::{ComparisonId, Comparisons};
-use git::{Branch, ChangedFile, Commit, Comparison, FileContents, NestedFolders, Side, Worktree};
+use git::{Branch, ChangedFile, Commit, Comparison, FileContents, PerSide, Side, Worktree};
 use repos::{PickedRepo, RepoId, Repos};
 use serde::Serialize;
 use std::future::Future;
@@ -71,12 +71,13 @@ async fn list_worktrees(
 }
 
 /// What `changed_files` returns: the files that differ, the id of the
-/// comparison to read their contents from, and the folders left out.
+/// comparison to read their contents from, and what was left out.
 #[derive(Serialize)]
 struct ChangedFiles {
     comparison: ComparisonId,
     files: Vec<ChangedFile>,
-    nested: NestedFolders,
+    nested: PerSide,
+    linked: PerSide,
 }
 
 /// Files that differ between A and B. The comparison is kept (see
@@ -94,6 +95,7 @@ async fn changed_files(
     let comparison = blocking(move || git::compare(&repo, &a, &b)).await?;
     let files = comparison.files().to_vec();
     let nested = comparison.nested_folders();
+    let linked = comparison.linked_files();
     let (id, dropped) = comparisons.add(ticket, comparison);
     // Dropping a comparison deletes its snapshot folder: off the async workers.
     if let Some(dropped) = dropped {
@@ -105,6 +107,7 @@ async fn changed_files(
         comparison: id,
         files,
         nested,
+        linked,
     })
 }
 

@@ -10,6 +10,11 @@
 //! Nothing is opened that could block (`O_NONBLOCK`: a FIFO opens at once,
 //! and is then refused for not being a regular file).
 //!
+//! A hard link is no symlink: a file of the worktree can be another name
+//! for a file outside it, which no open can tell apart. So a file with
+//! more than one name is never read (see [`Stat::links`]): the comparison
+//! leaves it out and the page names it.
+//!
 //! Windows has no such calls in std: there every part is checked not to be
 //! a symlink right before it is used, a file is opened without following a
 //! reparse point, and the file opened must still be inside the worktree.
@@ -41,6 +46,10 @@ pub(super) struct Stat {
     pub(super) len: u64,
     /// The owner's execute bit, the one git looks at (never set on Windows).
     pub(super) executable: bool,
+    /// How many names (hard links) the file has. Only a file with exactly
+    /// one is read. Always 1 on Windows, where std can't tell (a known
+    /// limit).
+    pub(super) links: u64,
     id: FileId,
 }
 
@@ -205,7 +214,8 @@ impl OpenWorktree {
     }
 
     /// The regular file at `path`, opened, only if it is still the file
-    /// `checked` describes (when it was listed); else a "changed" error.
+    /// `checked` describes (when it was listed) and has one name only; else
+    /// a "changed" error.
     pub(super) fn open_file(&mut self, path: &Path, checked: &Stat) -> Result<File, String> {
         let shown = self.root.join(path);
         let changed = || changed(&shown);
@@ -235,7 +245,12 @@ impl OpenWorktree {
             file
         };
         let opened = file.metadata().map_err(|_| changed())?;
-        if !opened.is_file() || FileId::of(&opened) != checked.id || checked.kind != Kind::File {
+        if !opened.is_file()
+            || FileId::of(&opened) != checked.id
+            || checked.kind != Kind::File
+            || checked.links != 1
+            || links(&opened) != 1
+        {
             return Err(changed());
         }
         Ok(file)
@@ -390,6 +405,21 @@ fn read_exactly(
     Ok(())
 }
 
+/// How many names (hard links) the opened file has; 1 on Windows (see
+/// [`Stat::links`]).
+fn links(meta: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        meta.nlink()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        1
+    }
+}
+
 /// `path` as its folder and its name; `None` for an empty or unusual path.
 fn split(path: &Path) -> Option<(&Path, &std::ffi::OsStr)> {
     match path.components().next_back()? {
@@ -456,6 +486,7 @@ impl Stat {
             kind,
             len: meta.len(),
             executable: false,
+            links: 1,
             id: FileId::of(meta),
         }
     }
@@ -539,6 +570,7 @@ mod sys {
             kind,
             len: st.st_size as u64,
             executable: st.st_mode & 0o100 != 0,
+            links: st.st_nlink as u64,
             id: FileId {
                 dev: st.st_dev as u64,
                 ino: st.st_ino as u64,

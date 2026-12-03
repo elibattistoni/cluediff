@@ -1252,6 +1252,7 @@ fn never_fetches_missing_objects() {
         tree: tree.clone(),
         snapshot: None,
         nested: Vec::new(),
+        linked: Vec::new(),
         disk: None,
     };
     let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
@@ -4587,6 +4588,50 @@ fn an_unreadable_ignored_folder_is_never_listed() {
 }
 
 // --- Review round 1 (PR #13) ----------------------------------------------
+
+/// A hard link is another name for a file that can live outside the
+/// worktree: such a file is never read. A tracked one keeps the index's
+/// content, an untracked one is left out, and both are named. A file that
+/// gains a second name after it was listed is refused when opened.
+#[cfg(unix)]
+#[test]
+fn hard_linked_files_are_never_read() {
+    let s = sample();
+    let outside = s.repo.parent().unwrap().join("outside-secret.txt");
+    write(&outside, "SECRET\n");
+    fs::remove_file(s.agent.join("a.txt")).unwrap();
+    fs::hard_link(&outside, s.agent.join("a.txt")).unwrap();
+    fs::hard_link(&outside, s.agent.join("stolen.txt")).unwrap();
+
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let linked = c.linked_files();
+    assert_eq!(linked.a, Vec::<String>::new());
+    assert_eq!(linked.b, ["a.txt", "stolen.txt"]);
+    let listed = summary(c.files());
+    // a.txt is unchanged in the index, so it matches main.
+    for left_out in ["a.txt", "stolen.txt"] {
+        assert!(!listed.iter().any(|l| l.contains(left_out)), "{listed:?}");
+    }
+    for file in c.files() {
+        let contents = c.file_contents(&file.id()).unwrap();
+        assert!(!format!("{contents:?}").contains("SECRET"), "{file:?}");
+    }
+
+    // Listed with one name, then linked before being opened.
+    let mut disk = OpenWorktree::open(&s.agent).unwrap();
+    write(&s.agent.join("later.txt"), "later\n");
+    let checked = disk.stat(Path::new("later.txt")).unwrap().unwrap();
+    assert_eq!(checked.links, 1);
+    fs::hard_link(
+        s.agent.join("later.txt"),
+        s.repo.parent().unwrap().join("x"),
+    )
+    .unwrap();
+    let err = disk
+        .read(Path::new("later.txt"), &checked, 100)
+        .unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+}
 
 /// The worktree folder itself swapped for a symlink after it was checked
 /// is refused, not followed.

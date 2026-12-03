@@ -383,8 +383,13 @@ Decisions:
   be listed is an error, not a folder of deleted files. On Windows a name ending in a dot
   or space, or naming a device (`CON`, `nul.txt`, `COM1`), is never opened: Windows would
   open another file or the device. Every file read is checked to be the one listed
-  before (same file id), since an agent may be changing files while ClueDiff reads. In a
-  preview, files over 5 MiB come back as "too large", binary files as "binary".
+  before (same file id), since an agent may be changing files while ClueDiff reads. A
+  hard link is no symlink: a worktree file can be another name for a file outside the
+  worktree, and no open can tell them apart. So on Unix a file with more than one name
+  is never read, even if it gains the second name after it was listed: a tracked one
+  keeps the content the index has, an untracked one is left out, and the page names both
+  under "Not compared". In a preview, files over 5 MiB come back as "too large", binary
+  files as "binary".
 
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main
   window may call only what `capabilities/default.json` grants: the app's own commands,
@@ -450,7 +455,8 @@ The git core is a prototype:
 - Ignore rules are the repository's own (`.gitignore`, `.git/info/exclude`,
   `core.excludesFile`): an agent can hide a new file from the list with them.
 - An untracked folder that holds an entry named `.git` (a nested repository, or a fake
-  one) isn't compared: the page names it under "Not compared".
+  one) isn't compared: the page names it under "Not compared". So isn't a file with more
+  than one name (hard links), e.g. one a tool shares between folders to save space.
 - On Unix, a FIFO named `.gitignore` in the worktree blocks `git check-ignore` until its
   deadline (git opens ignore files without following symlinks, but waits on a FIFO): the
   comparison fails after 2 minutes. Nothing outside the worktree is read.

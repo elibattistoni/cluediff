@@ -826,11 +826,10 @@ pub fn compare(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
     })
 }
 
-/// Untracked folders of a worktree side that hold an entry named `.git`
-/// (e.g. a nested repository): left out of the comparison, so the page
-/// says so. Labels, as for [`ChangedFile`] paths.
+/// Paths of each worktree side that were left out of the comparison, so
+/// the page names them. Labels, as for [`ChangedFile`] paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct NestedFolders {
+pub struct PerSide {
     pub a: Vec<String>,
     pub b: Vec<String>,
 }
@@ -841,10 +840,22 @@ impl Comparison {
         &self.files
     }
 
-    /// The folders left out of each side (see [`NestedFolders`]).
-    pub fn nested_folders(&self) -> NestedFolders {
+    /// Each side's untracked folders that hold an entry named `.git` (e.g.
+    /// a nested repository): neither walked nor compared.
+    pub fn nested_folders(&self) -> PerSide {
         let labels = |side: &Resolved| side.nested.iter().map(|p| label(p)).collect();
-        NestedFolders {
+        PerSide {
+            a: labels(&self.a),
+            b: labels(&self.b),
+        }
+    }
+
+    /// Each side's files with more than one name (hard links): never read,
+    /// since one can be a file outside the worktree. A tracked one keeps the
+    /// content the index has; an untracked one is left out.
+    pub fn linked_files(&self) -> PerSide {
+        let labels = |side: &Resolved| side.linked.iter().map(|p| label(p)).collect();
+        PerSide {
             a: labels(&self.a),
             b: labels(&self.b),
         }
@@ -1278,6 +1289,9 @@ struct Resolved {
     /// A worktree side's untracked folders that hold a `.git` entry, by
     /// path as git stores it: left out of the snapshot (see [`untracked`]).
     nested: Vec<Vec<u8>>,
+    /// A worktree side's files with more than one name (hard links), by
+    /// path as git stores it: never read (see [`Comparison::linked_files`]).
+    linked: Vec<Vec<u8>>,
     /// A worktree side's files, as the snapshot found them on disk.
     disk: Option<Disk>,
 }
@@ -1333,6 +1347,7 @@ fn resolve(repo: &Repo, view: &View, side: &Side) -> Result<Resolved, String> {
                 tree: String::from_utf8_lossy(&out).trim().to_string(),
                 snapshot: None,
                 nested: Vec::new(),
+                linked: Vec::new(),
                 disk: None,
             })
         }
@@ -1469,6 +1484,7 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
     let mut disk = OpenWorktree::open(worktree)?;
     let mut entries = Entries::new();
     let mut lookups = Lookups::default();
+    let mut linked = Vec::new();
 
     let cached = read_index(
         &wt.location.git_dir.join("index"),
@@ -1506,9 +1522,9 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
         }
         // A skip-worktree file present on disk anyway is read from disk,
         // as git does in a sparse checkout.
-        let mut present = false;
+        let mut found = OnDiskAs::Absent;
         if entry.mode != "160000" {
-            present = add_from_disk(
+            found = add_from_disk(
                 &mut disk,
                 &entry.path,
                 Some(index_mode(&entry.mode)),
@@ -1517,6 +1533,20 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
                 &mut lookups,
             )?;
         }
+        // A file with more than one name is never read: it keeps the
+        // content the index has, and the page names it.
+        if found == OnDiskAs::Linked {
+            linked.push(entry.path.clone());
+            entries.insert(
+                entry.path.clone(),
+                Entry {
+                    mode: index_mode(&entry.mode),
+                    source: Source::Oid(entry.oid.clone()),
+                },
+            );
+            continue;
+        }
+        let present = found != OnDiskAs::Absent;
         // Submodules, and skip-worktree files with nothing at their path:
         // what the index says. Something else there (e.g. a folder) means
         // the file is gone, as git sees it.
@@ -1544,8 +1574,12 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
         if entries.contains_key(path) {
             continue;
         }
-        add_from_disk(&mut disk, path, None, checkout, &mut entries, &mut lookups)?;
+        let added = add_from_disk(&mut disk, path, None, checkout, &mut entries, &mut lookups)?;
+        if added == OnDiskAs::Linked {
+            linked.push(path.clone());
+        }
     }
+    linked.sort();
     drop_shadowed(&mut entries)?;
 
     let oids = hash_entries(view, &mut disk, &objects, &entries)?;
@@ -1580,6 +1614,7 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
         tree: String::from_utf8_lossy(&tree).trim().to_string(),
         snapshot: Some(tmp),
         nested: found.nested,
+        linked,
         disk: Some(Disk {
             worktree: worktree.to_path_buf(),
             files,
@@ -2029,8 +2064,9 @@ fn index_mode(mode: &str) -> &'static str {
 
 /// Adds the file at `path` as it is on disk. Deleted files, directories,
 /// special files and files under a symlinked directory (outside the
-/// worktree) are skipped. `tracked_mode` is the index's mode, if tracked.
-/// True when something is at `path` (added or not).
+/// worktree) are skipped, and so is a file with more than one name (see
+/// [`Comparison::linked_files`]). `tracked_mode` is the index's mode, if
+/// tracked.
 fn add_from_disk(
     disk: &mut OpenWorktree,
     path: &[u8],
@@ -2038,16 +2074,16 @@ fn add_from_disk(
     checkout: Checkout,
     entries: &mut Entries,
     lookups: &mut Lookups,
-) -> Result<bool, String> {
+) -> Result<OnDiskAs, String> {
     if !is_plain_git_path(path) {
-        return Ok(false);
+        return Ok(OnDiskAs::Absent);
     }
     // A name this system can't have on disk isn't there, like a deleted file.
     let Some(relative) = disk_path(path) else {
-        return Ok(false);
+        return Ok(OnDiskAs::Absent);
     };
     if !is_safe_relative(&relative) {
-        return Ok(false);
+        return Ok(OnDiskAs::Absent);
     }
     let convert: Option<&GitSpelling> = if checkout.precompose {
         Some(&git_precompose)
@@ -2055,12 +2091,13 @@ fn add_from_disk(
         None
     };
     let Some(native) = on_disk(disk, &relative, convert, lookups)? else {
-        return Ok(false);
+        return Ok(OnDiskAs::Absent);
     };
     let Some(stat) = disk.stat(&native)? else {
-        return Ok(false);
+        return Ok(OnDiskAs::Absent);
     };
     let entry = match stat.kind {
+        Kind::File if stat.links != 1 => return Ok(OnDiskAs::Linked),
         Kind::Symlink => Entry {
             mode: "120000",
             source: Source::Bytes(path_bytes(&disk.read_link(&native)?)),
@@ -2069,10 +2106,23 @@ fn add_from_disk(
             mode: file_mode(&stat, tracked_mode, checkout),
             source: Source::File(OnDisk { native, stat }),
         },
-        Kind::Folder | Kind::Other => return Ok(true),
+        Kind::Folder | Kind::Other => return Ok(OnDiskAs::Other),
     };
     entries.insert(path.to_vec(), entry);
-    Ok(true)
+    Ok(OnDiskAs::Added)
+}
+
+/// What [`add_from_disk`] found at a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnDiskAs {
+    /// Nothing (or nothing reachable without following a symlink).
+    Absent,
+    /// A file or symlink, now an entry.
+    Added,
+    /// A file with more than one name: not added.
+    Linked,
+    /// A folder or a special file: not added.
+    Other,
 }
 
 /// What the snapshot learned about the worktree's folders (see
