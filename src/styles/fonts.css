@@ -1,0 +1,21 @@
+/*
+ * Geist and Geist Mono, bundled with the app: the CSP (`default-src 'self'`)
+ * blocks font services, and the app must work offline. Variable fonts: one
+ * file covers every weight. Source, version and checksums:
+ * src/assets/fonts/README.md. Licence: src/assets/fonts/OFL.txt.
+ */
+@font-face {
+  font-family: "Geist";
+  src: url("../assets/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("../assets/fonts/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
