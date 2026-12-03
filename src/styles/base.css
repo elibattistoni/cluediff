@@ -13,6 +13,17 @@ body,
   margin: 0;
 }
 
+/*
+ * An app window, not a page: only its panels scroll. Without this, Space
+ * with nothing focused scrolled the whole window in WebKit (the Mac app),
+ * leaving an empty band at the bottom.
+ */
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 button,
 input,
 select {
