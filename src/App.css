@@ -122,6 +122,20 @@
   white-space: nowrap;
 }
 
+/* The side's name: room for a long branch, the path keeps the rest. */
+.diff-side-name {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diff-header .path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .notice {
   padding: 12px;
   color: var(--muted);
@@ -139,6 +153,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* CodeMirror's gutters stack at z-index 200: keep them under the menus. */
+  isolation: isolate;
 }
 
 /* File names in the list: the body font; cut with "…" when too long. */

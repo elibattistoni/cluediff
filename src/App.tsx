@@ -186,7 +186,12 @@ function App() {
                 Couldn't read {visibleText(selected.path)}: {contents.error}
               </p>
             ) : contents.status === "ok" ? (
-              <DiffView file={selected} contents={contents.data} wrap={wrap} />
+              <DiffView
+                file={selected}
+                contents={contents.data}
+                sideNames={{ a: optionA?.label, b: optionB?.label }}
+                wrap={wrap}
+              />
             ) : null}
           </section>
         </div>

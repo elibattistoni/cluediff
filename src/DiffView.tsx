@@ -119,8 +119,26 @@ const sideExtensions: Extension = [
       textAlign: "center",
       "&:before, &:after": { content: "none" },
     },
-    "&.cm-merge-a .cm-changedLineGutter": { background: "var(--deleted)" },
-    "&.cm-merge-b .cm-changedLineGutter": { background: "var(--added)" },
+    // The change marker next to the line numbers: − on a removed line (A),
+    // + on an added line (B), so a change never shows by colour alone.
+    // CodeMirror's change gutter holds one marker per changed line; the sign
+    // is drawn on it, on the line's tint.
+    ".cm-changeGutter": {
+      width: "var(--change-marker-width)",
+      padding: "0",
+      font: "var(--text-line-number)",
+      textAlign: "center",
+    },
+    "&.cm-merge-a .cm-changedLineGutter": {
+      background: "var(--diff-deleted-line)",
+      color: "var(--deleted-text)",
+      "&::before": { content: '"\u2212"' },
+    },
+    "&.cm-merge-b .cm-changedLineGutter": {
+      background: "var(--diff-added-line)",
+      color: "var(--added-text)",
+      "&::before": { content: '"+"' },
+    },
   }),
   changedWords,
 ];
@@ -149,13 +167,15 @@ const DIFF_CONFIG = { scanLimit: 500, timeout: 2000 };
 
 interface Props {
   file: ChangedFile;
+  /** What A and B are (branch or worktree names), shown in the headers. */
+  sideNames: { a: string | undefined; b: string | undefined };
   contents: FileContents;
   /** Wrap long lines instead of scrolling sideways. */
   wrap: boolean;
 }
 
 /** Side-by-side diff of one file: A on the left, B on the right. */
-export function DiffView({ file, contents, wrap }: Props) {
+export function DiffView({ file, contents, sideNames, wrap }: Props) {
   const oldReason = notShownReason(contents.old);
   const newReason = notShownReason(contents.new);
   const oldPath = file.oldPath ?? file.path;
@@ -163,8 +183,18 @@ export function DiffView({ file, contents, wrap }: Props) {
   return (
     <div className="diff">
       <div className="diff-headers">
-        <SideHeader label="A" path={oldPath} missing={contents.old.kind === "missing"} />
-        <SideHeader label="B" path={file.path} missing={contents.new.kind === "missing"} />
+        <SideHeader
+          label="A"
+          name={sideNames.a}
+          path={oldPath}
+          missing={contents.old.kind === "missing"}
+        />
+        <SideHeader
+          label="B"
+          name={sideNames.b}
+          path={file.path}
+          missing={contents.new.kind === "missing"}
+        />
       </div>
       {oldReason || newReason ? (
         <p className="notice">
@@ -182,10 +212,23 @@ function describe(kind: "missing" | "text" | "binary" | "tooLarge"): string {
   return kind === "missing" ? "not in this side" : "text";
 }
 
-function SideHeader({ label, path, missing }: { label: "A" | "B"; path: string; missing: boolean }) {
+/** The side's badge and name, then the file's path in that side. */
+function SideHeader({
+  label,
+  name,
+  path,
+  missing,
+}: {
+  label: "A" | "B";
+  /** Already made visible (`SideOption.label`). */
+  name: string | undefined;
+  path: string;
+  missing: boolean;
+}) {
   return (
-    <div className="diff-header">
+    <div className="diff-header" title={name ? `${label}: ${name}` : undefined}>
       <SideBadge side={label} />
+      {name && <span className="diff-side-name">{name}</span>}
       <span className="path muted">{visibleText(path)}</span>
       {missing && <span className="muted"> (not in {label})</span>}
     </div>

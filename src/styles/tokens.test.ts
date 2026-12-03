@@ -1,6 +1,7 @@
 /**
  * The contrast rules of docs/design.md, checked on the real token values:
- * every badge letter at least 4.5 : 1 on what it sits on, in both themes.
+ * every badge letter and change marker at least 4.5 : 1 on what it sits on,
+ * in both themes.
  */
 // @ts-expect-error type error without @types/node package (as in vite.config.ts)
 import { readFileSync } from "node:fs";
@@ -65,6 +66,11 @@ describe.each(Object.entries(themes))("%s theme", (_, vars) => {
       const tint = over(color(vars, kind), bg, 0.12);
       expect(contrast(text, tint), `${kind} on ${row}`).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it.each(["added", "deleted"])("the %s change marker reaches 4.5 : 1 on its line tint", (kind) => {
+    const ratio = contrast(color(vars, `${kind}-text`), color(vars, `diff-${kind}-line`));
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
   });
 
   it.each(["a", "b"])("the side %s badge reaches 4.5 : 1", (side) => {
