@@ -165,6 +165,8 @@ export function Dropdown({
       id={optionId(index)}
       role="option"
       aria-selected={index === shown}
+      // The whole label when the menu cuts a long one.
+      title={option.label}
       className={classes(
         "dropdown-option",
         index === shown && "active",
