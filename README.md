@@ -8,6 +8,8 @@ even the index. Files come from git objects (`git cat-file`) or from the worktre
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
 build (see "Build the macOS app").
 
+Licence: [FSL-1.1-ALv2](LICENSE.md), source-available (see "Licence").
+
 ## Setup (macOS)
 
 Requirements:
@@ -577,3 +579,14 @@ The diff viewer is a first version:
   never pulled; pick `origin/main` in A to compare with the remote.
 - The list and the diff show the worktree as it was when the list was made: press
   **Refresh** to see newer changes.
+
+## Licence
+
+ClueDiff is licensed under the [Functional Source License, Version 1.1, ALv2 Future
+License](LICENSE.md) (FSL-1.1-ALv2), from [fsl.software](https://fsl.software). You may
+use, copy, change and share it for any purpose except a Competing Use: offering it, or
+something with the same or very similar features, in a commercial product or service.
+Using it at work to review your own code is allowed. Two years after each version is
+released, that version is also available under the Apache License 2.0.
+
+Copyright 2026 Elisa Battistoni.
