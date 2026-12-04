@@ -364,8 +364,8 @@ impl OpenWorktree {
 /// looked up at the moment it is used, without following a symlink, so a
 /// part swapped for a symlink fails instead of leading elsewhere, and a
 /// folder moved after it was opened still only reaches what it holds. Used
-/// for the repository's object store (see `view.rs`); fit for any git
-/// metadata folder.
+/// for every git metadata folder ClueDiff reads (see `MetaFolder` in
+/// `view.rs`) and for the object store it links.
 #[cfg(unix)]
 pub(super) struct Folder {
     path: PathBuf,

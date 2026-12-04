@@ -31,11 +31,15 @@
 //!   folder itself, checked just before. A repository that borrows objects
 //!   through alternates is refused.
 //! - Nothing copied or linked leads outside the repository: the metadata
-//!   folders (`refs`, `reftable`, `info`, `objects/info`, `worktrees`) must
-//!   be real folders, not links; a reftable manifest (`tables.list`) may
-//!   name only plain table files, and the view gets a manifest of its own;
-//!   every entry of the object folders must be a regular file. The copies
-//!   share one budget per request (files, bytes, deadline).
+//!   folders (`refs`, `logs`, `reftable`, `info`, `objects/info`,
+//!   `worktrees`) must be real folders, not links; a reftable manifest
+//!   (`tables.list`) may name only plain table files, and the view gets a
+//!   manifest of its own; every entry of the object folders must be a
+//!   regular file. On Unix every metadata file and folder is opened
+//!   relative to the git folder, itself opened without following a symlink
+//!   ([`MetaFolder`]): a `.git`, a folder above it or a metadata folder
+//!   swapped for a link after its check fails instead. The copies share one
+//!   budget per request (files, bytes, deadline).
 //!
 //! What git still reads: the user's own global and system config, the
 //! repository's objects and the worktree's files. The user's `includeIf
@@ -76,8 +80,8 @@ const MAX_COPY_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) struct Budget {
     pub max_files: usize,
     pub max_bytes: u64,
-    /// Unix: object files are hard-linked (on Windows git reads them).
-    #[cfg_attr(not(unix), allow(dead_code))]
+    /// Unix: object files are hard-linked (on Windows git reads them). Also
+    /// the most entries an object folder may hold.
     pub max_objects: usize,
     pub deadline: Instant,
     files: usize,
@@ -129,7 +133,6 @@ impl Budget {
         self.max_objects.saturating_sub(self.objects)
     }
 
-    #[cfg(unix)]
     fn too_many_objects(&self, path: &Path) -> String {
         format!(
             "{}: more than {} object files; run `git gc` in the repository to pack them",
@@ -143,6 +146,11 @@ impl Budget {
             return Err(format!("{}: took too long to copy", path.display()));
         }
         Ok(())
+    }
+
+    /// How many more files or folders [`Budget::file`] still counts.
+    fn files_left(&self) -> usize {
+        self.max_files.saturating_sub(self.files)
     }
 
     /// The bytes still allowed.
@@ -310,11 +318,14 @@ fn git_folder(dir: &Path, worktree: Option<&Path>) -> io::Result<Option<Location
     if !is_file(&git_dir.join("HEAD"))? {
         return Ok(None);
     }
-    let common = if is_file(&git_dir.join("commondir"))? {
-        let target = read_pointer(&git_dir.join("commondir"), &git_dir, "")?;
-        fs::canonicalize(&target)?
-    } else {
-        git_dir.clone()
+    // Read relative to the git folder, opened without following a symlink.
+    let folder = MetaFolder::open(&git_dir).map_err(invalid)?;
+    let common = match folder.read_small("commondir".as_ref())? {
+        Some(bytes) => {
+            let file = git_dir.join("commondir");
+            fs::canonicalize(parse_pointer(&bytes, &file, &git_dir, "")?)?
+        }
+        None => git_dir.clone(),
     };
     if !is_dir(&common.join("objects"))? || !is_dir(&common.join("refs"))? {
         return Ok(None);
@@ -468,32 +479,43 @@ fn read_opened(file: fs::File, path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Copies the regular file `from` to `to` (a new file), without following
-/// a symlink or waiting on a pipe. A missing `from` copies nothing.
-pub(crate) fn copy_regular(from: &Path, to: &Path) -> Result<(), String> {
-    let Some((mut file, _)) = open_regular(from)? else {
+/// Copies the regular file `name` of `from` to `to` (a new file), without
+/// following a symlink or waiting on a pipe. A missing file copies nothing.
+pub(crate) fn copy_regular(
+    from: &MetaFolder,
+    name: &std::ffi::OsStr,
+    to: &Path,
+) -> Result<(), String> {
+    let Some((mut file, _)) = from.open_regular(name)? else {
         return Ok(());
     };
     let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    io::copy(&mut file, &mut copy).map_err(|e| format!("{}: {e}", from.display()))?;
+    io::copy(&mut file, &mut copy)
+        .map_err(|e| format!("{}: {e}", from.path().join(name).display()))?;
     Ok(())
 }
 
 /// [`copy_regular`] within `budget`: the file counts, and so do its bytes.
-fn copy_capped(from: &Path, to: &Path, budget: &mut Budget) -> Result<(), String> {
-    budget.file(from)?;
-    let Some((file, len)) = open_regular(from)? else {
+fn copy_capped(
+    from: &MetaFolder,
+    name: &std::ffi::OsStr,
+    to: &Path,
+    budget: &mut Budget,
+) -> Result<(), String> {
+    let shown = from.path().join(name);
+    budget.file(&shown)?;
+    let Some((file, len)) = from.open_regular(name)? else {
         return Ok(());
     };
     let left = budget.bytes_left();
-    let too_large = || format!("{}: too large to copy", from.display());
+    let too_large = || format!("{}: too large to copy", shown.display());
     if len > left {
         return Err(too_large());
     }
     let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
     // The file may grow meanwhile: never more than what is left.
     let copied = io::copy(&mut file.take(left + 1), &mut copy)
-        .map_err(|e| format!("{}: {e}", from.display()))?;
+        .map_err(|e| format!("{}: {e}", shown.display()))?;
     if copied > left {
         return Err(too_large());
     }
@@ -503,7 +525,9 @@ fn copy_capped(from: &Path, to: &Path, budget: &mut Budget) -> Result<(), String
 
 /// The regular file `from`, opened without following a symlink or waiting
 /// on a pipe, and its size; `None` when it doesn't exist. A file with more
-/// than one name is an error (see [`one_name`]).
+/// than one name is an error (see [`one_name`]). Windows: see
+/// [`MetaFolder`].
+#[cfg(not(unix))]
 fn open_regular(from: &Path) -> Result<Option<(fs::File, u64)>, String> {
     let failed = |e: io::Error| format!("{}: {e}", from.display());
     match fs::symlink_metadata(from) {
@@ -512,22 +536,23 @@ fn open_regular(from: &Path) -> Result<Option<(fs::File, u64)>, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(failed(e)),
     }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(from).map_err(failed)?;
-    let meta = file.metadata().map_err(failed)?;
+    let file = fs::File::open(from).map_err(failed)?;
+    checked_regular(file, from).map(Some)
+}
+
+/// `file`, opened at `path` (for messages), and its size, if it is a
+/// regular file with one name.
+fn checked_regular(file: fs::File, path: &Path) -> Result<(fs::File, u64), String> {
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     #[cfg(all(test, unix))]
     watch::opened(&meta);
     if !meta.is_file() {
-        return Err(format!("{}: not a regular file", from.display()));
+        return Err(format!("{}: not a regular file", path.display()));
     }
-    one_name(&meta, from).map_err(|e| e.to_string())?;
-    Ok(Some((file, meta.len())))
+    one_name(&meta, path).map_err(|e| e.to_string())?;
+    Ok((file, meta.len()))
 }
 
 /// An error for an opened git metadata file with more than one name (a
@@ -555,7 +580,8 @@ fn one_name(meta: &fs::Metadata, path: &Path) -> io::Result<()> {
 /// True when `path` is a real folder, false when nothing is there. A
 /// symlink (or on Windows a junction) or a file there is an error: a
 /// metadata folder that is a link could lead to another repository's files.
-pub(crate) fn real_dir(path: &Path) -> Result<bool, String> {
+#[cfg(not(unix))]
+fn real_dir(path: &Path) -> Result<bool, String> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() && !meta.is_symlink() => Ok(true),
         Ok(_) => Err(not_a_folder(path)),
@@ -666,6 +692,12 @@ impl MetaFolder {
             Some(Kind::Folder) => {}
             Some(_) => return Err(not_a_folder(&shown)),
         }
+        #[cfg(test)]
+        BEFORE_OPEN.with_borrow_mut(|hook| {
+            if let Some(hook) = hook {
+                hook(&shown);
+            }
+        });
         #[cfg(unix)]
         {
             let folder = self.folder.folder(name).map_err(|e| e.to_string())?;
@@ -694,6 +726,56 @@ impl MetaFolder {
         }
         #[cfg(not(unix))]
         read_small(&self.path.join(name), false)
+    }
+
+    /// The regular file `name`, opened without following a symlink or
+    /// waiting on a FIFO, and its size; `None` when nothing is there. Anything
+    /// else there, or a file with more than one name (see [`one_name`]), is
+    /// an error.
+    pub(crate) fn open_regular(
+        &self,
+        name: &std::ffi::OsStr,
+    ) -> Result<Option<(fs::File, u64)>, String> {
+        #[cfg(unix)]
+        {
+            let shown = self.path().join(name);
+            match self.kind(name)? {
+                None => return Ok(None),
+                Some(Kind::File) => {}
+                Some(_) => return Err(format!("{}: not a regular file", shown.display())),
+            }
+            // A file swapped for a symlink since fails; for a FIFO, the
+            // check of the opened file does.
+            let file = self.folder.open_file(name).map_err(|e| e.to_string())?;
+            checked_regular(file, &shown).map(Some)
+        }
+        #[cfg(not(unix))]
+        open_regular(&self.path.join(name))
+    }
+
+    /// The names in the folder, without `.` and `..`; `None` when it holds
+    /// more than `at_most` (the listing stops there).
+    pub(crate) fn list(&self, at_most: usize) -> Result<Option<Vec<OsString>>, String> {
+        #[cfg(unix)]
+        return self.folder.list(at_most).map_err(|e| e.to_string());
+        #[cfg(not(unix))]
+        {
+            let failed = |e: io::Error| format!("{}: {e}", self.path.display());
+            let mut names = Vec::new();
+            for entry in fs::read_dir(&self.path).map_err(failed)? {
+                if names.len() == at_most {
+                    return Ok(None);
+                }
+                names.push(entry.map_err(failed)?.file_name());
+            }
+            Ok(Some(names))
+        }
+    }
+
+    /// The handle (Unix).
+    #[cfg(unix)]
+    fn handle(&self) -> &Folder {
+        &self.folder
     }
 
     /// True when both are the same folder (on Unix by disk and file id).
@@ -759,7 +841,8 @@ impl Settings {
     /// config, then that worktree's `config.worktree` if
     /// `extensions.worktreeConfig` is on.
     pub(crate) fn read(location: &Location, deadline: Instant) -> Result<Self, String> {
-        let common = parse_config(&location.common.join("config"), deadline)?;
+        let folder = MetaFolder::open(&location.common)?;
+        let common = parse_config(&folder, "config", deadline)?;
         Self::from_common(common, location, deadline)
     }
 
@@ -865,10 +948,8 @@ impl Settings {
         if worktree_config {
             // `<git folder>/config.worktree`: the common folder's for the
             // main worktree.
-            entries.extend(parse_config(
-                &location.git_dir.join("config.worktree"),
-                deadline,
-            )?);
+            let git_dir = MetaFolder::open(&location.git_dir)?;
+            entries.extend(parse_config(&git_dir, "config.worktree", deadline)?);
         }
         let flag = |key: &str, name: &str, default: bool| match last(&entries, key) {
             Some(v) => parse_bool(name, v.as_deref()),
@@ -972,12 +1053,14 @@ fn parse_git_int(value: &str) -> Option<i64> {
     i32::try_from(n).ok().map(i64::from)
 }
 
-/// The entries of the config file at `path` (none if it doesn't exist).
-/// ClueDiff reads the file (never through a symlink, never from a FIFO) and
-/// hands its bytes to git's own parser, which never follows its includes
-/// here: an `include.path` stays an entry like any other.
-fn parse_config(path: &Path, deadline: Instant) -> Result<Vec<Entry>, String> {
-    let bytes = read_small(path, false)
+/// The entries of the config file `name` in `folder` (none if it doesn't
+/// exist). ClueDiff reads the file (never through a symlink, never from a
+/// FIFO) and hands its bytes to git's own parser, which never follows its
+/// includes here: an `include.path` stays an entry like any other.
+fn parse_config(folder: &MetaFolder, name: &str, deadline: Instant) -> Result<Vec<Entry>, String> {
+    let path = &folder.path().join(name);
+    let bytes = folder
+        .read_small(name.as_ref())
         .map_err(|e| format!("{e}"))?
         .unwrap_or_default();
     if bytes.is_empty() {
@@ -1072,59 +1155,47 @@ impl View {
         let common = tmp.path().join("common");
         create_dir(&common)?;
         write_file(&common.join("config"), settings.private_config().as_bytes())?;
-        // `location.common` is canonical: no link above these files.
+        // Opened once: every file below is read relative to it.
+        let git_folder = MetaFolder::open(&location.common)?;
         for name in ["HEAD", "packed-refs", "shallow"] {
-            copy_capped(&location.common.join(name), &common.join(name), &mut budget)?;
+            copy_capped(&git_folder, name.as_ref(), &common.join(name), &mut budget)?;
         }
         create_dir(&common.join("info"))?;
-        if real_dir(&location.common.join("info"))? {
+        if let Some(info) = git_folder.folder("info".as_ref())? {
             copy_capped(
-                &location.common.join("info").join("exclude"),
+                &info,
+                "exclude".as_ref(),
                 &common.join("info").join("exclude"),
                 &mut budget,
             )?;
         }
         create_dir(&common.join("refs"))?;
-        if real_dir(&location.common.join("refs"))? {
-            copy_tree(
-                &location.common.join("refs"),
-                &common.join("refs"),
-                0,
-                &mut budget,
-            )?;
+        if let Some(refs) = git_folder.folder("refs".as_ref())? {
+            copy_tree(&refs, &common.join("refs"), 0, &mut budget)?;
         }
         // Reflogs, for revisions like `HEAD@{1}` (a reftable keeps them in
         // its tables).
-        if real_dir(&location.common.join("logs"))? {
+        if let Some(logs) = git_folder.folder("logs".as_ref())? {
             create_dir(&common.join("logs"))?;
-            copy_tree(
-                &location.common.join("logs"),
-                &common.join("logs"),
-                0,
-                &mut budget,
-            )?;
+            copy_tree(&logs, &common.join("logs"), 0, &mut budget)?;
         }
         if settings.reftable {
             create_dir(&common.join("reftable"))?;
-            copy_reftable(
-                &location.common.join("reftable"),
-                &common.join("reftable"),
-                &mut budget,
-            )?;
+            copy_reftable(&git_folder, &common.join("reftable"), &mut budget)?;
         }
-        let objects = objects_folder(&location.common, &budget)?;
+        let objects = objects_folder(&git_folder, &budget)?;
         let folders = object_folders(&objects, &budget)?;
         create_dir(&common.join("objects"))?;
         create_dir(&common.join("objects").join("info"))?;
         #[cfg(unix)]
         link_objects(
-            &location.common,
+            git_folder.handle(),
             &folders,
             &common.join("objects"),
             &mut budget,
         )?;
         #[cfg(not(unix))]
-        let _ = folders;
+        let (objects, _) = (objects.path().to_path_buf(), folders);
 
         let view = Self {
             git_dir: common.clone(),
@@ -1194,15 +1265,17 @@ impl View {
             .map_err(|_| "the view's copy budget is unusable".to_owned())?;
         let dir = self.tmp.path().join(name);
         create_dir(&dir)?;
-        copy_capped(&from.join("HEAD"), &dir.join("HEAD"), &mut budget)?;
+        // Opened once: every file below is read relative to it.
+        let from = MetaFolder::open(from)?;
+        copy_capped(&from, "HEAD".as_ref(), &dir.join("HEAD"), &mut budget)?;
         create_dir(&dir.join("refs"))?;
-        if real_dir(&from.join("logs"))? {
+        if let Some(logs) = from.folder("logs".as_ref())? {
             create_dir(&dir.join("logs"))?;
-            copy_tree(&from.join("logs"), &dir.join("logs"), 0, &mut budget)?;
+            copy_tree(&logs, &dir.join("logs"), 0, &mut budget)?;
         }
         if reftable {
             create_dir(&dir.join("reftable"))?;
-            copy_reftable(&from.join("reftable"), &dir.join("reftable"), &mut budget)?;
+            copy_reftable(&from, &dir.join("reftable"), &mut budget)?;
         }
         let mut pointer = path_bytes(&self.common);
         pointer.push(b'\n');
@@ -1251,6 +1324,12 @@ enum ObjectLinks {
 thread_local! {
     /// Tests: how many views were started on this thread.
     pub(crate) static VIEWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Tests: called on this thread with the path of each metadata folder
+    /// [`MetaFolder::folder`] found to be a real folder, just before it is
+    /// opened, so a test can swap it in between.
+    #[allow(clippy::type_complexity)]
+    pub(crate) static BEFORE_OPEN: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Tests: records whether ClueDiff opens a watched file to read it, from
@@ -1318,9 +1397,9 @@ thread_local! {
 /// Gives the view's object folder `to` the repository's object folders
 /// `folders` (checked by [`object_folders`]) of `<common>/objects`.
 ///
-/// `common` (canonical, so free of symlinks when the repository was found)
-/// is opened one part at a time from `/` without following a symlink, and
-/// `objects` relative to it: a `.git`, a folder above it (e.g. the
+/// `git_folder` is the common folder, opened one part at a time from `/`
+/// without following a symlink (see [`MetaFolder::open`]), and `objects` is
+/// opened relative to it: a `.git`, a folder above it (e.g. the
 /// superproject's `.git/modules` of a submodule) or `objects` the agent
 /// swapped for a symlink since (to another repository on the same disk, or
 /// to one elsewhere to force the folder links) fails instead. An `objects`
@@ -1340,13 +1419,12 @@ thread_local! {
 /// fall back to the live folders (an agent could make one fail on purpose).
 #[cfg(unix)]
 fn link_objects(
-    common: &Path,
+    git_folder: &Folder,
     folders: &[String],
     to: &Path,
     budget: &mut Budget,
 ) -> Result<ObjectLinks, String> {
     let fail = |e: io::Error| e.to_string();
-    let git_folder = Folder::open_without_links(common).map_err(fail)?;
     let from = git_folder
         .folder(std::ffi::OsStr::new("objects"))
         .map_err(fail)?;
@@ -1550,26 +1628,23 @@ pub(crate) fn outside_repository(private: &Path, location: &Location) -> Result<
     Ok(())
 }
 
-/// The repository's object folder, checked: a real folder (not a symlink),
-/// borrowing no objects from another store.
-fn objects_folder(common: &Path, budget: &Budget) -> Result<PathBuf, String> {
-    let objects = common.join("objects");
-    match fs::symlink_metadata(&objects) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Err(format!("{}: not a folder", objects.display())),
-        Err(e) => return Err(format!("{}: {e}", objects.display())),
-    }
+/// The repository's object folder in its git folder `git_folder`, checked:
+/// a real folder (not a symlink), borrowing no objects from another store.
+fn objects_folder(git_folder: &MetaFolder, budget: &Budget) -> Result<MetaFolder, String> {
+    let objects = git_folder
+        .folder("objects".as_ref())?
+        .ok_or_else(|| format!("{}: not found", git_folder.path().join("objects").display()))?;
     // A linked `info` folder could lead to another `alternates` file (on
     // Windows git reads this folder itself).
-    if !real_dir(&objects.join("info"))? {
+    let Some(info) = objects.folder("info".as_ref())? else {
         return Ok(objects);
-    }
+    };
     #[cfg(not(unix))]
-    check_plain(&objects.join("info"), 1, budget)?;
+    check_plain(&info, 1, budget)?;
     #[cfg(unix)]
     let _ = budget;
-    let alternates = objects.join("info").join("alternates");
-    let listed = read_small(&alternates, false)
+    let listed = info
+        .read_small("alternates".as_ref())
         .map_err(|e| format!("{e}"))?
         .unwrap_or_default();
     // Git skips only empty lines and lines starting with `#`: any other
@@ -1596,15 +1671,14 @@ fn objects_folder(common: &Path, budget: &Budget) -> Result<PathBuf, String> {
 /// once linked (see [`link_objects`]); where it links the folders
 /// themselves, or on Windows where git reads them in place, a file swapped
 /// for a link after this check is still followed (see the README).
-fn object_folders(objects: &Path, budget: &Budget) -> Result<Vec<String>, String> {
+fn object_folders(objects: &MetaFolder, budget: &Budget) -> Result<Vec<String>, String> {
     let names = std::iter::once("pack".to_owned()).chain((0..=255u8).map(|n| format!("{n:02x}")));
     let mut folders = Vec::new();
     for name in names {
-        let folder = objects.join(&name);
-        budget.in_time(&folder)?;
-        if !real_dir(&folder)? {
+        budget.in_time(&objects.path().join(&name))?;
+        let Some(folder) = objects.folder(name.as_ref())? else {
             continue;
-        }
+        };
         let depth = if name == "pack" { 1 } else { 0 };
         check_plain(&folder, depth, budget)?;
         folders.push(name);
@@ -1614,70 +1688,76 @@ fn object_folders(objects: &Path, budget: &Budget) -> Result<Vec<String>, String
 
 /// Checks that the folder `dir` holds only regular files and, `depth`
 /// levels down, real folders holding the same: no link, no special file.
-fn check_plain(dir: &Path, depth: usize, budget: &Budget) -> Result<(), String> {
-    let listing = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for entry in listing {
-        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
-        let path = entry.path();
+/// A folder with more entries than the object limit is an error.
+fn check_plain(dir: &MetaFolder, depth: usize, budget: &Budget) -> Result<(), String> {
+    let Some(names) = dir.list(budget.max_objects)? else {
+        return Err(budget.too_many_objects(dir.path()));
+    };
+    for name in names {
+        let path = dir.path().join(&name);
         budget.in_time(&path)?;
         // Not followed: a link is reported as a link.
-        let kind = entry
-            .file_type()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        if kind.is_file() {
-            continue;
-        }
-        if kind.is_dir() && depth > 0 && real_dir(&path)? {
-            check_plain(&path, depth - 1, budget)?;
-            continue;
+        match dir.kind(&name)? {
+            Some(Kind::File) => continue,
+            Some(Kind::Folder) if depth > 0 => {
+                if let Some(inner) = dir.folder(&name)? {
+                    check_plain(&inner, depth - 1, budget)?;
+                }
+                continue;
+            }
+            // Gone since it was listed.
+            None => continue,
+            Some(_) => {}
         }
         return Err(not_plain(&path));
     }
     Ok(())
 }
 
-/// Copies the regular files of the real folder `from` into `to` (which
-/// exists), folder by folder, within `budget`. Symlinks and special files
-/// are left out. A missing `from` copies nothing; a linked one is an error
-/// (see [`real_dir`]).
-fn copy_tree(from: &Path, to: &Path, depth: usize, budget: &mut Budget) -> Result<(), String> {
-    let listing = match fs::read_dir(from) {
-        Ok(listing) => listing,
-        Err(e) if is_absent(&e) => return Ok(()),
-        Err(e) => return Err(format!("{}: {e}", from.display())),
+/// Copies the regular files of the folder `from` into `to` (which exists),
+/// folder by folder, within `budget`. Symlinks and special files are left
+/// out; a folder swapped for a link since it was listed is an error.
+fn copy_tree(
+    from: &MetaFolder,
+    to: &Path,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<(), String> {
+    let Some(names) = from.list(budget.files_left())? else {
+        return Err(format!("{}: too many files to copy", from.path().display()));
     };
-    for entry in listing {
-        let name: OsString = entry
-            .map_err(|e| format!("{}: {e}", from.display()))?
-            .file_name();
-        let source = from.join(&name);
-        let meta =
-            fs::symlink_metadata(&source).map_err(|e| format!("{}: {e}", source.display()))?;
-        if meta.is_dir() {
-            budget.file(&source)?;
-            if depth >= MAX_REF_DEPTH {
-                return Err(format!("{}: refs nested too deep", source.display()));
+    for name in names {
+        let source = from.path().join(&name);
+        match from.kind(&name)? {
+            Some(Kind::Folder) => {
+                budget.file(&source)?;
+                if depth >= MAX_REF_DEPTH {
+                    return Err(format!("{}: refs nested too deep", source.display()));
+                }
+                create_dir(&to.join(&name))?;
+                if let Some(inner) = from.folder(&name)? {
+                    copy_tree(&inner, &to.join(&name), depth + 1, budget)?;
+                }
             }
-            create_dir(&to.join(&name))?;
-            copy_tree(&source, &to.join(&name), depth + 1, budget)?;
-        } else if meta.is_file() {
-            copy_capped(&source, &to.join(&name), budget)?;
+            Some(Kind::File) => copy_capped(from, &name, &to.join(&name), budget)?,
+            _ => {}
         }
     }
     Ok(())
 }
 
-/// Copies a reftable folder: only the tables its manifest (`tables.list`)
-/// names, each a plain table name (`0x…-0x…-….ref`), and a new manifest
-/// listing them. Git opens each name relative to the folder, so a name like
-/// `../x` would make it open a file outside. A missing folder copies
-/// nothing; a linked one is an error.
-fn copy_reftable(from: &Path, to: &Path, budget: &mut Budget) -> Result<(), String> {
-    if !real_dir(from)? {
+/// Copies the `reftable` folder of the git folder `git_folder`: only the
+/// tables its manifest (`tables.list`) names, each a plain table name
+/// (`0x…-0x…-….ref`), and a new manifest listing them. Git opens each name
+/// relative to the folder, so a name like `../x` would make it open a file
+/// outside. A missing folder copies nothing; a linked one is an error.
+fn copy_reftable(git_folder: &MetaFolder, to: &Path, budget: &mut Budget) -> Result<(), String> {
+    let Some(from) = git_folder.folder("reftable".as_ref())? else {
         return Ok(());
-    }
-    let manifest = from.join("tables.list");
-    let listed = read_small(&manifest, false)
+    };
+    let manifest = from.path().join("tables.list");
+    let listed = from
+        .read_small("tables.list".as_ref())
         .map_err(|e| format!("{e}"))?
         .unwrap_or_default();
     let mut kept = Vec::new();
@@ -1694,7 +1774,7 @@ fn copy_reftable(from: &Path, to: &Path, budget: &mut Budget) -> Result<(), Stri
         }
         // Plain ASCII, checked above.
         let name = std::str::from_utf8(name).unwrap_or_default();
-        copy_capped(&from.join(name), &to.join(name), budget)?;
+        copy_capped(&from, name.as_ref(), &to.join(name), budget)?;
         kept.extend_from_slice(name.as_bytes());
         kept.push(b'\n');
     }
@@ -1815,6 +1895,13 @@ mod tests {
         vec!["ab".to_owned(), "pack".to_owned()]
     }
 
+    /// [`link_objects`] of the object folders of the git folder `common`
+    /// into `view`, `common` opened as the view opens it.
+    fn link_at(common: &Path, view: &Path) -> Result<ObjectLinks, String> {
+        let git_folder = MetaFolder::open(common)?;
+        link_objects(git_folder.handle(), &folders(), view, &mut budget())
+    }
+
     /// A git folder swapped for a symlink after it was checked (here, to
     /// another repository's on the same disk) is refused, not followed.
     #[test]
@@ -1823,12 +1910,12 @@ mod tests {
         let root = fs::canonicalize(tmp.path()).unwrap();
         let (theirs, _) = store(&root, "other");
         let (common, view) = store(&root, "repo");
-        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        let linked = link_at(&common, &view);
         assert_eq!(linked, Ok(ObjectLinks::Files), "sanity");
         let (common, view) = store(&root, "swapped");
         fs::remove_dir_all(&common).unwrap();
         std::os::unix::fs::symlink(&theirs, &common).unwrap();
-        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        let linked = link_at(&common, &view);
         assert!(linked.is_err(), "{linked:?}");
         assert!(!view.join("ab").exists());
     }
@@ -1847,13 +1934,13 @@ mod tests {
             .enumerate()
         {
             let (common, view) = store(&root, &format!("repo-{n}"));
-            let linked = link_objects(&common, &folders(), &view, &mut budget());
+            let linked = link_at(&common, &view);
             assert_eq!(linked, Ok(ObjectLinks::Files), "sanity");
             let view = root.join(format!("view-again-{n}"));
             fs::create_dir(&view).unwrap();
             fs::remove_dir_all(common.join(swapped)).unwrap();
             std::os::unix::fs::symlink(&elsewhere, common.join(swapped)).unwrap();
-            let linked = link_objects(&common, &folders(), &view, &mut budget());
+            let linked = link_at(&common, &view);
             assert!(linked.is_err(), "{swapped}: {linked:?}");
         }
     }
@@ -1900,14 +1987,14 @@ mod tests {
         store(&root.join("elsewhere"), "git");
         fs::create_dir(root.join("meta")).unwrap();
         let (common, view) = store(&root.join("meta"), "git");
-        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        let linked = link_at(&common, &view);
         assert_eq!(linked, Ok(ObjectLinks::Files), "sanity");
         // `meta` swapped for a symlink: `meta/git` is now that real folder.
         fs::rename(root.join("meta"), root.join("meta-old")).unwrap();
         std::os::unix::fs::symlink(root.join("elsewhere"), root.join("meta")).unwrap();
         let view = root.join("view-again");
         fs::create_dir(&view).unwrap();
-        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        let linked = link_at(&common, &view);
         assert!(linked.is_err(), "{linked:?}");
     }
 
@@ -2054,7 +2141,7 @@ mod tests {
         let view = root.join("view");
         fs::create_dir(&view).unwrap();
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o111)).unwrap();
-        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        let linked = link_at(&common, &view);
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(linked, Ok(ObjectLinks::Files));
     }

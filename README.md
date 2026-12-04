@@ -233,8 +233,16 @@ Decisions:
   objects through alternates is refused, and so is one with a format version or
   extension ClueDiff doesn't know (or a version-1 extension in a version-0 repository,
   as git does). Nothing copied or linked leads outside the repository: the metadata
-  folders (`refs`, `reftable`, `info`,
-  `objects/info`, `worktrees`) must be real folders, not links; a reftable manifest
+  folders (`refs`, `logs`, `reftable`, `info`,
+  `objects/info`, `worktrees`) must be real folders, not links. On Unix every metadata
+  file ClueDiff reads (`HEAD`, `packed-refs`, `shallow`, refs, reflogs, reftable tables,
+  `info/exclude`, `objects/info/alternates`, config, `config.worktree`, `commondir`,
+  worktree records, the index) is opened relative to its git folder, which is opened
+  once per step one path part at a time from `/` without following a symlink, each
+  folder on the way down opened relative to the one above (`openat` with `O_NOFOLLOW`;
+  `MetaFolder` in `git/view.rs`): a `.git`, a folder above it or a metadata folder an
+  agent swaps for a link after it was checked fails instead of leading to files outside
+  the repository (`O_NOFOLLOW` on a full path covers only its last part); a reftable manifest
   (`tables.list`) may name only plain table files (git opens each name relative to the
   folder, so `../x` would lead outside), and the view writes its own; every entry of the
   object folders must be a regular file (git would open a linked loose object or pack
@@ -256,7 +264,8 @@ Decisions:
   -- --ignored --nocapture view_cost`); packs are a few files each. Still open: where the
   view falls back to folder links (another disk, no hard links) or on Windows, a checked
   loose object or pack that an agent swaps for a link while the review runs (git follows
-  links in the live object store); an agent that can mount a file system (a disk image
+  links in the live object store); on Windows (no such calls in Rust's standard library),
+  a metadata folder swapped for a link between its check and its use; an agent that can mount a file system (a disk image
   on macOS, FUSE on Linux) over a folder above the git folder can force that fallback; and a drive that stops
   answering in the middle of a
   copy (a system call that never returns outlives the deadline).

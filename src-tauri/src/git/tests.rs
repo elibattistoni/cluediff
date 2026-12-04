@@ -4494,6 +4494,166 @@ fn metadata_folders_must_not_be_links() {
     }
 }
 
+/// Watches every regular file under `dir` (see [`view::watch`]).
+#[cfg(unix)]
+fn watch_files(dir: &Path) -> Vec<(PathBuf, view::watch::Watched)> {
+    let mut watched = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let meta = fs::symlink_metadata(&path).unwrap();
+        if meta.is_dir() {
+            watched.extend(watch_files(&path));
+        } else if meta.is_file() {
+            watched.push((path.clone(), view::watch::file(&path)));
+        }
+    }
+    watched
+}
+
+/// Fails the test if ClueDiff opened any of `watched`.
+#[cfg(unix)]
+fn assert_none_opened(watched: &[(PathBuf, view::watch::Watched)], what: &str) {
+    for (path, watched) in watched {
+        assert!(!watched.opened(), "{what}: {} was opened", path.display());
+    }
+}
+
+/// A `.git` folder, or a folder above it, swapped for a symlink after the
+/// repository was found (here to the same files, moved away) is never
+/// followed: reading the config, building the view, listing the worktrees
+/// and reading the index all fail, and no file behind the link is opened.
+/// Before, only the object store was opened this way; the other files were
+/// opened by full path, which follows a link anywhere but in its last part.
+#[cfg(unix)]
+#[test]
+fn a_git_folder_swapped_for_a_link_is_never_read() {
+    for swapped in [".git", "above"] {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        fs::create_dir(root.join("above")).unwrap();
+        let repo_dir = root.join("above/repo");
+        setup_git(&root.join("above"), &["init", "-q", "-b", "main", "repo"]);
+        write(&repo_dir.join("a.txt"), "alpha\n");
+        setup_git(&repo_dir, &["add", "."]);
+        setup_git(&repo_dir, &["commit", "-q", "-m", "first"]);
+        setup_git(&repo_dir, &["worktree", "add", "-q", "../agent"]);
+        let (_, location) = locate_by(&repo_dir, far_deadline()).unwrap();
+        let repo = Repo::at(location.clone(), far_deadline()).unwrap();
+        let (target, moved) = match swapped {
+            ".git" => (repo_dir.join(".git"), root.join("moved-git")),
+            _ => (root.join("above"), root.join("moved-above")),
+        };
+        fs::rename(&target, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &target).unwrap();
+        let watched = watch_files(&moved);
+        assert!(
+            watched
+                .iter()
+                .any(|(p, _)| p.ends_with("worktrees/agent/gitdir")),
+            "setup: the agent's record is watched"
+        );
+
+        let what = |op: &str| format!("{swapped} swapped, {op}");
+        assert!(Repo::at(location.clone(), far_deadline()).is_err());
+        assert_none_opened(&watched, &what("config"));
+        assert!(View::of(&repo, Budget::new(far_deadline())).is_err());
+        assert_none_opened(&watched, &what("view"));
+        assert!(listed_worktrees(&repo, far_deadline()).is_err());
+        assert_none_opened(&watched, &what("worktree list"));
+        let private = TempDir::new("cluediff-test").unwrap();
+        assert!(read_index(&location.common, "sha1", private.path()).is_err());
+        assert_none_opened(&watched, &what("index"));
+    }
+}
+
+/// Makes the metadata folder `target` a symlink to `outside` the moment
+/// ClueDiff has checked it is a real folder, just before it opens it.
+#[cfg(unix)]
+fn swap_when_checked(target: &Path, outside: &Path) {
+    let (target, outside) = (target.to_path_buf(), outside.to_path_buf());
+    let mut done = false;
+    view::BEFORE_OPEN.set(Some(Box::new(move |path: &Path| {
+        if path == target && !done {
+            done = true;
+            let moved = target.with_file_name("swapped-away");
+            fs::rename(&target, moved).unwrap();
+            std::os::unix::fs::symlink(&outside, &target).unwrap();
+        }
+    })));
+}
+
+/// A metadata folder swapped for a symlink between the check that it is a
+/// real folder and the moment it is opened is never followed: the view or
+/// the worktree list fails, and nothing behind the link is opened. Before,
+/// each folder was checked by path and its files then opened by full path.
+#[cfg(unix)]
+#[test]
+fn a_metadata_folder_swapped_after_its_check_is_never_read() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    setup_git(
+        &root,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--ref-format=reftable",
+            "tables",
+        ],
+    );
+    let tables = root.join("tables");
+    write(&tables.join("a.txt"), "alpha\n");
+    setup_git(&tables, &["add", "."]);
+    setup_git(&tables, &["commit", "-q", "-m", "first"]);
+    let s = sample();
+    write(&s.repo.join(".git/objects/info/alternates"), "");
+    write(&s.repo.join(".git/info/exclude"), "*.tmp\n");
+    let record = s.repo.join(".git/worktrees/agent");
+    let cases = [
+        (&s.repo, s.repo.join(".git/refs"), false),
+        (&s.repo, s.repo.join(".git/logs"), false),
+        (&s.repo, s.repo.join(".git/info"), false),
+        (&s.repo, s.repo.join(".git/objects/info"), false),
+        (&tables, tables.join(".git/reftable"), false),
+        (&s.repo, s.repo.join(".git/worktrees"), true),
+        (&s.repo, record.join("logs"), true),
+    ];
+    for (n, (dir, target, worktrees)) in cases.into_iter().enumerate() {
+        // The same files, outside the repository.
+        let outside = root.join(format!("outside-{n}"));
+        let out = Command::new("cp")
+            .arg("-R")
+            .arg(&target)
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "setup: copy {}", target.display());
+        let watched = watch_files(&outside);
+        assert!(
+            !watched.is_empty(),
+            "setup: {} holds files",
+            target.display()
+        );
+        let (repo, view) = open(dir).unwrap();
+        swap_when_checked(&target, &outside);
+        let result = if !worktrees {
+            View::of(&repo, Budget::new(far_deadline())).map(|_| ())
+        } else if target.ends_with("worktrees") {
+            listed_worktrees(&repo, far_deadline()).map(|_| ())
+        } else {
+            let record = fs::canonicalize(&record).unwrap();
+            view.worktree_dir_for(&repo, &record).map(|_| ())
+        };
+        view::BEFORE_OPEN.set(None);
+        assert!(result.is_err(), "{}: {result:?}", target.display());
+        assert_none_opened(&watched, &target.display().to_string());
+        // Back to the real folder for the next case.
+        fs::remove_file(&target).unwrap();
+        fs::rename(target.with_file_name("swapped-away"), &target).unwrap();
+    }
+}
+
 /// Every entry of the object folders must be a regular file: git would
 /// open a linked loose object or pack wherever it points.
 #[cfg(unix)]
