@@ -264,7 +264,8 @@ CSS custom properties with the names above, set on `:root` for light and in
   requires Next.js.
 - **Base components:** `src/ui` (import from `./ui`): `Button` (also a toggle with
   `pressed`), `IconButton` (needs a `label`), `Dropdown` (T110), `SelectList`, `Tabs`,
-  `Toolbar`, `SideBadge`, `KindBadge`, `CountPill`, `Tag` (T110), and the icons.
+  `Toolbar`, `SideBadge`, `KindBadge`, `CountPill`, `Tag` (T110), `Splitter` (T135), and
+  the icons.
 - **Keyboard:** every control is reachable with Tab and shows the focus ring. `SelectList`
   and `Tabs` are one Tab stop each; arrows, Home and End move inside them
   (`src/ui/keyboard.ts`, tested).
@@ -313,6 +314,34 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   Safari 15.4, macOS before 12.3) the ring stays.
 - **Short diffs** fill the pane: both sides, their line-number columns and the line
   between them run to the bottom (`.merge` rules in `src/App.css`).
+- **Divider between A and B (T135):** a 1 px `border` line between the sides: a border
+  in the headers, then the line of the grab area over the diff (a line-endings notice
+  in between runs across it). The grab area is 8 px wide with the `col-resize` cursor;
+  on hover, focus and drag the line turns `accent` and 2 px wide, and keyboard focus
+  adds the ring inside the grab area. Drag it to share the width; double-click or Enter
+  puts it back. It is a WAI-ARIA "window splitter": a focusable `separator` whose value
+  is A's percent ("A 40%, B 60%"), controlling A's editor. Left/Right move it 2 % of the
+  width (10 % with Shift), Home and End to the narrowest A or B. Enter differs from the
+  pattern on purpose: there it collapses and restores a pane, here it resets (Elisa's
+  choice). A reset drops the width set by hand, so the start is worked out again at
+  every width, and ends a drag still going on. A drag follows one pointer (another
+  finger can't move or end it) and applies at most one position per frame; going up
+  applies where the pointer went up at once, and a click without a move changes
+  nothing. Each side keeps at least 160 px. It starts at
+  50/50 for every file (Elisa's choice: no memory across files or restarts). For an
+  added or deleted file the side without it stays, at its narrowest (Elisa's choice: the
+  empty column shows the file is new or gone): hatched with thin `border` lines on
+  `diff-filler`, without line numbers, and its header says "no file" in place of the
+  path (short, to fit 160 px; the tooltip says it in full). Elisa's choice, after a
+  "Not in main" note in the middle of the column looked lost. The other side gets the
+  rest of the width; the divider pulls the empty side wider as usual. The logic is plain
+  functions in `src/ui/splitterState.ts`, tested without a browser; `Splitter`
+  (`src/ui/Splitter.tsx`) is generic, for the R0.4 left panel too. Layout: A's width in
+  px, measured on the merge view without its scrollbar, goes to `--diff-a-width`, which
+  sizes both the header grid and A's editor, so the headers stay above their side; the
+  grab area sits over the merge view, outside its scroll, so it stays put while the
+  diff scrolls. CodeMirror lines the rows up again on its own when wrapped lines change
+  height.
 - **Change markers:** drawn by CSS on CodeMirror's change gutter (one marker per
   changed line), 16 px wide (`--change-marker-width`), on the line tint, in
   `deleted-text` / `added-text`. `src/styles/tokens.test.ts` checks they reach

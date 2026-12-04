@@ -57,11 +57,19 @@ defaults to the `main` branch (else `master`) and B to the worktree you opened, 
 uncommitted and untracked files; both dropdowns also list the other worktrees and the
 local and remote branches. Pick a file on the left to see A and B side by side.
 **Refresh** reloads the branches, the file list and the open diff. **Wrap lines** wraps
-long lines instead of scrolling each side sideways; the app remembers the choice.
+long lines instead of scrolling each side sideways; the app remembers the choice. Drag
+the line between A and B to give one side more room (or focus it with Tab and use the
+arrow keys); double-click it or press Enter to put it back. Every file opens at 50/50;
+an added or deleted file opens with the empty side narrow and hatched ("no file" in its
+header) and the most room for the side that has it.
 
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start
 `src-tauri/target/debug/cluediff`: unlike `tauri dev`, it uses the production `csp`.
+
+**New app icon not showing in `tauri dev`?** Tauri builds the icon into the binary, and
+Cargo doesn't rebuild when only the files in `src-tauri/icons/` change (e.g. after a pull
+or rebase). Run `touch src-tauri/src/lib.rs` and start `npm run tauri dev` again.
 
 ## Build the macOS app
 

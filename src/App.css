@@ -119,6 +119,20 @@
   background: var(--panel);
 }
 
+/*
+ * The divider between A and B (DiffView.tsx): `--diff-a-width` is A's width
+ * in px, measured on the merge view without its scrollbar. The headers and
+ * the two editors take it, so the headers stay above their side. The merge
+ * view puts A first (orientation "a-b").
+ */
+.diff-split .diff-headers {
+  grid-template-columns: var(--diff-a-width) 1fr;
+}
+
+.diff-split .merge .cm-mergeViewEditor:first-child {
+  flex: 0 0 var(--diff-a-width);
+}
+
 .diff-header {
   height: var(--diff-header-height);
   padding: 0 14px;
@@ -128,6 +142,12 @@
   align-items: center;
   overflow: hidden;
   white-space: nowrap;
+  min-width: 0;
+}
+
+/* The divider's line, continued through the headers. */
+.diff-header-a {
+  border-right: 1px solid var(--border);
 }
 
 /* The side's name: room for a long branch, the path keeps the rest. */
@@ -168,6 +188,19 @@
   text-overflow: ellipsis;
 }
 
+/*
+ * A side without the file opens at 160 px: "no file" always shows whole,
+ * and a long side name gives way (cut with "…", in full in the tooltip).
+ */
+.diff-no-file {
+  flex-shrink: 0;
+}
+
+.diff-header-missing .diff-side-name {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
 .notice {
   padding: 12px;
   color: var(--muted);
@@ -178,6 +211,45 @@
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
+}
+
+/*
+ * The merge view and the divider over it. The divider stays put while the
+ * merge view scrolls under it.
+ */
+.merge-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/*
+ * The side without the file (an added or deleted one): kept, at its
+ * narrowest, hatched with thin `border` lines on the filler colour (a usual
+ * "nothing here" in diff tools); its header says "not in this side". No
+ * line numbers (the empty text still has a line 1) and no flat filler
+ * blocks across from the other side's lines, so the hatch runs unbroken.
+ */
+.diff-empty-a .merge .cm-merge-a,
+.diff-empty-b .merge .cm-merge-b {
+  background: repeating-linear-gradient(
+      -45deg,
+      transparent 0 7px,
+      var(--border) 7px 8px
+    )
+    var(--diff-filler);
+}
+
+.diff-empty-a .merge .cm-merge-a .cm-gutters,
+.diff-empty-b .merge .cm-merge-b .cm-gutters {
+  display: none;
+}
+
+.diff-empty-a .merge .cm-merge-a .cm-mergeSpacer,
+.diff-empty-b .merge .cm-merge-b .cm-mergeSpacer {
+  background: transparent;
 }
 
 /* The merge view scrolls as one: both sides stay lined up. */

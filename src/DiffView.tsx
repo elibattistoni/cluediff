@@ -10,12 +10,22 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
-import { useEffect, useMemo, useRef } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ChangedFile, FileContents } from "./backend";
 import {
   changedWordRanges,
   lineEndingNote,
   notShownReason,
+  startShare,
   textOf,
   visibleText,
 } from "./compare";
@@ -27,7 +37,8 @@ import {
   switchLanguage,
   syntaxColors,
 } from "./syntax";
-import { SideBadge } from "./ui";
+import { SideBadge, Splitter } from "./ui";
+import { clampShare } from "./ui/splitterState";
 
 const changedWord = Decoration.mark({ class: "wl-changedWord" });
 
@@ -186,29 +197,49 @@ interface Props {
   wrap: boolean;
 }
 
+/** The narrowest a side can be dragged to, in px: line numbers and some code. */
+const MIN_SIDE = 160;
+
 /** Side-by-side diff of one file: A on the left, B on the right. */
 export function DiffView({ file, contents, sideNames, wrap }: Props) {
   const oldReason = notShownReason(contents.old);
   const newReason = notShownReason(contents.new);
   const oldPath = file.oldPath ?? file.path;
+  const textShown = !oldReason && !newReason;
+  const oldMissing = contents.old.kind === "missing";
+  const newMissing = contents.new.kind === "missing";
+
+  // The divider between A and B: back to its start for every file (Elisa's
+  // choice), so a share set by hand belongs to the file it was set on. Without
+  // one (none yet, or reset), the start is worked out again at every width, so
+  // the empty side of an added or deleted file stays at its narrowest.
+  const fileKey = [sideNames.a, sideNames.b, oldPath, file.path].join("\0");
+  const [split, setSplit] = useState<{ file: string; share: number } | null>(null);
+  // The width of the two sides together, without the scrollbar; 0 until measured.
+  const [width, setWidth] = useState(0);
+  const limits = { width, minPane: MIN_SIDE };
+  const share = clampShare(
+    split?.file === fileKey ? split.share : startShare(oldMissing, newMissing),
+    limits,
+  );
+  const widthA = textShown && width > 0 ? Math.round(share * width) : null;
+  const paneA = useId();
+  // The side without the file (an added or deleted one), shown empty.
+  const empty = oldMissing && !newMissing ? "a" : newMissing && !oldMissing ? "b" : null;
+
+  const style =
+    widthA === null ? undefined : ({ "--diff-a-width": `${widthA}px` } as CSSProperties);
+  const classes = ["diff"];
+  if (widthA !== null) classes.push("diff-split");
+  if (textShown && empty) classes.push(`diff-empty-${empty}`);
 
   return (
-    <div className="diff">
+    <div className={classes.join(" ")} style={style}>
       <div className="diff-headers">
-        <SideHeader
-          label="A"
-          name={sideNames.a}
-          path={oldPath}
-          missing={contents.old.kind === "missing"}
-        />
-        <SideHeader
-          label="B"
-          name={sideNames.b}
-          path={file.path}
-          missing={contents.new.kind === "missing"}
-        />
+        <SideHeader label="A" name={sideNames.a} path={oldPath} missing={oldMissing} />
+        <SideHeader label="B" name={sideNames.b} path={file.path} missing={newMissing} />
       </div>
-      {oldReason || newReason ? (
+      {!textShown ? (
         <p className="notice">
           Not shown as text. A: {oldReason ?? describe(contents.old.kind)}. B:{" "}
           {newReason ?? describe(contents.new.kind)}.
@@ -220,7 +251,21 @@ export function DiffView({ file, contents, sideNames, wrap }: Props) {
           oldPath={oldPath}
           newPath={file.path}
           wrap={wrap}
-        />
+          paneA={paneA}
+          onWidth={setWidth}
+        >
+          {width > 0 && (
+            <Splitter
+              share={share}
+              limits={limits}
+              onChange={(next) => setSplit({ file: fileKey, share: next })}
+              onReset={() => setSplit(null)}
+              label="Width of A and B"
+              controls={paneA}
+              valueText={(percent) => `A ${percent}%, B ${100 - percent}%`}
+            />
+          )}
+        </TextDiffWithNote>
       )}
     </div>
   );
@@ -230,7 +275,11 @@ function describe(kind: "missing" | "text" | "binary" | "tooLarge"): string {
   return kind === "missing" ? "not in this side" : "text";
 }
 
-/** The side's badge and name, then the file's path in that side. */
+/**
+ * The side's badge and name, then the file's path in that side, or "no file"
+ * when the side doesn't have it (the other header has the path). Short, as
+ * that side opens at its narrowest; the tooltip says it in full.
+ */
 function SideHeader({
   label,
   name,
@@ -245,13 +294,22 @@ function SideHeader({
 }) {
   return (
     <div
-      className={`diff-header diff-header-${label.toLowerCase()}`}
-      title={name ? `${label}: ${name}` : undefined}
+      className={`diff-header diff-header-${label.toLowerCase()}${missing ? " diff-header-missing" : ""}`}
+      title={
+        missing
+          ? `${label}${name ? `: ${name}` : ""}, the file is not in this side`
+          : name
+            ? `${label}: ${name}`
+            : undefined
+      }
     >
       <SideBadge side={label} />
       {name && <span className="diff-side-name">{name}</span>}
-      <span className="path muted">{visibleText(path)}</span>
-      {missing && <span className="muted"> (not in {label})</span>}
+      {missing ? (
+        <span className="diff-no-file muted">no file</span>
+      ) : (
+        <span className="path muted">{visibleText(path)}</span>
+      )}
     </div>
   );
 }
@@ -264,6 +322,12 @@ interface TextDiffProps {
   oldPath: string;
   newPath: string;
   wrap: boolean;
+  /** The id A's editor gets (the divider controls it). */
+  paneA: string;
+  /** Told the width of the two sides together (without the scrollbar) when it changes. */
+  onWidth: (width: number) => void;
+  /** Placed over the two sides: the divider. */
+  children?: ReactNode;
 }
 
 function TextDiffWithNote(props: TextDiffProps) {
@@ -284,7 +348,16 @@ function TextDiffWithNote(props: TextDiffProps) {
  * The CodeMirror merge view: rebuilt when the texts change; the wrap toggle
  * and the languages only reconfigure it, so the scroll position stays.
  */
-function TextDiff({ oldText, newText, oldPath, newPath, wrap }: TextDiffProps) {
+function TextDiff({
+  oldText,
+  newText,
+  oldPath,
+  newPath,
+  wrap,
+  paneA,
+  onWidth,
+  children,
+}: TextDiffProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<MergeView | null>(null);
   // Read when the view is built; later changes go through the effects below.
@@ -314,6 +387,7 @@ function TextDiff({ oldText, newText, oldPath, newPath, wrap }: TextDiffProps) {
       collapseUnchanged: { margin: 3, minSize: 6 },
       diffConfig: DIFF_CONFIG,
     });
+    merge.a.dom.id = paneA;
     view.current = merge;
     return () => {
       view.current = null;
@@ -360,5 +434,22 @@ function TextDiff({ oldText, newText, oldPath, newPath, wrap }: TextDiffProps) {
     };
   }, [oldText, newText, languageA, languageB]);
 
-  return <div className="merge" ref={parent} />;
+  // The sides' width, for the divider: measured before the first paint (no
+  // 50/50 flash for an added file), then on every resize, including the
+  // vertical scrollbar coming and going.
+  useLayoutEffect(() => {
+    const element = parent.current;
+    if (!element) return;
+    onWidth(element.clientWidth);
+    const observer = new ResizeObserver(() => onWidth(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [onWidth]);
+
+  return (
+    <div className="merge-area">
+      <div className="merge" ref={parent} />
+      {children}
+    </div>
+  );
 }

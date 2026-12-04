@@ -146,6 +146,18 @@ export function notShownReason(content: FileContent): string | null {
   }
 }
 
+/**
+ * A's share of the diff's width when a file opens, and what the divider
+ * resets to: half each, or all of it for the only side that has the file
+ * (an added or deleted file), so half the window doesn't stay empty. The
+ * divider keeps the empty side at its narrowest (`clampShare`), still shown.
+ */
+export function startShare(oldMissing: boolean, newMissing: boolean): number {
+  if (oldMissing && !newMissing) return 0;
+  if (newMissing && !oldMissing) return 1;
+  return 0.5;
+}
+
 /** Text of a side for the diff: a missing file is empty. */
 export function textOf(content: FileContent): string {
   return content.kind === "text" ? content.text : "";

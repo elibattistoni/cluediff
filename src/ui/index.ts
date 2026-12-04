@@ -10,5 +10,6 @@ export { Button, IconButton, classes } from "./Button";
 export { type DropdownOption, Dropdown } from "./Dropdown";
 export * from "./icons";
 export { SelectList } from "./SelectList";
+export { Splitter } from "./Splitter";
 export { type Tab, Tabs } from "./Tabs";
 export { Toolbar, ToolbarSpacer } from "./Toolbar";

@@ -12,6 +12,7 @@ import {
   notShownReason,
   sideOptions,
   splitPath,
+  startShare,
   textOf,
   visibleText,
 } from "./compare";
@@ -140,6 +141,13 @@ describe("file helpers", () => {
     );
     expect(notShownReason({ kind: "missing" })).toBeNull();
     expect(textOf({ kind: "missing" })).toBe("");
+  });
+
+  it("gives the whole width to the only side that has the file", () => {
+    expect(startShare(false, false)).toBe(0.5);
+    expect(startShare(true, false)).toBe(0);
+    expect(startShare(false, true)).toBe(1);
+    expect(startShare(true, true)).toBe(0.5);
   });
 
   it("reads Tauri string errors and Error objects", () => {
