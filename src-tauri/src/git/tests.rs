@@ -3643,6 +3643,16 @@ fn an_unusable_old_shared_index_is_skipped() {
 /// A FIFO that records whether anyone opens it for reading. A helper keeps
 /// opening it for writing, which waits for a reader, and closes it at once:
 /// a reader (git) gets an empty file instead of waiting forever.
+///
+/// The helper records an open only after its own `open` returns, and a busy
+/// machine can hold it up for longer than any fixed wait; on Linux it can
+/// also record one open twice (it opens the FIFO again while git still holds
+/// it). So a record can land long after the git that opened the FIFO has
+/// exited. A test therefore checks that plain git trips the trap with
+/// [`Tripwire::opened`], then calls [`Tripwire::rearm`]: a new FIFO and
+/// helper, so a late record of plain git's open can't count against
+/// ClueDiff. (A fixed 300 ms wait between the two made a test fail once in
+/// CI, with git 2.45.4.)
 #[cfg(unix)]
 struct Tripwire {
     path: PathBuf,
@@ -3650,6 +3660,15 @@ struct Tripwire {
     released: std::sync::Arc<std::sync::atomic::AtomicBool>,
     helper: std::thread::JoinHandle<()>,
 }
+
+/// Longest wait for the record of an open that surely happened.
+#[cfg(unix)]
+const TRIPWIRE_RECORD_WAIT: Duration = Duration::from_secs(10);
+
+/// Time given to the record of an open that shouldn't have happened, before
+/// concluding there was none.
+#[cfg(unix)]
+const TRIPWIRE_LATE_RECORD: Duration = Duration::from_millis(300);
 
 #[cfg(unix)]
 impl Tripwire {
@@ -3666,8 +3685,13 @@ impl Tripwire {
             let (path, tripped, released) = (path.clone(), tripped.clone(), released.clone());
             std::thread::spawn(move || {
                 loop {
-                    // Waits until someone opens the FIFO for reading.
-                    let writer = fs::File::options().write(true).open(&path);
+                    // Waits until someone opens the FIFO for reading. A
+                    // failed open is no reader: it stops the test instead
+                    // of counting as one.
+                    let writer = fs::File::options()
+                        .write(true)
+                        .open(&path)
+                        .unwrap_or_else(|e| panic!("tripwire {}: {e}", path.display()));
                     if released.load(Ordering::SeqCst) {
                         break;
                     }
@@ -3689,18 +3713,44 @@ impl Tripwire {
         git_path(&self.path)
     }
 
-    /// True when someone opened the FIFO (and the trap is reset).
-    fn take(&self) -> bool {
-        // The helper records an open only after it returns, which can be
-        // after the git that opened the FIFO has exited (and git may open
-        // it more than once): give late records time to land first.
-        std::thread::sleep(Duration::from_millis(300));
-        self.tripped
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    /// Whether someone opened the FIFO, waiting up to `wait` for the record.
+    fn opened_within(&self, wait: Duration) -> bool {
+        let until = Instant::now() + wait;
+        loop {
+            if self.tripped.load(std::sync::atomic::Ordering::SeqCst) {
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Whether someone opened the FIFO: for an open that should have
+    /// happened, so it waits as long as a busy machine may need.
+    fn opened(&self) -> bool {
+        self.opened_within(TRIPWIRE_RECORD_WAIT)
+    }
+
+    /// Whether nobody opened the FIFO: for an open that shouldn't happen.
+    /// A late record still has [`TRIPWIRE_LATE_RECORD`] to land.
+    fn untouched(&self) -> bool {
+        !self.opened_within(TRIPWIRE_LATE_RECORD)
+    }
+
+    /// The same trap, emptied: stops the helper (after which none of its
+    /// records can land), then puts a new FIFO and helper at the same path.
+    /// Only opens after this call count.
+    fn rearm(self) -> Self {
+        let path = self.path.clone();
+        self.release();
+        fs::remove_file(&path).unwrap();
+        Self::new(path)
     }
 
     /// Stops the helper: opens the FIFO for reading once more, after saying
-    /// it is this test.
+    /// it is this test, and waits for the helper to end.
     fn release(self) {
         use std::os::unix::fs::OpenOptionsExt;
         self.released
@@ -3756,32 +3806,39 @@ fn the_repository_config_cannot_make_git_read_other_files() {
 
     // The traps work: plain git reads each file.
     let _ = plain_git(&s.repo).args(["rev-parse", "--git-dir"]).output();
-    assert!(include.take(), "sanity: plain git follows include.path");
+    assert!(include.opened(), "sanity: plain git follows include.path");
     assert!(
-        include_if.take(),
+        include_if.opened(),
         "sanity: plain git follows includeIf gitdir"
     );
     assert!(
-        on_branch.take(),
+        on_branch.opened(),
         "sanity: plain git follows includeIf onbranch"
     );
     let _ = plain_git(&s.repo)
         .args(["check-attr", "-a", "a.txt"])
         .output();
     assert!(
-        attributes.take(),
+        attributes.opened(),
         "sanity: plain git reads core.attributesFile"
     );
     let _ = plain_git(&s.agent).args(["status", "--porcelain"]).output();
-    assert!(excludes.take(), "sanity: plain git reads core.excludesFile");
     assert!(
-        worktree_include.take(),
+        excludes.opened(),
+        "sanity: plain git reads core.excludesFile"
+    );
+    assert!(
+        worktree_include.opened(),
         "sanity: plain git reads the worktree's config"
     );
-    // Each plain git call above read the config again: reset every trap.
-    for trap in [&include, &include_if, &on_branch, &attributes] {
-        trap.take();
-    }
+    // Only ClueDiff's opens count from here (each plain git call above read
+    // the config again).
+    let include = include.rearm();
+    let include_if = include_if.rearm();
+    let on_branch = on_branch.rearm();
+    let attributes = attributes.rearm();
+    let excludes = excludes.rearm();
+    let worktree_include = worktree_include.rearm();
 
     run_everything(&s);
     for (name, trap) in [
@@ -3792,7 +3849,7 @@ fn the_repository_config_cannot_make_git_read_other_files() {
         ("core.excludesFile", &excludes),
         ("config.worktree include.path", &worktree_include),
     ] {
-        assert!(!trap.take(), "git read the file {name} names");
+        assert!(trap.untouched(), "git read the file {name} names");
     }
     // Still the same comparison.
     let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
@@ -4246,12 +4303,13 @@ fn a_reftable_manifest_cannot_name_files_outside() {
     let text = fs::read_to_string(&manifest).unwrap() + &from_anywhere(&trap.path) + "\n";
     fs::write(&manifest, text).unwrap();
     let _ = plain_git(&repo).args(["for-each-ref"]).output();
-    assert!(trap.take(), "sanity: plain git opens the named file");
+    assert!(trap.opened(), "sanity: plain git opens the named file");
+    let trap = trap.rearm();
 
     let err = list_branches(&repo).unwrap_err();
     assert!(err.contains("not a reftable table"), "{err}");
     assert!(list_worktrees(&repo).is_err());
-    assert!(!trap.take(), "git opened the file the manifest names");
+    assert!(trap.untouched(), "git opened the file the manifest names");
     trap.release();
 }
 
@@ -4489,11 +4547,12 @@ fn a_multi_pack_index_cannot_name_files_outside() {
     let _ = plain_git(&s.repo)
         .args(["cat-file", "-p", &s.base])
         .output();
-    assert!(trap.take(), "sanity: plain git opens the named index");
+    assert!(trap.opened(), "sanity: plain git opens the named index");
+    let trap = trap.rearm();
 
     run_everything(&s);
     assert!(
-        !trap.take(),
+        trap.untouched(),
         "git opened the file the multi-pack index names"
     );
     let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
