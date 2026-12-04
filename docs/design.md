@@ -165,6 +165,9 @@ refresh, wrap lines, "compare to" arrow, chevron, collapse.
 Chosen in T130 from four directions (two lenses, two panes, a magnifier, a split "C"):
 **two side-by-side panes**, the old side orange on the left and the new side blue on the
 right, each with four code lines; the second and third lines differ between the sides.
+The lines are mirrored: the old side's end at the middle gap and the new side's start
+there. With both sides left-aligned the icon looked shifted left, though it measured
+centred (the empty ends of the lines sat on the right, next to the tile's edge).
 
 | Part | Colour |
 |---|---|
