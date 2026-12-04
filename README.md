@@ -345,7 +345,8 @@ Decisions:
   none is free, the check is an error, never a shorter list.
 - **Comparison: A and B are both git trees.** A side is a revision (branch, tag, commit;
   use a branch's full ref, e.g. `refs/heads/main`) or a worktree, with its uncommitted
-  and untracked files (ignored files are left out, like `git status`). A worktree
+  and untracked files (ignored files are left out, like `git status`; on request only
+  their names are listed, see below). A worktree
   becomes a tree without touching the repository. Git never opens a worktree file: git
   would hash a file by its path, following a symlink (or a folder swapped for one) that
   an agent puts there mid-way. ClueDiff computes each file's git id itself (`blob <size>`,
@@ -542,6 +543,16 @@ Decisions:
   name (a hard link can lead outside the worktree), or is over 5 MiB fails the
   comparison at once; so do more than 64 MiB of `.gitignore` files and excludes file
   together, or more than 1,000,000 folders in the private copy.
+- **Ignored files: names only, and only on request.** `changed_files` takes
+  `showIgnored` (off when left out); with it, the reply's `ignored` names each worktree
+  side's ignored files and folders, as `git status --ignored` lists them: an ignored
+  folder is one line (`node_modules/`), and so is an untracked folder that holds only
+  ignored entries (`logs/` for a folder of `*.log` files; empty folders and FIFOs don't
+  count). The names come from the same walk that finds untracked files, so git doesn't
+  scan the worktree for them (`git ls-files --ignored` would, see above) and an ignored
+  folder is still never walked. Their content is never read and never shown: they stay
+  out of the comparison, so `file_contents` refuses them, and nothing ignored can reach
+  an agent's prompt. The page has no switch for it yet.
 - **A worktree file is read only if it is tracked, or untracked and not ignored,**
   only under its own name, never through a symlink (at the end of the path or in a
   parent folder), and never from a FIFO or device. "Its own name": every part of the
