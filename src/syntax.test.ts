@@ -1,3 +1,5 @@
+import { ensureSyntaxTree } from "@codemirror/language";
+import { EditorState } from "@codemirror/state";
 import { highlightTree } from "@lezer/highlight";
 import { describe, expect, it } from "vitest";
 import {
@@ -131,7 +133,7 @@ describe("syntax colours", () => {
   it("colours Markdown", async () => {
     const found = await colours(
       "Markdown",
-      "# Title\n\nSee [docs](https://example.com) and `code`.\n\n<!-- hidden -->\n",
+      "# Title\n\nSee [docs](https://example.com) and `code`.\n\n<!-- hidden -->\n\n```ts\nconst answer = 42;\n```\n\n    indented();\n",
     );
     expect(found.get(" Title")).toBe("keyword");
     expect(found.get("#")).toBe("comment");
@@ -140,6 +142,24 @@ describe("syntax colours", () => {
     expect(found.get("code")).toBe("string");
     expect(found.get("`")).toBe("comment");
     expect(found.get("<!-- hidden -->")).toBe("comment");
+    // Code blocks stay plain: only inline code is coloured.
+    expect(found.has("const answer = 42;")).toBe(false);
+    expect(found.has("indented();")).toBe(false);
+  });
+
+  it("makes Markdown the active language anywhere in the file", async () => {
+    const support = await LANGUAGES.find((d) => d.name === "Markdown")!.load();
+    const doc = "# Title\n\nText.\n";
+    const state = EditorState.create({ doc, extensions: support });
+    ensureSyntaxTree(state, doc.length, 1000);
+    expect(support.language.isActiveAt(state, 3)).toBe(true);
+    expect(support.language.isActiveAt(state, 10)).toBe(true);
+  });
+
+  it("colours class methods, not object keys", async () => {
+    const found = await colours("TypeScript", "class Foo {\n  bar() {}\n}\nconst o = { key: 1 };\n");
+    expect(found.get("bar")).toBe("function");
+    expect(found.has("key")).toBe(false);
   });
 
   it("colours CSS", async () => {
@@ -148,6 +168,14 @@ describe("syntax colours", () => {
     expect(found.get("box")).toBe("type");
     expect(found.get("div")).toBe("type");
     expect(found.get('"x"')).toBe("string");
+  });
+
+  it("colours CSS functions, not units", async () => {
+    const found = await colours("CSS", ".a { width: calc(100% - 1px); color: rgb(0 0 0); }\n");
+    expect(found.get("calc")).toBe("function");
+    expect(found.get("rgb")).toBe("function");
+    expect(found.has("%")).toBe(false);
+    expect(found.has("px")).toBe(false);
   });
 
   it("uses only the five syntax tokens", () => {

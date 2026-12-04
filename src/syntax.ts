@@ -3,11 +3,12 @@ import {
   HighlightStyle,
   Language,
   LanguageDescription,
+  languageDataProp,
   LanguageSupport,
   LRLanguage,
   syntaxHighlighting,
 } from "@codemirror/language";
-import { tags as t } from "@lezer/highlight";
+import { styleTags, tags as t } from "@lezer/highlight";
 import type { Extension } from "@codemirror/state";
 
 /**
@@ -53,6 +54,25 @@ function lrLanguage(name: string, parser: LRLanguage["parser"]): LanguageSupport
 }
 
 /**
+ * Where the grammars' own tags differ from docs/design.md. JavaScript and
+ * TypeScript: a class method's name is a function (the grammar tags it like a
+ * class field). Object-literal methods stay plain: their name node is shared
+ * with plain object keys.
+ */
+const javascriptTags = styleTags({
+  "MethodDeclaration/PropertyDefinition": t.function(t.definition(t.propertyName)),
+});
+
+/** CSS: `calc()` and `rgb()` are functions, not keywords; units (`px`, `%`) keep the text colour like their number. */
+const cssTags = styleTags({ Callee: t.function(t.variableName), Unit: [] });
+
+/** The JavaScript parser in a dialect ("ts", "jsx", "ts jsx" or none), with `javascriptTags`. */
+async function javascript(name: string, dialect: string): Promise<LanguageSupport> {
+  const { parser } = await import("@lezer/javascript");
+  return lrLanguage(name, parser.configure({ dialect, props: [javascriptTags] }));
+}
+
+/**
  * The languages the diff can colour. Each parser is its own chunk of the
  * build, loaded the first time a file needs it (from the app's own files, as
  * the CSP's `default-src 'self'` asks).
@@ -61,25 +81,22 @@ export const LANGUAGES: readonly LanguageDescription[] = [
   LanguageDescription.of({
     name: "TypeScript",
     extensions: ["ts", "mts", "cts"],
-    load: async () =>
-      lrLanguage("typescript", (await import("@lezer/javascript")).parser.configure({ dialect: "ts" })),
+    load: () => javascript("typescript", "ts"),
   }),
   LanguageDescription.of({
     name: "TSX",
     extensions: ["tsx"],
-    load: async () =>
-      lrLanguage("tsx", (await import("@lezer/javascript")).parser.configure({ dialect: "ts jsx" })),
+    load: () => javascript("tsx", "ts jsx"),
   }),
   LanguageDescription.of({
     name: "JavaScript",
     extensions: ["js", "mjs", "cjs"],
-    load: async () => lrLanguage("javascript", (await import("@lezer/javascript")).parser),
+    load: () => javascript("javascript", ""),
   }),
   LanguageDescription.of({
     name: "JSX",
     extensions: ["jsx"],
-    load: async () =>
-      lrLanguage("jsx", (await import("@lezer/javascript")).parser.configure({ dialect: "jsx" })),
+    load: () => javascript("jsx", "jsx"),
   }),
   LanguageDescription.of({
     name: "Rust",
@@ -99,18 +116,26 @@ export const LANGUAGES: readonly LanguageDescription[] = [
   LanguageDescription.of({
     name: "CSS",
     extensions: ["css"],
-    load: async () => lrLanguage("css", (await import("@lezer/css")).parser),
+    load: async () =>
+      lrLanguage("css", (await import("@lezer/css")).parser.configure({ props: [cssTags] })),
   }),
   LanguageDescription.of({
     name: "Markdown",
     extensions: ["md", "markdown"],
     load: async () => {
       // Not an LR parser: wrapped by hand, as @codemirror/lang-markdown does.
-      // Code blocks inside stay plain text.
+      // The language's data is on the document node too: without nested
+      // parsers CodeMirror doesn't need it, but once code blocks get their own
+      // parsers it is how Markdown stays the active language around them. The
+      // text of code blocks has no tag (the grammar tags it like inline code):
+      // it stays plain text.
       const { parser, GFM } = await import("@lezer/markdown");
-      return new LanguageSupport(
-        new Language(defineLanguageFacet(), parser.configure(GFM), [], "markdown"),
-      );
+      const data = defineLanguageFacet();
+      const configured = parser.configure([
+        GFM,
+        { props: [styleTags({ CodeText: [] }), languageDataProp.add({ Document: data })] },
+      ]);
+      return new LanguageSupport(new Language(data, configured, [], "markdown"));
     },
   }),
 ];

@@ -104,11 +104,12 @@ colour, Geist Mono 11.5 px. The marker says what happened without relying on col
 All five reach 4.5 : 1 on `bg` and on all four diff tints, in both themes.
 
 What gets which colour (`src/syntax.ts`): keywords, `true`, `false`, `null` and `this`;
-strings and regular expressions; names of called and defined functions, and macros;
-type, class and tag names (JSX, CSS selectors); comments. Numbers, variables,
-properties and operators keep `text`. Markdown: headings like keywords (weight 600),
-links like functions, inline code like strings, the marks (`#`, `*`, `>`, backticks) like
-comments; emphasis is italic, strong text 600.
+strings and regular expressions; names of called and defined functions, class methods,
+CSS functions (`calc()`) and macros; type, class and tag names (JSX, CSS selectors);
+comments. Numbers and their units (`px`, `%`), variables, properties, object-literal
+methods and operators keep `text`. Markdown: headings like keywords (weight 600), links
+like functions, inline code like strings, the marks (`#`, `*`, `>`, backticks) like
+comments; emphasis is italic, strong text 600; the text of code blocks stays `text`.
 
 ## Type
 
