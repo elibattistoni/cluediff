@@ -62,9 +62,10 @@ const SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The bytes still to be read for one snapshot's submodules, shared by
 /// all of them: each `packed-refs` alone may be up to [`MAX_PACKED_REFS`],
-/// and a worktree can hold many submodules. Every file read (`.git`,
-/// `HEAD`, a loose ref, `packed-refs`) spends from it; once it is spent,
-/// that submodule and every one read after it are unreadable.
+/// and a worktree can hold many submodules. Every byte read from their git
+/// files (`.git`, `HEAD`, a loose ref, `packed-refs`) spends from it as it
+/// is read (see [`Metered`]), also when the content is then refused; once
+/// it is spent, that submodule and every one read after it are unreadable.
 #[derive(Debug)]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(super) struct Budget {
@@ -75,8 +76,13 @@ pub(super) struct Budget {
 
 #[cfg_attr(not(unix), allow(dead_code))]
 impl Budget {
-    /// [`SNAPSHOT_BYTES`] to read.
+    /// [`SNAPSHOT_BYTES`] to read (in a test, what it set in
+    /// [`TEST_SNAPSHOT_BYTES`] for its own thread).
     pub(super) fn new() -> Self {
+        #[cfg(test)]
+        if let Some(total) = TEST_SNAPSHOT_BYTES.get() {
+            return Self::of(total);
+        }
         Self::of(SNAPSHOT_BYTES)
     }
 
@@ -119,6 +125,39 @@ impl Budget {
         format!(
             "the git files of this worktree's submodules hold more than the {total} ClueDiff reads for them"
         )
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: when `Some`, the bytes a [`Budget::new`] of this thread holds.
+    pub(super) static TEST_SNAPSHOT_BYTES: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// A file read through `budget`: every byte a read returns is spent from it
+/// at once, below any buffering, so what a `BufReader` reads ahead, what is
+/// read before an error, and content refused after it was read (too large,
+/// a bad line) all count. A read never asks for more than is left, bar one
+/// byte once nothing is: at the end of a file it reads nothing, which is
+/// free; a byte past the budget spends it for good.
+#[cfg(unix)]
+struct Metered<'a, R> {
+    inner: R,
+    budget: &'a mut Budget,
+}
+
+#[cfg(unix)]
+impl<R: Read> Read for Metered<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.budget.check().map_err(io::Error::other)?;
+        let room = usize::try_from(self.budget.left)
+            .unwrap_or(usize::MAX)
+            .max(1)
+            .min(buf.len());
+        let n = self.inner.read(&mut buf[..room])?;
+        self.budget.spend(n as u64).map_err(io::Error::other)?;
+        Ok(n)
     }
 }
 
@@ -410,12 +449,11 @@ fn packed_ref(
     let file = git
         .open_file(OsStr::new("packed-refs"))
         .map_err(|e| e.to_string())?;
-    find_packed(
-        BufReader::new(file.take(MAX_PACKED_REFS + 1)),
-        name,
-        len,
+    let metered = Metered {
+        inner: file,
         budget,
-    )
+    };
+    find_packed(BufReader::new(metered.take(MAX_PACKED_REFS + 1)), name, len)
 }
 
 /// The commit that the `packed-refs` content `reader` lists for `name`.
@@ -428,12 +466,7 @@ fn packed_ref(
 /// git searches a file marked sorted by halves and sorts any other, so in
 /// a file out of order it may find another record than a read from the top.
 #[cfg(unix)]
-fn find_packed(
-    mut reader: impl BufRead,
-    name: &str,
-    len: usize,
-    budget: &mut Budget,
-) -> Result<Option<String>, String> {
+fn find_packed(mut reader: impl BufRead, name: &str, len: usize) -> Result<Option<String>, String> {
     let unexpected = || "its packed-refs has an unexpected line".to_owned();
     let mut read = 0u64;
     let mut line = Vec::new();
@@ -454,7 +487,6 @@ fn find_packed(
         if read > MAX_PACKED_REFS || n as u64 > MAX_PACKED_LINE {
             return Err("its packed-refs is too large".to_owned());
         }
-        budget.spend(n as u64)?;
         let Some(text) = line.strip_suffix(b"\n") else {
             return Err("its packed-refs doesn't end with a line break".to_owned());
         };
@@ -516,8 +548,8 @@ fn exists(folder: &Folder, name: &str) -> Result<bool, String> {
     kind(folder, name).map(|found| found.is_some())
 }
 
-/// The regular file `name` in `folder`, at most [`MAX_SMALL`] bytes, spent
-/// from `budget`.
+/// The regular file `name` in `folder`, at most [`MAX_SMALL`] bytes, read
+/// through `budget` (see [`Metered`]).
 #[cfg(unix)]
 fn read_small(folder: &Folder, name: &str, budget: &mut Budget) -> Result<Vec<u8>, String> {
     let file = folder
@@ -527,13 +559,16 @@ fn read_small(folder: &Folder, name: &str, budget: &mut Budget) -> Result<Vec<u8
             _ => e.to_string(),
         })?;
     let mut bytes = Vec::new();
-    file.take(MAX_SMALL + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+    Metered {
+        inner: file,
+        budget,
+    }
+    .take(MAX_SMALL + 1)
+    .read_to_end(&mut bytes)
+    .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_SMALL {
         return Err(format!("its {name} is too large"));
     }
-    budget.spend(bytes.len() as u64)?;
     Ok(bytes)
 }
 
@@ -697,20 +732,85 @@ mod tests {
         }
     }
 
+    /// `content` read as `packed-refs` through `budget`, as [`packed_ref`]
+    /// reads it.
+    fn packed_through(content: &[u8], budget: &mut Budget) -> Result<Option<String>, String> {
+        let metered = Metered {
+            inner: content,
+            budget,
+        };
+        find_packed(
+            BufReader::new(metered.take(MAX_PACKED_REFS + 1)),
+            "refs/heads/main",
+            40,
+        )
+    }
+
     /// `packed-refs` is spent from the budget as it is read.
     #[test]
     fn packed_refs_spend_the_budget() {
         let file = format!("{HEADER}{} refs/heads/main\n", "a".repeat(40));
-        let read = |total: usize| {
-            find_packed(
-                file.as_bytes(),
-                "refs/heads/main",
-                40,
-                &mut Budget::of(total as u64),
-            )
-        };
+        let read = |total: usize| packed_through(file.as_bytes(), &mut Budget::of(total as u64));
         assert_eq!(read(file.len()), Ok(Some("a".repeat(40))));
         let err = read(file.len() - 1).unwrap_err();
         assert!(err.contains("ClueDiff reads for them"), "{err}");
+    }
+
+    /// Every byte read is spent, also when it is then refused: a `HEAD`
+    /// too large leaves less for the next file, which then no longer fits,
+    /// and the budget stays spent for every read after.
+    #[test]
+    fn refused_bytes_spend_the_budget() {
+        let tmp = crate::git::temp::TempDir::new("cluediff-budget").unwrap();
+        let too_large = MAX_SMALL as usize + 1;
+        std::fs::write(tmp.path().join("HEAD"), "a".repeat(too_large)).unwrap();
+        std::fs::write(tmp.path().join("ref"), "b".repeat(41)).unwrap();
+        std::fs::write(tmp.path().join("one"), "c").unwrap();
+        let git = Folder::open(tmp.path()).unwrap();
+
+        let mut budget = Budget::of(too_large as u64 + 40);
+        let err = read_small(&git, "HEAD", &mut budget).unwrap_err();
+        assert!(err.contains("too large"), "{err}");
+        assert_eq!(budget.left, 40, "the refused HEAD is spent");
+        let err = read_small(&git, "ref", &mut budget).unwrap_err();
+        assert!(err.contains("ClueDiff reads for them"), "{err}");
+        for name in ["one", "ref"] {
+            let err = read_small(&git, name, &mut budget).unwrap_err();
+            assert!(err.contains("ClueDiff reads for them"), "{name}: {err}");
+        }
+
+        // With enough for both, both are read.
+        let mut budget = Budget::of(too_large as u64 + 41);
+        assert!(read_small(&git, "HEAD", &mut budget).is_err());
+        assert_eq!(
+            read_small(&git, "ref", &mut budget),
+            Ok("b".repeat(41).into())
+        );
+    }
+
+    /// A `packed-refs` line too long, and what the buffer read ahead of a
+    /// refused line, are spent too.
+    #[test]
+    fn refused_packed_refs_spend_the_budget() {
+        let long = format!("{}\n", "x".repeat(MAX_PACKED_LINE as usize + 1));
+        let mut budget = Budget::of(MAX_PACKED_REFS);
+        let err = packed_through(long.as_bytes(), &mut budget).unwrap_err();
+        assert!(err.contains("too large"), "{err}");
+        assert!(
+            MAX_PACKED_REFS - budget.left > MAX_PACKED_LINE,
+            "spent {}",
+            MAX_PACKED_REFS - budget.left
+        );
+
+        let garbage = format!("garbage\n{}", "y".repeat(1000));
+        let mut budget = Budget::of(500);
+        let err = packed_through(garbage.as_bytes(), &mut budget).unwrap_err();
+        assert!(err.contains("unexpected line"), "{err}");
+        assert_eq!(budget.left, 0, "the read-ahead is spent");
+        // Nothing left: one byte more spends the budget for good.
+        for content in [&b"\n"[..], b""] {
+            let err = packed_through(content, &mut budget).unwrap_err();
+            assert!(err.contains("ClueDiff reads for them"), "{err}");
+        }
     }
 }

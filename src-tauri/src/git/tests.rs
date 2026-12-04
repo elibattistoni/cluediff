@@ -2322,6 +2322,48 @@ fn submodule_reads_share_one_budget() {
     }
 }
 
+/// A snapshot holds one budget for all of its submodules, not one each:
+/// with room for the git files of `lib` (read first) and all but one byte
+/// of those of `lib2`, `lib` is read and `lib2` shows as changed.
+#[cfg(unix)]
+#[test]
+fn a_snapshots_submodules_share_one_budget() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let src = s.repo.parent().unwrap().join("lib-src");
+    let url = file_url(&src);
+    setup_git(
+        &s.repo,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &url,
+            "lib2",
+        ],
+    );
+    setup_git(&s.repo, &["commit", "-q", "-m", "add lib2"]);
+    // Each read: the `.git` file, `HEAD`, then the loose ref of `main`.
+    let size = |path: PathBuf| fs::metadata(path).unwrap().len();
+    let cost = |name: &str| {
+        let modules = s.repo.join(".git/modules").join(name);
+        size(s.repo.join(name).join(".git"))
+            + size(modules.join("HEAD"))
+            + size(modules.join("refs/heads/main"))
+    };
+    let both = cost("lib") + cost("lib2");
+    let with_budget = |total: u64| {
+        submodule::TEST_SNAPSHOT_BYTES.set(Some(total));
+        let found = main_vs(&s.repo, &s.repo);
+        submodule::TEST_SNAPSHOT_BYTES.set(None);
+        found
+    };
+    assert!(with_budget(both).is_empty(), "exactly enough");
+    assert_eq!(with_budget(both - 1), ["Modified lib2"]);
+}
+
 /// A submodule of a linked (agent) worktree keeps its git folder in that
 /// worktree's own git folder (`<common>/worktrees/<id>/modules`): read
 /// there, and nowhere else, not even in the main worktree's `modules`.
