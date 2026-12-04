@@ -2203,7 +2203,8 @@ fn find_on_disk(
 ///   initialized), the index's commit, unchanged;
 /// - a file or symlink in its place: that, a type change;
 /// - nothing, or a special file: deleted (outside a sparse checkout, the
-///   index's commit).
+///   index's commit); but with `core.ignoreCase`, where git finds the folder
+///   under another letter case (see [`other_case_on_disk`]), unreadable.
 ///
 /// A commit that can't be read safely is never replaced by the index's: the
 /// entry gets a random id, so the submodule shows as changed. What is read
@@ -2226,6 +2227,14 @@ fn add_submodule(
     let Some((native, stat)) = find_on_disk(disk, &entry.path, checkout, lookups)? else {
         if entry.skip_worktree {
             entries.insert(entry.path.clone(), gitlink(entry.oid.clone()));
+        } else if checkout.ignore_case
+            && let Some(other) = other_case_on_disk(disk, &entry.path, checkout, lookups)?
+        {
+            entries.insert(entry.path.clone(), gitlink(made_up_oid(format)));
+            return Ok(SubmoduleAs::Unreadable(format!(
+                "its folder's name differs in letter case (`{}`)",
+                label(&other)
+            )));
         }
         return Ok(SubmoduleAs::Added);
     };
@@ -2256,6 +2265,42 @@ fn add_submodule(
     };
     entries.insert(entry.path.clone(), gitlink(oid));
     Ok(SubmoduleAs::Added)
+}
+
+/// The git path of what is on disk at `path` spelled with other letter
+/// case (ASCII, as git's `core.ignoreCase` and the untracked walk fold it),
+/// if anything: on a case-insensitive volume git finds a submodule folder
+/// renamed `Sub` to `sub` under its old name, and the untracked walk leaves
+/// `sub` out, as the submodule. Only the folders' listings are read, never
+/// what is found.
+fn other_case_on_disk(
+    disk: &mut OpenWorktree,
+    path: &[u8],
+    checkout: Checkout,
+    lookups: &mut Lookups,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut native = PathBuf::new();
+    let mut found = Vec::new();
+    for part in path.split(|b| *b == b'/') {
+        let Some(names) = listing(disk, &mut lookups.listings, &native)? else {
+            return Ok(None);
+        };
+        let mut matches: Vec<(Vec<u8>, &OsString)> = names
+            .iter()
+            .filter_map(|name| Some((git_name(name, checkout)?, name)))
+            .filter(|(git, _)| git.eq_ignore_ascii_case(part))
+            .collect();
+        matches.sort();
+        let Some((git, name)) = matches.into_iter().next() else {
+            return Ok(None);
+        };
+        if !found.is_empty() {
+            found.push(b'/');
+        }
+        found.extend_from_slice(&git);
+        native.push(name);
+    }
+    Ok((found != path).then_some(found))
 }
 
 /// What [`add_submodule`] did.

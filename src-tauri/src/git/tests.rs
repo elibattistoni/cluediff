@@ -2004,6 +2004,33 @@ fn a_missing_submodule_folder_is_deleted() {
     assert_eq!(main_vs(&s.repo, &s.repo), ["Deleted lib"]);
 }
 
+/// On a case-insensitive volume (macOS's default), a submodule folder
+/// renamed only in letter case is still the submodule for git. ClueDiff
+/// never reads it under another spelling, so it shows as changed with the
+/// reason, not as deleted (the untracked walk leaves `LIB` out as `lib`).
+#[test]
+fn a_submodule_folder_renamed_in_letter_case_shows_why() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    fs::rename(s.repo.join("lib"), s.repo.join("LIB")).unwrap();
+    if !s.repo.join("lib").exists() {
+        eprintln!("a case-sensitive volume: nothing to check");
+        return;
+    }
+    assert_eq!(
+        setup_git(&s.repo, &["config", "core.ignoreCase"]),
+        "true",
+        "sanity: git knows the volume ignores case"
+    );
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-only"]),
+        "",
+        "sanity: git still finds the submodule"
+    );
+    let err = unreadable_reason(&s.repo, &s.repo);
+    assert!(err.contains("differs in letter case (`LIB`)"), "{err}");
+}
+
 /// A submodule folder without `.git` (not initialized, or deinitialized)
 /// is unchanged, as in `git diff`, even with files in it, which are never
 /// read.
