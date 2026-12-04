@@ -253,26 +253,40 @@ describe("a side's language in the diff view", () => {
   });
 
   it("switches at once to a parser that is already loaded", () => {
-    const { effect, load } = switchLanguage(side(loadedRust), loadedJson);
-    expect(active(after(side(loadedRust), effect))).toBe("json");
+    const state = side(loadedRust);
+    const { effect, load } = switchLanguage(state, loadedJson);
+    expect(active(after(state, effect))).toBe("json");
     expect(load).toBeNull();
   });
 
   it("never keeps the earlier file's parser while the new one loads", () => {
+    const state = side(loadedRust);
     const description = loadingJson();
-    const { effect, load } = switchLanguage(side(loadedRust), description);
-    expect(active(after(side(loadedRust), effect))).toBeNull();
+    const { effect, load } = switchLanguage(state, description);
+    expect(active(after(state, effect))).toBeNull();
     expect(load).toBe(description);
   });
 
-  it("gets the parser once it has loaded", () => {
-    const state = side(loadingJson());
-    expect(active(after(state, setLanguage(state, json)))).toBe("json");
+  it("gets the new parser once it has loaded: plain text first, then coloured", async () => {
+    // The sequence the view runs: switch, load the parser it names, apply it.
+    const description = LanguageDescription.of({ name: "JSON", load: async () => json });
+    const rustSide = side(loadedRust);
+    const { effect, load } = switchLanguage(rustSide, description);
+    const plain = after(rustSide, effect);
+    expect(active(plain)).toBeNull();
+    if (!load) throw new Error("expected a parser to load");
+
+    const support = await load.load();
+    const coloured = after(plain, setLanguage(plain, support));
+    expect(active(coloured)).toBe("json");
+    // A second load of the same parser changes nothing.
+    expect(setLanguage(coloured, support)).toBeNull();
   });
 
   it("drops the parser when the file becomes plain text", () => {
-    const { effect, load } = switchLanguage(side(loadedRust), null);
-    expect(active(after(side(loadedRust), effect))).toBeNull();
+    const state = side(loadedRust);
+    const { effect, load } = switchLanguage(state, null);
+    expect(active(after(state, effect))).toBeNull();
     expect(load).toBeNull();
   });
 
