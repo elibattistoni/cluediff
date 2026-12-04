@@ -6152,7 +6152,8 @@ impl TestUser {
         let global = home.join("global-config");
         write(&global, config);
         ignore::TEST_USER.set(Some(ignore::TestUser {
-            global_config: global,
+            // As git reads a path (not `\\?\C:\…` on Windows).
+            global_config: PathBuf::from(git_path(&global)),
             home: Some(home.as_os_str().to_owned()),
             xdg_config_home: xdg_config_home.map(|p| p.as_os_str().to_owned()),
         }));
