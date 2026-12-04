@@ -265,10 +265,14 @@ Decisions:
   view falls back to folder links (another disk, no hard links) or on Windows, a checked
   loose object or pack that an agent swaps for a link while the review runs (git follows
   links in the live object store); on Windows (no such calls in Rust's standard library),
-  a metadata folder swapped for a link between its check and its use; an agent that can mount a file system (a disk image
-  on macOS, FUSE on Linux) over a folder above the git folder can force that fallback; and a drive that stops
-  answering in the middle of a
-  copy (a system call that never returns outlives the deadline).
+  a metadata folder, or the metadata file at the end of the path (a listed worktree's
+  root `.git` included), swapped for a link between its check and its open, and the
+  `gitdir:` and `commondir` paths a worktree check compares, which it canonicalizes, so
+  it opens what they name (on Unix they are walked without following a link, and
+  nothing there is opened); an agent that can mount a file system (a disk image on
+  macOS, FUSE on Linux) over a folder above the git folder can force that fallback; and
+  a drive that stops answering in the middle of a copy (a system call that never
+  returns outlives the deadline).
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
