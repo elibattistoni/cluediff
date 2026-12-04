@@ -60,17 +60,20 @@ back), so the app and its icon use the same pair. Until then A was violet and B 
 
 - **Why orange and blue:** it's the colour-blind-friendly pair (see "Accessibility
   rules"). With simulated deuteranopia, A and B differ by 24 (dark) and 23 (light); the
-  violet and teal reached only 8 and 18. Distances are OKLab × 100: about 2 is the
-  smallest difference people notice, above 10 is clearly different.
+  violet and teal reached only 8 and 18. Distances here compare the letter colours
+  (`side-a-text`, `side-b-text`, the syntax and kind colours) in OKLab × 100, with normal
+  vision unless deuteranopia is named (simulated with the Machado 2009 matrix, severity
+  1). As a rough guide, about 2 is the smallest difference people notice and above 10
+  is clearly different.
 - **Not the icon's exact colours:** `#FFB38A` is `syntax-type` and `#7AA2FF` is `accent`
-  and `renamed`, so the B badge would look like the focus ring. A is a stronger orange
-  than `syntax-type` (distance 11 in dark); B is lighter and greener than `accent`
-  (distance 14 in both themes).
+  and `renamed`, so the B badge would look like the focus ring. With normal vision, A is
+  a stronger orange than `syntax-type` (distance 11 in dark) and B is lighter and greener
+  than `accent` (distance 14 in both themes).
 - **Known limit:** in light, an orange dark enough for 4.5 : 1 turns brown, so with
   deuteranopia the A badge is near `syntax-type` (distance 5). The letter on the badge
   tells them apart. Violet and teal had the same kind of overlap inside the code: B was
-  almost `syntax-string` (distance 1 in light). The light M badge turned yellow for the
-  same reason (see "Change kinds").
+  almost `syntax-string` (distance 1 in light, normal vision). The light M badge turned
+  yellow for the same reason (see "Change kinds").
 
 ### Change kinds (file list badges)
 
@@ -87,7 +90,7 @@ in a pill 20 × 18 px with 6 px corners.
 In light, the letter uses a darker shade (`added-text` `#0A6C49`, `deleted-text`
 `#B22540`, `modified-text` `#6E4B00`, `renamed-text` `#2E50D9`): on its tint inside a grey
 or selected row the colours above reach only 3.9–4.4 : 1, and the light M yellow far less.
-The darker shades reach at least 4.66 : 1 on every row. In dark, `*-text` is the kind
+The darker shades reach at least 4.65 : 1 on every row (the D letter on a selected row). In dark, `*-text` is the kind
 colour itself. A test checks this on the token values (`src/styles/tokens.test.ts`).
 
 The light M is a bright yellow tint under a dark brown letter since T136. Before, it was
