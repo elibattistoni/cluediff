@@ -1182,37 +1182,58 @@ fn not_plain(path: &Path) -> String {
 
 /// Refuses a repository that holds ClueDiff's private folder `private`,
 /// e.g. one whose worktree is the home folder (holding `~/.cache`): the
-/// agent could change the view, or a snapshot, while git reads it.
+/// agent could change the view, or a snapshot, while git reads it. The
+/// repository's folders are its worktree, its git folders and, for a git
+/// folder named `.git`, the folder holding it (the main worktree, even when
+/// `.git` itself or a linked worktree was opened).
 ///
-/// On Unix folders are compared by identity (disk and file id), not by
-/// path: one folder can have two paths that both resolve to themselves
-/// (macOS firmlinks: `/Users/…` and `/System/Volumes/Data/Users/…`).
+/// On Unix `private` is the resolved path [`private_dir`] gives. Its
+/// folders are looked up without following a symlink: one found there, or
+/// at a repository folder, is a part swapped since (an agent can't win a
+/// race by pointing a part elsewhere during the check), and a lookup that
+/// fails is an error. Folders are compared by identity (disk and file id),
+/// not by path: one folder can have two resolved paths (macOS firmlinks:
+/// `/Users/…` and `/System/Volumes/Data/Users/…`).
 pub(crate) fn outside_repository(private: &Path, location: &Location) -> Result<(), String> {
-    let private = fs::canonicalize(private).map_err(|e| format!("{}: {e}", private.display()))?;
-    #[cfg(unix)]
-    let above: Vec<(u64, u64)> = {
-        use std::os::unix::fs::MetadataExt;
-        private
-            .ancestors()
-            .filter_map(|folder| fs::metadata(folder).ok())
-            .map(|meta| (meta.dev(), meta.ino()))
-            .collect()
-    };
-    let holds = |holder: &Path| -> bool {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            fs::metadata(holder).is_ok_and(|meta| above.contains(&(meta.dev(), meta.ino())))
-        }
-        #[cfg(not(unix))]
-        private.starts_with(holder)
-    };
+    let main_worktree = location
+        .common
+        .parent()
+        .filter(|_| location.common.file_name() == Some(".git".as_ref()));
     let holders = location
         .worktree
-        .iter()
-        .chain([&location.git_dir, &location.common]);
+        .as_deref()
+        .into_iter()
+        .chain(main_worktree)
+        .chain([location.git_dir.as_path(), location.common.as_path()]);
+    #[cfg(unix)]
+    let (private, holds) = {
+        use std::os::unix::fs::MetadataExt;
+        let id = |folder: &Path| -> Result<(u64, u64), String> {
+            let meta =
+                fs::symlink_metadata(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "{}: changed while being checked; try again",
+                    folder.display()
+                ));
+            }
+            Ok((meta.dev(), meta.ino()))
+        };
+        let above = private.ancestors().map(id).collect::<Result<Vec<_>, _>>()?;
+        let holds = move |holder: &Path| id(holder).map(|holder| above.contains(&holder));
+        (private.to_path_buf(), holds)
+    };
+    #[cfg(not(unix))]
+    let (private, holds) = {
+        let private =
+            fs::canonicalize(private).map_err(|e| format!("{}: {e}", private.display()))?;
+        let inside = private.clone();
+        (private, move |holder: &Path| -> Result<bool, String> {
+            Ok(inside.starts_with(holder))
+        })
+    };
     for holder in holders {
-        if holds(holder) {
+        if holds(holder)? {
             return Err(format!(
                 "ClueDiff keeps its private files in {}, inside this repository ({}), \
                  where the agent could change them; ClueDiff doesn't open such repositories \
@@ -1638,35 +1659,99 @@ mod tests {
         );
     }
 
-    /// A repository that holds the private folder is refused.
-    #[test]
-    fn refuses_a_repository_holding_the_private_folder() {
-        let tmp = TempDir::new("cluediff-test").unwrap();
-        let root = fs::canonicalize(tmp.path()).unwrap();
+    /// A home folder `<root>/home` with a git folder, a private folder
+    /// `home/.cache/cluediff` inside it, and its location.
+    fn home_repository(root: &Path) -> (PathBuf, PathBuf, Location) {
         let home = root.join("home");
         let private = home.join(".cache/cluediff");
         fs::create_dir_all(&private).unwrap();
+        fs::create_dir(home.join(".git")).unwrap();
         let location = Location {
             worktree: Some(home.clone()),
             git_dir: home.join(".git"),
             common: home.join(".git"),
         };
+        (home, private, location)
+    }
+
+    /// A repository that holds the private folder is refused, also when its
+    /// `.git` was opened directly (no worktree known); one that doesn't is
+    /// accepted.
+    #[test]
+    fn refuses_a_repository_holding_the_private_folder() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let (home, private, location) = home_repository(&root);
         let err = outside_repository(&private, &location).unwrap_err();
         assert!(err.contains("inside this repository"), "{err}");
-        // The worktree named by another path to the same folder (as macOS
-        // firmlinks give): still found.
-        let alias = root.join("alias");
-        std::os::unix::fs::symlink(&home, &alias).unwrap();
-        let aliased = Location {
-            worktree: Some(alias.clone()),
-            git_dir: alias.join(".git"),
-            common: alias.join(".git"),
+        let git_folder_only = Location {
+            worktree: None,
+            ..location
         };
-        fs::create_dir(home.join(".git")).unwrap();
-        let err = outside_repository(&private, &aliased).unwrap_err();
-        assert!(err.contains("inside this repository"), "{err}");
+        let err = outside_repository(&private, &git_folder_only).unwrap_err();
+        assert!(err.contains(&format!("({})", home.display())), "{err}");
         let elsewhere = root.join("private");
         fs::create_dir(&elsewhere).unwrap();
-        outside_repository(&elsewhere, &location).unwrap();
+        outside_repository(&elsewhere, &git_folder_only).unwrap();
+        // A repository folder that can't be looked up is an error.
+        let gone = Location {
+            worktree: Some(root.join("gone")),
+            git_dir: root.join("gone/.git"),
+            common: root.join("gone/.git"),
+        };
+        assert!(outside_repository(&elsewhere, &gone).is_err());
+    }
+
+    /// A folder of the private folder's path that the agent points outside
+    /// the repository while the check runs is refused, not followed (the
+    /// path the folder is then used at would lead back inside).
+    #[test]
+    fn refuses_a_private_folder_path_swapped_during_the_check() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let (home, private, location) = home_repository(&root);
+        fs::create_dir_all(root.join("outside/cluediff")).unwrap();
+        fs::rename(home.join(".cache"), home.join(".cache-real")).unwrap();
+        std::os::unix::fs::symlink(root.join("outside"), home.join(".cache")).unwrap();
+        let err = outside_repository(&private, &location).unwrap_err();
+        assert!(err.contains("changed while being checked"), "{err}");
+    }
+
+    /// The repository named by another spelling of its path, here another
+    /// letter case on a disk that ignores it: still found, by identity.
+    #[test]
+    fn finds_the_repository_under_another_spelling() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let (_, private, _) = home_repository(&root);
+        let other = root.join("HOME");
+        if !other.exists() {
+            return; // A disk that tells letter case apart.
+        }
+        let spelled = Location {
+            worktree: Some(other.clone()),
+            git_dir: other.join(".git"),
+            common: other.join(".git"),
+        };
+        let err = outside_repository(&private, &spelled).unwrap_err();
+        assert!(err.contains("inside this repository"), "{err}");
+    }
+
+    /// A folder on the way to the git folder that can be searched but not
+    /// listed (mode 0111) doesn't stop the view, as it doesn't stop git.
+    #[test]
+    fn walks_through_a_folder_it_cannot_list() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let locked = root.join("locked");
+        fs::create_dir(&locked).unwrap();
+        let (common, _) = store(&locked, "repo");
+        let view = root.join("view");
+        fs::create_dir(&view).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o111)).unwrap();
+        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(linked, Ok(ObjectLinks::Files));
     }
 }
