@@ -1806,6 +1806,9 @@ fn untracked(
             for (_, git, _) in &dirs {
                 rules.add_folder(git)?;
             }
+            for file in &files {
+                rules.check_file(file)?;
+            }
             rules.ignored(view, &asked)?
         };
         found

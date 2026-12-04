@@ -21,7 +21,8 @@
 //!   no ignore file outside ClueDiff's private folders. It is the user's
 //!   own file, so a symlink is followed (dotfile managers link it), but it
 //!   is opened without blocking and must be a regular file. A relative
-//!   path is read from the worktree, where git would look for it.
+//!   path, or one inside the compared worktree, is read from the worktree
+//!   like a `.gitignore` (see [`read_user_rules`]).
 //! - In a sparse checkout, a folder's `.gitignore` that isn't on disk is
 //!   read from the index, as git does (a skip-worktree entry only): the
 //!   blob is read from the repository and hashed again, so other bytes
@@ -37,27 +38,35 @@
 //! so that entry counts too. Two folders whose names the private folder's
 //! disk can't keep apart (`A` and `a` from a case-sensitive worktree, in a
 //! private folder that ignores case) fail the comparison: their rules would
-//! mix.
+//! mix. So does a file asked about that lands on a folder there (`BUILD`
+//! next to `build`): git would take it for the folder. Git runs with an
+//! empty object folder of its own: matching rules needs no objects.
 
 use super::disk::{Kind, OpenWorktree};
 use super::runner::Git;
 use super::view::{View, git_arg};
 use super::{
     Answer, Lookups, MAX_FILE_SIZE, SNAPSHOT_TIMEOUT, Tracked, disk_path, is_safe_relative, label,
-    listing, output_line, parse_batch, same_entry, split_nul,
+    listing, output_line, parse_batch, path_bytes, same_entry, split_nul,
 };
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The name of a folder's ignore file.
 const GITIGNORE: &str = ".gitignore";
 
-/// Most bytes of ignore rules copied for one worktree, so an agent can't
-/// fill the private folder with them. Real worktrees use a few KiB.
+/// Most bytes of ignore rules copied for one worktree (its `.gitignore`
+/// files and the user's excludes file; the view budgets `info/exclude`), so
+/// an agent can't fill the private folder with them. Real worktrees use a
+/// few KiB.
 const MAX_RULES_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Most folders in one mirror, so an agent can't fill the private folder's
+/// disk with them. `rust-lang/rust` has about 50,000.
+const MAX_MIRROR_FOLDERS: usize = 1_000_000;
 
 /// The ignore rules of one worktree, as private copies (see the module
 /// comment).
@@ -69,6 +78,10 @@ pub(super) struct Rules {
     excludes: PathBuf,
     /// A file that never exists, for `GIT_INDEX_FILE`.
     no_index: PathBuf,
+    /// An empty object folder: matching rules needs no objects, so git
+    /// never opens the repository's (on Windows, the view's object folder
+    /// is the repository's own).
+    no_objects: PathBuf,
     /// The index's skip-worktree `.gitignore` files: blob id by the git
     /// path of their folder (`""` for the top).
     sparse: HashMap<Vec<u8>, String>,
@@ -78,6 +91,8 @@ pub(super) struct Rules {
     ignore_case: bool,
     /// Bytes of rules copied so far.
     copied: u64,
+    /// Folders in the mirror so far.
+    folders: usize,
 }
 
 impl Rules {
@@ -94,7 +109,8 @@ impl Rules {
     ) -> Result<Self, String> {
         let base = private.join("ignore");
         let mirror = base.join("worktree");
-        for folder in [&base, &mirror] {
+        let no_objects = base.join("objects");
+        for folder in [&base, &mirror, &no_objects] {
             fs::create_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         }
         let sparse = tracked
@@ -113,18 +129,16 @@ impl Rules {
             mirror,
             excludes: base.join("excludes"),
             no_index: base.join("no-index"),
+            no_objects,
             sparse,
             precompose: settings.precompose,
             ignore_case: settings.ignore_case,
             copied: 0,
+            folders: 0,
         };
-        let user = match user_excludes(view)? {
-            Some(path) if path.is_absolute() => read_user_file(&path)?,
-            Some(path) if is_safe_relative(&path) => match read_worktree_file(disk, &path)? {
-                Found::File(content) => Some(content),
-                Found::Missing | Found::Symlink => None,
-            },
-            _ => None,
+        let user = match user_excludes(view, &rules.no_objects)? {
+            Some(path) => read_user_rules(disk, &path)?,
+            None => None,
         };
         let user = user.unwrap_or_default();
         rules.count(user.len() as u64)?;
@@ -135,11 +149,28 @@ impl Rules {
     /// Adds folder `git` (as git stores the path; asked about next) to the
     /// mirror, so rules for folders only (`build/`) match it.
     pub(super) fn add_folder(&mut self, git: &[u8]) -> Result<(), String> {
+        self.folders += 1;
+        if self.folders > MAX_MIRROR_FOLDERS {
+            return Err(format!(
+                "more than {MAX_MIRROR_FOLDERS} folders to check against ignore rules"
+            ));
+        }
         let path = self.mirror_path(git)?;
         match fs::create_dir(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(mixed(git)),
             Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    /// Checks that file or symlink `git` (asked about next) doesn't land on
+    /// a folder of the mirror, as `BUILD` does next to a folder `build` in a
+    /// mirror that ignores letter case: git would take it for that folder,
+    /// and rules for folders only would hide it.
+    pub(super) fn check_file(&self, git: &[u8]) -> Result<(), String> {
+        match fs::symlink_metadata(self.mirror_path(git)?) {
+            Ok(meta) if meta.is_dir() => Err(mixed(git)),
+            _ => Ok(()),
         }
     }
 
@@ -163,7 +194,7 @@ impl Rules {
                 None => None,
             },
         };
-        let Some(content) = content else {
+        let Some(content) = content.filter(|c| !c.is_empty()) else {
             return Ok(());
         };
         self.count(content.len() as u64)?;
@@ -222,6 +253,7 @@ impl Rules {
             .git_in(&self.mirror)
             .env("GIT_WORK_TREE", git_arg(&self.mirror))
             .env("GIT_INDEX_FILE", &self.no_index)
+            .env("GIT_OBJECT_DIRECTORY", git_arg(&self.no_objects))
             .env("GIT_LITERAL_PATHSPECS", "0")
             .arg("-c")
             .arg(format!("core.precomposeUnicode={}", self.precompose))
@@ -299,8 +331,8 @@ pub(super) struct TestUser {
 /// The error for two folders that land on one folder of the mirror.
 fn mixed(git: &[u8]) -> String {
     format!(
-        "{:?}: another folder's name differs only in letter case (or Unicode form), \
-         and ClueDiff's private folder can't keep their ignore rules apart",
+        "{:?}: another name in its folder differs only in letter case (or Unicode \
+         form), and ClueDiff's private folder can't keep them apart to check ignore rules",
         label(git)
     )
 }
@@ -337,32 +369,84 @@ fn user_git(view: &View) -> Git {
     git
 }
 
-/// The path of the user's own `core.excludesFile`, as git finds it: the
-/// global or system config's (the view's config never sets it), with `~`
-/// expanded, else git's default `$XDG_CONFIG_HOME/git/ignore` (when that
-/// variable isn't empty) or `$HOME/.config/git/ignore`. `None` when there is
-/// none, or the setting is empty (git then reads no file either).
-fn user_excludes(view: &View) -> Result<Option<PathBuf>, String> {
+/// The path of the user's own `core.excludesFile`, as git finds it (as
+/// bytes): the global or system config's (the view's config never sets
+/// it), with `~` expanded, else git's default: `$XDG_CONFIG_HOME/git/ignore`
+/// when that variable isn't empty, or `~/.config/git/ignore`, expanded by
+/// git itself (Git for Windows finds a home folder without `HOME`; elsewhere
+/// git can't expand `~` without it, and has no default file either). `None`
+/// when there is none, or the setting is empty (git then reads no file
+/// either). Git runs with the empty object folder `no_objects`.
+fn user_excludes(view: &View, no_objects: &Path) -> Result<Option<Vec<u8>>, String> {
+    let xdg = user_var("XDG_CONFIG_HOME").filter(|v| !v.is_empty());
+    let mut args = vec!["config", "-z", "--type=path"];
+    if xdg.is_none() && (cfg!(windows) || user_var("HOME").is_some()) {
+        args.extend(["--default", "~/.config/git/ignore"]);
+    }
+    args.extend(["--get", "core.excludesFile"]);
     let out = user_git(view)
-        .args(["config", "-z", "--type=path", "--get", "core.excludesFile"])
-        // 1: not set.
+        .env("GIT_OBJECT_DIRECTORY", git_arg(no_objects))
+        .args(args)
+        // 1: not set, and no default.
         .success_codes(&[0, 1])
         .run()?;
-    // Set: "<value>\0" (the last one, if several). Set but empty: no file,
-    // not even the default one.
+    // "<value>\0" (the last one, if several); set but empty: no file.
     if !out.is_empty() {
         let value = out.strip_suffix(b"\0").unwrap_or(&out);
-        if value.is_empty() {
-            return Ok(None);
-        }
-        return Ok(super::disk_path_any(value));
+        return Ok((!value.is_empty()).then(|| value.to_vec()));
     }
-    let xdg = user_var("XDG_CONFIG_HOME").filter(|v| !v.is_empty());
-    Ok(match (xdg, user_var("HOME")) {
-        (Some(config), _) => Some(PathBuf::from(config).join("git").join("ignore")),
-        (None, Some(home)) => Some(PathBuf::from(home).join(".config/git/ignore")),
-        (None, None) => None,
-    })
+    Ok(xdg.map(|config| path_bytes(&PathBuf::from(config).join("git").join("ignore"))))
+}
+
+/// The user's own ignore rules from `raw` (see [`user_excludes`]), read as
+/// git reads them: `None` when git would read none.
+///
+/// - A path ending in `/` (or `/.`) names a folder: git reads no rules.
+/// - A relative path is relative to the worktree (git runs at its top), so
+///   it is read like a worktree file (see [`read_worktree_file`]); a
+///   leading `./` is allowed, `..` is not.
+/// - An absolute path inside the compared worktree, as written or once
+///   resolved, is read the same way: the agent controls that file and the
+///   folders above it, and a symlink there could lead anywhere.
+/// - Any other path is the user's own: read following symlinks (see
+///   [`read_user_file`]). A spelling of a worktree path that differs from
+///   both (letter case, a firmlink) and leads outside through a symlink
+///   isn't caught (see the README's known limits).
+fn read_user_rules(disk: &mut OpenWorktree, raw: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    if raw.ends_with(b"/") || raw.ends_with(b"/.") {
+        return Ok(None);
+    }
+    let Some(path) = super::disk_path_any(raw) else {
+        return Ok(None);
+    };
+    let in_worktree = if path.is_absolute() {
+        let root = disk.root().to_path_buf();
+        let inside = |p: &Path| p.strip_prefix(&root).ok().map(Path::to_path_buf);
+        match inside(&path) {
+            Some(relative) => Some(relative),
+            None => match fs::canonicalize(&path) {
+                Ok(resolved) => inside(&resolved),
+                Err(_) => None,
+            },
+        }
+    } else {
+        Some(
+            path.components()
+                .filter(|c| *c != Component::CurDir)
+                .collect(),
+        )
+    };
+    match in_worktree {
+        Some(relative) if is_safe_relative(&relative) => {
+            match read_worktree_file(disk, &relative)? {
+                Found::File(content) => Ok(Some(content)),
+                Found::Missing | Found::Symlink => Ok(None),
+            }
+        }
+        // The worktree itself, or a `..` outside it.
+        Some(_) => Ok(None),
+        None => read_user_file(&path),
+    }
 }
 
 /// The user's own excludes file at `path` (absolute), following symlinks:
