@@ -1,11 +1,12 @@
 //! ClueDiff's temporary folders.
 //!
-//! Everything lives in one private folder per user inside the system temp
-//! folder (`cluediff-<uid>` on Unix, `cluediff` on Windows, whose temp folder
-//! is already per user). On a shared `/tmp`, another user could create that
-//! folder first to read or swap what ClueDiff puts there, so ClueDiff uses it
-//! only if it is a real folder owned by the current user and closed to
-//! everyone else.
+//! Everything lives in one private folder per user: `cluediff-<uid>` in the
+//! user's cache folder on Unix (see [`private_bases`]), `cluediff` in the
+//! system temp folder on Windows, which is already per user. Where that
+//! folder is shared (a `/tmp` without a home folder), another user could
+//! create it first to read or swap what ClueDiff puts there, so ClueDiff
+//! uses it only if it is a real folder owned by the current user and closed
+//! to everyone else.
 
 use std::fs;
 use std::io;
@@ -25,11 +26,98 @@ const STALE_SNAPSHOT_AGE: Duration = Duration::from_secs(60 * 60);
 /// was last used.
 const IN_USE: &str = "in-use";
 
-/// The current user's private ClueDiff folder, created on first use.
+/// The current user's private ClueDiff folder, created on first use: its
+/// resolved path, the only one used (the folder checked is the one used,
+/// even if a symlink above it changes later).
 pub(crate) fn private_dir() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    if let Some(dir) = PRIVATE_DIR.with(|dir| dir.borrow().clone()) {
+        return Ok(dir);
+    }
     static DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    DIR.get_or_init(|| ensure_private_dir(&std::env::temp_dir().join(private_dir_name())))
-        .clone()
+    DIR.get_or_init(|| private_dir_in(&private_bases())).clone()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the private folder of calls on this thread, instead of the
+    /// user's.
+    pub(crate) static PRIVATE_DIR: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The private folder in the first of `bases` whose resolved path git can
+/// be given (see [`fit_for_git`]), created if needed. A folder that can't
+/// be used (e.g. one another user made) is an error, never a reason to try
+/// the next.
+pub(crate) fn private_dir_in(bases: &[PathBuf]) -> Result<PathBuf, String> {
+    let mut unfit = None;
+    for base in bases {
+        let dir = ensure_private_dir(&base.join(private_dir_name()))?;
+        #[cfg(unix)]
+        let dir = fs::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if fit_for_git(&dir) {
+            return Ok(dir);
+        }
+        unfit = Some(dir);
+    }
+    let shown = unfit.map_or_else(String::new, |dir| format!(" {}", dir.display()));
+    Err(format!(
+        "temporary folder{shown}: its path holds a character git can't take in a list of \
+         folders (a newline, or `{}`)",
+        LIST_SEPARATOR as char
+    ))
+}
+
+/// Where the private folder may live, in order. On Unix, first the user's
+/// cache folder (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or
+/// `~/.cache` elsewhere): it is usually on the same disk as the user's
+/// repositories, so a view can hard-link their object files (see
+/// `view.rs`), which the system temp folder may not allow (on many Linux
+/// systems it is in memory). Then the system temp folder, the only one on
+/// Windows.
+fn private_bases() -> Vec<PathBuf> {
+    #[cfg(unix)]
+    let cache = user_cache_dir().filter(|cache| {
+        // `~/.cache` may not exist yet: created closed to others, as the
+        // XDG specification asks.
+        let mut builder = private_dir_builder();
+        builder.recursive(true);
+        builder.create(cache).is_ok()
+    });
+    #[cfg(not(unix))]
+    let cache = None;
+    cache.into_iter().chain([std::env::temp_dir()]).collect()
+}
+
+/// The user's cache folder, if the environment names an absolute one.
+#[cfg(unix)]
+fn user_cache_dir() -> Option<PathBuf> {
+    let absolute = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    if cfg!(target_os = "macos") {
+        absolute("HOME").map(|home| home.join("Library").join("Caches"))
+    } else {
+        absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))
+    }
+}
+
+/// What separates the folders in git's lists of them (`PATH`-style).
+const LIST_SEPARATOR: u8 = if cfg!(windows) { b';' } else { b':' };
+
+/// False for a folder whose path git couldn't be given: one holding the
+/// list separator (git takes lists of object folders,
+/// `GIT_ALTERNATE_OBJECT_DIRECTORIES`) or a newline (`git hash-object
+/// --stdin-paths` reads one path per line).
+pub(crate) fn fit_for_git(path: &Path) -> bool {
+    !path
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .any(|&b| b == LIST_SEPARATOR || b == b'\n')
 }
 
 #[cfg(unix)]
@@ -197,7 +285,7 @@ mod owner_tests {
     fn the_private_folder_made_by_another_user_is_refused() {
         let expected = std::env::var_os("CLUEDIFF_FOREIGN_DIR")
             .expect("CLUEDIFF_FOREIGN_DIR must name the folder made by another user");
-        let path = std::env::temp_dir().join(private_dir_name());
+        let path = private_bases()[0].join(private_dir_name());
         assert_eq!(path, Path::new(&expected), "not the folder CI made");
 
         let err = private_dir().expect_err("a folder owned by another user must be refused");

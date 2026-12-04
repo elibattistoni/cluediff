@@ -134,8 +134,8 @@ impl OpenWorktree {
             let Some(folder) = self.folder(dir).map_err(cant)? else {
                 return Ok(None);
             };
-            match sys::list(folder) {
-                Ok(names) => Ok(Some(names.into_iter().collect())),
+            match sys::list(folder, usize::MAX) {
+                Ok(names) => Ok(Some(names.unwrap_or_default().into_iter().collect())),
                 Err(e) => Err(cant(e)),
             }
         }
@@ -360,6 +360,129 @@ impl OpenWorktree {
     }
 }
 
+/// A folder held open, for work relative to it (Unix): each name in it is
+/// looked up at the moment it is used, without following a symlink, so a
+/// part swapped for a symlink fails instead of leading elsewhere, and a
+/// folder moved after it was opened still only reaches what it holds. Used
+/// for the repository's object store (see `view.rs`); fit for any git
+/// metadata folder.
+#[cfg(unix)]
+pub(super) struct Folder {
+    path: PathBuf,
+    fd: std::os::fd::OwnedFd,
+}
+
+#[cfg(unix)]
+impl Folder {
+    /// Opens the folder at `path`, whose last part must be a real folder
+    /// (not a symlink); the parts above it are followed, so `path` should be
+    /// canonical or private.
+    pub(super) fn open(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            path: path.to_path_buf(),
+            fd: sys::open_root(path).map_err(|e| with_path(path, e))?,
+        })
+    }
+
+    /// Opens the folder at the absolute path `path` one part at a time from
+    /// `/`, following no symlink on the way: for a path found free of them
+    /// (canonical), a part swapped for one since fails instead of leading
+    /// elsewhere. The handles need only search permission (`x`), as a path
+    /// does, so the folder they give is for looking up names in it (e.g.
+    /// with [`Folder::folder`]), not for listing it.
+    pub(super) fn open_without_links(path: &Path) -> io::Result<Self> {
+        use std::path::Component;
+        let refused = || with_path(path, io::ErrorKind::InvalidInput.into());
+        let mut parts = path.components();
+        if parts.next() != Some(Component::RootDir) {
+            return Err(refused());
+        }
+        let mut folder = Self::open(Path::new("/"))?;
+        for part in parts {
+            let Component::Normal(name) = part else {
+                return Err(refused());
+            };
+            let path = folder.path.join(name);
+            let fd = sys::search_folder_at(&folder.fd, name).map_err(|e| with_path(&path, e))?;
+            folder = Self { path, fd };
+        }
+        Ok(folder)
+    }
+
+    /// The path the folder was opened at (for messages).
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The folder `name` inside this one, opened without following a symlink.
+    pub(super) fn folder(&self, name: &std::ffi::OsStr) -> io::Result<Self> {
+        let path = self.path.join(name);
+        let fd = sys::open_folder_at(&self.fd, name).map_err(|e| with_path(&path, e))?;
+        Ok(Self { path, fd })
+    }
+
+    /// Creates the folder `name` inside this one (mode 0700) and opens it.
+    pub(super) fn create_folder(&self, name: &std::ffi::OsStr) -> io::Result<Self> {
+        let path = self.path.join(name);
+        sys::create_folder_at(&self.fd, name).map_err(|e| with_path(&path, e))?;
+        self.folder(name)
+    }
+
+    /// The names in the folder, without `.` and `..`; `None` when it holds
+    /// more than `at_most` (the listing stops there, so a folder of millions
+    /// of entries never fills memory).
+    pub(super) fn list(&self, at_most: usize) -> io::Result<Option<Vec<OsString>>> {
+        sys::list(&self.fd, at_most).map_err(|e| with_path(&self.path, e))
+    }
+
+    /// What `name` is, without following a symlink.
+    pub(super) fn stat(&self, name: &std::ffi::OsStr) -> io::Result<Stat> {
+        sys::stat_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
+    }
+
+    /// Gives the entry `name` of this folder a second name, the same, in
+    /// `into` (a hard link). A symlink there is linked itself, never
+    /// followed (`linkat` without `AT_SYMLINK_FOLLOW`): check what the new
+    /// name is with [`Folder::stat`] on `into`, which nothing else changes.
+    pub(super) fn link_into(&self, name: &std::ffi::OsStr, into: &Folder) -> io::Result<()> {
+        sys::link_at(&self.fd, name, &into.fd).map_err(|e| with_path(&self.path.join(name), e))
+    }
+
+    /// The id of the disk (file system) the folder is on.
+    pub(super) fn device(&self) -> io::Result<u64> {
+        sys::device(&self.fd).map_err(|e| with_path(&self.path, e))
+    }
+
+    /// How many names a file on this folder's file system may have: 1 or
+    /// less where there are no hard links (e.g. exFAT, FAT).
+    pub(super) fn link_max(&self) -> io::Result<i64> {
+        sys::link_max(&self.fd).map_err(|e| with_path(&self.path, e))
+    }
+
+    /// Linux: the id of the mount the folder is reached through, `None`
+    /// where the system doesn't say (before Linux 5.8). Hard links never
+    /// cross two mounts, even of one file system (a bind mount, as in many
+    /// dev containers), which the disk id alone doesn't show.
+    #[cfg(target_os = "linux")]
+    pub(super) fn mount_id(&self) -> io::Result<Option<u64>> {
+        sys::mount_id(&self.fd).map_err(|e| with_path(&self.path, e))
+    }
+
+    /// Linux: true when the folder's file system has no hard links though
+    /// the system reports a link limit for it (FAT, exFAT: glibc gives a
+    /// default for file systems it doesn't know).
+    #[cfg(target_os = "linux")]
+    pub(super) fn lacks_hard_links(&self) -> io::Result<bool> {
+        sys::lacks_hard_links(&self.fd).map_err(|e| with_path(&self.path, e))
+    }
+}
+
+/// `e`, with `path` in its message.
+#[cfg(unix)]
+fn with_path(path: &Path, e: io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+}
+
 /// Git's id for a blob of `len` bytes read from `content`, in object format
 /// `format` (`sha1` or `sha256`): the hash of `blob <len>\0` and the bytes.
 /// An `InvalidData` error when `content` doesn't hold exactly `len` bytes
@@ -550,12 +673,141 @@ mod sys {
         owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), FOLDER) })
     }
 
+    /// The folder `name` in `parent`, not followed if a symlink, opened for
+    /// lookups only: search permission is enough (`O_SEARCH` on macOS,
+    /// `O_PATH` on Linux; elsewhere read permission is needed).
+    pub(super) fn search_folder_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
+        #[cfg(target_os = "macos")]
+        const SEARCH: libc::c_int = libc::O_SEARCH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        #[cfg(target_os = "linux")]
+        const SEARCH: libc::c_int =
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        const SEARCH: libc::c_int = FOLDER;
+        let name = c_name(name)?;
+        // SAFETY: an open descriptor and a valid C string; checked.
+        let fd = owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), SEARCH) })?;
+        // `O_PATH` with `O_NOFOLLOW` can give a handle on a symlink itself:
+        // only a folder is accepted.
+        let mut st = MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: an open descriptor and room for the result, which is only
+        // read on success.
+        let mode = unsafe {
+            if libc::fstat(fd.as_raw_fd(), st.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            st.assume_init().st_mode
+        };
+        if mode & libc::S_IFMT != libc::S_IFDIR {
+            return Err(io::Error::from_raw_os_error(libc::ENOTDIR));
+        }
+        Ok(fd)
+    }
+
     pub(super) fn open_file_at(parent: &OwnedFd, name: &OsStr) -> io::Result<File> {
         let name = c_name(name)?;
         let flags =
             libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
         // SAFETY: an open descriptor and a valid C string; checked.
         owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) }).map(File::from)
+    }
+
+    pub(super) fn create_folder_at(parent: &OwnedFd, name: &OsStr) -> io::Result<()> {
+        let name = c_name(name)?;
+        // SAFETY: an open descriptor and a valid C string; checked.
+        if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// A hard link `into/name` to `from/name`. Flags 0: a symlink is
+    /// linked itself, never followed (POSIX `linkat`).
+    pub(super) fn link_at(from: &OwnedFd, name: &OsStr, into: &OwnedFd) -> io::Result<()> {
+        let name = c_name(name)?;
+        // SAFETY: open descriptors and a valid C string; checked.
+        let done = unsafe {
+            libc::linkat(
+                from.as_raw_fd(),
+                name.as_ptr(),
+                into.as_raw_fd(),
+                name.as_ptr(),
+                0,
+            )
+        };
+        if done != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::unnecessary_cast)] // The field type differs by system.
+    pub(super) fn device(folder: &OwnedFd) -> io::Result<u64> {
+        let mut st = MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: an open descriptor and room for the result, which is only
+        // read on success.
+        unsafe {
+            if libc::fstat(folder.as_raw_fd(), st.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(st.assume_init().st_dev as u64)
+        }
+    }
+
+    #[allow(clippy::useless_conversion)] // `c_long` is 32 bits on some systems.
+    pub(super) fn link_max(folder: &OwnedFd) -> io::Result<i64> {
+        set_errno(0);
+        // SAFETY: an open descriptor.
+        let max = unsafe { libc::fpathconf(folder.as_raw_fd(), libc::_PC_LINK_MAX) };
+        if max < 0 {
+            let e = io::Error::last_os_error();
+            // -1 with errno untouched: no limit.
+            return match e.raw_os_error() {
+                Some(0) => Ok(i64::MAX),
+                _ => Err(e),
+            };
+        }
+        Ok(i64::from(max))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn mount_id(folder: &OwnedFd) -> io::Result<Option<u64>> {
+        let mut st = MaybeUninit::<libc::statx>::uninit();
+        // SAFETY: an open descriptor, an empty C string (the descriptor
+        // itself, with `AT_EMPTY_PATH`) and room for the result, which is
+        // only read on success.
+        let st = unsafe {
+            if libc::statx(
+                folder.as_raw_fd(),
+                c"".as_ptr(),
+                libc::AT_EMPTY_PATH | libc::AT_SYMLINK_NOFOLLOW,
+                libc::STATX_MNT_ID,
+                st.as_mut_ptr(),
+            ) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            st.assume_init()
+        };
+        Ok((st.stx_mask & libc::STATX_MNT_ID != 0).then_some(st.stx_mnt_id))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::unnecessary_cast)] // The field type differs by system.
+    pub(super) fn lacks_hard_links(folder: &OwnedFd) -> io::Result<bool> {
+        /// `MSDOS_SUPER_MAGIC` (FAT) and `EXFAT_SUPER_MAGIC`, from
+        /// `linux/magic.h`.
+        const NO_HARD_LINKS: [u64; 2] = [0x4d44, 0x2011_bab0];
+        let mut st = MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: an open descriptor and room for the result, which is only
+        // read on success.
+        let st = unsafe {
+            if libc::fstatfs(folder.as_raw_fd(), st.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            st.assume_init()
+        };
+        Ok(NO_HARD_LINKS.contains(&(st.f_type as u64)))
     }
 
     #[allow(clippy::unnecessary_cast)] // The field types differ by system.
@@ -622,8 +874,9 @@ mod sys {
         }
     }
 
-    /// The names in the open folder `folder`, without `.` and `..`.
-    pub(super) fn list(folder: &OwnedFd) -> io::Result<Vec<OsString>> {
+    /// The names in the open folder `folder`, without `.` and `..`; `None`
+    /// as soon as there are more than `at_most`.
+    pub(super) fn list(folder: &OwnedFd, at_most: usize) -> io::Result<Option<Vec<OsString>>> {
         // `fdopendir` takes over the descriptor it is given: a copy, so the
         // folder stays open for `openat`. The copy shares the read
         // position, so the listing starts with a rewind.
@@ -657,13 +910,16 @@ mod sys {
             if entry.is_null() {
                 let e = io::Error::last_os_error();
                 return match e.raw_os_error() {
-                    Some(0) => Ok(names),
+                    Some(0) => Ok(Some(names)),
                     _ => Err(e),
                 };
             }
             // SAFETY: `d_name` is a NUL-terminated name inside the entry.
             let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
             if name != b"." && name != b".." {
+                if names.len() == at_most {
+                    return Ok(None);
+                }
                 names.push(OsString::from_vec(name.to_vec()));
             }
         }

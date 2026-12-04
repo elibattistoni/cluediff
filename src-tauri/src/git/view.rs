@@ -19,11 +19,14 @@
 //!   settings it needs ([`Settings`]).
 //! - Every git call runs with a private git folder ([`View`]): a config
 //!   ClueDiff writes from those settings, copies of `HEAD`, the refs,
-//!   `shallow` and `info/exclude`, and on Unix the objects through links to
-//!   the repository's object folders, so git never reads the repository's
-//!   `objects/info/alternates` (on Windows, which has no links without admin
-//!   rights, git reads the object folder itself, checked just before). A
-//!   repository that borrows objects through alternates is refused.
+//!   `shallow` and `info/exclude`, and on Unix the object folders as private
+//!   folders of hard links to the files checked ([`link_objects`]), so git
+//!   never reads the repository's `objects/info/alternates`, and a file
+//!   swapped afterwards no longer reaches git. Where hard links can't be
+//!   made (another disk), the view links the repository's folders; on
+//!   Windows, which has no links without admin rights, git reads the object
+//!   folder itself, checked just before. A repository that borrows objects
+//!   through alternates is refused.
 //! - Nothing copied or linked leads outside the repository: the metadata
 //!   folders (`refs`, `reftable`, `info`, `objects/info`, `worktrees`) must
 //!   be real folders, not links; a reftable manifest (`tables.list`) may
@@ -35,6 +38,8 @@
 //! repository's objects and the worktree's files. The user's `includeIf
 //! "gitdir:…"` rules no longer match, since git sees the private folder.
 
+#[cfg(unix)]
+use super::disk::{Folder, Kind};
 use super::runner::Git;
 use super::temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
 use std::ffi::OsString;
@@ -50,6 +55,10 @@ const MAX_SMALL_FILE: u64 = 1024 * 1024;
 /// Most refs copied (loose ref files and folders), so a repository with
 /// millions of crafted ref files can't fill the disk or stall the copy.
 const MAX_REF_FILES: usize = 200_000;
+/// Most object files and folders hard-linked into one view (Unix), so a
+/// store of millions of loose objects can't fill memory or stall the view.
+/// Git packs loose objects itself long before (`gc.auto`, about 6,700).
+const MAX_OBJECT_FILES: usize = 200_000;
 /// Deepest ref folder copied.
 const MAX_REF_DEPTH: usize = 64;
 /// Most bytes copied into one view (`HEAD`, refs, reftable tables,
@@ -63,9 +72,14 @@ const MAX_COPY_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) struct Budget {
     pub max_files: usize,
     pub max_bytes: u64,
+    /// Unix: object files are hard-linked (on Windows git reads them).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub max_objects: usize,
     pub deadline: Instant,
     files: usize,
     bytes: u64,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    objects: usize,
 }
 
 impl Budget {
@@ -73,9 +87,11 @@ impl Budget {
         Self {
             max_files: MAX_REF_FILES,
             max_bytes: MAX_COPY_BYTES,
+            max_objects: MAX_OBJECT_FILES,
             deadline,
             files: 0,
             bytes: 0,
+            objects: 0,
         }
     }
 
@@ -88,6 +104,34 @@ impl Budget {
             return Err(format!("{}: too many files to copy", path.display()));
         }
         Ok(())
+    }
+
+    /// Counts one more object file or folder at `path`; an error past the
+    /// deadline or the object limit.
+    #[cfg(unix)]
+    fn object(&mut self, path: &Path) -> Result<(), String> {
+        self.in_time(path)?;
+        self.objects += 1;
+        if self.objects > self.max_objects {
+            return Err(self.too_many_objects(path));
+        }
+        Ok(())
+    }
+
+    /// How many more object files or folders [`Budget::object`] still
+    /// counts.
+    #[cfg(unix)]
+    fn objects_left(&self) -> usize {
+        self.max_objects.saturating_sub(self.objects)
+    }
+
+    #[cfg(unix)]
+    fn too_many_objects(&self, path: &Path) -> String {
+        format!(
+            "{}: more than {} object files; run `git gc` in the repository to pack them",
+            path.display(),
+            self.max_objects
+        )
     }
 
     fn in_time(&self, path: &Path) -> Result<(), String> {
@@ -776,9 +820,13 @@ impl View {
     /// Builds the private view of `repo`'s git folder, copying within
     /// `budget` (also used by the worktree folders added later).
     pub(crate) fn of(repo: &Repo, mut budget: Budget) -> Result<Self, String> {
+        #[cfg(test)]
+        VIEWS_BUILT.with(|built| built.set(built.get() + 1));
         let location = &repo.location;
         let settings = &repo.settings;
-        let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
+        let private = private_dir()?;
+        outside_repository(&private, location)?;
+        let tmp = TempDir::new_in(&private, SNAPSHOT_PREFIX)
             .map_err(|e| format!("temporary folder: {e}"))?;
         let common = tmp.path().join("common");
         create_dir(&common)?;
@@ -828,11 +876,12 @@ impl View {
         create_dir(&common.join("objects"))?;
         create_dir(&common.join("objects").join("info"))?;
         #[cfg(unix)]
-        for name in &folders {
-            let to = common.join("objects").join(name);
-            std::os::unix::fs::symlink(objects.join(name), &to)
-                .map_err(|e| format!("{}: {e}", to.display()))?;
-        }
+        link_objects(
+            &location.common,
+            &folders,
+            &common.join("objects"),
+            &mut budget,
+        )?;
         #[cfg(not(unix))]
         let _ = folders;
 
@@ -936,6 +985,273 @@ impl View {
     pub(crate) fn bytes_used(&self) -> u64 {
         self.budget.lock().unwrap().bytes_used()
     }
+
+    /// The view's own object folder.
+    #[cfg(all(test, unix))]
+    pub(crate) fn private_objects(&self) -> PathBuf {
+        self.common.join("objects")
+    }
+}
+
+/// How the view reaches the repository's object folders (Unix).
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ObjectLinks {
+    /// Private folders holding hard links to the object files: a file the
+    /// agent swaps afterwards no longer changes what git reads.
+    Files,
+    /// Symlinks to the repository's own folders, where hard links can't be
+    /// made (another disk, or a file system without them): git reads the
+    /// live folders, checked just before (see the README's open points).
+    Folders,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how many views were started on this thread.
+    pub(crate) static VIEWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    /// Tests: views built on this thread act as if hard links were
+    /// impossible.
+    pub(crate) static NO_HARD_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Gives the view's object folder `to` the repository's object folders
+/// `folders` (checked by [`object_folders`]) of `<common>/objects`.
+///
+/// `common` (canonical, so free of symlinks when the repository was found)
+/// is opened one part at a time from `/` without following a symlink, and
+/// `objects` relative to it: a `.git`, a folder above it (e.g. the
+/// superproject's `.git/modules` of a submodule) or `objects` the agent
+/// swapped for a symlink since (to another repository on the same disk, or
+/// to one elsewhere to force the folder links) fails instead. An `objects`
+/// on another disk than its git folder (something mounted there) is
+/// refused too.
+///
+/// Where hard links can be made, each folder is a private one of hard links
+/// to the files the repository's folder holds, made relative to folder
+/// handles without following a symlink. Each new name is then checked to be
+/// a regular file: it sits in the private folder, which nothing else
+/// changes, so this check holds for as long as git reads it. A file the
+/// agent swaps between the listing and the link is caught there; one it
+/// swaps after it no longer matters.
+///
+/// Whether hard links are used depends only on the two disks, never on a
+/// single file: a file that can't be linked is an error, never a reason to
+/// fall back to the live folders (an agent could make one fail on purpose).
+#[cfg(unix)]
+fn link_objects(
+    common: &Path,
+    folders: &[String],
+    to: &Path,
+    budget: &mut Budget,
+) -> Result<ObjectLinks, String> {
+    let fail = |e: io::Error| e.to_string();
+    let git_folder = Folder::open_without_links(common).map_err(fail)?;
+    let from = git_folder
+        .folder(std::ffi::OsStr::new("objects"))
+        .map_err(fail)?;
+    if from.device().map_err(fail)? != git_folder.device().map_err(fail)? {
+        return Err(format!(
+            "{}: on another disk than its git folder; ClueDiff doesn't open such repositories",
+            from.path().display()
+        ));
+    }
+    let into = Folder::open(to).map_err(fail)?;
+    let how = object_links(&from, &into).map_err(fail)?;
+    for name in folders {
+        match how {
+            ObjectLinks::Files => {
+                let name = std::ffi::OsStr::new(name);
+                let source = from.folder(name).map_err(fail)?;
+                let copy = into.create_folder(name).map_err(fail)?;
+                let depth = if name == "pack" { 1 } else { 0 };
+                link_files(&source, &copy, depth, budget)?;
+            }
+            ObjectLinks::Folders => {
+                let link = to.join(name);
+                std::os::unix::fs::symlink(from.path().join(name), &link)
+                    .map_err(|e| format!("{}: {e}", link.display()))?;
+            }
+        }
+    }
+    Ok(how)
+}
+
+/// What decides between hard links and folder links: facts about the two
+/// disks only, never about one file.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+struct Disks {
+    /// Both folders are on one file system (`st_dev`).
+    same_device: bool,
+    /// The repository's file system's link limit (`_PC_LINK_MAX`).
+    link_max: i64,
+    /// Linux: both are reached through one mount; `None` where the system
+    /// doesn't say.
+    same_mount: Option<bool>,
+    /// Linux: a file system known to have no hard links (FAT, exFAT).
+    no_hard_links: bool,
+}
+
+/// Hard links where both folders are on one disk that has them (on Linux,
+/// reached through one mount, as far as the system says).
+#[cfg(unix)]
+fn object_links(from: &Folder, into: &Folder) -> io::Result<ObjectLinks> {
+    #[cfg(test)]
+    if NO_HARD_LINKS.with(std::cell::Cell::get) {
+        return Ok(ObjectLinks::Folders);
+    }
+    if from.device()? != into.device()? {
+        return Ok(ObjectLinks::Folders);
+    }
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut disks = Disks {
+        same_device: true,
+        link_max: from.link_max()?,
+        same_mount: None,
+        no_hard_links: false,
+    };
+    #[cfg(target_os = "linux")]
+    {
+        // A system that refuses the query (some sandboxes block `statx`)
+        // says nothing: the disk id decides, and a link that then fails is
+        // an error, never the live store.
+        if let (Ok(Some(theirs)), Ok(Some(ours))) = (from.mount_id(), into.mount_id()) {
+            disks.same_mount = Some(theirs == ours);
+        }
+        disks.no_hard_links = from.lacks_hard_links()?;
+    }
+    Ok(choose_links(disks))
+}
+
+#[cfg(unix)]
+fn choose_links(disks: Disks) -> ObjectLinks {
+    let linkable = disks.same_device
+        && disks.link_max > 1
+        && disks.same_mount != Some(false)
+        && !disks.no_hard_links;
+    if linkable {
+        ObjectLinks::Files
+    } else {
+        ObjectLinks::Folders
+    }
+}
+
+/// Hard links in `into` to every file of `from` and, `depth` levels down,
+/// of its real folders (see [`link_objects`]), each checked to be a regular
+/// file once linked.
+///
+/// The links give the repository's object files a second name. Object
+/// files never go through [`one_name`] (nor [`read_small`] or
+/// [`open_regular`], which use it): only git reads them. Keep it so, or
+/// these links would make ClueDiff refuse the repository.
+#[cfg(unix)]
+fn link_files(
+    from: &Folder,
+    into: &Folder,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<(), String> {
+    let fail = |e: io::Error| e.to_string();
+    // At most what the budget still counts: past that it fails anyway.
+    let Some(names) = from.list(budget.objects_left()).map_err(fail)? else {
+        return Err(budget.too_many_objects(from.path()));
+    };
+    for name in names {
+        let shown = from.path().join(&name);
+        budget.object(&shown)?;
+        if depth > 0 && from.stat(&name).map_err(fail)?.kind == Kind::Folder {
+            // Opened without following: one swapped for a link fails.
+            let inner = from.folder(&name).map_err(fail)?;
+            let copy = into.create_folder(&name).map_err(fail)?;
+            link_files(&inner, &copy, depth - 1, budget)?;
+            continue;
+        }
+        from.link_into(&name, into)
+            .map_err(|e| format!("can't give git a hard link to an object file: {e}"))?;
+        if into.stat(&name).map_err(fail)?.kind != Kind::File {
+            return Err(not_plain(&shown));
+        }
+    }
+    Ok(())
+}
+
+/// The error for an entry of the object store that isn't a regular file.
+fn not_plain(path: &Path) -> String {
+    format!(
+        "{}: not a regular file; ClueDiff reads only plain files in the object store",
+        path.display()
+    )
+}
+
+/// Refuses a repository that holds ClueDiff's private folder `private`,
+/// e.g. one whose worktree is the home folder (holding `~/.cache`): the
+/// agent could change the view, or a snapshot, while git reads it. The
+/// repository's folders are its worktree, its git folders and, for a git
+/// folder named `.git`, the folder holding it (the main worktree, even when
+/// `.git` itself or a linked worktree was opened).
+///
+/// On Unix `private` is the resolved path [`private_dir`] gives. Its
+/// folders are looked up without following a symlink: one found there, or
+/// at a repository folder, is a part swapped since (an agent can't win a
+/// race by pointing a part elsewhere during the check), and a lookup that
+/// fails is an error. Folders are compared by identity (disk and file id),
+/// not by path: one folder can have two resolved paths (macOS firmlinks:
+/// `/Users/…` and `/System/Volumes/Data/Users/…`).
+pub(crate) fn outside_repository(private: &Path, location: &Location) -> Result<(), String> {
+    let main_worktree = location
+        .common
+        .parent()
+        .filter(|_| location.common.file_name() == Some(".git".as_ref()));
+    let holders = location
+        .worktree
+        .as_deref()
+        .into_iter()
+        .chain(main_worktree)
+        .chain([location.git_dir.as_path(), location.common.as_path()]);
+    #[cfg(unix)]
+    let (private, holds) = {
+        use std::os::unix::fs::MetadataExt;
+        let id = |folder: &Path| -> Result<(u64, u64), String> {
+            let meta =
+                fs::symlink_metadata(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "{}: changed while being checked; try again",
+                    folder.display()
+                ));
+            }
+            Ok((meta.dev(), meta.ino()))
+        };
+        let above = private.ancestors().map(id).collect::<Result<Vec<_>, _>>()?;
+        let holds = move |holder: &Path| id(holder).map(|holder| above.contains(&holder));
+        (private.to_path_buf(), holds)
+    };
+    #[cfg(not(unix))]
+    let (private, holds) = {
+        let private =
+            fs::canonicalize(private).map_err(|e| format!("{}: {e}", private.display()))?;
+        let inside = private.clone();
+        (private, move |holder: &Path| -> Result<bool, String> {
+            Ok(inside.starts_with(holder))
+        })
+    };
+    for holder in holders {
+        if holds(holder)? {
+            return Err(format!(
+                "ClueDiff keeps its private files in {}, inside this repository ({}), \
+                 where the agent could change them; ClueDiff doesn't open such repositories \
+                 (on Linux, set XDG_CACHE_HOME to a folder outside it)",
+                private.display(),
+                holder.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The repository's object folder, checked: a real folder (not a symlink),
@@ -980,9 +1296,10 @@ fn objects_folder(common: &Path, budget: &Budget) -> Result<PathBuf, String> {
 /// git open a file outside the store (a FIFO stalls it, another
 /// repository's objects appear). Each is looked up by the exact name git
 /// opens, so on a volume that ignores letter case a `Pack` link is found
-/// too. On Unix the view links these folders; on Windows git reads them in
-/// place. (A file swapped for a link after this check is the race of
-/// reading files folder by folder, see the README.)
+/// too. On Unix the view then hard-links their files, each checked again
+/// once linked (see [`link_objects`]); where it links the folders
+/// themselves, or on Windows where git reads them in place, a file swapped
+/// for a link after this check is still followed (see the README).
 fn object_folders(objects: &Path, budget: &Budget) -> Result<Vec<String>, String> {
     let names = std::iter::once("pack".to_owned()).chain((0..=255u8).map(|n| format!("{n:02x}")));
     let mut folders = Vec::new();
@@ -1018,10 +1335,7 @@ fn check_plain(dir: &Path, depth: usize, budget: &Budget) -> Result<(), String> 
             check_plain(&path, depth - 1, budget)?;
             continue;
         }
-        return Err(format!(
-            "{}: not a regular file; ClueDiff reads only plain files in the object store",
-            path.display()
-        ));
+        return Err(not_plain(&path));
     }
     Ok(())
 }
@@ -1134,5 +1448,318 @@ pub(crate) fn git_text(path: &Path) -> String {
         plain.replace('\\', "/")
     } else {
         text.into_owned()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+    use std::time::Duration;
+
+    /// `link_files` from a folder holding only `make("entry")` into a new
+    /// folder.
+    fn link_one(make: impl FnOnce(&Path)) -> (TempDir, Result<(), String>) {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let (from, into) = (tmp.path().join("from"), tmp.path().join("into"));
+        fs::create_dir(&from).unwrap();
+        fs::create_dir(&into).unwrap();
+        make(&from.join("entry"));
+        let mut budget = Budget::new(Instant::now() + Duration::from_secs(60));
+        let (from, into) = (Folder::open(&from).unwrap(), Folder::open(&into).unwrap());
+        let linked = link_files(&from, &into, 0, &mut budget);
+        (tmp, linked)
+    }
+
+    /// A regular file gets a second name in the private folder.
+    #[test]
+    fn links_a_regular_file() {
+        let (tmp, linked) = link_one(|at| fs::write(at, "object").unwrap());
+        linked.unwrap();
+        let theirs = fs::symlink_metadata(tmp.path().join("from/entry")).unwrap();
+        let ours = fs::symlink_metadata(tmp.path().join("into/entry")).unwrap();
+        assert_eq!(ours.ino(), theirs.ino());
+    }
+
+    /// An entry that is a symlink or a FIFO when it is linked (swapped after
+    /// `object_folders` checked it) is caught by the check of the new name.
+    #[test]
+    fn refuses_a_link_to_anything_but_a_regular_file() {
+        let (_tmp, linked) = link_one(|at| std::os::unix::fs::symlink("/etc/hosts", at).unwrap());
+        assert!(linked.unwrap_err().contains("not a regular file"));
+        let (_tmp, linked) = link_one(|at| {
+            use std::os::unix::ffi::OsStrExt;
+            let name = std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap();
+            // SAFETY: a valid C string.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        });
+        assert!(linked.unwrap_err().contains("not a regular file"));
+    }
+
+    fn budget() -> Budget {
+        Budget::new(Instant::now() + Duration::from_secs(60))
+    }
+
+    /// A git folder `<root>/<name>` holding the loose object `ab/cdef` and
+    /// a pack folder with a `multi-pack-index.d` folder, and an empty
+    /// private object folder `<root>/view-<name>`.
+    fn store(root: &Path, name: &str) -> (PathBuf, PathBuf) {
+        let common = root.join(name);
+        let objects = common.join("objects");
+        fs::create_dir_all(objects.join("ab")).unwrap();
+        fs::create_dir_all(objects.join("pack/multi-pack-index.d")).unwrap();
+        fs::write(objects.join("ab/cdef"), "object").unwrap();
+        fs::write(objects.join("pack/multi-pack-index.d/x.midx"), "index").unwrap();
+        let view = root.join(format!("view-{name}"));
+        fs::create_dir(&view).unwrap();
+        (common, view)
+    }
+
+    fn folders() -> Vec<String> {
+        vec!["ab".to_owned(), "pack".to_owned()]
+    }
+
+    /// A git folder swapped for a symlink after it was checked (here, to
+    /// another repository's on the same disk) is refused, not followed.
+    #[test]
+    fn refuses_a_git_folder_swapped_for_a_link() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let (theirs, _) = store(&root, "other");
+        let (common, view) = store(&root, "repo");
+        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        assert_eq!(linked, Ok(ObjectLinks::Files), "sanity");
+        let (common, view) = store(&root, "swapped");
+        fs::remove_dir_all(&common).unwrap();
+        std::os::unix::fs::symlink(&theirs, &common).unwrap();
+        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        assert!(linked.is_err(), "{linked:?}");
+        assert!(!view.join("ab").exists());
+    }
+
+    /// The object folder, a fan-out folder or a `pack` folder swapped for a
+    /// symlink after `object_folders` checked it is refused, not followed.
+    #[test]
+    fn refuses_object_folders_swapped_for_links() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let elsewhere = root.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("cdef"), "not an object").unwrap();
+        for (n, swapped) in ["objects", "objects/ab", "objects/pack/multi-pack-index.d"]
+            .into_iter()
+            .enumerate()
+        {
+            let (common, view) = store(&root, &format!("repo-{n}"));
+            let linked = link_objects(&common, &folders(), &view, &mut budget());
+            assert_eq!(linked, Ok(ObjectLinks::Files), "sanity");
+            let view = root.join(format!("view-again-{n}"));
+            fs::create_dir(&view).unwrap();
+            fs::remove_dir_all(common.join(swapped)).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, common.join(swapped)).unwrap();
+            let linked = link_objects(&common, &folders(), &view, &mut budget());
+            assert!(linked.is_err(), "{swapped}: {linked:?}");
+        }
+    }
+
+    /// A folder with more entries than the budget still counts is refused
+    /// without listing them all.
+    #[test]
+    fn stops_listing_at_the_file_limit() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let from = tmp.path().join("from");
+        fs::create_dir(&from).unwrap();
+        for i in 0..3 {
+            fs::write(from.join(i.to_string()), "").unwrap();
+        }
+        let folder = Folder::open(&from).unwrap();
+        assert_eq!(folder.list(3).unwrap().map(|names| names.len()), Some(3));
+        assert_eq!(folder.list(2).unwrap(), None);
+        let into = |name: &str| {
+            fs::create_dir(tmp.path().join(name)).unwrap();
+            Folder::open(&tmp.path().join(name)).unwrap()
+        };
+        let mut small = budget();
+        small.max_objects = 2;
+        let err = link_files(&folder, &into("small"), 0, &mut small).unwrap_err();
+        assert!(
+            err.contains("more than 2 object files; run `git gc`"),
+            "{err}"
+        );
+        // Object files have a limit of their own: the refs' doesn't count.
+        let mut no_refs_left = budget();
+        no_refs_left.max_files = 0;
+        link_files(&folder, &into("separate"), 0, &mut no_refs_left).unwrap();
+    }
+
+    /// A folder above the git folder swapped for a symlink after the
+    /// repository was found (here `meta` of a git folder at `meta/git`, as
+    /// for a submodule's in `.git/modules`) is refused, not followed.
+    #[test]
+    fn refuses_a_folder_above_the_git_folder_swapped_for_a_link() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        // Another repository's real git folder, at `elsewhere/git`.
+        fs::create_dir(root.join("elsewhere")).unwrap();
+        store(&root.join("elsewhere"), "git");
+        fs::create_dir(root.join("meta")).unwrap();
+        let (common, view) = store(&root.join("meta"), "git");
+        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        assert_eq!(linked, Ok(ObjectLinks::Files), "sanity");
+        // `meta` swapped for a symlink: `meta/git` is now that real folder.
+        fs::rename(root.join("meta"), root.join("meta-old")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join("meta")).unwrap();
+        let view = root.join("view-again");
+        fs::create_dir(&view).unwrap();
+        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        assert!(linked.is_err(), "{linked:?}");
+    }
+
+    /// Each fact about the disks can rule out hard links on its own; a
+    /// mount the system doesn't report doesn't.
+    #[test]
+    fn hard_links_need_every_fact_about_the_disks() {
+        let linkable = Disks {
+            same_device: true,
+            link_max: 65_000,
+            same_mount: Some(true),
+            no_hard_links: false,
+        };
+        assert_eq!(choose_links(linkable), ObjectLinks::Files);
+        let unknown_mount = Disks {
+            same_mount: None,
+            ..linkable
+        };
+        assert_eq!(choose_links(unknown_mount), ObjectLinks::Files);
+        for disks in [
+            Disks {
+                same_device: false,
+                ..linkable
+            },
+            Disks {
+                link_max: 1,
+                ..linkable
+            },
+            Disks {
+                same_mount: Some(false),
+                ..linkable
+            },
+            Disks {
+                no_hard_links: true,
+                ..linkable
+            },
+        ] {
+            assert_eq!(choose_links(disks), ObjectLinks::Folders, "{disks:?}");
+        }
+    }
+
+    /// Hard links between folders of one disk; folder links across disks.
+    #[test]
+    fn hard_links_only_within_one_disk() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let ours = Folder::open(tmp.path()).unwrap();
+        assert_eq!(object_links(&ours, &ours).unwrap(), ObjectLinks::Files);
+        // `/dev` is a file system of its own on macOS and Linux.
+        let elsewhere = Folder::open(Path::new("/dev")).unwrap();
+        assert_eq!(
+            object_links(&elsewhere, &ours).unwrap(),
+            ObjectLinks::Folders
+        );
+    }
+
+    /// A home folder `<root>/home` with a git folder, a private folder
+    /// `home/.cache/cluediff` inside it, and its location.
+    fn home_repository(root: &Path) -> (PathBuf, PathBuf, Location) {
+        let home = root.join("home");
+        let private = home.join(".cache/cluediff");
+        fs::create_dir_all(&private).unwrap();
+        fs::create_dir(home.join(".git")).unwrap();
+        let location = Location {
+            worktree: Some(home.clone()),
+            git_dir: home.join(".git"),
+            common: home.join(".git"),
+        };
+        (home, private, location)
+    }
+
+    /// A repository that holds the private folder is refused, also when its
+    /// `.git` was opened directly (no worktree known); one that doesn't is
+    /// accepted.
+    #[test]
+    fn refuses_a_repository_holding_the_private_folder() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let (home, private, location) = home_repository(&root);
+        let err = outside_repository(&private, &location).unwrap_err();
+        assert!(err.contains("inside this repository"), "{err}");
+        let git_folder_only = Location {
+            worktree: None,
+            ..location
+        };
+        let err = outside_repository(&private, &git_folder_only).unwrap_err();
+        assert!(err.contains(&format!("({})", home.display())), "{err}");
+        let elsewhere = root.join("private");
+        fs::create_dir(&elsewhere).unwrap();
+        outside_repository(&elsewhere, &git_folder_only).unwrap();
+        // A repository folder that can't be looked up is an error.
+        let gone = Location {
+            worktree: Some(root.join("gone")),
+            git_dir: root.join("gone/.git"),
+            common: root.join("gone/.git"),
+        };
+        assert!(outside_repository(&elsewhere, &gone).is_err());
+    }
+
+    /// A folder of the private folder's path that the agent points outside
+    /// the repository while the check runs is refused, not followed (the
+    /// path the folder is then used at would lead back inside).
+    #[test]
+    fn refuses_a_private_folder_path_swapped_during_the_check() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let (home, private, location) = home_repository(&root);
+        fs::create_dir_all(root.join("outside/cluediff")).unwrap();
+        fs::rename(home.join(".cache"), home.join(".cache-real")).unwrap();
+        std::os::unix::fs::symlink(root.join("outside"), home.join(".cache")).unwrap();
+        let err = outside_repository(&private, &location).unwrap_err();
+        assert!(err.contains("changed while being checked"), "{err}");
+    }
+
+    /// The repository named by another spelling of its path, here another
+    /// letter case on a disk that ignores it: still found, by identity.
+    #[test]
+    fn finds_the_repository_under_another_spelling() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let (_, private, _) = home_repository(&root);
+        let other = root.join("HOME");
+        if !other.exists() {
+            return; // A disk that tells letter case apart.
+        }
+        let spelled = Location {
+            worktree: Some(other.clone()),
+            git_dir: other.join(".git"),
+            common: other.join(".git"),
+        };
+        let err = outside_repository(&private, &spelled).unwrap_err();
+        assert!(err.contains("inside this repository"), "{err}");
+    }
+
+    /// A folder on the way to the git folder that can be searched but not
+    /// listed (mode 0111) doesn't stop the view, as it doesn't stop git.
+    #[test]
+    fn walks_through_a_folder_it_cannot_list() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let locked = root.join("locked");
+        fs::create_dir(&locked).unwrap();
+        let (common, _) = store(&locked, "repo");
+        let view = root.join("view");
+        fs::create_dir(&view).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o111)).unwrap();
+        let linked = link_objects(&common, &folders(), &view, &mut budget());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(linked, Ok(ObjectLinks::Files));
     }
 }

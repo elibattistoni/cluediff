@@ -108,7 +108,7 @@ git 2.54.0, from commit `62030f7` plus this build's changes:
 | Command | What it runs |
 | --- | --- |
 | `npm test` | Frontend tests (Vitest). |
-| `npm run test:rust` | Rust tests (`cargo test`). They need `git` installed; they build sample repos in the system temp folder. |
+| `npm run test:rust` | Rust tests (`cargo test`). They need `git` installed; they build sample repos in the system temp folder (those that test hard links in ClueDiff's private folder, on its disk), and ClueDiff's private folder in the user's cache folder (see "Temporary folders"). |
 | `npm run build` | Type check and frontend build. |
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
@@ -186,13 +186,35 @@ Decisions:
   `core.precomposeUnicode`, `core.ignoreCase`). Every git call then runs with a private
   git folder: a config ClueDiff writes from those settings, copies of `HEAD`, the refs
   (loose, packed or reftable), the reflogs (for `HEAD@{1}`), `shallow` and
-  `info/exclude`, and on Unix links to the
-  repository's object folders (`00`…`ff`, `pack`), so git never reads its
-  `info/alternates`. Windows has no links without admin rights: git reads the object folder
-  itself, checked just before. A repository that borrows objects through alternates is
-  refused, and so is one with a format version or extension ClueDiff doesn't know (or a
-  version-1 extension in a version-0 repository, as git does). Nothing copied or linked
-  leads outside the repository: the metadata folders (`refs`, `reftable`, `info`,
+  `info/exclude`, and on Unix the repository's object folders (`00`…`ff`, `pack`) as
+  private folders of hard links to their files, so git never reads its `info/alternates`,
+  and a loose object or pack an agent swaps for a link or a FIFO once the view is built no
+  longer reaches git: the private name still leads to the file that was checked. Each link
+  is made relative to folder handles, opened one path part at a time from `/` without
+  following a symlink (a `.git`, a folder above it such as a submodule's `.git/modules`,
+  `objects` or an object folder swapped for a link since fails), then checked to be a
+  regular file. On the way down the handles need only search permission, as a path does
+  (`O_SEARCH` on macOS, `O_PATH` on Linux). An `objects` on another disk than its git
+  folder is refused. A folder is
+  listed only up to the object-file limit (200,000 per request; past it, `git gc` packs
+  them). Hard links stay on one disk: for a repository on another disk than ClueDiff's
+  private folder (on Linux, another mount: a bind mount of the same disk refuses them
+  too), or on one without hard links (exFAT, FAT), the view links the repository's object
+  folders instead, checked just before (see "Still open" below). That choice depends only
+  on the disks, never on one file: a file that can't be linked is an error. A repository
+  that holds ClueDiff's private folder (e.g. one whose worktree is the home folder), or a
+  compared worktree that holds it, is refused: the agent could change the view. Its
+  folders include the one holding a git folder named `.git`, so opening `.git` itself
+  doesn't skip the worktree, and compared worktrees are checked before git runs. Folders
+  are compared by disk and file id, since one folder can have two resolved paths (macOS
+  firmlinks), and the private folder's path is looked up without following a symlink: a
+  part the agent points elsewhere during the check is refused. Windows has no links
+  without admin rights:
+  git reads the object folder itself, checked just before. A repository that borrows
+  objects through alternates is refused, and so is one with a format version or
+  extension ClueDiff doesn't know (or a version-1 extension in a version-0 repository,
+  as git does). Nothing copied or linked leads outside the repository: the metadata
+  folders (`refs`, `reftable`, `info`,
   `objects/info`, `worktrees`) must be real folders, not links; a reftable manifest
   (`tables.list`) may name only plain table files (git opens each name relative to the
   folder, so `../x` would lead outside), and the view writes its own; every entry of the
@@ -210,10 +232,15 @@ Decisions:
   untracked files of a compared worktree are named with that worktree's
   `core.precomposeUnicode` and `core.ignoreCase`. Git never scans a worktree for
   untracked files (see "Untracked files"), so it never looks inside a nested `.git`.
-  Still open: a checked loose object or pack that an agent swaps for a link while the
-  review runs (git follows links in the live object store), and a drive that stops
-  answering in the middle of a copy (a system call that never returns outlives the
-  deadline).
+  Hard-linking costs about 0.33 ms per object file on APFS, for each request (5,013
+  loose objects: 1.7 s per view, against 52 ms with folder links; `cargo test --release
+  -- --ignored --nocapture view_cost`); packs are a few files each. Still open: where the
+  view falls back to folder links (another disk, no hard links) or on Windows, a checked
+  loose object or pack that an agent swaps for a link while the review runs (git follows
+  links in the live object store); an agent that can mount a file system (a disk image
+  on macOS, FUSE on Linux) over a folder above the git folder can force that fallback; and a drive that stops
+  answering in the middle of a
+  copy (a system call that never returns outlives the deadline).
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
@@ -336,9 +363,18 @@ Decisions:
   makes, without the repository's attributes (`binary`, `-diff`): those are the
   repository's to set, and an agent could use them to keep a text change out of the diff.
   The file list has no binary flag of its own.
-- **Temporary folders** live in one private folder per user in the system temp folder
-  (`cluediff-<uid>` on Unix, where ClueDiff uses it only if it belongs to the user and is
-  closed to others). A snapshot folder lives as long as its comparison is kept (see the
+- **Temporary folders** live in one private folder per user: `cluediff-<uid>` in the
+  user's cache folder on Unix (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or
+  `~/.cache` elsewhere; the system temp folder without a home folder, or when that path
+  holds a `:` or a newline, which git can't take in a list of folders or paths),
+  `cluediff` in the temp folder on Windows, which must be free of them too (`;` there).
+  ClueDiff resolves its path once, checks the resolved path for those characters (a
+  cache folder reached through a link to such a path falls back to the temp folder) and
+  uses only that path. ClueDiff uses it only if it
+  belongs to the user and is closed to
+  others. The cache folder is usually on the same disk as the user's repositories, so a
+  view can hard-link their object files; the system temp folder is in memory on many
+  Linux systems. A snapshot folder lives as long as its comparison is kept (see the
   previews above) and is deleted when it is dropped, also on errors. Each preview marks
   it as used (an `in-use` file's time). Quitting the app drops every kept comparison
   (`RunEvent::Exit` in `lib.rs`, on the main thread). This cleanup is best effort: a
@@ -493,7 +529,11 @@ The git core is a prototype:
 - A repository copied with hard links (`cp -al`, `rsync --link-dest`, some backup
   tools) can't be compared: its git metadata has more than one name, which ClueDiff
   refuses. `git clone --local` is fine: it hard-links only object files, which ClueDiff
-  never reads itself.
+  never reads itself. For the same reason, an object file that is also a name for a file
+  outside the repository is still given to git: an agent can hard-link another
+  repository's object file on the same disk into the object store, and git reads it like
+  its own (only a valid git object is readable this way; on macOS, even one the agent
+  can't read itself).
 - On Unix, a FIFO named `.gitignore` in the worktree blocks `git check-ignore` until its
   deadline (git opens ignore files without following symlinks, but waits on a FIFO): the
   comparison fails after 2 minutes. Nothing outside the worktree is read.

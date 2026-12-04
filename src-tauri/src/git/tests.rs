@@ -7,6 +7,9 @@
 
 use super::runner::*;
 use super::temp::*;
+#[cfg(unix)]
+use super::view::NO_HARD_LINKS;
+use super::view::VIEWS_BUILT;
 use super::*;
 use std::ffi::OsStr;
 use std::process::Command;
@@ -93,7 +96,17 @@ fn file_url(path: &Path) -> String {
 }
 
 fn sample() -> Sample {
-    let tmp = TempDir::new("cluediff-test").unwrap();
+    sample_in(TempDir::new("cluediff-test").unwrap())
+}
+
+/// A sample on the private folder's disk, where the view can hard-link its
+/// objects (the temp folder may be on another one, e.g. in memory on Linux).
+#[cfg(unix)]
+fn sample_on_private_disk() -> Sample {
+    sample_in(TempDir::new_in(&private_dir().unwrap(), "test").unwrap())
+}
+
+fn sample_in(tmp: TempDir) -> Sample {
     let root = fs::canonicalize(tmp.path()).unwrap();
     let repo = root.join("repo");
     let agent = root.join("agent");
@@ -2516,7 +2529,10 @@ fn refuses_a_tree_that_lists_a_path_twice() {
 }
 
 /// The repository can put other bytes under a listed object id (git doesn't
-/// check content against ids when reading): the preview refuses them.
+/// check content against ids when reading): the preview refuses them. The
+/// object is rewritten in place, the same file, which the view's hard link
+/// still reaches (a file swapped for another one no longer does, see
+/// `a_swapped_object_file_never_reaches_git`).
 #[test]
 fn previews_refuse_content_that_does_not_match_its_object_id() {
     let s = sample();
@@ -2524,13 +2540,12 @@ fn previews_refuse_content_that_does_not_match_its_object_id() {
     let object = |oid: &str| s.repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
     let listed = setup_git(&s.repo, &["rev-parse", "feature:a.txt"]);
     let forged = blob(&s.repo, "forged\n");
-    // Loose objects are read-only; Windows won't remove a read-only file.
+    // Loose objects are read-only; Windows won't write a read-only file.
     let mut writable = fs::metadata(object(&listed)).unwrap().permissions();
     #[allow(clippy::permissions_set_readonly_false)]
     writable.set_readonly(false);
     fs::set_permissions(object(&listed), writable).unwrap();
-    fs::remove_file(object(&listed)).unwrap();
-    fs::copy(object(&forged), object(&listed)).unwrap();
+    fs::write(object(&listed), fs::read(object(&forged)).unwrap()).unwrap();
     assert_eq!(
         setup_git(&s.repo, &["cat-file", "blob", &listed]),
         "forged",
@@ -3074,9 +3089,10 @@ enum Plant {
 
 /// Puts the bytes of the repository's loose object `decoy` under the id
 /// `target`, as an agent could: git doesn't check that an object's content
-/// matches its id when it reads it. A loose plant replaces any loose
-/// object `target`; a packed one gets a pack whose index lists the decoy
-/// under `target` (SHA-1 repositories).
+/// matches its id when it reads it. A loose plant rewrites any loose
+/// object `target` in place (the same file, so a view built before reads
+/// it too: its hard link is another name for that file); a packed one gets
+/// a pack whose index lists the decoy under `target` (SHA-1 repositories).
 fn plant(repo: &Path, target: &str, decoy: &str, how: Plant) {
     let objects = repo.join(".git/objects");
     let loose = |oid: &str| objects.join(&oid[..2]).join(&oid[2..]);
@@ -3093,10 +3109,10 @@ fn plant(repo: &Path, target: &str, decoy: &str, how: Plant) {
             let to = loose(target);
             if to.exists() {
                 writable(&to);
-                fs::remove_file(&to).unwrap();
             }
             fs::create_dir_all(to.parent().unwrap()).unwrap();
-            fs::copy(loose(decoy), &to).unwrap();
+            // Truncated and rewritten: the same file.
+            fs::write(&to, fs::read(loose(decoy)).unwrap()).unwrap();
         }
         Plant::Packed => {
             let base = objects.join("pack").join("planted");
@@ -3380,7 +3396,10 @@ fn a_file_that_grew_asks_for_a_refresh() {
     drop(file);
 
     let err = c.file_contents_at("a.txt", None).unwrap_err();
-    assert!(err.contains("press Refresh"), "{err}");
+    assert!(
+        err.contains("a.txt changed while being read; press Refresh"),
+        "{err}"
+    );
 }
 
 /// A sparse folder of `dir` (branch "sparse"): `in/` checked out, `out/`
@@ -3881,6 +3900,188 @@ fn the_view_never_reads_the_repository_alternates() {
     assert!(err.contains("cat-file failed"), "{err}");
     // The repository's own objects are there.
     view.git().args(["cat-file", "-e", &s.base]).run().unwrap();
+}
+
+/// Swaps the file at `path` for `replacement`, as an agent can: the
+/// replacement is made first under another name, then renamed over it
+/// (atomic; Linux would hand a freed inode number to the replacement).
+#[cfg(unix)]
+fn swap_for(path: &Path, replacement: impl FnOnce(&Path)) {
+    let staged = path.with_extension("swap");
+    replacement(&staged);
+    fs::rename(&staged, path).unwrap();
+}
+
+/// A loose object or pack that an agent swaps for a symlink or a FIFO after
+/// the view was built never reaches git: the view holds hard links to the
+/// files it checked, so git still reads those.
+#[cfg(unix)]
+#[test]
+fn a_swapped_object_file_never_reaches_git() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = sample_on_private_disk();
+    let outside = s.tmp.path().join("outside");
+    write(&outside, "not an object\n");
+    let loose = |repo: &Path, oid: &str| repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+    let to_outside = |at: &Path| std::os::unix::fs::symlink(&outside, at).unwrap();
+    let to_fifo = |at: &Path| {
+        let name = std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a valid C string.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    };
+    // Bounded, so the unfixed code fails instead of waiting on the FIFO.
+    let cat = |view: &View, oid: &str| {
+        view.git()
+            .args(["cat-file", "-p", oid])
+            .deadline(Instant::now() + Duration::from_secs(10))
+            .run()
+            .map(|out| String::from_utf8_lossy(&out).into_owned())
+    };
+
+    // Loose objects: a commit swapped for a symlink, a blob for a FIFO.
+    let (_, view) = open(&s.repo).unwrap();
+    let blob = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+    swap_for(&loose(&s.repo, &s.base), to_outside);
+    swap_for(&loose(&s.repo, &blob), to_fifo);
+    assert!(
+        plain_git(&s.repo)
+            .args(["cat-file", "-p", &s.base])
+            .output()
+            .is_ok_and(|out| !out.status.success()),
+        "sanity: git in the repository follows the symlink"
+    );
+    assert!(cat(&view, &s.base).unwrap().contains("first commit"));
+    assert_eq!(cat(&view, &blob).unwrap(), "alpha\n");
+
+    // A pack swapped for a symlink.
+    let s = sample_on_private_disk();
+    setup_git(&s.repo, &["repack", "-a", "-d", "-q"]);
+    let (_, view) = open(&s.repo).unwrap();
+    let pack = fs::read_dir(s.repo.join(".git/objects/pack"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "pack"))
+        .expect("sanity: a pack");
+    swap_for(&pack, to_outside);
+    assert!(cat(&view, &s.base).unwrap().contains("first commit"));
+}
+
+/// The view's objects are hard links to the repository's files, in real
+/// folders of its own.
+#[cfg(unix)]
+#[test]
+fn the_view_hard_links_the_object_files() {
+    use std::os::unix::fs::MetadataExt;
+    let s = sample_on_private_disk();
+    let (_, view) = open(&s.repo).unwrap();
+    let name = |oid: &str| PathBuf::from(&oid[..2]).join(&oid[2..]);
+    let theirs = fs::symlink_metadata(s.repo.join(".git/objects").join(name(&s.base))).unwrap();
+    let folder = fs::symlink_metadata(view.private_objects().join(&s.base[..2])).unwrap();
+    assert!(folder.is_dir(), "a real folder, not a link");
+    let ours = fs::symlink_metadata(view.private_objects().join(name(&s.base))).unwrap();
+    assert!(ours.is_file());
+    assert_eq!((ours.dev(), ours.ino()), (theirs.dev(), theirs.ino()));
+    // The private folder is in the user's cache folder, not the temp folder.
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|_| !cfg!(target_os = "macos"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()));
+    assert!(private_dir().unwrap().starts_with(&cache), "{cache:?}");
+}
+
+/// A cache folder whose path holds `:` or a newline isn't used: git
+/// couldn't be given the object folders of a comparison made in it.
+#[cfg(unix)]
+#[test]
+fn a_cache_folder_with_a_colon_is_not_used() {
+    assert!(fit_for_git(Path::new("/home/me/.cache")));
+    assert!(!fit_for_git(Path::new("/home/me/a:b/.cache")));
+    assert!(!fit_for_git(Path::new("/home/me/a\nb/.cache")));
+    // The private folder is used by its resolved path.
+    let private = private_dir().unwrap();
+    assert_eq!(fs::canonicalize(&private).unwrap(), private);
+}
+
+/// The private folder goes in the first candidate whose resolved path git
+/// can be given: a cache path free of `:` that resolves to one holding it
+/// is passed over for the next.
+#[cfg(unix)]
+#[test]
+fn the_private_folder_is_chosen_by_its_resolved_path() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    fs::create_dir(root.join("a:b")).unwrap();
+    std::os::unix::fs::symlink(root.join("a:b"), root.join("cache")).unwrap();
+    fs::create_dir(root.join("temp")).unwrap();
+    let chosen = private_dir_in(&[root.join("cache"), root.join("temp")]).unwrap();
+    assert_eq!(chosen.parent(), Some(root.join("temp").as_path()));
+    let err = private_dir_in(&[root.join("cache")]).unwrap_err();
+    assert!(err.contains("a:b"), "{err}");
+}
+
+/// A worktree side that holds the private folder is refused before git
+/// runs in the view for the other side (here a revision on side A).
+#[test]
+fn a_worktree_holding_the_private_folder_is_refused_before_git_runs() {
+    let s = sample();
+    let private = s.agent.join("cache");
+    fs::create_dir(&private).unwrap();
+    PRIVATE_DIR.with(|dir| *dir.borrow_mut() = Some(private.clone()));
+    let views = VIEWS_BUILT.with(std::cell::Cell::get);
+    let compared = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    let built = VIEWS_BUILT.with(std::cell::Cell::get) - views;
+    PRIVATE_DIR.with(|dir| *dir.borrow_mut() = None);
+    let err = compared.err().expect("refused");
+    assert!(err.contains("inside this repository"), "{err}");
+    assert_eq!(built, 0, "a view was built before the check");
+}
+
+/// Where hard links can't be made, the view links the repository's folders,
+/// as before, and git still reads the objects.
+#[cfg(unix)]
+#[test]
+fn without_hard_links_the_view_links_the_object_folders() {
+    let s = sample();
+    NO_HARD_LINKS.with(|no| no.set(true));
+    let opened = open(&s.repo);
+    NO_HARD_LINKS.with(|no| no.set(false));
+    let (_, view) = opened.unwrap();
+    let folder = view.private_objects().join(&s.base[..2]);
+    assert!(fs::symlink_metadata(&folder).unwrap().is_symlink());
+    view.git().args(["cat-file", "-e", &s.base]).run().unwrap();
+}
+
+/// Time to build a view of a repository with many loose objects, with hard
+/// links and with folder links. Run with
+/// `cargo test --release -- --ignored --nocapture view_cost`.
+#[cfg(unix)]
+#[test]
+#[ignore = "a measurement, not a check"]
+fn view_cost_with_many_loose_objects() {
+    for count in [1_000, 5_000] {
+        let s = sample();
+        for i in 0..count {
+            write(
+                &s.repo.join(format!("many/{:03}/{i}.txt", i % 256)),
+                format!("{i}\n"),
+            );
+        }
+        setup_git(&s.repo, &["add", "many"]);
+        let loose = setup_git(&s.repo, &["count-objects"]);
+        for (label, no_links) in [("hard links", false), ("folder links", true)] {
+            NO_HARD_LINKS.with(|no| no.set(no_links));
+            let runs = 5;
+            let start = Instant::now();
+            for _ in 0..runs {
+                drop(open(&s.repo).unwrap());
+            }
+            NO_HARD_LINKS.with(|no| no.set(false));
+            println!(
+                "{loose}: {label}: {} ms per view",
+                start.elapsed().as_millis() / runs
+            );
+        }
+    }
 }
 
 /// No git call can run without a private git folder: git would look for the
