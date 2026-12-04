@@ -387,7 +387,9 @@ impl Folder {
     /// Opens the folder at the absolute path `path` one part at a time from
     /// `/`, following no symlink on the way: for a path found free of them
     /// (canonical), a part swapped for one since fails instead of leading
-    /// elsewhere.
+    /// elsewhere. The handles need only search permission (`x`), as a path
+    /// does, so the folder they give is for looking up names in it (e.g.
+    /// with [`Folder::folder`]), not for listing it.
     pub(super) fn open_without_links(path: &Path) -> io::Result<Self> {
         use std::path::Component;
         let refused = || with_path(path, io::ErrorKind::InvalidInput.into());
@@ -400,7 +402,9 @@ impl Folder {
             let Component::Normal(name) = part else {
                 return Err(refused());
             };
-            folder = folder.folder(name)?;
+            let path = folder.path.join(name);
+            let fd = sys::search_folder_at(&folder.fd, name).map_err(|e| with_path(&path, e))?;
+            folder = Self { path, fd };
         }
         Ok(folder)
     }
@@ -667,6 +671,37 @@ mod sys {
         let name = c_name(name)?;
         // SAFETY: an open descriptor and a valid C string; checked.
         owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), FOLDER) })
+    }
+
+    /// The folder `name` in `parent`, not followed if a symlink, opened for
+    /// lookups only: search permission is enough (`O_SEARCH` on macOS,
+    /// `O_PATH` on Linux; elsewhere read permission is needed).
+    pub(super) fn search_folder_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
+        #[cfg(target_os = "macos")]
+        const SEARCH: libc::c_int = libc::O_SEARCH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        #[cfg(target_os = "linux")]
+        const SEARCH: libc::c_int =
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        const SEARCH: libc::c_int = FOLDER;
+        let name = c_name(name)?;
+        // SAFETY: an open descriptor and a valid C string; checked.
+        let fd = owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), SEARCH) })?;
+        // `O_PATH` with `O_NOFOLLOW` can give a handle on a symlink itself:
+        // only a folder is accepted.
+        let mut st = MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: an open descriptor and room for the result, which is only
+        // read on success.
+        let mode = unsafe {
+            if libc::fstat(fd.as_raw_fd(), st.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            st.assume_init().st_mode
+        };
+        if mode & libc::S_IFMT != libc::S_IFDIR {
+            return Err(io::Error::from_raw_os_error(libc::ENOTDIR));
+        }
+        Ok(fd)
     }
 
     pub(super) fn open_file_at(parent: &OwnedFd, name: &OsStr) -> io::Result<File> {
