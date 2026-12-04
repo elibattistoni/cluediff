@@ -1,4 +1,5 @@
 import { type Chunk, getChunks, MergeView } from "@codemirror/merge";
+import { type LanguageDescription, LanguageSupport } from "@codemirror/language";
 import { Compartment, EditorState, type Extension, RangeSetBuilder } from "@codemirror/state";
 import {
   Decoration,
@@ -19,6 +20,7 @@ import {
   visibleText,
 } from "./compare";
 import { styleNonce } from "./cspNonce";
+import { languageOf, syntaxColors, withinSyntaxLimit } from "./syntax";
 import { SideBadge } from "./ui";
 
 const changedWord = Decoration.mark({ class: "wl-changedWord" });
@@ -144,6 +146,7 @@ const sideExtensions: Extension = [
     },
   }),
   changedWords,
+  syntaxColors,
 ];
 
 /** CodeMirror's merge colors for a light or dark background. */
@@ -157,6 +160,17 @@ const wrapping = new Compartment();
 
 function wrapExtension(wrap: boolean): Extension {
   return wrap ? EditorView.lineWrapping : [];
+}
+
+/**
+ * Holds each side's language. Empty until its parser has loaded (a few ms,
+ * once per language); the text shows meanwhile, uncoloured.
+ */
+const language = new Compartment();
+
+/** The language a side is coloured with: none for unknown files and too large diffs. */
+function languageFor(path: string, coloured: boolean): LanguageDescription | null {
+  return coloured ? languageOf(path) : null;
 }
 
 /**
@@ -205,7 +219,13 @@ export function DiffView({ file, contents, sideNames, wrap }: Props) {
           {newReason ?? describe(contents.new.kind)}.
         </p>
       ) : (
-        <TextDiffWithNote oldText={textOf(contents.old)} newText={textOf(contents.new)} wrap={wrap} />
+        <TextDiffWithNote
+          oldText={textOf(contents.old)}
+          newText={textOf(contents.new)}
+          oldPath={oldPath}
+          newPath={file.path}
+          wrap={wrap}
+        />
       )}
     </div>
   );
@@ -242,7 +262,16 @@ function SideHeader({
 }
 
 /** The text diff, with a note when line endings differ (the diff can't show them). */
-function TextDiffWithNote(props: { oldText: string; newText: string; wrap: boolean }) {
+interface TextDiffProps {
+  oldText: string;
+  newText: string;
+  /** The file's path in A and in B (they differ after a rename): they pick the language. */
+  oldPath: string;
+  newPath: string;
+  wrap: boolean;
+}
+
+function TextDiffWithNote(props: TextDiffProps) {
   // Scans up to two 5 MiB texts: only when they change, not on every render.
   const note = useMemo(
     () => lineEndingNote(props.oldText, props.newText),
@@ -258,21 +287,32 @@ function TextDiffWithNote(props: { oldText: string; newText: string; wrap: boole
 
 /**
  * The CodeMirror merge view: rebuilt when the texts change; the wrap toggle
- * only reconfigures it, so the scroll position stays.
+ * and the languages only reconfigure it, so the scroll position stays.
  */
-function TextDiff({ oldText, newText, wrap }: { oldText: string; newText: string; wrap: boolean }) {
+function TextDiff({ oldText, newText, oldPath, newPath, wrap }: TextDiffProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<MergeView | null>(null);
-  // Read when the view is built; later changes go through the effect below.
+  // Read when the view is built; later changes go through the effects below.
   const wrapNow = useRef(wrap);
   wrapNow.current = wrap;
+  const coloured = withinSyntaxLimit(oldText, newText);
+  const languages = { a: languageFor(oldPath, coloured), b: languageFor(newPath, coloured) };
+  const languagesNow = useRef(languages);
+  languagesNow.current = languages;
 
   useEffect(() => {
     if (!parent.current) return;
-    const extensions = () => [sideExtensions, colorScheme(), wrapping.of(wrapExtension(wrapNow.current))];
+    // A parser loaded earlier colours the text from the start; otherwise the
+    // effect below adds it once loaded.
+    const extensions = (description: LanguageDescription | null) => [
+      sideExtensions,
+      colorScheme(),
+      wrapping.of(wrapExtension(wrapNow.current)),
+      language.of(description?.support ?? []),
+    ];
     const merge = new MergeView({
-      a: { doc: oldText, extensions: extensions() },
-      b: { doc: newText, extensions: extensions() },
+      a: { doc: oldText, extensions: extensions(languagesNow.current.a) },
+      b: { doc: newText, extensions: extensions(languagesNow.current.b) },
       parent: parent.current,
       gutter: true,
       // Changed words are marked by `changedWords` instead (no underline).
@@ -294,6 +334,39 @@ function TextDiff({ oldText, newText, wrap }: { oldText: string; newText: string
     merge.a.dispatch({ effects });
     merge.b.dispatch({ effects });
   }, [wrap]);
+
+  // Gives each side its language, loading the parser first if needed. Runs
+  // after a rebuild too (the texts are dependencies), and leaves a side alone
+  // when it already has the right one.
+  const { a: languageA, b: languageB } = languages;
+  useEffect(() => {
+    const merge = view.current;
+    if (!merge) return;
+    let current = true;
+    const apply = (side: EditorView, support: Extension) => {
+      if (current && language.get(side.state) !== support) {
+        side.dispatch({ effects: language.reconfigure(support) });
+      }
+    };
+    for (const [side, description] of [
+      [merge.a, languageA],
+      [merge.b, languageB],
+    ] as const) {
+      if (!description) {
+        // Plain text: drop a language left from an earlier path.
+        if (language.get(side.state) instanceof LanguageSupport) apply(side, []);
+        continue;
+      }
+      description.load().then(
+        (support) => apply(side, support),
+        // A parser that fails to load leaves the side uncoloured, still readable.
+        (error: unknown) => console.warn(`no syntax colours for ${description.name}`, error),
+      );
+    }
+    return () => {
+      current = false;
+    };
+  }, [oldText, newText, languageA, languageB]);
 
   return <div className="merge" ref={parent} />;
 }

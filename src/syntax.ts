@@ -1,0 +1,138 @@
+import {
+  defineLanguageFacet,
+  HighlightStyle,
+  Language,
+  LanguageDescription,
+  LanguageSupport,
+  LRLanguage,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { tags as t } from "@lezer/highlight";
+import type { Extension } from "@codemirror/state";
+
+/**
+ * Syntax colours of the diff: the five `--syntax-*` tokens of the design
+ * system (docs/design.md, "Syntax"); everything else keeps the text colour.
+ * Each one reaches 4.5 : 1 on the background and on all four diff tints.
+ */
+const KEYWORD = "var(--syntax-keyword)";
+const STRING = "var(--syntax-string)";
+const FUNCTION = "var(--syntax-function)";
+const TYPE = "var(--syntax-type)";
+const COMMENT = "var(--syntax-comment)";
+
+/**
+ * Which parser tags get which colour. A rule also covers the more specific
+ * tags under it: `t.keyword` covers control and definition keywords,
+ * `t.comment` line, block and doc comments, `t.function(t.variableName)` the
+ * name in a function definition.
+ */
+export const highlightStyle = HighlightStyle.define([
+  { tag: [t.keyword, t.bool, t.null, t.self], color: KEYWORD },
+  { tag: [t.string, t.regexp, t.character], color: STRING },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], color: FUNCTION },
+  { tag: [t.typeName, t.className, t.tagName], color: TYPE },
+  { tag: t.comment, color: COMMENT },
+  // Markdown: headings like keywords, links like functions, inline code like
+  // strings, and the marks (#, *, >, backticks) as quiet as comments.
+  { tag: t.heading, color: KEYWORD, fontWeight: "600" },
+  { tag: [t.link, t.url], color: FUNCTION },
+  { tag: t.monospace, color: STRING },
+  { tag: [t.processingInstruction, t.contentSeparator], color: COMMENT },
+  { tag: t.emphasis, fontStyle: "italic" },
+  { tag: t.strong, fontWeight: "600" },
+  { tag: t.strikethrough, textDecoration: "line-through" },
+]);
+
+/** The colours, for every side of the diff; without a language they change nothing. */
+export const syntaxColors: Extension = syntaxHighlighting(highlightStyle);
+
+/** A language from a Lezer LR parser; its grammar already says which node is which tag. */
+function lrLanguage(name: string, parser: LRLanguage["parser"]): LanguageSupport {
+  return new LanguageSupport(LRLanguage.define({ name, parser }));
+}
+
+/**
+ * The languages the diff can colour. Each parser is its own chunk of the
+ * build, loaded the first time a file needs it (from the app's own files, as
+ * the CSP's `default-src 'self'` asks).
+ */
+export const LANGUAGES: readonly LanguageDescription[] = [
+  LanguageDescription.of({
+    name: "TypeScript",
+    extensions: ["ts", "mts", "cts"],
+    load: async () =>
+      lrLanguage("typescript", (await import("@lezer/javascript")).parser.configure({ dialect: "ts" })),
+  }),
+  LanguageDescription.of({
+    name: "TSX",
+    extensions: ["tsx"],
+    load: async () =>
+      lrLanguage("tsx", (await import("@lezer/javascript")).parser.configure({ dialect: "ts jsx" })),
+  }),
+  LanguageDescription.of({
+    name: "JavaScript",
+    extensions: ["js", "mjs", "cjs"],
+    load: async () => lrLanguage("javascript", (await import("@lezer/javascript")).parser),
+  }),
+  LanguageDescription.of({
+    name: "JSX",
+    extensions: ["jsx"],
+    load: async () =>
+      lrLanguage("jsx", (await import("@lezer/javascript")).parser.configure({ dialect: "jsx" })),
+  }),
+  LanguageDescription.of({
+    name: "Rust",
+    extensions: ["rs"],
+    load: async () => lrLanguage("rust", (await import("@lezer/rust")).parser),
+  }),
+  LanguageDescription.of({
+    name: "Python",
+    extensions: ["py", "pyi"],
+    load: async () => lrLanguage("python", (await import("@lezer/python")).parser),
+  }),
+  LanguageDescription.of({
+    name: "JSON",
+    extensions: ["json"],
+    load: async () => lrLanguage("json", (await import("@lezer/json")).parser),
+  }),
+  LanguageDescription.of({
+    name: "CSS",
+    extensions: ["css"],
+    load: async () => lrLanguage("css", (await import("@lezer/css")).parser),
+  }),
+  LanguageDescription.of({
+    name: "Markdown",
+    extensions: ["md", "markdown"],
+    load: async () => {
+      // Not an LR parser: wrapped by hand, as @codemirror/lang-markdown does.
+      // Code blocks inside stay plain text.
+      const { parser, GFM } = await import("@lezer/markdown");
+      return new LanguageSupport(
+        new Language(defineLanguageFacet(), parser.configure(GFM), [], "markdown"),
+      );
+    },
+  }),
+];
+
+/** The language of a file, by its name's extension (any case); `null` for plain text. */
+export function languageOf(path: string): LanguageDescription | null {
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  return LanguageDescription.matchFilename(LANGUAGES, name);
+}
+
+/**
+ * Largest side, in characters, that still gets colours. A parser reads a file
+ * from its start, so colouring a change deep in a large file means parsing
+ * everything before it, in steps of up to 100 ms that delay clicks and
+ * scrolling. Measured in the browser demo: a 0.48 MB file, changed in the
+ * middle, took 265 ms of parsing (colours after 0.5 s); a 2.5 MB file took
+ * 1.4 s (colours after 1.8 s). Without colours, neither had any step over
+ * 50 ms.
+ */
+export const SYNTAX_SIZE_LIMIT = 512 * 1024;
+
+/** Whether a diff gets colours: only when both sides are within the limit, so they look alike. */
+export function withinSyntaxLimit(oldText: string, newText: string): boolean {
+  return oldText.length <= SYNTAX_SIZE_LIMIT && newText.length <= SYNTAX_SIZE_LIMIT;
+}
