@@ -66,9 +66,23 @@ describe("demo backend", () => {
     const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
     const agent: Side = { kind: "worktree", path: worktrees[1].path };
     const { files } = await backend.changedFiles(DEMO_REPO_ID, agentBranch, agent);
-    expect(files).toEqual([
-      { kind: "modified", id: "logo.png", path: "logo.png", oldPath: null },
-      { kind: "added", id: "src/login.test.ts", path: "src/login.test.ts", oldPath: null },
+    expect(files).toContainEqual({ kind: "modified", id: "logo.png", path: "logo.png", oldPath: null });
+    expect(files).toContainEqual({
+      kind: "added",
+      id: "src/login.test.ts",
+      path: "src/login.test.ts",
+      oldPath: null,
+    });
+    // One edited sample per coloured language, and a large file (T120).
+    expect(files.map((f) => `${f.kind} ${f.path}`)).toEqual([
+      "modified logo.png",
+      "modified package.json",
+      "modified README.md",
+      "modified src-tauri/src/main.rs",
+      "modified src/app.css",
+      "added src/login.test.ts",
+      "modified src/routes.ts",
+      "modified tools/stats.py",
     ]);
   });
 
