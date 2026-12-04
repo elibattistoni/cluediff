@@ -732,6 +732,7 @@ impl MetaFolder {
         &self,
         name: &std::ffi::OsStr,
     ) -> Result<Option<(fs::File, u64)>, String> {
+        super::request::check()?;
         #[cfg(unix)]
         {
             let shown = self.path().join(name);
