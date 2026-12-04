@@ -375,6 +375,40 @@
   outline-offset: -2px;
 }
 
+/*
+ * Splitter: a 1 px border line inside a wider grab area (Splitter.tsx sets
+ * its place and width); the accent, 2 px, on hover, focus and drag.
+ */
+.splitter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.splitter::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--splitter-line);
+  width: 1px;
+  background: var(--border);
+}
+
+.splitter:hover::before,
+.splitter:focus-visible::before,
+.splitter-dragging::before {
+  width: 2px;
+  background: var(--accent);
+}
+
+.splitter:focus-visible {
+  outline-offset: -2px;
+}
+
 /* Tabs */
 .tab-list {
   display: flex;

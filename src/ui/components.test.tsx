@@ -13,6 +13,7 @@ import {
   RefreshIcon,
   SelectList,
   SideBadge,
+  Splitter,
   Tabs,
 } from ".";
 
@@ -201,5 +202,37 @@ describe("Tabs", () => {
     }
     const panels = [...markup.matchAll(/<div[^>]*role="tabpanel"[^>]*>/g)].map((m) => m[0]);
     expect(panels.map((p) => p.includes("hidden"))).toEqual([true, false]);
+  });
+});
+
+describe("Splitter", () => {
+  const render = (share: number) =>
+    html(
+      <Splitter
+        share={share}
+        limits={{ width: 1000, minPane: 100 }}
+        reset={0.5}
+        onChange={() => {}}
+        label="Width of A and B"
+        controls="pane-a"
+        valueText={(percent) => `A ${percent}%, B ${100 - percent}%`}
+      />,
+    );
+
+  it("is a focusable vertical separator with a name and the pane it controls", () => {
+    const markup = render(0.5);
+    expect(markup).toContain('role="separator"');
+    expect(markup).toContain('aria-orientation="vertical"');
+    expect(markup).toContain('aria-label="Width of A and B"');
+    expect(markup).toContain('aria-controls="pane-a"');
+    expect(tabIndexes(markup, "separator")).toEqual(["0"]);
+  });
+
+  it("gives its value as the first pane's percent, within the minimum widths", () => {
+    const markup = render(0.3);
+    expect(markup).toContain('aria-valuenow="30"');
+    expect(markup).toContain('aria-valuemin="10"');
+    expect(markup).toContain('aria-valuemax="90"');
+    expect(markup).toContain('aria-valuetext="A 30%, B 70%"');
   });
 });
