@@ -512,7 +512,8 @@ fn find_packed(
         let Some(text) = line.strip_suffix(b"\n") else {
             return Err("its packed-refs doesn't end with a line break".to_owned());
         };
-        let header = first && text.starts_with(b"# pack-refs with:");
+        // Git requires the space after the colon too.
+        let header = first && text.starts_with(b"# pack-refs with: ");
         first = false;
         if header {
             continue;
@@ -816,6 +817,10 @@ mod tests {
             ),
             ("header not first", format!("{main}{HEADER}")),
             ("another comment", format!("# sorted\n{main}")),
+            (
+                "no space in the header",
+                format!("# pack-refs with:sorted\n{main}"),
+            ),
             ("garbage line", format!("{main}garbage\n")),
             ("garbage after a space", format!("{main}x y\n")),
             (
