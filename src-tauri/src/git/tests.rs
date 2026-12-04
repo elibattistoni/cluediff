@@ -6137,3 +6137,312 @@ fn a_symlink_swapped_before_it_is_read_is_refused() {
     let err = disk.read_link(Path::new("swapped"), &checked).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
 }
+
+// --- One time limit per request -------------------------------------------
+
+/// Runs `f` with `limit` as the limit of every request started on this
+/// thread (see `request::TEST_LIMIT`).
+fn with_limit<T>(limit: Duration, f: impl FnOnce() -> T) -> T {
+    request::TEST_LIMIT.set(Some(limit));
+    let out = f();
+    request::TEST_LIMIT.set(None);
+    out
+}
+
+/// A git call inside a request ends at the request's deadline, even when
+/// its own timeout would allow longer, and the request says it took too
+/// long.
+#[test]
+fn a_git_call_ends_at_its_requests_deadline() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let start = Instant::now();
+    let (err, expected) = with_limit(Duration::from_millis(300), || {
+        let err = request::scoped(Request::Comparison, || {
+            no_repo_git(tmp.path())
+                .args(["-c", "alias.slow=!sleep 5", "slow"])
+                .timeout(Duration::from_secs(30))
+                .run()
+        });
+        (err, Request::Comparison.too_long())
+    });
+    assert_eq!(err.unwrap_err(), expected);
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+/// The task's check: a comparison that is slow at any step of building
+/// the repository's view stops at the request's limit, says so, and starts
+/// no git once its time is up.
+#[test]
+fn a_slow_comparison_stops_at_the_requests_limit() {
+    let s = sample();
+    let compare_with_agent = || compare(&s.repo, &rev("main"), &wt(&s.agent));
+    // How many metadata folders a comparison opens: one slow step each.
+    let steps = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = steps.clone();
+    view::BEFORE_OPEN.set(Some(Box::new(move |_: &Path| count.set(count.get() + 1))));
+    compare_with_agent().unwrap();
+    view::BEFORE_OPEN.set(None);
+    // The sample: the worktree list (0, 1), then the view: `info` (2),
+    // `refs` (3), its empty `tags` (5), `logs` (6), `objects` (9), an object
+    // folder (12), ...
+    let last = steps.get() - 1;
+    assert!(last >= 12, "setup: {} folders", steps.get());
+
+    let limit = Duration::from_millis(1500);
+    for slow in [0, 1, 2, 3, 5, 6, 9, 12, last] {
+        // (git calls when the slow step ended, when it ended)
+        let woke = std::rc::Rc::new(std::cell::Cell::new(None));
+        let seen = woke.clone();
+        // Whether a step ran after the slow one: the view went on copying.
+        let went_on = std::rc::Rc::new(std::cell::Cell::new(false));
+        let later = went_on.clone();
+        let mut step = 0;
+        view::BEFORE_OPEN.set(Some(Box::new(move |_: &Path| {
+            if step == slow {
+                std::thread::sleep(limit + Duration::from_millis(100));
+                let calls = GIT_CALLS.with_borrow(|c| c.as_ref().map_or(0, Vec::len));
+                seen.set(Some((calls, Instant::now())));
+            } else if step > slow {
+                later.set(true);
+            }
+            step += 1;
+        })));
+        GIT_CALLS.set(Some(Vec::new()));
+        let (result, expected) = with_limit(limit, || {
+            (compare_with_agent(), Request::Comparison.too_long())
+        });
+        view::BEFORE_OPEN.set(None);
+        let calls = GIT_CALLS.take().unwrap();
+        let err = result.map(|_| ()).unwrap_err();
+        assert_eq!(err, expected, "slow step {slow}");
+        let (calls_then, then) = woke.get().expect("the slow step ran");
+        assert_eq!(
+            calls.len(),
+            calls_then,
+            "slow step {slow}: git ran after the deadline"
+        );
+        assert!(
+            !went_on.get(),
+            "slow step {slow}: the view went on after the deadline"
+        );
+        assert!(then.elapsed() < Duration::from_secs(1), "slow step {slow}");
+    }
+}
+
+/// A snapshot whose request has run out stops before it runs git or
+/// copies anything: the index copy is the first thing it reads.
+#[test]
+fn a_snapshot_past_its_deadline_runs_no_git() {
+    let s = sample();
+    let (repo, view) = open(&s.repo).unwrap();
+    let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
+    GIT_CALLS.set(Some(Vec::new()));
+    let (err, expected) = with_limit(Duration::from_millis(20), || {
+        let err = request::scoped(Request::Comparison, || {
+            std::thread::sleep(Duration::from_millis(40));
+            snapshot(&view, &agent).map(|_| ())
+        });
+        (err, Request::Comparison.too_long())
+    });
+    assert_eq!(err.unwrap_err(), expected);
+    assert!(GIT_CALLS.take().unwrap().is_empty());
+}
+
+/// A preview has a limit of its own, from when it starts: not what is left
+/// of the comparison's. With no time at all, it fails without starting git.
+#[test]
+fn a_preview_has_a_limit_of_its_own() {
+    let s = sample();
+    // Long enough for a comparison while the other tests run.
+    let limit = Duration::from_secs(3);
+    let comparison = with_limit(limit, || compare(&s.repo, &rev("main"), &wt(&s.agent))).unwrap();
+    let id = comparison
+        .files()
+        .iter()
+        .find(|f| label(&f.path) == "a.txt")
+        .unwrap()
+        .id();
+    std::thread::sleep(limit + Duration::from_millis(100));
+    let contents = with_limit(limit, || comparison.file_contents(&id)).unwrap();
+    assert_eq!(
+        contents.new,
+        FileContent::Text {
+            text: "alpha from agent\n".into()
+        }
+    );
+
+    GIT_CALLS.set(Some(Vec::new()));
+    let (err, expected) = with_limit(Duration::ZERO, || {
+        (comparison.file_contents(&id), Request::Preview.too_long())
+    });
+    assert_eq!(err.unwrap_err(), expected);
+    assert!(GIT_CALLS.take().unwrap().is_empty());
+}
+
+/// A comparison stuck in a system call that never returns (a hung drive,
+/// here a metadata folder that never opens) is given up at its deadline:
+/// the caller gets the "took too long" error in time, the helper thread
+/// keeps its permit until the call returns, then ends with an error and
+/// frees it.
+#[test]
+fn a_comparison_stuck_on_the_disk_is_given_up_at_its_deadline() {
+    let s = sample();
+    let pool: &'static Resolvers = Box::leak(Box::new(Resolvers::new()));
+    let (release, hung) = std::sync::mpsc::channel::<()>();
+    let (ended, end) = std::sync::mpsc::channel::<bool>();
+    let (repo, agent) = (s.repo.clone(), wt(&s.agent));
+    let limit = Duration::from_millis(500);
+    let start = Instant::now();
+    let (err, expected) = with_limit(limit, || {
+        let err = with_resolvers(pool, || {
+            detached(Request::Comparison, move || {
+                let mut hung = Some(hung);
+                view::BEFORE_OPEN.set(Some(Box::new(move |_: &Path| {
+                    if let Some(hung) = hung.take() {
+                        let _ = hung.recv();
+                    }
+                })));
+                let result = compare(&repo, &rev("main"), &agent);
+                view::BEFORE_OPEN.set(None);
+                let _ = ended.send(result.is_err());
+                result.map(|_| ())
+            })
+        });
+        (err, Request::Comparison.too_long())
+    });
+    let waited = start.elapsed();
+    assert_eq!(err.unwrap_err(), expected);
+    assert!(
+        waited >= limit && waited < Duration::from_secs(2),
+        "{waited:?}"
+    );
+    let running = || pool.running.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(running(), 1, "the stuck helper holds its permit");
+
+    release.send(()).unwrap();
+    // Past its deadline, the rest of the comparison fails at once.
+    assert!(end.recv_timeout(Duration::from_secs(10)).unwrap());
+    let until = Instant::now() + Duration::from_secs(5);
+    while running() != 0 {
+        assert!(Instant::now() < until, "the permit was never given back");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Past the request's deadline, the worktree's own reads stop: lookups,
+/// listings and opens fail, and so do a hash and a copy into the staging
+/// folder that were under way.
+#[test]
+fn worktree_reads_stop_at_the_requests_deadline() {
+    let s = sample();
+    let big = vec![b'x'; 64 << 20];
+    write(&s.agent.join("big.bin"), &big);
+    let mut disk = OpenWorktree::open(&s.agent).unwrap();
+    let a = disk.stat(Path::new("a.txt")).unwrap().unwrap();
+    let big = disk.stat(Path::new("big.bin")).unwrap().unwrap();
+    let private = TempDir::new("cluediff-test").unwrap();
+    let mut staging = Staging::new(&private.path().join("objects")).unwrap();
+    let limit = Duration::from_millis(20);
+    let (errors, expected) = with_limit(limit, || {
+        let errors = request::scoped(Request::Comparison, || {
+            let file = disk.open_file(Path::new("a.txt"), &a).unwrap();
+            // Opened in time; hashing 64 MiB takes longer than the limit.
+            let hashed = disk.blob_id(Path::new("big.bin"), &big, "sha1");
+            std::thread::sleep(limit * 2);
+            Ok(vec![
+                hashed.map(|_| ()),
+                disk.list(Path::new("")).map(|_| ()),
+                disk.stat(Path::new("a.txt")).map(|_| ()),
+                disk.open_file(Path::new("a.txt"), &a).map(|_| ()),
+                staging.add_file(file, Path::new("a.txt")),
+            ])
+        })
+        .unwrap();
+        (errors, Request::Comparison.too_long())
+    });
+    for (n, result) in errors.into_iter().enumerate() {
+        let err = result.expect_err(&format!("read {n} went on past the deadline"));
+        assert!(err.contains(&expected), "read {n}: {err}");
+    }
+}
+
+/// A worktree side whose folder hangs (e.g. on a network drive that stops
+/// answering) stops the comparison at the request's limit, and a listing
+/// of worktrees at its own, not at the worktree check's 30 s.
+#[test]
+fn a_hung_worktree_stops_the_request_at_its_limit() {
+    let s = sample();
+    // Both spellings: git lists `C:/…` on Windows, where canonical paths
+    // are `\\?\C:\…`.
+    let slow = [s.agent.clone(), PathBuf::from(git_path(&s.agent))];
+    let limit = Duration::from_millis(500);
+    for request in [Request::Comparison, Request::Listing] {
+        SLOW_PATHS.lock().unwrap().extend(slow.clone());
+        let started = Instant::now();
+        let (err, expected) = with_limit(limit, || {
+            let err = match request {
+                Request::Comparison => compare(&s.repo, &rev("main"), &wt(&s.agent)).map(|_| ()),
+                _ => list_worktrees(&s.repo).map(|_| ()),
+            };
+            (err, request.too_long())
+        });
+        let elapsed = started.elapsed();
+        SLOW_PATHS.lock().unwrap().retain(|p| !slow.contains(p));
+        assert_eq!(err.unwrap_err(), expected);
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "{request:?} took {elapsed:?}"
+        );
+    }
+}
+
+/// Inside a request, finding the repository and building its view may use
+/// the whole request's time, not the 30 s a single step had before.
+#[test]
+fn a_requests_view_may_use_the_whole_request() {
+    let s = sample();
+    with_limit(Duration::from_secs(45), || {
+        request::scoped(Request::Comparison, || {
+            let (_, deadline) = locate(&s.repo)?;
+            assert_eq!(Some(deadline), request::deadline());
+            Ok(())
+        })
+    })
+    .unwrap();
+}
+
+/// Past the request's deadline, every read of git metadata stops: opening
+/// a git folder, looking up, opening and listing in it, reading a file.
+#[test]
+fn metadata_reads_stop_at_the_requests_deadline() {
+    let s = sample();
+    let git_dir = fs::canonicalize(s.repo.join(".git")).unwrap();
+    let folder = MetaFolder::open(&git_dir).unwrap();
+    let limit = Duration::from_millis(20);
+    let (errors, expected) = with_limit(limit, || {
+        let errors = request::scoped(Request::Comparison, || {
+            std::thread::sleep(limit * 2);
+            Ok(vec![
+                MetaFolder::open(&git_dir).map(|_| ()),
+                folder.kind("HEAD".as_ref()).map(|_| ()),
+                folder.folder("refs".as_ref()).map(|_| ()),
+                folder.open_regular("HEAD".as_ref()).map(|_| ()),
+                folder.list(1000).map(|_| ()),
+                folder
+                    .read_small("HEAD".as_ref())
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+            ])
+        })
+        .unwrap();
+        (errors, Request::Comparison.too_long())
+    });
+    for (n, result) in errors.into_iter().enumerate() {
+        let err = result.expect_err(&format!("read {n} went on past the deadline"));
+        assert!(err.contains(&expected), "read {n}: {err}");
+    }
+}

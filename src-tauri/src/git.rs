@@ -26,11 +26,13 @@
 //! [`submodule`]).
 
 mod disk;
+mod request;
 mod runner;
 mod submodule;
 mod temp;
 mod view;
 
+pub use request::{Request, detached};
 pub use runner::version;
 pub use temp::remove_stale_snapshots;
 
@@ -49,7 +51,9 @@ use view::{
     Budget, Location, MetaFolder, Repo, View, copy_regular, git_arg, git_text, is_network_path,
 };
 
-/// Timeout for hashing a whole worktree.
+/// Timeout for one of a snapshot's or a diff's longer git calls (e.g.
+/// hashing every new file at once). The request's deadline (see
+/// [`request`]) ends it sooner.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Larger files are reported as too large instead of being returned.
 pub const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
@@ -256,6 +260,11 @@ pub struct FileContents {
 /// name isn't UTF-8 (Linux allows it): the page names a branch by its text,
 /// and a lossy name could resolve to another branch.
 pub fn list_branches(repo: &Path) -> Result<Vec<Branch>, String> {
+    request::scoped(Request::Listing, || branches(repo))
+}
+
+/// [`list_branches`], inside its request.
+fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
     ensure_supported_git()?;
     let (_, view) = open(repo)?;
     let out = view
@@ -300,6 +309,11 @@ pub fn list_branches(repo: &Path) -> Result<Vec<Branch>, String> {
 
 /// The most recent commits reachable from `rev`, newest first.
 pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
+    request::scoped(Request::Listing, || commits(repo, rev, limit))
+}
+
+/// [`list_commits`], inside its request.
+fn commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
     ensure_supported_git()?;
     check_rev(rev)?;
     let limit = limit.clamp(1, MAX_COMMITS);
@@ -354,9 +368,10 @@ fn open(dir: &Path) -> Result<(Repo, View), String> {
 }
 
 /// The repository that holds the folder `dir`, found by ClueDiff itself,
-/// and the deadline for building its view.
+/// and the deadline for building its view: the whole request's (see
+/// [`request`]); outside one, [`DEFAULT_TIMEOUT`].
 fn locate(dir: &Path) -> Result<(Repo, Instant), String> {
-    let deadline = Instant::now() + DEFAULT_TIMEOUT;
+    let deadline = request::deadline().unwrap_or_else(|| Instant::now() + DEFAULT_TIMEOUT);
     let (_, location) = locate_by(dir, deadline).map_err(|e| e.to_string())?;
     Ok((Repo::at(location, deadline)?, deadline))
 }
@@ -365,14 +380,17 @@ fn locate(dir: &Path) -> Result<(Repo, Instant), String> {
 /// worktrees are left out, and so is any entry that isn't really a worktree
 /// of this repository (see [`own_worktree`]).
 pub fn list_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
-    ensure_supported_git()?;
-    own_worktrees(repo, WORKTREE_CHECK_BUDGET)
+    request::scoped(Request::Listing, || {
+        ensure_supported_git()?;
+        own_worktrees(repo, WORKTREE_CHECK_BUDGET)
+    })
 }
 
 /// [`list_worktrees`] with the time budget passed in.
 fn own_worktrees(dir: &Path, budget: Duration) -> Result<Vec<Worktree>, String> {
-    // One deadline from the start: finding the repository included.
-    let deadline = Instant::now() + budget;
+    // One deadline from the start: finding the repository included (and
+    // never past the request's).
+    let deadline = request::deadline_or(Instant::now() + budget);
     let too_slow = || {
         format!(
             "checking this repository's worktrees took longer than {}s",
@@ -824,7 +842,13 @@ pub struct Comparison {
 }
 
 /// Compares A and B: the files that differ, with git's rename detection.
+/// One request (see [`request`]): everything it does shares one deadline.
 pub fn compare(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
+    request::scoped(Request::Comparison, || compare_sides(repo, a, b))
+}
+
+/// [`compare`], inside its request.
+fn compare_sides(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
     ensure_supported_git()?;
     let (repo, deadline) = locate(repo)?;
     // Both worktree sides are checked before git runs in the view.
@@ -882,8 +906,14 @@ impl Comparison {
     /// The old content (in A) and the new content (in B) of the file of
     /// [`files`](Self::files) with this [`id`](ChangedFile::id), as the
     /// comparison saw them. Any other id is refused: the page reads only
-    /// what the list shows.
+    /// what the list shows. One request (see [`request`]), with a deadline
+    /// of its own.
     pub fn file_contents(&self, id: &str) -> Result<FileContents, String> {
+        request::scoped(Request::Preview, || self.contents(id))
+    }
+
+    /// [`file_contents`](Self::file_contents), inside its request.
+    fn contents(&self, id: &str) -> Result<FileContents, String> {
         let Some(file) = self.files.iter().find(|f| f.id() == id) else {
             return Err(format!("{id:?} is not a changed file of this comparison"));
         };
@@ -1423,7 +1453,7 @@ fn alternates(sides: &[&Resolved]) -> Result<Option<OsString>, String> {
 /// `\\server\share` path would make the system connect to that server.
 fn find_worktree(repo: &Repo, path: &str) -> Result<Repo, String> {
     let not_ours = || format!("{path} is not a worktree of this repository");
-    let deadline = Instant::now() + WORKTREE_CHECK_BUDGET;
+    let deadline = request::deadline_or(Instant::now() + WORKTREE_CHECK_BUDGET);
     let listed = listed_worktrees(repo, deadline)?;
     let Some(listed) = listed.iter().find(|wt| wt.path == path) else {
         return Err(not_ours());
@@ -2717,8 +2747,9 @@ impl Staging {
         let mut copy = fs::File::create_new(&file)
             .map_err(|e| format!("temporary file {}: {e}", file.display()))?;
         self.files.push(file);
-        let copied = io::copy(&mut source.take(len.saturating_add(1)), &mut copy)
-            .map_err(|e| format!("{}: {e}", shown.display()))?;
+        let mut source = request::Timed::new(source.take(len.saturating_add(1)));
+        let copied =
+            io::copy(&mut source, &mut copy).map_err(|e| format!("{}: {e}", shown.display()))?;
         if copied != len {
             return Err(disk::changed(shown));
         }

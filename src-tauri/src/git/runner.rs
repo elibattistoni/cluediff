@@ -37,8 +37,10 @@
 //!   commit or a file show content it doesn't have;
 //! - ignores `GIT_*` variables inherited from the environment;
 //! - has **one deadline** for the whole call, output collection included
-//!   (and optionally a shared deadline for a series of calls); on timeout
-//!   the process (on Unix its whole process group) is killed;
+//!   (and optionally a shared deadline for a series of calls), never later
+//!   than the deadline of the request it is part of (see
+//!   [`super::request`]); on timeout the process (on Unix its whole process
+//!   group) is killed;
 //! - caps git's output, so a huge answer can't exhaust memory.
 
 use super::temp::private_dir;
@@ -314,6 +316,8 @@ impl Git {
             Some(shared) => shared.min(now + self.timeout),
             None => now + self.timeout,
         };
+        // Never past the deadline of the request this call is part of.
+        let deadline = super::request::deadline_or(deadline);
         let allowed = deadline.saturating_duration_since(now);
         let timed_out = || format!("git {name} timed out after {}s", allowed.as_secs_f32());
         if allowed.is_zero() {

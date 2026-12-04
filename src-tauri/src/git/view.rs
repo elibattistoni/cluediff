@@ -617,6 +617,10 @@ fn not_a_folder(path: &Path) -> String {
 /// outside the repository (`O_NOFOLLOW` on a full path covers only its last
 /// part). On Windows (no such calls in std) it is a path, each folder
 /// checked to be a real folder ([`real_dir`]) just before it is used.
+///
+/// Every open, lookup, listing and read fails once the current request's
+/// deadline has passed (see [`super::request`]), so a walk of the metadata
+/// stops in time.
 pub(crate) struct MetaFolder {
     #[cfg(unix)]
     folder: Folder,
@@ -630,6 +634,7 @@ impl MetaFolder {
     /// only (search permission, as a path needs), the folder itself for
     /// reading.
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
+        super::request::check()?;
         #[cfg(unix)]
         {
             let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
@@ -663,6 +668,7 @@ impl MetaFolder {
     /// What `name` is, without following a symlink; `None` when nothing is
     /// there.
     pub(crate) fn kind(&self, name: &std::ffi::OsStr) -> Result<Option<Kind>, String> {
+        super::request::check()?;
         #[cfg(unix)]
         let found = self.folder.stat(name).map(|stat| stat.kind);
         #[cfg(not(unix))]
@@ -718,6 +724,7 @@ impl MetaFolder {
     /// The content of the regular file `name` (see [`read_small`], never
     /// following a symlink), or `None` when there is none.
     pub(crate) fn read_small(&self, name: &std::ffi::OsStr) -> io::Result<Option<Vec<u8>>> {
+        super::request::check().map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e))?;
         #[cfg(unix)]
         {
             let shown = self.path().join(name);
@@ -759,6 +766,7 @@ impl MetaFolder {
     /// The names in the folder, without `.` and `..`; `None` when it holds
     /// more than `at_most` (the listing stops there).
     pub(crate) fn list(&self, at_most: usize) -> Result<Option<Vec<OsString>>, String> {
+        super::request::check()?;
         #[cfg(unix)]
         return self.folder.list(at_most).map_err(|e| e.to_string());
         #[cfg(not(unix))]
