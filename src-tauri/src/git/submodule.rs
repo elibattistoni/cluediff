@@ -465,7 +465,7 @@ fn packed_ref(
         return Ok(None);
     }
     let file = git
-        .open_file(OsStr::new("packed-refs"))
+        .open_regular_file(OsStr::new("packed-refs"))
         .map_err(|e| e.to_string())?;
     let metered = Metered {
         inner: file,
@@ -580,7 +580,7 @@ fn read_small(
     budget: &mut Budget,
 ) -> Result<Vec<u8>, String> {
     let name = name.as_ref();
-    let file = folder.open_file(name).map_err(|e| match e.kind() {
+    let file = folder.open_regular_file(name).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => format!("it has no {}", name.display()),
         _ => e.to_string(),
     })?;

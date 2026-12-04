@@ -234,8 +234,16 @@ Decisions:
   objects through alternates is refused, and so is one with a format version or
   extension ClueDiff doesn't know (or a version-1 extension in a version-0 repository,
   as git does). Nothing copied or linked leads outside the repository: the metadata
-  folders (`refs`, `reftable`, `info`,
-  `objects/info`, `worktrees`) must be real folders, not links; a reftable manifest
+  folders (`refs`, `logs`, `reftable`, `info`,
+  `objects/info`, `worktrees`) must be real folders, not links. On Unix every metadata
+  file ClueDiff reads (`HEAD`, `packed-refs`, `shallow`, refs, reflogs, reftable tables,
+  `info/exclude`, `objects/info/alternates`, config, `config.worktree`, `commondir`,
+  worktree records, the index) is opened relative to its git folder, which is opened
+  once per step one path part at a time from `/` without following a symlink, each
+  folder on the way down opened relative to the one above (`openat` with `O_NOFOLLOW`;
+  `MetaFolder` in `git/view.rs`): a `.git`, a folder above it or a metadata folder an
+  agent swaps for a link after it was checked fails instead of leading to files outside
+  the repository (`O_NOFOLLOW` on a full path covers only its last part); a reftable manifest
   (`tables.list`) may name only plain table files (git opens each name relative to the
   folder, so `../x` would lead outside), and the view writes its own; every entry of the
   object folders must be a regular file (git would open a linked loose object or pack
@@ -257,9 +265,14 @@ Decisions:
   -- --ignored --nocapture view_cost`); packs are a few files each. Still open: where the
   view falls back to folder links (another disk, no hard links) or on Windows, a checked
   loose object or pack that an agent swaps for a link while the review runs (git follows
-  links in the live object store); an agent that can mount a file system (a disk image
-  on macOS, FUSE on Linux) over a folder above the git folder can force that fallback; and a drive that stops
-  answering in the middle of a
+  links in the live object store); on Windows (no such calls in Rust's standard library),
+  a metadata folder, or the metadata file at the end of the path (a listed worktree's
+  root `.git` included), swapped for a link between its check and its open, and the
+  `gitdir:` and `commondir` paths a worktree check compares, which it canonicalizes, so
+  it opens handles on what they name (on Unix they are walked without following a link,
+  and only folders on the approved paths are opened, for lookups); an agent that can
+  mount a file system (a disk image on macOS, FUSE on Linux) over a folder above the git
+  folder can force that fallback; and a drive that stops answering in the middle of a
   copy (a system call that never returns outlives the deadline).
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
@@ -278,10 +291,24 @@ Decisions:
   as one of its worktrees, or point `core.worktree` elsewhere. ClueDiff lists the
   worktrees itself, as `git worktree list` does (the folder that holds the common `.git`,
   then each record in `.git/worktrees`; on Windows a record naming another computer is
-  left out without being touched), and accepts one only if, looking from that
-  folder as git would, it finds there the `.git` that leads to that record of the
-  repository, and no `core.worktree` makes git use another folder (a main worktree also
-  isn't bare). Git never runs in a listed folder: it would read that folder's config.
+  left out without being touched), and accepts one only if that folder's own `.git`
+  leads to that record of the repository, and no `core.worktree` makes git use another
+  folder (a main worktree also isn't bare). The `.git` is checked from the record's side,
+  never followed: for the main worktree it must be the repository's git folder itself, a
+  real folder; for a linked one a plain file (a symlink there, which could lead to a file
+  outside the worktree, is refused) whose `gitdir:` path is the record, and the record's
+  `commondir` must name the repository. On Unix both paths are walked from `/` one part
+  at a time, without following a link and only through the approved folders (those on
+  the paths to the worktree and to the git folder, and above them), compared by disk and
+  file id: each part is looked up before it is opened, folders are opened for lookups
+  only, and no metadata file is read through a rejected path. So a pointer spelled
+  through another name for the same folder that leaves the approved folders is refused
+  and the worktree left out, without a reason shown: on macOS, a `gitdir:` through the
+  Data volume (`/System/Volumes/Data/Users/…`), which git writes only when it was given
+  such a path as an explicit `--git-dir`, is not supported. On Windows the path is
+  resolved (`canonicalize`), which opens a handle on what it names, and compared as a
+  resolved path (see "Still open" above). A `.git` that points to any other git folder is
+  never read from. Git never runs in a listed folder: it would read that folder's config.
   Checking all listed worktrees has one 30-second budget: running out is an error, never a
   shorter list. The budget also covers resolving each listed path (`canonicalize`, which
   runs outside git): it runs in a helper thread, so a folder on a network drive that

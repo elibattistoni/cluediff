@@ -1217,6 +1217,187 @@ fn rejects_a_listed_worktree_of_another_repository() {
     assert!(file_contents(&s.repo, &rev("main"), &wt(&other), "private.txt", None).is_err());
 }
 
+/// The worktrees `list_worktrees` keeps, as canonical paths.
+fn kept_worktrees(repo: &Path) -> Vec<PathBuf> {
+    list_worktrees(repo)
+        .unwrap()
+        .iter()
+        .map(|w| fs::canonicalize(&w.path).unwrap())
+        .collect()
+}
+
+/// A worktree's `.git` that is a symlink is never followed: not to a file
+/// outside the worktree that names the right record (which git would
+/// accept), nor to a FIFO. The worktree is refused, and neither target is
+/// opened.
+#[cfg(unix)]
+#[test]
+fn a_worktree_git_symlink_is_never_followed() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    let dot_git = s.agent.join(".git");
+    let outside = root.join("outside-git");
+    fs::rename(&dot_git, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &dot_git).unwrap();
+    let out = plain_git(&s.agent)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "sanity: git follows the link");
+    let watched = view::watch::file(&outside);
+
+    assert_eq!(kept_worktrees(&s.repo), std::slice::from_ref(&s.repo));
+    let err = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap_err();
+    assert!(err.contains("not a worktree"), "{err}");
+    assert!(!watched.opened(), "the file the link leads to was opened");
+
+    // A FIFO there: refused without waiting on it or opening it.
+    fs::remove_file(&dot_git).unwrap();
+    let trap = Tripwire::new(root.join("trap"));
+    std::os::unix::fs::symlink(&trap.path, &dot_git).unwrap();
+    assert_eq!(kept_worktrees(&s.repo), std::slice::from_ref(&s.repo));
+    assert!(trap.untouched(), "the FIFO the link leads to was opened");
+}
+
+/// A worktree's `.git` file that points to another git folder than the
+/// record the repository lists for it is never followed into it: the
+/// worktree is refused, and nothing in that folder is opened, even when it
+/// names the repository as its common folder.
+#[cfg(unix)]
+#[test]
+fn a_worktree_git_file_never_leads_to_an_unlisted_git_folder() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    let record = s.repo.join(".git/worktrees/agent");
+    // A git folder nobody approved, as git would take it.
+    let unlisted = root.join("unlisted");
+    fs::create_dir(&unlisted).unwrap();
+    for name in ["HEAD", "index"] {
+        fs::copy(record.join(name), unlisted.join(name)).unwrap();
+    }
+    write(
+        &unlisted.join("commondir"),
+        format!("{}\n", git_path(&s.repo.join(".git"))),
+    );
+    write(
+        &s.agent.join(".git"),
+        format!("gitdir: {}\n", git_path(&unlisted)),
+    );
+    let out = plain_git(&s.agent)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        fs::canonicalize(output_line(&out.stdout)).unwrap(),
+        unlisted,
+        "sanity: git uses the folder the pointer names"
+    );
+    let watched: Vec<_> = ["HEAD", "commondir", "index"]
+        .iter()
+        .map(|name| (name, view::watch::file(&unlisted.join(name))))
+        .collect();
+
+    assert_eq!(kept_worktrees(&s.repo), std::slice::from_ref(&s.repo));
+    let err = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap_err();
+    assert!(err.contains("not a worktree"), "{err}");
+    for (name, watched) in &watched {
+        assert!(
+            !watched.opened(),
+            "{name} of the unlisted folder was opened"
+        );
+    }
+}
+
+/// A worktree's `.git` file whose `gitdir:` reaches the record the
+/// repository lists only through a symlink is refused, though git follows
+/// the link to that very record: ClueDiff walks the pointer without
+/// following one (see `Folder::reached_by` in `disk.rs`), so a pointer can't
+/// make it look a name up wherever a link leads. So is one that reaches the
+/// record through a real folder off the repository's and the worktree's
+/// paths (`<elsewhere>/..`), which git also accepts: names are never looked
+/// up inside a folder the pointer leads off to. Either way, nothing in the
+/// record is opened but the `gitdir` file the listing reads.
+#[cfg(unix)]
+#[test]
+fn a_worktree_git_file_never_reaches_its_record_through_a_link() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    let record = s.repo.join(".git/worktrees/agent");
+    let link = root.join("link");
+    std::os::unix::fs::symlink(s.repo.join(".git"), &link).unwrap();
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    for named in [
+        link.join("worktrees/agent"),
+        elsewhere.join("../repo/.git/worktrees/agent"),
+    ] {
+        let shown = named.display().to_string();
+        write(
+            &s.agent.join(".git"),
+            format!("gitdir: {}\n", git_path(&named)),
+        );
+        let out = plain_git(&s.agent)
+            .args(["rev-parse", "--git-dir"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            fs::canonicalize(output_line(&out.stdout)).unwrap(),
+            record,
+            "sanity: git reaches the record through {shown}"
+        );
+        // Its `gitdir` is read to list the worktree, before any check.
+        let mut watched = watch_files(&record);
+        watched.retain(|(path, _)| !path.ends_with("gitdir"));
+
+        assert_eq!(
+            kept_worktrees(&s.repo),
+            std::slice::from_ref(&s.repo),
+            "{shown}"
+        );
+        let err = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap_err();
+        assert!(err.contains("not a worktree"), "{shown}: {err}");
+        assert_none_opened(&watched, &shown);
+    }
+}
+
+/// Positive control for the read watch (`view::watch`): it sees an open
+/// made in another thread, here the agent's `commondir`, which only the
+/// worktree check reads, in its resolver helper thread (see `own_worktree`
+/// in `git.rs`). Without it, a test asserting that a file was never opened
+/// could pass because the watch missed the thread that opened it.
+#[cfg(unix)]
+#[test]
+fn the_read_watch_sees_opens_in_the_worktree_check_thread() {
+    let s = sample();
+    let watched = view::watch::file(&s.repo.join(".git/worktrees/agent/commondir"));
+    assert_eq!(kept_worktrees(&s.repo), [s.repo.clone(), s.agent.clone()]);
+    assert!(watched.opened(), "the check's read of commondir was missed");
+}
+
+/// The checks on a worktree's `.git` keep the normal cases: the main
+/// worktree, a linked one whose `.git` names its record by a relative path
+/// (as `worktree.useRelativePaths` writes it), and a linked one opened
+/// directly.
+#[test]
+fn accepts_worktrees_whose_git_leads_to_their_record() {
+    let s = sample();
+    // Written by hand: git before 2.48 writes only absolute paths.
+    write(
+        &s.agent.join(".git"),
+        "gitdir: ../repo/.git/worktrees/agent\n",
+    );
+    let out = plain_git(&s.agent)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "sanity: git reads the relative path");
+    let both = [s.repo.clone(), s.agent.clone()];
+    assert_eq!(kept_worktrees(&s.repo), both);
+    assert_eq!(kept_worktrees(&s.agent), both);
+    changed_files(&s.agent, &rev("main"), &wt(&s.agent)).unwrap();
+    changed_files(&s.repo, &wt(&s.repo), &wt(&s.agent)).unwrap();
+}
+
 #[test]
 fn rejects_a_worktree_whose_config_points_elsewhere() {
     let s = sample();
@@ -5042,6 +5223,166 @@ fn metadata_folders_must_not_be_links() {
     }
 }
 
+/// Watches every regular file under `dir` (see [`view::watch`]).
+#[cfg(unix)]
+fn watch_files(dir: &Path) -> Vec<(PathBuf, view::watch::Watched)> {
+    let mut watched = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let meta = fs::symlink_metadata(&path).unwrap();
+        if meta.is_dir() {
+            watched.extend(watch_files(&path));
+        } else if meta.is_file() {
+            watched.push((path.clone(), view::watch::file(&path)));
+        }
+    }
+    watched
+}
+
+/// Fails the test if ClueDiff opened any of `watched`.
+#[cfg(unix)]
+fn assert_none_opened(watched: &[(PathBuf, view::watch::Watched)], what: &str) {
+    for (path, watched) in watched {
+        assert!(!watched.opened(), "{what}: {} was opened", path.display());
+    }
+}
+
+/// A `.git` folder, or a folder above it, swapped for a symlink after the
+/// repository was found (here to the same files, moved away) is never
+/// followed: reading the config, building the view, listing the worktrees
+/// and reading the index all fail, and no file behind the link is opened.
+/// Before, only the object store was opened this way; the other files were
+/// opened by full path, which follows a link anywhere but in its last part.
+#[cfg(unix)]
+#[test]
+fn a_git_folder_swapped_for_a_link_is_never_read() {
+    for swapped in [".git", "above"] {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        fs::create_dir(root.join("above")).unwrap();
+        let repo_dir = root.join("above/repo");
+        setup_git(&root.join("above"), &["init", "-q", "-b", "main", "repo"]);
+        write(&repo_dir.join("a.txt"), "alpha\n");
+        setup_git(&repo_dir, &["add", "."]);
+        setup_git(&repo_dir, &["commit", "-q", "-m", "first"]);
+        setup_git(&repo_dir, &["worktree", "add", "-q", "../agent"]);
+        let (_, location) = locate_by(&repo_dir, far_deadline()).unwrap();
+        let repo = Repo::at(location.clone(), far_deadline()).unwrap();
+        let (target, moved) = match swapped {
+            ".git" => (repo_dir.join(".git"), root.join("moved-git")),
+            _ => (root.join("above"), root.join("moved-above")),
+        };
+        fs::rename(&target, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &target).unwrap();
+        let watched = watch_files(&moved);
+        assert!(
+            watched
+                .iter()
+                .any(|(p, _)| p.ends_with("worktrees/agent/gitdir")),
+            "setup: the agent's record is watched"
+        );
+
+        let what = |op: &str| format!("{swapped} swapped, {op}");
+        assert!(Repo::at(location.clone(), far_deadline()).is_err());
+        assert_none_opened(&watched, &what("config"));
+        assert!(View::of(&repo, Budget::new(far_deadline())).is_err());
+        assert_none_opened(&watched, &what("view"));
+        assert!(listed_worktrees(&repo, far_deadline()).is_err());
+        assert_none_opened(&watched, &what("worktree list"));
+        let private = TempDir::new("cluediff-test").unwrap();
+        assert!(read_index(&location.common, "sha1", private.path()).is_err());
+        assert_none_opened(&watched, &what("index"));
+    }
+}
+
+/// Makes the metadata folder `target` a symlink to `outside` the moment
+/// ClueDiff has checked it is a real folder, just before it opens it.
+#[cfg(unix)]
+fn swap_when_checked(target: &Path, outside: &Path) {
+    let (target, outside) = (target.to_path_buf(), outside.to_path_buf());
+    let mut done = false;
+    view::BEFORE_OPEN.set(Some(Box::new(move |path: &Path| {
+        if path == target && !done {
+            done = true;
+            let moved = target.with_file_name("swapped-away");
+            fs::rename(&target, moved).unwrap();
+            std::os::unix::fs::symlink(&outside, &target).unwrap();
+        }
+    })));
+}
+
+/// A metadata folder swapped for a symlink between the check that it is a
+/// real folder and the moment it is opened is never followed: the view or
+/// the worktree list fails, and nothing behind the link is opened. Before,
+/// each folder was checked by path and its files then opened by full path.
+#[cfg(unix)]
+#[test]
+fn a_metadata_folder_swapped_after_its_check_is_never_read() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    setup_git(
+        &root,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--ref-format=reftable",
+            "tables",
+        ],
+    );
+    let tables = root.join("tables");
+    write(&tables.join("a.txt"), "alpha\n");
+    setup_git(&tables, &["add", "."]);
+    setup_git(&tables, &["commit", "-q", "-m", "first"]);
+    let s = sample();
+    write(&s.repo.join(".git/objects/info/alternates"), "");
+    write(&s.repo.join(".git/info/exclude"), "*.tmp\n");
+    let record = s.repo.join(".git/worktrees/agent");
+    let cases = [
+        (&s.repo, s.repo.join(".git/refs"), false),
+        (&s.repo, s.repo.join(".git/logs"), false),
+        (&s.repo, s.repo.join(".git/info"), false),
+        (&s.repo, s.repo.join(".git/objects/info"), false),
+        (&tables, tables.join(".git/reftable"), false),
+        (&s.repo, s.repo.join(".git/worktrees"), true),
+        (&s.repo, record.join("logs"), true),
+    ];
+    for (n, (dir, target, worktrees)) in cases.into_iter().enumerate() {
+        // The same files, outside the repository.
+        let outside = root.join(format!("outside-{n}"));
+        let out = Command::new("cp")
+            .arg("-R")
+            .arg(&target)
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "setup: copy {}", target.display());
+        let watched = watch_files(&outside);
+        assert!(
+            !watched.is_empty(),
+            "setup: {} holds files",
+            target.display()
+        );
+        let (repo, view) = open(dir).unwrap();
+        swap_when_checked(&target, &outside);
+        let result = if !worktrees {
+            View::of(&repo, Budget::new(far_deadline())).map(|_| ())
+        } else if target.ends_with("worktrees") {
+            listed_worktrees(&repo, far_deadline()).map(|_| ())
+        } else {
+            let record = fs::canonicalize(&record).unwrap();
+            view.worktree_dir_for(&repo, &record).map(|_| ())
+        };
+        view::BEFORE_OPEN.set(None);
+        assert!(result.is_err(), "{}: {result:?}", target.display());
+        assert_none_opened(&watched, &target.display().to_string());
+        // Back to the real folder for the next case.
+        fs::remove_file(&target).unwrap();
+        fs::rename(target.with_file_name("swapped-away"), &target).unwrap();
+    }
+}
+
 /// Every entry of the object folders must be a regular file: git would
 /// open a linked loose object or pack wherever it points.
 #[cfg(unix)]
@@ -5225,23 +5566,46 @@ fn packed_sample() -> Sample {
 
 /// The multi-pack index names packs that git opens relative to the `pack`
 /// folder: the view turns it off, so a name leading outside is never
-/// opened, and git still finds the packs itself.
+/// opened, and git still finds the packs itself. Here the view hard-links
+/// the pack files.
 #[cfg(unix)]
 #[test]
 fn a_multi_pack_index_cannot_name_files_outside() {
+    multi_pack_index_trap(false);
+}
+
+/// The same where the view links the repository's `pack` folder instead
+/// (no hard links).
+#[cfg(unix)]
+#[test]
+fn a_multi_pack_index_cannot_name_files_outside_through_folder_links() {
+    multi_pack_index_trap(true);
+}
+
+/// A multi-pack index naming a trap that git, with the index on, reaches
+/// from the repository's `pack` folder and from the view's, in the layout
+/// `no_links` asks for; ClueDiff never opens it.
+#[cfg(unix)]
+fn multi_pack_index_trap(no_links: bool) {
     let s = packed_sample();
+    // The views go in the sample's own folder, `root`: four levels up from
+    // `root/repo/.git/objects/pack` and from the view's
+    // `root/snapshot…/common/objects/pack`. Where that `pack` is a link to
+    // the repository's folder, `..` starts from the repository's: `root`
+    // as well.
+    let root = s.repo.parent().unwrap().to_path_buf();
     setup_git(&s.repo, &["multi-pack-index", "write"]);
     let midx = s.repo.join(".git/objects/pack/multi-pack-index");
     let mut bytes = fs::read(&midx).unwrap();
-    // The pack's name, `pack-<id>.idx`, becomes `../../../aaa….idx` (the
-    // same length): from `.git/objects/pack`, a file in the main worktree.
+    // The pack's name, `pack-<id>.idx`, becomes `../../../../aaa….idx` (the
+    // same length): a file in `root`.
     let start = bytes
         .windows(5)
         .position(|w| w == b"pack-")
         .expect("a pack name");
     let len = bytes[start..].iter().position(|b| *b == 0).unwrap();
-    let name = format!("{}.idx", "a".repeat(len - 9 - 4));
-    let outside = format!("../../../{name}");
+    let name = format!("{}.idx", "a".repeat(len - 12 - 4));
+    let outside = format!("../../../../{name}");
     bytes[start..start + len].copy_from_slice(outside.as_bytes());
     fs::write(&midx, bytes).unwrap();
     // Git only opens an index whose pack exists.
@@ -5250,18 +5614,52 @@ fn a_multi_pack_index_cannot_name_files_outside() {
         .map(|e| e.unwrap().path())
         .find(|p| p.extension() == Some(OsStr::new("pack")))
         .unwrap();
-    fs::copy(&pack, s.repo.join(name.replace(".idx", ".pack"))).unwrap();
-    let trap = Tripwire::new(s.repo.join(&name));
+    fs::copy(&pack, root.join(name.replace(".idx", ".pack"))).unwrap();
+
+    let trap = Tripwire::new(root.join(&name));
     run_sanity(plain_git(&s.repo).args(["cat-file", "-p", &s.base]));
     assert!(trap.opened(), "sanity: plain git opens the named index");
     let trap = trap.rearm();
 
+    // The thread's views go in `root`, in the layout under test.
+    PRIVATE_DIR.with(|dir| *dir.borrow_mut() = Some(root.clone()));
+    NO_HARD_LINKS.with(|no| no.set(no_links));
+    let (_, view) = open(&s.repo).unwrap();
+    let private_pack = view.private_objects().join("pack");
+    let linked = fs::symlink_metadata(&private_pack).unwrap().is_symlink();
+    assert_eq!(linked, no_links, "sanity: the layout under test");
+    let common = view.private_objects().parent().unwrap().to_path_buf();
+    run_sanity(plain_git(&root).env("GIT_DIR", &common).args([
+        "-c",
+        "core.multiPackIndex=true",
+        "cat-file",
+        "-p",
+        &s.base,
+    ]));
+    assert!(
+        trap.opened(),
+        "sanity: plain git in the view, with the index on, opens the named index"
+    );
+    let trap = trap.rearm();
+
     run_everything(&s);
     let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    NO_HARD_LINKS.with(|no| no.set(false));
+    PRIVATE_DIR.with(|dir| *dir.borrow_mut() = None);
     assert_eq!(summary(&files), MAIN_TO_AGENT);
     assert!(
         trap.untouched(),
         "git opened the file the multi-pack index names"
+    );
+    let setting = plain_git(&root)
+        .env("GIT_DIR", &common)
+        .args(["config", "--bool", "core.multiPackIndex"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&setting.stdout).trim(),
+        "false",
+        "the view turns the multi-pack index off"
     );
 }
 

@@ -46,8 +46,7 @@ use std::time::{Duration, Instant};
 use submodule::CheckedOut;
 use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
 use view::{
-    Budget, Location, Repo, View, copy_regular, git_arg, git_text, is_network_path, read_small,
-    real_dir,
+    Budget, Location, MetaFolder, Repo, View, copy_regular, git_arg, git_text, is_network_path,
 };
 
 /// Timeout for hashing a whole worktree.
@@ -437,7 +436,8 @@ const MAX_WORKTREE_RECORDS: usize = 10_000;
 /// folder), then each record in `<common>/worktrees`, by path. Read by
 /// ClueDiff from the repository's files, without git, before `deadline`.
 /// A linked `worktrees` folder is an error: it could lead to another
-/// repository's records.
+/// repository's records. The records are read relative to the common folder,
+/// opened without following a symlink (see [`MetaFolder`]).
 fn listed_worktrees(repo: &Repo, deadline: Instant) -> Result<Vec<Listed>, String> {
     let common = &repo.location.common;
     let mut listed = Vec::new();
@@ -450,36 +450,30 @@ fn listed_worktrees(repo: &Repo, deadline: Instant) -> Result<Vec<Listed>, Strin
             git_dir: common.clone(),
         });
     }
-    let records = common.join("worktrees");
-    if !real_dir(&records)? {
+    let Some(records) = MetaFolder::open(common)?.folder("worktrees".as_ref())? else {
         return Ok(listed);
-    }
-    let entries = match fs::read_dir(&records) {
-        Ok(entries) => entries,
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound) => return Ok(listed),
-        Err(e) => return Err(format!("{}: {e}", records.display())),
+    };
+    let Some(names) = records.list(MAX_WORKTREE_RECORDS)? else {
+        return Err(format!(
+            "{}: more than {MAX_WORKTREE_RECORDS} worktree records",
+            records.path().display()
+        ));
     };
     let mut linked = Vec::new();
-    for (count, entry) in entries.enumerate() {
+    for name in names {
         if Instant::now() >= deadline {
-            return Err(format!("{}: took too long to list", records.display()));
-        }
-        if count >= MAX_WORKTREE_RECORDS {
             return Err(format!(
-                "{}: more than {MAX_WORKTREE_RECORDS} worktree records",
-                records.display()
+                "{}: took too long to list",
+                records.path().display()
             ));
         }
-        let name = entry
-            .map_err(|e| format!("{}: {e}", records.display()))?
-            .file_name();
-        let record = records.join(&name);
-        if !fs::symlink_metadata(&record).is_ok_and(|m| m.is_dir()) {
+        let record = records.path().join(&name);
+        // A record that isn't a real folder, or has no readable `gitdir`
+        // file, is one git can't use either (prunable): left out.
+        let Ok(Some(folder)) = records.folder(&name) else {
             continue;
-        }
-        // A record without a readable `gitdir` file is one git can't use
-        // either (prunable): left out.
-        let Ok(Some(bytes)) = read_small(&record.join("gitdir"), false) else {
+        };
+        let Ok(Some(bytes)) = folder.read_small("gitdir".as_ref()) else {
             continue;
         };
         let Some(path) = linked_path(&record, &bytes) else {
@@ -694,7 +688,7 @@ fn resolve_with<T: Send + 'static>(
     resolvers: &'static Resolvers,
     path: &Path,
     deadline: Instant,
-    op: fn(&Path) -> io::Result<T>,
+    op: impl FnOnce(&Path) -> io::Result<T> + Send + 'static,
 ) -> Result<T, Unresolved> {
     use std::sync::mpsc::RecvTimeoutError;
     let shown = path.display().to_string();
@@ -765,9 +759,11 @@ static SLOW_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::n
 /// the repository's common folder, and no `core.worktree` makes git use
 /// another folder; a main worktree also isn't bare. A crafted repository can
 /// list another project as one of its worktrees, or point `core.worktree`
-/// elsewhere; both fail this check. ClueDiff finds the git folder itself
-/// (see [`Location::find`]): git would read the config of whatever
-/// repository the listed folder holds.
+/// elsewhere; both fail this check. ClueDiff checks the listed folder's
+/// `.git` against the git folder the repository names for it (see
+/// [`Location::listed`]): a `.git` that is a symlink, or that points to
+/// any other git folder, is never followed (git would read the config of
+/// whatever repository the listed folder holds).
 ///
 /// `Ok(Some(the worktree))` (its folder canonical) for a worktree of the
 /// repository, `Ok(None)` for anything else, and an error when the answer
@@ -780,20 +776,28 @@ fn own_worktree(repo: &Repo, listed: &Listed, deadline: Instant) -> Result<Optio
     if is_network_path(&listed.path) {
         return Ok(None);
     }
-    let (path, location) = match locate_by(Path::new(&listed.path), deadline) {
+    let (git_dir, common) = (listed.git_dir.clone(), repo.location.common.clone());
+    let checked = resolve_with(
+        resolvers(),
+        Path::new(&listed.path),
+        deadline,
+        move |path| {
+            let path = fs::canonicalize(path)?;
+            let location = Location::listed(&path, &git_dir, &common)?;
+            Ok((path, location))
+        },
+    );
+    let (path, location) = match checked {
         Ok(found) => found,
         Err(Unresolved::Undecided(e)) => return Err(e),
         Err(Unresolved::No(_)) => return Ok(None),
     };
-    let own = location.worktree.as_deref() == Some(path.as_path())
-        && location.common == repo.location.common
-        && location.git_dir == listed.git_dir;
-    if !own {
+    let Some(location) = location else {
         if Instant::now() >= deadline {
             return Err(format!("{}: took too long to check", path.display()));
         }
         return Ok(None);
-    }
+    };
     let found = repo.sibling(location, deadline)?;
     let settings = &found.settings;
     if settings.worktree_moved || (listed.main && settings.bare == Some(true)) {
@@ -1532,11 +1536,7 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
     let mut unreadable = HashMap::new();
     let mut submodule_budget = submodule::Budget::new();
 
-    let cached = read_index(
-        &wt.location.git_dir.join("index"),
-        view.object_format(),
-        tmp.path(),
-    )?;
+    let cached = read_index(&wt.location.git_dir, view.object_format(), tmp.path())?;
     let mut tracked = Vec::new();
     let mut sparse_dirs = Vec::new();
     for record in split_nul(&cached) {
@@ -1915,33 +1915,37 @@ fn check_ignore(
 /// git keeps it as it is. Its sparse folders are expanded from checked
 /// copies (see [`expand_sparse`]). Anything git writes to stderr fails the
 /// read. A split index's shared part is copied next to it, so the
-/// repository's copy is never touched. `index` is the worktree's index file
-/// (`<its git folder>/index`); `format` the repository's object format.
-fn read_index(index: &Path, format: &str, tmp: &Path) -> Result<Vec<u8>, String> {
+/// repository's copy is never touched. `from` is the worktree's git folder
+/// (canonical), opened without following a symlink and the index files read
+/// relative to it (see [`MetaFolder`]); `format` the repository's object
+/// format.
+fn read_index(from: &Path, format: &str, tmp: &Path) -> Result<Vec<u8>, String> {
     // Git may replace the index and remove an old shared part while it is
     // copied: one more try, from a new copy.
-    read_index_copy(index, format, tmp, "index-git")
-        .or_else(|_| read_index_copy(index, format, tmp, "index-git-2"))
+    read_index_copy(from, format, tmp, "index-git")
+        .or_else(|_| read_index_copy(from, format, tmp, "index-git-2"))
 }
 
+/// Most entries of a worktree's git folder listed to find the shared index:
+/// real ones hold a few dozen.
+const MAX_GIT_FOLDER_ENTRIES: usize = 100_000;
+
 /// One try of [`read_index`], in the private git folder `<tmp>/<name>`.
-fn read_index_copy(index: &Path, format: &str, tmp: &Path, name: &str) -> Result<Vec<u8>, String> {
+fn read_index_copy(from: &Path, format: &str, tmp: &Path, name: &str) -> Result<Vec<u8>, String> {
     let git_dir = private_git_dir(format, tmp, name)?;
-    copy_regular(index, &git_dir.join("index"))?;
-    if let Some(folder) = index.parent() {
-        let listing = fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-        for found in listing {
-            let name = found
-                .map_err(|e| format!("{}: {e}", folder.display()))?
-                .file_name();
-            let shared = name.to_str().and_then(|n| n.strip_prefix("sharedindex."));
-            // Only one shared part is in use; an old one that can't be
-            // copied doesn't matter (git fails if it needed it).
-            if shared.is_some_and(is_oid) {
-                let copy = git_dir.join(&name);
-                if copy_regular(&folder.join(&name), &copy).is_err() {
-                    let _ = fs::remove_file(&copy);
-                }
+    let folder = MetaFolder::open(from)?;
+    copy_regular(&folder, "index".as_ref(), &git_dir.join("index"))?;
+    let Some(names) = folder.list(MAX_GIT_FOLDER_ENTRIES)? else {
+        return Err(format!("{}: too many entries", from.display()));
+    };
+    for name in names {
+        let shared = name.to_str().and_then(|n| n.strip_prefix("sharedindex."));
+        // Only one shared part is in use; an old one that can't be copied
+        // doesn't matter (git fails if it needed it).
+        if shared.is_some_and(is_oid) {
+            let copy = git_dir.join(&name);
+            if copy_regular(&folder, &name, &copy).is_err() {
+                let _ = fs::remove_file(&copy);
             }
         }
     }
