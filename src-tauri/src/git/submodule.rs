@@ -56,6 +56,71 @@ const MAX_PACKED_LINE: u64 = 16 * 1024;
 /// (`SYMREF_MAXDEPTH`).
 #[cfg(unix)]
 const MAX_SYMREFS: usize = 5;
+/// Most bytes read from the git files of all of one snapshot's submodules
+/// together (see [`Budget`]).
+const SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The bytes still to be read for one snapshot's submodules, shared by
+/// all of them: each `packed-refs` alone may be up to [`MAX_PACKED_REFS`],
+/// and a worktree can hold many submodules. Every file read (`.git`,
+/// `HEAD`, a loose ref, `packed-refs`) spends from it; once it is spent,
+/// that submodule and every one read after it are unreadable.
+#[derive(Debug)]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) struct Budget {
+    total: u64,
+    left: u64,
+    spent: bool,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+impl Budget {
+    /// [`SNAPSHOT_BYTES`] to read.
+    pub(super) fn new() -> Self {
+        Self::of(SNAPSHOT_BYTES)
+    }
+
+    /// `total` bytes to read.
+    pub(super) fn of(total: u64) -> Self {
+        Self {
+            total,
+            left: total,
+            spent: false,
+        }
+    }
+
+    /// Takes `bytes` read from the budget: an error once it is spent.
+    fn spend(&mut self, bytes: u64) -> Result<(), String> {
+        match self.left.checked_sub(bytes) {
+            Some(left) if !self.spent => {
+                self.left = left;
+                Ok(())
+            }
+            _ => {
+                self.spent = true;
+                self.left = 0;
+                Err(self.why())
+            }
+        }
+    }
+
+    /// An error once the budget is spent.
+    fn check(&self) -> Result<(), String> {
+        if self.spent { Err(self.why()) } else { Ok(()) }
+    }
+
+    fn why(&self) -> String {
+        let mib = 1024 * 1024;
+        let total = if self.total.is_multiple_of(mib) {
+            format!("{} MiB", self.total / mib)
+        } else {
+            format!("{} bytes", self.total)
+        };
+        format!(
+            "the git files of this worktree's submodules hold more than the {total} ClueDiff reads for them"
+        )
+    }
+}
 
 /// What a submodule's folder says about its commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,10 +136,16 @@ pub(super) enum CheckedOut {
 /// The commit checked out in the submodule whose folder is `folder`: an
 /// absolute path, spelled as its folders list it, below the worktree's
 /// canonical path. `git_dir` is the canonical git folder of the worktree
-/// that holds it, and `format` the superproject's object format.
+/// that holds it, and `format` the superproject's object format. What is
+/// read is spent from `budget`, shared by the snapshot's submodules.
 #[cfg(unix)]
-pub(super) fn checked_out(folder: &Path, git_dir: &Path, format: &str) -> CheckedOut {
-    match read(folder, git_dir, format) {
+pub(super) fn checked_out(
+    folder: &Path,
+    git_dir: &Path,
+    format: &str,
+    budget: &mut Budget,
+) -> CheckedOut {
+    match read(folder, git_dir, format, budget) {
         Ok(found) => found,
         Err(why) => CheckedOut::Unreadable(why),
     }
@@ -83,12 +154,23 @@ pub(super) fn checked_out(folder: &Path, git_dir: &Path, format: &str) -> Checke
 /// Windows has no `openat` in Rust's standard library, so the reader above
 /// isn't available there yet: a submodule with a `.git` is unreadable.
 #[cfg(not(unix))]
-pub(super) fn checked_out(_folder: &Path, _git_dir: &Path, _format: &str) -> CheckedOut {
+pub(super) fn checked_out(
+    _folder: &Path,
+    _git_dir: &Path,
+    _format: &str,
+    _budget: &mut Budget,
+) -> CheckedOut {
     CheckedOut::Unreadable("ClueDiff doesn't read submodule commits on Windows yet".to_owned())
 }
 
 #[cfg(unix)]
-fn read(folder: &Path, git_dir: &Path, format: &str) -> Result<CheckedOut, String> {
+fn read(
+    folder: &Path,
+    git_dir: &Path,
+    format: &str,
+    budget: &mut Budget,
+) -> Result<CheckedOut, String> {
+    budget.check()?;
     let sub = Folder::open_without_links(folder)
         .map_err(|e| format!("its folder can't be opened without following a link: {e}"))?;
     let dot_git = OsStr::new(".git");
@@ -100,7 +182,7 @@ fn read(folder: &Path, git_dir: &Path, format: &str) -> Result<CheckedOut, Strin
     let git = match stat.kind {
         Kind::Folder => sub.folder(dot_git).map_err(|e| e.to_string())?,
         Kind::File => {
-            let target = pointer(&read_small(&sub, ".git")?, folder, git_dir)?;
+            let target = pointer(&read_small(&sub, ".git", budget)?, folder, git_dir)?;
             Folder::open_without_links(&target).map_err(|e| {
                 format!("its git folder can't be opened without following a link: {e}")
             })?
@@ -108,7 +190,7 @@ fn read(folder: &Path, git_dir: &Path, format: &str) -> Result<CheckedOut, Strin
         Kind::Symlink => return Err("its .git is a symlink".to_owned()),
         Kind::Other => return Err("its .git is neither a file nor a folder".to_owned()),
     };
-    head(&git, hex_len(format)?).map(CheckedOut::Commit)
+    head(&git, hex_len(format)?, budget).map(CheckedOut::Commit)
 }
 
 /// The git folder that a `.git` file's content `bytes` names, relative to
@@ -195,7 +277,7 @@ fn hex_len(format: &str) -> Result<usize, String> {
 /// all, `HEAD` and the ref that holds the commit (loose or packed)
 /// included.
 #[cfg(unix)]
-fn head(git: &Folder, len: usize) -> Result<String, String> {
+fn head(git: &Folder, len: usize, budget: &mut Budget) -> Result<String, String> {
     if exists(git, "reftable")? {
         return Err("its refs are in reftable format, which ClueDiff doesn't read".to_owned());
     }
@@ -203,16 +285,16 @@ fn head(git: &Folder, len: usize) -> Result<String, String> {
     let mut next: Option<String> = None;
     for _ in 0..MAX_SYMREFS {
         let content = match &next {
-            None => read_small(git, "HEAD")?,
+            None => read_small(git, "HEAD", budget)?,
             Some(name) => {
                 if exists(git, "commondir")? {
                     return Err("its branches are in another git folder (commondir)".to_owned());
                 }
-                match loose_ref(git, name)? {
+                match loose_ref(git, name, budget)? {
                     Some(content) => content,
                     // A packed ref is never symbolic.
                     None => {
-                        return packed_ref(git, name, len)?
+                        return packed_ref(git, name, len, budget)?
                             .ok_or_else(|| format!("its branch {name} has no commit"));
                     }
                 }
@@ -286,7 +368,7 @@ fn is_ref_name(name: &str) -> bool {
 /// `git`, its folders opened one by one; `None` when there is none (git
 /// then looks in `packed-refs`).
 #[cfg(unix)]
-fn loose_ref(git: &Folder, name: &str) -> Result<Option<Vec<u8>>, String> {
+fn loose_ref(git: &Folder, name: &str, budget: &mut Budget) -> Result<Option<Vec<u8>>, String> {
     let parts: Vec<&str> = name.split('/').collect();
     let (last, folders) = parts.split_last().ok_or("empty ref name")?;
     let mut folder: Option<Folder> = None;
@@ -302,7 +384,7 @@ fn loose_ref(git: &Folder, name: &str) -> Result<Option<Vec<u8>>, String> {
     }
     let here = folder.as_ref().unwrap_or(git);
     match kind(here, last)? {
-        Some(Kind::File) => read_small(here, last).map(Some),
+        Some(Kind::File) => read_small(here, last, budget).map(Some),
         None | Some(Kind::Folder) => Ok(None),
         Some(Kind::Symlink | Kind::Other) => Err(not_followed(name)),
     }
@@ -316,14 +398,24 @@ fn not_followed(name: &str) -> String {
 /// The commit that `packed-refs` in `git` lists for `name`, if any. Read a
 /// line at a time, never more than [`MAX_PACKED_REFS`] bytes.
 #[cfg(unix)]
-fn packed_ref(git: &Folder, name: &str, len: usize) -> Result<Option<String>, String> {
+fn packed_ref(
+    git: &Folder,
+    name: &str,
+    len: usize,
+    budget: &mut Budget,
+) -> Result<Option<String>, String> {
     if kind(git, "packed-refs")?.is_none() {
         return Ok(None);
     }
     let file = git
         .open_file(OsStr::new("packed-refs"))
         .map_err(|e| e.to_string())?;
-    find_packed(BufReader::new(file.take(MAX_PACKED_REFS + 1)), name, len)
+    find_packed(
+        BufReader::new(file.take(MAX_PACKED_REFS + 1)),
+        name,
+        len,
+        budget,
+    )
 }
 
 /// The commit that the `packed-refs` content `reader` lists for `name`.
@@ -336,7 +428,12 @@ fn packed_ref(git: &Folder, name: &str, len: usize) -> Result<Option<String>, St
 /// git searches a file marked sorted by halves and sorts any other, so in
 /// a file out of order it may find another record than a read from the top.
 #[cfg(unix)]
-fn find_packed(mut reader: impl BufRead, name: &str, len: usize) -> Result<Option<String>, String> {
+fn find_packed(
+    mut reader: impl BufRead,
+    name: &str,
+    len: usize,
+    budget: &mut Budget,
+) -> Result<Option<String>, String> {
     let unexpected = || "its packed-refs has an unexpected line".to_owned();
     let mut read = 0u64;
     let mut line = Vec::new();
@@ -357,6 +454,7 @@ fn find_packed(mut reader: impl BufRead, name: &str, len: usize) -> Result<Optio
         if read > MAX_PACKED_REFS || n as u64 > MAX_PACKED_LINE {
             return Err("its packed-refs is too large".to_owned());
         }
+        budget.spend(n as u64)?;
         let Some(text) = line.strip_suffix(b"\n") else {
             return Err("its packed-refs doesn't end with a line break".to_owned());
         };
@@ -418,9 +516,10 @@ fn exists(folder: &Folder, name: &str) -> Result<bool, String> {
     kind(folder, name).map(|found| found.is_some())
 }
 
-/// The regular file `name` in `folder`, at most [`MAX_SMALL`] bytes.
+/// The regular file `name` in `folder`, at most [`MAX_SMALL`] bytes, spent
+/// from `budget`.
 #[cfg(unix)]
-fn read_small(folder: &Folder, name: &str) -> Result<Vec<u8>, String> {
+fn read_small(folder: &Folder, name: &str, budget: &mut Budget) -> Result<Vec<u8>, String> {
     let file = folder
         .open_file(OsStr::new(name))
         .map_err(|e| match e.kind() {
@@ -434,6 +533,7 @@ fn read_small(folder: &Folder, name: &str) -> Result<Vec<u8>, String> {
     if bytes.len() as u64 > MAX_SMALL {
         return Err(format!("its {name} is too large"));
     }
+    budget.spend(bytes.len() as u64)?;
     Ok(bytes)
 }
 
@@ -544,7 +644,7 @@ mod tests {
         let tmp = crate::git::temp::TempDir::new("cluediff-packed").unwrap();
         std::fs::write(tmp.path().join("packed-refs"), content).unwrap();
         let git = Folder::open(tmp.path()).unwrap();
-        packed_ref(&git, name, 40)
+        packed_ref(&git, name, 40, &mut Budget::new())
     }
 
     const HEADER: &str = "# pack-refs with: peeled fully-peeled sorted \n";
@@ -595,5 +695,22 @@ mod tests {
         ] {
             assert!(packed(&file, "refs/heads/main").is_err(), "{why}");
         }
+    }
+
+    /// `packed-refs` is spent from the budget as it is read.
+    #[test]
+    fn packed_refs_spend_the_budget() {
+        let file = format!("{HEADER}{} refs/heads/main\n", "a".repeat(40));
+        let read = |total: usize| {
+            find_packed(
+                file.as_bytes(),
+                "refs/heads/main",
+                40,
+                &mut Budget::of(total as u64),
+            )
+        };
+        assert_eq!(read(file.len()), Ok(Some("a".repeat(40))));
+        let err = read(file.len() - 1).unwrap_err();
+        assert!(err.contains("ClueDiff reads for them"), "{err}");
     }
 }

@@ -1530,6 +1530,7 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
     let mut lookups = Lookups::default();
     let mut linked = Vec::new();
     let mut unreadable = HashMap::new();
+    let mut submodule_budget = submodule::Budget::new();
 
     let cached = read_index(
         &wt.location.git_dir.join("index"),
@@ -1574,6 +1575,7 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
                 checkout,
                 &mut entries,
                 &mut lookups,
+                &mut submodule_budget,
             )?;
             match found {
                 SubmoduleAs::Added => {}
@@ -2204,7 +2206,9 @@ fn find_on_disk(
 ///   index's commit).
 ///
 /// A commit that can't be read safely is never replaced by the index's: the
-/// entry gets a random id, so the submodule shows as changed.
+/// entry gets a random id, so the submodule shows as changed. What is read
+/// is spent from `budget`, shared by all of the snapshot's submodules.
+#[allow(clippy::too_many_arguments)]
 fn add_submodule(
     disk: &mut OpenWorktree,
     entry: &Tracked,
@@ -2213,6 +2217,7 @@ fn add_submodule(
     checkout: Checkout,
     entries: &mut Entries,
     lookups: &mut Lookups,
+    budget: &mut submodule::Budget,
 ) -> Result<SubmoduleAs, String> {
     let gitlink = |oid: String| Entry {
         mode: "160000",
@@ -2240,7 +2245,7 @@ fn add_submodule(
     let oid = if disk.stat(&native.join(".git"))?.is_none() {
         entry.oid.clone()
     } else {
-        match submodule::checked_out(&disk.root().join(&native), git_dir, format) {
+        match submodule::checked_out(&disk.root().join(&native), git_dir, format, budget) {
             CheckedOut::NotInitialized => entry.oid.clone(),
             CheckedOut::Commit(oid) => oid,
             CheckedOut::Unreadable(why) => {

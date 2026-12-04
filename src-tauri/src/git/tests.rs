@@ -2259,6 +2259,42 @@ fn symbolic_ref_chains_stop_where_gits_do() {
     }
 }
 
+/// One budget of bytes covers the git files read for all of a snapshot's
+/// submodules: once spent, the submodule being read and every one after it
+/// are unreadable, with the reason.
+#[cfg(unix)]
+#[test]
+fn submodule_reads_share_one_budget() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let lib = s.repo.join("lib");
+    let git_dir = s.repo.join(".git");
+    let read =
+        |budget: &mut submodule::Budget| submodule::checked_out(&lib, &git_dir, "sha1", budget);
+    let commit = CheckedOut::Commit(w.second.clone());
+    assert_eq!(read(&mut submodule::Budget::new()), commit);
+    // One read: the `.git` file, `HEAD`, then the loose ref of `main`.
+    let size = |path: PathBuf| fs::metadata(path).unwrap().len();
+    let modules = git_dir.join("modules/lib");
+    let cost =
+        size(lib.join(".git")) + size(modules.join("HEAD")) + size(modules.join("refs/heads/main"));
+
+    let mut budget = submodule::Budget::of(cost);
+    assert_eq!(read(&mut budget), commit, "exactly enough");
+    let CheckedOut::Unreadable(why) = read(&mut budget) else {
+        panic!("a second read past the budget");
+    };
+    assert!(why.contains("ClueDiff reads for them"), "{why}");
+
+    let mut budget = submodule::Budget::of(cost - 1);
+    for nth in ["first", "next"] {
+        let CheckedOut::Unreadable(why) = read(&mut budget) else {
+            panic!("{nth} read past the budget");
+        };
+        assert!(why.contains("ClueDiff reads for them"), "{nth}: {why}");
+    }
+}
+
 /// A submodule of a linked (agent) worktree keeps its git folder in that
 /// worktree's own git folder (`<common>/worktrees/<id>/modules`): read
 /// there, and nowhere else, not even in the main worktree's `modules`.
