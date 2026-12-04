@@ -1350,6 +1350,12 @@ thread_local! {
 /// that it was never opened, even when the operation fails anyway.
 /// ClueDiff's own opens never wait on a FIFO, so a FIFO trap (`Tripwire`
 /// in `tests.rs`) can miss them.
+///
+/// Scope: it sees the opens made through the metadata open boundary,
+/// `read_small` and `open_regular` (free functions and `MetaFolder`
+/// methods, which report through `read_opened` and `checked_regular`),
+/// from any thread. An open made some other way (another reader of the
+/// file, or git itself) is not seen: "never opened" only covers those.
 #[cfg(all(test, unix))]
 pub(crate) mod watch {
     use std::os::unix::fs::MetadataExt;
