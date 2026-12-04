@@ -3,6 +3,7 @@ name = "cluediff"
 version = "0.1.0"
 description = "Read-only desktop app to review what coding agents change in git repos"
 authors = ["Elisa Battistoni"]
+license = "FSL-1.1-ALv2"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
