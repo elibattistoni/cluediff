@@ -160,7 +160,42 @@ icon-only buttons). The style matches the open-source Lucide set (ISC licence), 
 candidate for T100. Icons in use so far: repository (folder), branch, worktree, commit,
 refresh, wrap lines, "compare to" arrow, chevron, collapse.
 
-The app icon is T130; it should use the same blue-black and the A/B violet and teal.
+## App icon
+
+Chosen in T130 from four directions (two lenses, two panes, a magnifier, a split "C"):
+**two side-by-side panes**, the old side orange on the left and the new side blue on the
+right, each with four code lines; the second and third lines differ between the sides.
+
+| Part | Colour |
+|---|---|
+| Tile (rounded square) | `panel` dark `#10131A`, 8 px `border` `#232838` at 1024 px |
+| Old side (left pane) | `#FFB38A` (dark `syntax-type`) |
+| New side (right pane) | `#7AA2FF` (dark `accent`) |
+| Code lines | `#10131A` |
+
+- **Why not the A/B violet and teal:** violet with teal or cyan is the common scheme of
+  diff and git tools (in Dec 2026: the Sublime Merge, Perforce and Kaleidoscope sites),
+  so the icon would blend in with them. Orange left, blue right follows a diff's usual
+  order (removed on the left, added on the right) with the colour-blind-friendly pair
+  from "Accessibility rules". None of the 10 diff and git tools looked at uses two panes
+  as its logo.
+- **One light-and-dark icon:** the tile is dark on any desktop; it was checked on a dark
+  and a light background.
+- **Grid:** the macOS layout, a 824 px tile on a 1024 px canvas with 100 px of
+  transparent margin; corner radius 185 px. Tauri doesn't add the tile or the margin, so
+  the source has both.
+- **Small sizes:** at 16 px the two panes read as one orange-and-blue block and the
+  lines blur; at 32 px both panes and their lines are clear. No separate small source.
+
+**Source and generated files:** `src-tauri/icons/app-icon.svg` is the only source. Every
+other file in `src-tauri/icons/` is generated from it with
+
+```sh
+npx tauri icon src-tauri/icons/app-icon.svg
+```
+
+then remove the `android/`, `ios/` folders and `64x64.png` it also writes: the app is
+desktop-only and `tauri.conf.json` doesn't list them. Change the SVG, never the PNGs.
 
 ## Elevation
 
