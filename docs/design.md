@@ -67,9 +67,10 @@ back), so the app and its icon use the same pair. Until then A was violet and B 
   than `syntax-type` (distance 11 in dark); B is lighter and greener than `accent`
   (distance 14 in both themes).
 - **Known limit:** in light, an orange dark enough for 4.5 : 1 turns brown, so with
-  deuteranopia the A badge looks like the M badge (`modified`) and near `syntax-type`.
-  The letter on each badge tells them apart. Violet and teal had the same kind of
-  overlap inside the code: B was almost `syntax-string` (distance 1 in light).
+  deuteranopia the A badge is near `syntax-type` (distance 5). The letter on the badge
+  tells them apart. Violet and teal had the same kind of overlap inside the code: B was
+  almost `syntax-string` (distance 1 in light). The light M badge turned yellow for the
+  same reason (see "Change kinds").
 
 ### Change kinds (file list badges)
 
@@ -77,17 +78,23 @@ back), so the app and its icon use the same pair. Until then A was violet and B 
 |---|---|---|---|
 | `added` | A | `#3DDC97` | `#0B7A52` |
 | `deleted` | D | `#FF6B81` | `#C92A48` |
-| `modified` | M, T (type changed) | `#FFC857` | `#8F6200` |
+| `modified` | M, T (type changed) | `#FFC857` | `#F0B400` |
 | `renamed` | R, C (copied) | `#7AA2FF` | `#3B5BDB` |
 
 The badge is the letter in that colour on a 12 % tint of the same colour (hex + `1F`),
 in a pill 20 × 18 px with 6 px corners.
 
-In light, the letter uses a slightly darker shade (`added-text` `#0A6C49`, `deleted-text`
-`#B22540`, `modified-text` `#805800`, `renamed-text` `#2E50D9`): on its tint inside a grey
-or selected row the colours above reach only 3.9–4.4 : 1. The darker shades reach at least
-4.66 : 1 on every row. In dark, `*-text` is the kind colour itself. A test checks this on
-the token values (`src/styles/tokens.test.ts`).
+In light, the letter uses a darker shade (`added-text` `#0A6C49`, `deleted-text`
+`#B22540`, `modified-text` `#6E4B00`, `renamed-text` `#2E50D9`): on its tint inside a grey
+or selected row the colours above reach only 3.9–4.4 : 1, and the light M yellow far less.
+The darker shades reach at least 4.66 : 1 on every row. In dark, `*-text` is the kind
+colour itself. A test checks this on the token values (`src/styles/tokens.test.ts`).
+
+The light M is a bright yellow tint under a dark brown letter since T136. Before, it was
+`#8F6200` with a `#805800` letter: a grey-beige tint and an olive letter that looked
+muddy, and with deuteranopia the letter was close to the orange A side badge (distance
+3.7; now 8.9). It was picked from four shades on the T136 canvas. T keeps sharing M's
+colour: it is rare, and the letter tells them apart.
 
 ### Diff
 

@@ -26,7 +26,7 @@
   /* Change kinds (file list badges) */
   --added: #0b7a52;
   --deleted: #c92a48;
-  --modified: #8f6200;
+  --modified: #f0b400;
   --renamed: #3b5bdb;
   /*
    * Badge letters: a little darker than the kind colours in light, so they
@@ -35,7 +35,7 @@
    */
   --added-text: #0a6c49;
   --deleted-text: #b22540;
-  --modified-text: #805800;
+  --modified-text: #6e4b00;
   --renamed-text: #2e50d9;
 
   /* Diff */
