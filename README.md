@@ -67,6 +67,10 @@ To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start
 `src-tauri/target/debug/cluediff`: unlike `tauri dev`, it uses the production `csp`.
 
+**New app icon not showing in `tauri dev`?** Tauri builds the icon into the binary, and
+Cargo doesn't rebuild when only the files in `src-tauri/icons/` change (e.g. after a pull
+or rebase). Run `touch src-tauri/src/lib.rs` and start `npm run tauri dev` again.
+
 ## Build the macOS app
 
 ```sh
