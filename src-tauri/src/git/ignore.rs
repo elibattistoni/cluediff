@@ -410,7 +410,9 @@ fn user_excludes(view: &View, no_objects: &Path) -> Result<Option<Vec<u8>>, Stri
 /// The user's own ignore rules from `raw` (see [`user_excludes`]), read as
 /// git reads them: `None` when git would read none.
 ///
-/// - A path ending in `/` (or `/.`) names a folder: git reads no rules.
+/// - A path ending in `/` (or on Windows `\\`) names a folder: git reads no
+///   rules. So does one ending in `/.`, except on Windows, which drops that
+///   part.
 /// - A relative path is relative to the worktree (git runs at its top), so
 ///   it is read like a worktree file (see [`read_worktree_file`]); a
 ///   leading `./` is allowed, `..` is not.
@@ -420,9 +422,13 @@ fn user_excludes(view: &View, no_objects: &Path) -> Result<Option<Vec<u8>>, Stri
 /// - Any other path is the user's own: read following symlinks (see
 ///   [`read_user_file`]).
 fn read_user_rules(disk: &mut OpenWorktree, raw: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    let names_folder =
-        |separator: u8| raw.ends_with(&[separator]) || raw.ends_with(&[separator, b'.']);
-    if names_folder(b'/') || (cfg!(windows) && names_folder(b'\\')) {
+    // Windows drops a final `.` part (`rules\\.` opens `rules`); elsewhere
+    // it names the folder `rules`, as a final separator does everywhere.
+    let raw = match raw.strip_suffix(b"/.").or_else(|| raw.strip_suffix(b"\\.")) {
+        Some(file) if cfg!(windows) => file,
+        _ => raw,
+    };
+    if raw.ends_with(b"/") || raw.ends_with(b"/.") || (cfg!(windows) && raw.ends_with(b"\\")) {
         return Ok(None);
     }
     let Some(path) = super::disk_path_any(raw) else {

@@ -6582,8 +6582,9 @@ fn the_users_excludes_file_in_the_worktree_is_read_safely() {
 }
 
 /// On Windows, a user excludes path ending in `\` names a folder, as with
-/// `/`: no rules, as with git. A worktree path spelled `C:/…` (not the
-/// canonical `\\?\C:\…`) is read from the worktree.
+/// `/`: no rules, as with git; one ending in `\.` or `/.` names the file
+/// before it (Windows drops that part). A worktree path spelled `C:/…` (not
+/// the canonical `\\?\C:\…`) is read from the worktree.
 #[cfg(windows)]
 #[test]
 fn windows_excludes_paths_match_git() {
@@ -6614,7 +6615,9 @@ fn windows_excludes_paths_match_git() {
     };
     assert!(!listed("rules"));
     assert!(listed("rules\\"));
-    assert!(listed("rules\\."));
+    // Windows drops a final `.` part: this is `rules`.
+    assert!(!listed("rules\\."));
+    assert!(!listed("rules/."));
     assert!(!listed(&git_path(&s.agent.join("rules"))));
 }
 
