@@ -364,8 +364,8 @@ impl OpenWorktree {
 /// looked up at the moment it is used, without following a symlink, so a
 /// part swapped for a symlink fails instead of leading elsewhere, and a
 /// folder moved after it was opened still only reaches what it holds. Used
-/// for the repository's object store (see `view.rs`); fit for any git
-/// metadata folder.
+/// for the repository's object store (see `view.rs`) and a submodule's git
+/// folder (see `submodule.rs`); fit for any git metadata folder.
 #[cfg(unix)]
 pub(super) struct Folder {
     path: PathBuf,
@@ -438,6 +438,23 @@ impl Folder {
     /// What `name` is, without following a symlink.
     pub(super) fn stat(&self, name: &std::ffi::OsStr) -> io::Result<Stat> {
         sys::stat_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
+    }
+
+    /// The regular file `name` in this folder, opened without following a
+    /// symlink or waiting on a FIFO. Anything else is an error, and so is a
+    /// file with more than one name (it can be another name for a file
+    /// outside the folder).
+    pub(super) fn open_file(&self, name: &std::ffi::OsStr) -> io::Result<File> {
+        let path = self.path.join(name);
+        let file = sys::open_file_at(&self.fd, name).map_err(|e| with_path(&path, e))?;
+        let meta = file.metadata().map_err(|e| with_path(&path, e))?;
+        if !meta.is_file() || links(&meta) != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: not a regular file with one name", path.display()),
+            ));
+        }
+        Ok(file)
     }
 
     /// Gives the entry `name` of this folder a second name, the same, in

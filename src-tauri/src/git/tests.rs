@@ -1266,6 +1266,7 @@ fn never_fetches_missing_objects() {
         snapshot: None,
         nested: Vec::new(),
         linked: Vec::new(),
+        unreadable: HashMap::new(),
         disk: None,
     };
     let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
