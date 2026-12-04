@@ -2016,8 +2016,9 @@ fn shared_index_id(
             fixed += 2;
         }
         if version == 4 {
-            // How much of the previous name to keep (a number of 1 or more
-            // bytes, the last without the top bit), then the rest of it.
+            // How many bytes to remove from the end of the previous name (a
+            // number of 1 or more bytes, the last without the top bit), then
+            // the bytes to add.
             while scan.bytes::<1>()?[0] & 0x80 != 0 {}
             scan.skip_name()?;
         } else {
@@ -2111,6 +2112,9 @@ impl<R: io::BufRead> IndexScan<R> {
                 .index
                 .fill_buf()
                 .map_err(|e| format!("the worktree's index: {e}"))?;
+            // Only up to the checksum.
+            let left = usize::try_from(self.end - self.at).unwrap_or(usize::MAX);
+            let buf = &buf[..buf.len().min(left)];
             if buf.is_empty() {
                 return Err(malformed_index());
             }
@@ -2118,8 +2122,8 @@ impl<R: io::BufRead> IndexScan<R> {
                 Some(i) => (i + 1, true),
                 None => (buf.len(), false),
             };
-            self.index.consume(used);
             self.advance(used as u64)?;
+            self.index.consume(used);
             n += used as u64;
             if done {
                 return Ok(n);
@@ -2152,6 +2156,8 @@ fn read_index_copy(
                 .metadata()
                 .map_err(|e| format!("{}: {e}", index.display()))?
                 .len();
+            // Timed: every refill of the buffer stops at the deadline.
+            let file = request::Timed::new(file);
             shared_index_id(io::BufReader::with_capacity(64 << 10, file), len, hash_len)?
         }
         // No index: git reads none.
