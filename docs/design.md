@@ -12,9 +12,9 @@ T100 put it in code (see "In code (T100)"); T110 rebuilt the comparison screen w
 - **Dark first.** A deep blue-black that is easy on the eyes during long reviews. Dark is
   the reference theme: designed and checked first. The light theme uses the same rules.
 - **Rounder and roomier** than a classic diff tool: 10 px corners, 32 px rows in lists.
-- **A and B have their own colour.** Side A is violet, side B is teal, from the picker in
-  the toolbar to the diff headers, so you always know which side you are looking at.
-  These colours never appear inside the code, so they never clash with the diff colours.
+- **A and B have their own colour.** Side A is orange, side B is sky blue, from the picker
+  in the toolbar to the diff headers, so you always know which side you are looking at.
+  They are the app icon's colours: orange on the left (old), blue on the right (new).
 - **One accent** (periwinkle blue) for focus, the selected file and the few controls that
   need it. Everything else is greys.
 - **No decoration:** no gradients, no glow, no coloured borders on cards. Hairline borders
@@ -52,8 +52,24 @@ background it sits on, the diff tints included.
 
 | Token | Use | Dark | Light |
 |---|---|---|---|
-| `side-a-bg` / `side-a-text` | The "A" badge | `#2A2147` / `#CDB8FF` | `#EFE7FE` / `#5B21B6` |
-| `side-b-bg` / `side-b-text` | The "B" badge | `#123A37` / `#7EE7D8` | `#DDF5F1` / `#0B6156` |
+| `side-a-bg` / `side-a-text` | The "A" badge | `#3A2216` / `#FF8A2A` | `#FDEBE0` / `#B23C00` |
+| `side-b-bg` / `side-b-text` | The "B" badge | `#0F2F45` / `#85D8FF` | `#E0F2FB` / `#005A86` |
+
+Chosen in T136 from three options (keep violet/teal, follow the icon, change the icon
+back), so the app and its icon use the same pair. Until then A was violet and B teal.
+
+- **Why orange and blue:** it's the colour-blind-friendly pair (see "Accessibility
+  rules"). With simulated deuteranopia, A and B differ by 24 (dark) and 23 (light); the
+  violet and teal reached only 8 and 18. Distances are OKLab × 100: about 2 is the
+  smallest difference people notice, above 10 is clearly different.
+- **Not the icon's exact colours:** `#FFB38A` is `syntax-type` and `#7AA2FF` is `accent`
+  and `renamed`, so the B badge would look like the focus ring. A is a stronger orange
+  than `syntax-type` (distance 11 in dark); B is lighter and greener than `accent`
+  (distance 14 in both themes).
+- **Known limit:** in light, an orange dark enough for 4.5 : 1 turns brown, so with
+  deuteranopia the A badge looks like the M badge (`modified`) and near `syntax-type`.
+  The letter on each badge tells them apart. Violet and teal had the same kind of
+  overlap inside the code: B was almost `syntax-string` (distance 1 in light).
 
 ### Change kinds (file list badges)
 
@@ -176,12 +192,13 @@ centred (the empty ends of the lines sat on the right, next to the tile's edge).
 | New side (right pane) | `#7AA2FF` (dark `accent`) |
 | Code lines | `#10131A` |
 
-- **Why not the A/B violet and teal:** violet with teal or cyan is the common scheme of
-  diff and git tools (in Dec 2026: the Sublime Merge, Perforce and Kaleidoscope sites),
-  so the icon would blend in with them. Orange left, blue right follows a diff's usual
-  order (removed on the left, added on the right) with the colour-blind-friendly pair
-  from "Accessibility rules". None of the 10 diff and git tools looked at uses two panes
-  as its logo.
+- **Why not violet and teal** (the A/B colours until T136): violet with teal or cyan is
+  the common scheme of diff and git tools (in Dec 2026: the Sublime Merge, Perforce and
+  Kaleidoscope sites), so the icon would blend in with them. Orange left, blue right
+  follows a diff's usual order (removed on the left, added on the right) with the
+  colour-blind-friendly pair from "Accessibility rules". None of the 10 diff and git
+  tools looked at uses two panes as its logo. Since T136 the A/B badges use the same
+  pair, in shades of their own (see "Sides A and B").
 - **One light-and-dark icon:** the tile is dark on any desktop; it was checked on a dark
   and a light background.
 - **Grid:** the macOS layout, a 824 px tile on a 1024 px canvas with 100 px of
