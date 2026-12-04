@@ -1447,6 +1447,7 @@ fn never_fetches_missing_objects() {
         snapshot: None,
         nested: Vec::new(),
         linked: Vec::new(),
+        ignored: Vec::new(),
         unreadable: HashMap::new(),
         disk: None,
     };
@@ -7268,4 +7269,185 @@ fn a_file_on_a_mirror_folder_is_refused() {
     assert!(err.contains("differs only in letter case"), "{err}");
     let err = rules.add_folder(b"build").unwrap_err();
     assert!(err.contains("differs only in letter case"), "{err}");
+}
+
+/// What `git status --porcelain --ignored` lists as ignored in `worktree`
+/// (without the user's own excludes file, as with
+/// [`TestUser::without_rules`]), sorted.
+fn git_status_ignored(worktree: &Path) -> Vec<String> {
+    let out = setup_git(
+        worktree,
+        &[
+            "-c",
+            "core.excludesFile=",
+            "status",
+            "--porcelain",
+            "--ignored",
+            "-z",
+        ],
+    );
+    let mut ignored: Vec<String> = out
+        .split('\0')
+        .filter_map(|line| line.strip_prefix("!! "))
+        .map(str::to_owned)
+        .collect();
+    ignored.sort();
+    ignored
+}
+
+/// A worktree side names its ignored files and folders as `git status
+/// --ignored` does: an ignored folder in one line, and an untracked folder
+/// that holds only ignored entries (empty folders and FIFOs don't count)
+/// in one line too; one with a file that isn't ignored, or a nested
+/// repository, shows its ignored entries one by one. A revision side has
+/// none.
+#[cfg(unix)]
+#[test]
+fn ignored_names_match_git_status() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(
+        &s.agent.join(".gitignore"),
+        "*.log\nnode_modules/\n.env\nbuild/\n",
+    );
+    write(&s.agent.join(".env"), "SECRET=1\n");
+    // An ignored folder, with an ignored folder in it.
+    write(&s.agent.join("node_modules/a/build/x.js"), "x\n");
+    // Untracked folders holding only ignored entries.
+    write(&s.agent.join("logs/a.log"), "a\n");
+    write(&s.agent.join("logs/b.log"), "b\n");
+    fs::create_dir_all(s.agent.join("logs/empty")).unwrap();
+    write(&s.agent.join("deep/er/node_modules/m.js"), "m\n");
+    write(&s.agent.join("pipes/a.log"), "a\n");
+    mkfifo(&s.agent.join("pipes/pipe"));
+    write(&s.agent.join("only/build/out.o"), "o\n");
+    // Untracked folders that also hold something that counts.
+    write(&s.agent.join("mixed/ok.txt"), "ok\n");
+    write(&s.agent.join("mixed/deep/z.log"), "z\n");
+    setup_git(&s.agent, &["init", "-q", "nested/repo"]);
+    write(&s.agent.join("nested/a.log"), "a\n");
+    // A folder with a tracked file: its ignored files one by one.
+    write(&s.agent.join("tracked/kept.txt"), "kept\n");
+    setup_git(&s.agent, &["add", "tracked/kept.txt"]);
+    write(&s.agent.join("tracked/b.log"), "b\n");
+    // An ignored symlink, and an empty untracked folder (not listed).
+    std::os::unix::fs::symlink("nowhere", s.agent.join("link.log")).unwrap();
+    fs::create_dir_all(s.agent.join("empty")).unwrap();
+
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let ignored = c.ignored_files();
+    assert_eq!(ignored.a, Vec::<String>::new());
+    assert_eq!(ignored.b, git_status_ignored(&s.agent));
+    for expected in [
+        ".env",
+        "deep/",
+        "link.log",
+        "logs/",
+        "mixed/deep/",
+        "nested/a.log",
+        "node_modules/",
+        "only/",
+        "pipes/",
+        "tracked/b.log",
+    ] {
+        assert!(ignored.b.contains(&expected.to_owned()), "{ignored:?}");
+    }
+    // Both sides worktrees: each has its own.
+    let c = compare(&s.repo, &wt(&s.repo), &wt(&s.agent)).unwrap();
+    let both = c.ignored_files();
+    assert_eq!(both.a, git_status_ignored(&s.repo));
+    assert_eq!(both.b, ignored.b);
+}
+
+/// Ignored files and folders are named, never read: here no one may read
+/// them, and the comparison still works. They are not in the list, so
+/// their content can't be asked for.
+#[cfg(unix)]
+#[test]
+fn ignored_files_are_named_never_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join(".gitignore"), "*.log\n.env\nsecrets/\n");
+    write(&s.agent.join(".env"), "SECRET=1\n");
+    write(&s.agent.join("secrets/key.pem"), "key\n");
+    write(&s.agent.join("logs/a.log"), "a\n");
+    write(&s.agent.join("new.txt"), "new\n");
+    let locked = [
+        s.agent.join(".env"),
+        s.agent.join("secrets"),
+        s.agent.join("logs/a.log"),
+    ];
+    for path in &locked {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let readable = fs::File::open(s.agent.join(".env")).is_ok();
+    // Positive control: the same lock on a file that isn't ignored fails
+    // the comparison, so a read of an ignored one would too.
+    write(&s.agent.join("control.txt"), "control\n");
+    fs::set_permissions(
+        s.agent.join("control.txt"),
+        fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    let control = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    fs::remove_file(s.agent.join("control.txt")).unwrap();
+    let result = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    for path in &locked {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    if readable {
+        eprintln!("running as root: every file can be read, nothing to check");
+        return;
+    }
+    assert!(control.is_err(), "control: {:?}", control.map(|_| ()));
+    let c = result.unwrap();
+    // `secret.log` comes from the sample.
+    assert_eq!(
+        c.ignored_files().b,
+        [".env", "logs/", "secret.log", "secrets/"]
+    );
+    let listed = summary(c.files());
+    assert!(listed.contains(&"Added new.txt".to_owned()), "{listed:?}");
+    for name in [".env", "secrets", "a.log"] {
+        assert!(!listed.iter().any(|l| l.contains(name)), "{listed:?}");
+    }
+    for name in [".env", "secrets/key.pem", "logs/a.log"] {
+        let err = c.file_contents_at(name, None).unwrap_err();
+        assert!(err.contains("is not a changed file"), "{name}: {err}");
+    }
+}
+
+/// Folders collapse only when everything that counts below them is
+/// ignored, and only the outermost is named.
+#[test]
+fn ignored_folders_collapse_to_the_outermost() {
+    let paths =
+        |list: &[&str]| -> Vec<Vec<u8>> { list.iter().map(|p| p.as_bytes().to_vec()).collect() };
+    let kept = paths(&["b/ok.txt", "n/repo"]);
+    let listed = collapse_ignored(
+        paths(&[
+            "a/x/1.log",
+            "a/2.log",
+            "b/c/3.log",
+            "n/4.log",
+            "t/5.log",
+            "top.log",
+        ]),
+        paths(&["a/y/node_modules", "b/node_modules"]),
+        &paths(&["a", "a/x", "a/y", "b", "b/c", "n", "empty"]),
+        kept.iter(),
+    );
+    let listed: Vec<String> = listed.iter().map(|p| label(p)).collect();
+    assert_eq!(
+        listed,
+        [
+            "a/",
+            "b/c/",
+            "b/node_modules/",
+            "n/4.log",
+            "t/5.log",
+            "top.log"
+        ]
+    );
 }
