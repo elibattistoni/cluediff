@@ -2276,7 +2276,8 @@ fn add_submodule(
 /// last is a folder itself, not a file or a symlink (never followed).
 /// Otherwise `None`: the submodule is deleted, as git sees it on a volume
 /// that keeps such names apart. Only the folders' listings and the last
-/// entry's type are read, never what is in it.
+/// entry's type are read, never what is in it; each listing is folded once
+/// per snapshot, however many submodules are missing under it.
 fn other_case_on_disk(
     disk: &mut OpenWorktree,
     path: &[u8],
@@ -2286,20 +2287,32 @@ fn other_case_on_disk(
     let mut native = PathBuf::new();
     let mut found = Vec::new();
     for part in path.split(|b| *b == b'/') {
-        let Some(names) = listing(disk, &mut lookups.listings, &native)? else {
+        let Lookups {
+            listings,
+            by_folded_name,
+            ..
+        } = &mut *lookups;
+        let Some(names) = listing(disk, listings, &native)? else {
             return Ok(None);
         };
-        let mut matches = names
-            .iter()
-            .filter_map(|name| Some((git_name(name, checkout)?, name)))
-            .filter(|(git, _)| git.eq_ignore_ascii_case(part));
-        let (Some((git, name)), None) = (matches.next(), matches.next()) else {
+        let folded = by_folded_name.entry(native.clone()).or_insert_with(|| {
+            let mut map = Folded::new();
+            for name in names {
+                if let Some(git) = git_name(name, checkout) {
+                    let key = git.to_ascii_lowercase();
+                    map.entry(key).or_default().push((git, name.clone()));
+                }
+            }
+            map
+        });
+        let matches = folded.get(&part.to_ascii_lowercase());
+        let [(git, name)] = matches.map(Vec::as_slice).unwrap_or_default() else {
             return Ok(None);
         };
         if !found.is_empty() {
             found.push(b'/');
         }
-        found.extend_from_slice(&git);
+        found.extend_from_slice(git);
         native.push(name);
     }
     if !disk
@@ -2348,7 +2361,14 @@ struct Lookups {
     /// For a folder whose entries git converts (macOS), the entries by the
     /// name git gives them.
     by_git_name: HashMap<PathBuf, HashMap<OsString, Vec<OsString>>>,
+    /// For [`other_case_on_disk`], each folder's entries by the name git
+    /// gives them folded to lowercase (ASCII).
+    by_folded_name: HashMap<PathBuf, Folded>,
 }
+
+/// A folder's entries by the name git gives them folded to lowercase
+/// (ASCII): that name, and the entry.
+type Folded = HashMap<Vec<u8>, Vec<(Vec<u8>, OsString)>>;
 
 /// How git spells a name it reads from disk, when that differs from the
 /// name itself (see [`git_precompose`]).
@@ -2389,6 +2409,7 @@ fn on_disk(
         let Lookups {
             listings,
             by_git_name,
+            ..
         } = &mut *lookups;
         let Some(names) = listing(disk, listings, &dir)? else {
             return Ok(None);
