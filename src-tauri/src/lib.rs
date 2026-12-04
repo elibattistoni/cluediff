@@ -96,10 +96,27 @@ struct ChangedFiles {
     files: Vec<ChangedFile>,
     nested: PerSide,
     linked: PerSide,
+    /// Ignored files and folders of each worktree side, names only (see
+    /// [`Comparison::ignored_files`]); empty unless the page asked for them.
+    ignored: PerSide,
+}
+
+/// The ignored names `changed_files` returns: none unless the page asked
+/// with `show_ignored` set to true. The option is off when left out, so a
+/// page that doesn't know about it never gets them.
+fn ignored_names(show_ignored: Option<bool>, names: impl FnOnce() -> PerSide) -> PerSide {
+    if show_ignored == Some(true) {
+        names()
+    } else {
+        PerSide::default()
+    }
 }
 
 /// Files that differ between A and B. The comparison is kept (see
 /// `comparisons.rs`), so the previews show the same state as the list.
+/// With `show_ignored` (`showIgnored` on the page; off when left out), the
+/// reply also names each worktree side's ignored files, never their
+/// content.
 #[tauri::command]
 async fn changed_files(
     repos: tauri::State<'_, Repos>,
@@ -107,6 +124,7 @@ async fn changed_files(
     repo: RepoId,
     a: Side,
     b: Side,
+    show_ignored: Option<bool>,
 ) -> Result<ChangedFiles, String> {
     let repo = repos.path(&repo)?;
     let ticket = comparisons.start();
@@ -114,6 +132,7 @@ async fn changed_files(
     let files = comparison.files().to_vec();
     let nested = comparison.nested_folders();
     let linked = comparison.linked_files();
+    let ignored = ignored_names(show_ignored, || comparison.ignored_files());
     let (id, dropped) = comparisons.add(ticket, comparison);
     // Dropping a comparison deletes its snapshot folder: off the async workers.
     if let Some(dropped) = dropped {
@@ -126,6 +145,7 @@ async fn changed_files(
         files,
         nested,
         linked,
+        ignored,
     })
 }
 
@@ -248,6 +268,23 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// Ignored names are returned only when the page turns the option on:
+    /// off when left out, and not even looked up then.
+    #[test]
+    fn ignored_names_are_off_unless_asked_for() {
+        let names = || PerSide {
+            a: Vec::new(),
+            b: vec![".env".to_owned(), "node_modules/".to_owned()],
+        };
+        for off in [None, Some(false)] {
+            let shown = ignored_names(off, || panic!("looked up while off"));
+            assert_eq!(shown, PerSide::default(), "{off:?}");
+        }
+        assert_eq!(ignored_names(Some(true), names), names());
+    }
+
     /// The window may call exactly these commands. Granting one more (e.g.
     /// `list_commits`, which the UI doesn't use yet) must be a deliberate
     /// change to this list.
