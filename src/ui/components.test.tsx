@@ -211,7 +211,7 @@ describe("Splitter", () => {
       <Splitter
         share={share}
         limits={{ width: 1000, minPane: 100 }}
-        reset={0.5}
+        onReset={() => {}}
         onChange={() => {}}
         label="Width of A and B"
         controls="pane-a"

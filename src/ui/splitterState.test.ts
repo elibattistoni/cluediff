@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  BIG_STEP,
   clampShare,
+  createDrag,
   grabArea,
   shareAt,
   shareRange,
-  STEP,
   splitKey,
 } from "./splitterState";
 
@@ -62,49 +61,139 @@ describe("shareAt", () => {
 });
 
 describe("splitKey", () => {
-  it("moves with Left and Right, further with Shift", () => {
-    expect(splitKey(key("ArrowLeft"), 0.5, 0.5, limits)).toBeCloseTo(0.5 - STEP);
-    expect(splitKey(key("ArrowRight"), 0.5, 0.5, limits)).toBeCloseTo(0.5 + STEP);
-    expect(splitKey(key("ArrowLeft", true), 0.5, 0.5, limits)).toBeCloseTo(0.5 - BIG_STEP);
-    expect(splitKey(key("ArrowRight", true), 0.5, 0.5, limits)).toBeCloseTo(0.5 + BIG_STEP);
+  it("moves 2 % with Left and Right, 10 % with Shift", () => {
+    expect(splitKey(key("ArrowLeft"), 0.5, limits)).toBeCloseTo(0.48);
+    expect(splitKey(key("ArrowRight"), 0.5, limits)).toBeCloseTo(0.52);
+    expect(splitKey(key("ArrowLeft", true), 0.5, limits)).toBeCloseTo(0.4);
+    expect(splitKey(key("ArrowRight", true), 0.5, limits)).toBeCloseTo(0.6);
   });
 
   it("goes to the narrowest first or second pane with Home and End", () => {
-    expect(splitKey(key("Home"), 0.5, 0.5, limits)).toBe(0.1);
-    expect(splitKey(key("End"), 0.5, 0.5, limits)).toBe(0.9);
+    expect(splitKey(key("Home"), 0.5, limits)).toBe(0.1);
+    expect(splitKey(key("End"), 0.5, limits)).toBe(0.9);
   });
 
-  it("goes back to the reset share with Enter", () => {
-    expect(splitKey(key("Enter"), 0.3, 0.5, limits)).toBe(0.5);
-    expect(splitKey(key("Enter"), 0.3, 0, limits)).toBe(0);
+  it("resets with Enter, also where it already is", () => {
+    expect(splitKey(key("Enter"), 0.3, limits)).toBe("reset");
+    expect(splitKey(key("Enter"), 0.5, limits)).toBe("reset");
   });
 
   it("stops at the minimum widths", () => {
-    expect(splitKey(key("ArrowLeft", true), 0.15, 0.5, limits)).toBe(0.1);
-    expect(splitKey(key("ArrowRight", true), 0.85, 0.5, limits)).toBe(0.9);
+    expect(splitKey(key("ArrowLeft", true), 0.15, limits)).toBe(0.1);
+    expect(splitKey(key("ArrowRight", true), 0.85, limits)).toBe(0.9);
   });
 
-  it("does nothing at an end, or when already there", () => {
-    expect(splitKey(key("ArrowLeft"), 0.1, 0.5, limits)).toBeNull();
-    expect(splitKey(key("ArrowRight"), 0.9, 0.5, limits)).toBeNull();
-    expect(splitKey(key("Home"), 0.1, 0.5, limits)).toBeNull();
-    expect(splitKey(key("End"), 0.9, 0.5, limits)).toBeNull();
-    expect(splitKey(key("Enter"), 0.5, 0.5, limits)).toBeNull();
+  it("does nothing at an end", () => {
+    expect(splitKey(key("ArrowLeft"), 0.1, limits)).toBeNull();
+    expect(splitKey(key("ArrowRight"), 0.9, limits)).toBeNull();
+    expect(splitKey(key("Home"), 0.1, limits)).toBeNull();
+    expect(splitKey(key("End"), 0.9, limits)).toBeNull();
   });
 
-  it("moves a pane that has the whole width only into the range", () => {
-    // A is missing (share 0): Right opens A at its minimum, Left does nothing.
-    expect(splitKey(key("ArrowRight"), 0, 0, limits)).toBe(0.1);
-    expect(splitKey(key("ArrowLeft"), 0, 0, limits)).toBeNull();
-    // B is missing (share 1): the other way round.
-    expect(splitKey(key("ArrowLeft"), 1, 1, limits)).toBe(0.9);
-    expect(splitKey(key("ArrowRight"), 1, 1, limits)).toBeNull();
+  it("moves a share outside the range only into the range", () => {
+    expect(splitKey(key("ArrowRight"), 0, limits)).toBe(0.1);
+    expect(splitKey(key("ArrowLeft"), 0, limits)).toBeNull();
+    expect(splitKey(key("ArrowLeft"), 1, limits)).toBe(0.9);
+    expect(splitKey(key("ArrowRight"), 1, limits)).toBeNull();
   });
 
   it("ignores other keys", () => {
-    expect(splitKey(key("ArrowUp"), 0.5, 0.5, limits)).toBeNull();
-    expect(splitKey(key(" "), 0.5, 0.5, limits)).toBeNull();
-    expect(splitKey(key("a"), 0.5, 0.5, limits)).toBeNull();
+    expect(splitKey(key("ArrowUp"), 0.5, limits)).toBeNull();
+    expect(splitKey(key(" "), 0.5, limits)).toBeNull();
+    expect(splitKey(key("a"), 0.5, limits)).toBeNull();
+  });
+});
+
+describe("createDrag", () => {
+  /** Frames that run only when the test says so, and the positions applied. */
+  function setup() {
+    const queued = new Map<number, () => void>();
+    let next = 1;
+    const frames = {
+      request: (run: () => void) => {
+        queued.set(next, run);
+        return next++;
+      },
+      cancel: (id: number) => void queued.delete(id),
+    };
+    const applied: number[] = [];
+    const drag = createDrag(frames, (x) => applied.push(x));
+    const runFrames = () => {
+      const runs = [...queued.values()];
+      queued.clear();
+      for (const run of runs) run();
+    };
+    return { drag, applied, runFrames, queued };
+  }
+
+  it("applies the latest position once per frame", () => {
+    const { drag, applied, runFrames } = setup();
+    drag.start(1);
+    drag.move(1, 100);
+    drag.move(1, 120);
+    expect(applied).toEqual([]);
+    runFrames();
+    expect(applied).toEqual([120]);
+    runFrames();
+    expect(applied).toEqual([120]);
+  });
+
+  it("applies the last position at once when the pointer goes up before the frame", () => {
+    const { drag, applied, runFrames, queued } = setup();
+    drag.start(1);
+    drag.move(1, 640);
+    expect(drag.end(1)).toBe(true);
+    expect(applied).toEqual([640]);
+    expect(queued.size).toBe(0);
+    runFrames();
+    expect(applied).toEqual([640]);
+    expect(drag.active).toBe(false);
+  });
+
+  it("drops a position not yet applied when the drag is cancelled", () => {
+    const { drag, applied, runFrames } = setup();
+    drag.start(1);
+    drag.move(1, 100);
+    runFrames();
+    drag.move(1, 300);
+    expect(drag.cancel(1)).toBe(true);
+    runFrames();
+    expect(applied).toEqual([100]);
+    expect(drag.active).toBe(false);
+  });
+
+  it("lets only the pointer that started the drag move or end it", () => {
+    const { drag, applied, runFrames } = setup();
+    expect(drag.start(1)).toBe(true);
+    expect(drag.start(2)).toBe(false);
+    drag.move(2, 900);
+    expect(drag.end(2)).toBe(false);
+    expect(drag.cancel(2)).toBe(false);
+    runFrames();
+    expect(applied).toEqual([]);
+    expect(drag.active).toBe(true);
+    drag.move(1, 200);
+    drag.end(1);
+    expect(applied).toEqual([200]);
+  });
+
+  it("ignores moves without a drag, and a capture lost after the pointer went up", () => {
+    const { drag, applied, runFrames } = setup();
+    drag.move(1, 100);
+    runFrames();
+    drag.start(1);
+    drag.end(1);
+    expect(drag.cancel(1)).toBe(false);
+    expect(applied).toEqual([]);
+  });
+
+  it("stops everything on unmount (cancel without a pointer)", () => {
+    const { drag, applied, runFrames } = setup();
+    drag.start(1);
+    drag.move(1, 100);
+    expect(drag.cancel()).toBe(true);
+    runFrames();
+    expect(applied).toEqual([]);
   });
 });
 

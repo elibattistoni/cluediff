@@ -210,14 +210,18 @@ export function DiffView({ file, contents, sideNames, wrap }: Props) {
   const newMissing = contents.new.kind === "missing";
 
   // The divider between A and B: back to its start for every file (Elisa's
-  // choice), so a share set by hand belongs to the file it was set on.
+  // choice), so a share set by hand belongs to the file it was set on. Without
+  // one (none yet, or reset), the start is worked out again at every width, so
+  // the empty side of an added or deleted file stays at its narrowest.
   const fileKey = [sideNames.a, sideNames.b, oldPath, file.path].join("\0");
   const [split, setSplit] = useState<{ file: string; share: number } | null>(null);
   // The width of the two sides together, without the scrollbar; 0 until measured.
   const [width, setWidth] = useState(0);
   const limits = { width, minPane: MIN_SIDE };
-  const reset = clampShare(startShare(oldMissing, newMissing), limits);
-  const share = clampShare(split?.file === fileKey ? split.share : reset, limits);
+  const share = clampShare(
+    split?.file === fileKey ? split.share : startShare(oldMissing, newMissing),
+    limits,
+  );
   const widthA = textShown && width > 0 ? Math.round(share * width) : null;
   const paneA = useId();
   // The side without the file (an added or deleted one), shown empty.
@@ -254,8 +258,8 @@ export function DiffView({ file, contents, sideNames, wrap }: Props) {
             <Splitter
               share={share}
               limits={limits}
-              reset={reset}
               onChange={(next) => setSplit({ file: fileKey, share: next })}
+              onReset={() => setSplit(null)}
               label="Width of A and B"
               controls={paneA}
               valueText={(percent) => `A ${percent}%, B ${100 - percent}%`}
@@ -290,7 +294,7 @@ function SideHeader({
 }) {
   return (
     <div
-      className={`diff-header diff-header-${label.toLowerCase()}`}
+      className={`diff-header diff-header-${label.toLowerCase()}${missing ? " diff-header-missing" : ""}`}
       title={
         missing
           ? `${label}${name ? `: ${name}` : ""}, the file is not in this side`
@@ -302,7 +306,7 @@ function SideHeader({
       <SideBadge side={label} />
       {name && <span className="diff-side-name">{name}</span>}
       {missing ? (
-        <span className="path muted">no file</span>
+        <span className="diff-no-file muted">no file</span>
       ) : (
         <span className="path muted">{visibleText(path)}</span>
       )}

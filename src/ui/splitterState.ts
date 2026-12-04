@@ -38,21 +38,22 @@ export const STEP = 0.02;
 export const BIG_STEP = 0.1;
 
 /**
- * The share after a key, or `null` when the key doesn't move the splitter
- * (WAI-ARIA "window splitter"): Left and Right move it by `STEP` (`BIG_STEP`
- * with Shift), Home and End to the narrowest first or second pane, Enter
- * back to `reset`.
+ * The share after a key, `"reset"` for Enter, or `null` when the key doesn't
+ * move the splitter. As in the WAI-ARIA "window splitter": Left and Right
+ * move it by `STEP` (`BIG_STEP` with Shift), Home and End to the narrowest
+ * first or second pane. Enter differs on purpose: the pattern collapses and
+ * restores a pane, ClueDiff puts the splitter back where it started (Elisa's
+ * choice). Enter always resets, even where the splitter already is: a share
+ * set by hand that happens to equal the start is still dropped.
  *
- * A share outside the range (a pane given the whole width because the other
- * side is missing) only moves into the range: Right from 0 goes to the
- * narrowest first pane, Left from 0 does nothing.
+ * A share outside the range only moves into the range: Right from 0 goes to
+ * the narrowest first pane, Left from 0 does nothing.
  */
 export function splitKey(
   event: { key: string; shiftKey: boolean },
   share: number,
-  reset: number,
   limits: SplitLimits,
-): number | null {
+): number | "reset" | null {
   const step = event.shiftKey ? BIG_STEP : STEP;
   const [lo, hi] = shareRange(limits);
   let next: number;
@@ -70,8 +71,7 @@ export function splitKey(
       next = hi;
       break;
     case "Enter":
-      next = reset;
-      break;
+      return "reset";
     default:
       return null;
   }
@@ -93,4 +93,80 @@ export function grabArea(
   const left = Math.min(Math.max(position - grab / 2, 0), Math.max(width - grab, 0));
   const line = Math.min(Math.max(position - 1 - left, 0), grab - 1);
   return { left, line };
+}
+
+/** How a drag waits for the next frame: `requestAnimationFrame` in the app, a queue in tests. */
+export interface Frames {
+  request(run: () => void): number;
+  cancel(id: number): void;
+}
+
+/** One drag of the splitter, by one pointer (see `createDrag`). */
+export interface Drag {
+  /** Whether a pointer is dragging. */
+  readonly active: boolean;
+  /** A pointer goes down on the splitter; `false` when another one already drags it. */
+  start(pointer: number): boolean;
+  /** A pointer moves to `x` px from the panes' left edge; only the dragging one counts. */
+  move(pointer: number, x: number): void;
+  /** The dragging pointer goes up: its last position is applied now. `false` for another pointer. */
+  end(pointer: number): boolean;
+  /**
+   * The drag stops without its last position (pointer cancelled, capture
+   * lost, unmounted): positions already applied stay. With a pointer, only
+   * that pointer's drag; `false` for another pointer.
+   */
+  cancel(pointer?: number): boolean;
+}
+
+/**
+ * A drag that applies at most one position per frame, the latest, through
+ * `apply`. The caller turns `x` into a share in `apply`, with the width as
+ * it is then, not as it was when the pointer moved. Other pointers (a second
+ * finger) can't move or end it.
+ */
+export function createDrag(frames: Frames, apply: (x: number) => void): Drag {
+  let pointer: number | null = null;
+  let pending: number | null = null;
+  let frame = 0;
+  const flush = () => {
+    frame = 0;
+    if (pending === null) return;
+    const x = pending;
+    pending = null;
+    apply(x);
+  };
+  const clear = () => {
+    if (frame) frames.cancel(frame);
+    frame = 0;
+    pending = null;
+    pointer = null;
+  };
+  return {
+    get active() {
+      return pointer !== null;
+    },
+    start(id) {
+      if (pointer !== null) return false;
+      pointer = id;
+      return true;
+    },
+    move(id, x) {
+      if (id !== pointer) return;
+      pending = x;
+      if (!frame) frame = frames.request(flush);
+    },
+    end(id) {
+      if (id !== pointer) return false;
+      if (frame) frames.cancel(frame);
+      flush();
+      clear();
+      return true;
+    },
+    cancel(id) {
+      if (pointer === null || (id !== undefined && id !== pointer)) return false;
+      clear();
+      return true;
+    },
+  };
 }

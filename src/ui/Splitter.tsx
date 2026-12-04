@@ -6,7 +6,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { grabArea, type SplitLimits, shareAt, shareRange, splitKey } from "./splitterState";
+import {
+  createDrag,
+  type Drag,
+  grabArea,
+  type SplitLimits,
+  shareAt,
+  shareRange,
+  splitKey,
+} from "./splitterState";
 
 /** How wide the grab area is, around the 1 px line, in px. */
 const GRAB = 8;
@@ -16,9 +24,10 @@ interface Props {
   share: number;
   /** The two panes' width together and a pane's minimum, in px. */
   limits: SplitLimits;
-  /** The share that Enter and a double-click go back to. */
-  reset: number;
+  /** A share set by hand: dragged or moved with the keys. */
   onChange: (share: number) => void;
+  /** Enter or a double-click: back to where the splitter started. */
+  onReset: () => void;
   /** What it splits, for screen readers. */
   label: string;
   /** The id of the first pane (`aria-controls`). */
@@ -27,17 +36,27 @@ interface Props {
   valueText?: (percent: number) => string;
 }
 
+const animationFrames = {
+  request: (run: () => void) => requestAnimationFrame(run),
+  cancel: (id: number) => cancelAnimationFrame(id),
+};
+
 /**
  * A vertical line between two panes that a person drags, or moves with the
  * keyboard (see `splitKey`), to share the width between them. Placed over
  * the panes: its parent must be positioned, with the panes' left edge.
  */
-export function Splitter({ share, limits, reset, onChange, label, controls, valueText }: Props) {
+export function Splitter({ share, limits, onChange, onReset, label, controls, valueText }: Props) {
   const [dragging, setDragging] = useState(false);
-  // One width change per frame while dragging, from the last pointer position.
-  const pending = useRef<number | null>(null);
-  const frame = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  // Read when a drag applies a position: the width and handler of the latest
+  // render, not of the render the pointer moved in.
+  const latest = useRef({ limits, onChange });
+  latest.current = { limits, onChange };
+  const drag = useRef<Drag | null>(null);
+  drag.current ??= createDrag(animationFrames, (x) =>
+    latest.current.onChange(shareAt(x, latest.current.limits)),
+  );
+  useEffect(() => () => void drag.current?.cancel(), []);
 
   const position = Math.round(share * limits.width);
   const { left, line } = grabArea(position, limits.width, GRAB);
@@ -45,7 +64,7 @@ export function Splitter({ share, limits, reset, onChange, label, controls, valu
   const percent = Math.round(share * 100);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !drag.current?.start(event.pointerId)) return;
     // No text selection while dragging; the separator still takes the focus.
     event.preventDefault();
     event.currentTarget.focus();
@@ -54,27 +73,25 @@ export function Splitter({ share, limits, reset, onChange, label, controls, valu
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
     const parent = event.currentTarget.parentElement;
-    if (!parent) return;
-    pending.current = event.clientX - parent.getBoundingClientRect().left;
-    if (frame.current) return;
-    frame.current = requestAnimationFrame(() => {
-      frame.current = 0;
-      if (pending.current !== null) onChange(shareAt(pending.current, limits));
-    });
+    if (!parent || !drag.current?.active) return;
+    drag.current.move(event.pointerId, event.clientX - parent.getBoundingClientRect().left);
   };
 
-  const stop = () => {
-    setDragging(false);
-    pending.current = null;
+  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.end(event.pointerId)) setDragging(false);
+  };
+
+  const onPointerStop = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.cancel(event.pointerId)) setDragging(false);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const next = splitKey(event, share, reset, limits);
+    const next = splitKey(event, share, limits);
     if (next === null) return;
     event.preventDefault();
-    onChange(next);
+    if (next === "reset") onReset();
+    else onChange(next);
   };
 
   const style = { left, width: GRAB, "--splitter-line": `${line}px` } as CSSProperties;
@@ -96,10 +113,10 @@ export function Splitter({ share, limits, reset, onChange, label, controls, valu
       style={style}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={stop}
-      onPointerCancel={stop}
-      onLostPointerCapture={stop}
-      onDoubleClick={() => onChange(reset)}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerStop}
+      onLostPointerCapture={onPointerStop}
+      onDoubleClick={onReset}
       onKeyDown={onKeyDown}
     />
   );
