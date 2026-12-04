@@ -499,6 +499,22 @@ Decisions:
   an entry named `.git` (any letter case; a real repository or a fake one) is left out
   and named on the page ("Not compared"): git leaves out only real repositories, and
   silently, while a fake `.git` would otherwise hide nothing.
+- **Git never reads the worktree's ignore rules itself** (`src-tauri/src/git/ignore.rs`).
+  `git check-ignore` opens each folder's `.gitignore` by path: run in the worktree, an
+  agent that swaps a parent folder for a symlink in the right moment makes git read a
+  `.gitignore` outside it (git's no-follow open covers only the last part of the path),
+  and a FIFO named `.gitignore` blocks git. So while ClueDiff walks the worktree, it
+  copies each folder's `.gitignore` through its folder handles into a private folder
+  tree that mirrors the worktree's folders, and `check-ignore` runs there, with the
+  view's copy of `info/exclude` and a copy of the user's own `core.excludesFile` (from
+  the global or system config, else git's default `~/.config/git/ignore`; never the
+  repository's), named with `-c`. That one is the user's file, so a symlink is followed
+  (dotfile managers link it), but it is opened without blocking. In a sparse checkout, a
+  `.gitignore` that isn't on disk is read from the index, as git does, and hashed again.
+  As with git, a `.gitignore` that is a symlink gives no rules (git warns). A
+  `.gitignore` (or excludes file) that is a FIFO, device or folder, has more than one
+  name (a hard link can lead outside the worktree), or is over 5 MiB fails the
+  comparison at once, and all rules together may take 64 MiB.
 - **A worktree file is read only if it is tracked, or untracked and not ignored,**
   only under its own name, never through a symlink (at the end of the path or in a
   parent folder), and never from a FIFO or device. "Its own name": every part of the
@@ -626,10 +642,8 @@ The git core is a prototype:
 - Comparisons copy the revision sides' trees (and a sparse index's folders) through
   git's 64 MiB output limit: a repository whose trees take more than that can't be
   compared.
-- In a sparse checkout, a `.gitignore` that isn't on disk doesn't apply to untracked
-  files.
-- Ignore rules are the repository's own (`.gitignore`, `.git/info/exclude`,
-  `core.excludesFile`): an agent can hide a new file from the list with them. So is
+- Ignore rules are the repository's own (`.gitignore`, `.git/info/exclude`) and the
+  user's (`core.excludesFile`): an agent can hide a new file from the list with them. So is
   `core.ignoreCase`: set on a disk that tells letter case apart, it hides a new file
   named like a tracked one in another case (`Readme.md` next to `README.md`), as git
   does.
@@ -654,9 +668,10 @@ The git core is a prototype:
   repository's object file on the same disk into the object store, and git reads it like
   its own (only a valid git object is readable this way; on macOS, even one the agent
   can't read itself).
-- On Unix, a FIFO named `.gitignore` in the worktree blocks `git check-ignore` until its
-  deadline (git opens ignore files without following symlinks, but waits on a FIFO): the
-  comparison fails after 2 minutes. Nothing outside the worktree is read.
+- A worktree on a disk that tells letter case apart, compared from a private folder on
+  one that doesn't (macOS's default), can't be compared if it holds two folders whose
+  names differ only in case (`Docs` and `docs`): their ignore rules would mix in the
+  private copy, so the comparison fails.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
