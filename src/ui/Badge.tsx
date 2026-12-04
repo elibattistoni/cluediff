@@ -47,3 +47,8 @@ export function CountPill({ count, label }: { count: number; label?: string }) {
     </span>
   );
 }
+
+/** A short muted word next to a name, e.g. "opened" or "current". */
+export function Tag({ children }: { children: string }) {
+  return <span className="tag">{children}</span>;
+}

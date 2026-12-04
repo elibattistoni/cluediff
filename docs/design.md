@@ -4,8 +4,8 @@ The look of ClueDiff: colours, fonts, spacing, corners, icons, and the light and
 themes. Chosen in T090 (R0.3) from three directions; this file is the reference that
 T100 turns into design tokens and base components in code.
 
-Today's app (`src/App.css`) still uses plain GitHub-like colours and the system font.
-Everything below replaces them.
+T100 put it in code (see "In code (T100)"); T110 rebuilt the comparison screen with it
+(see "In code (T110)").
 
 ## Character
 
@@ -217,9 +217,8 @@ CSS custom properties with the names above, set on `:root` for light and in
   checksums and how to update them in its `README.md`. Not the `geist` npm package: it
   requires Next.js.
 - **Base components:** `src/ui` (import from `./ui`): `Button` (also a toggle with
-  `pressed`), `IconButton` (needs a `label`), `Picker` (the native `<select>`, styled; a
-  custom menu is T140), `SelectList`, `Tabs`, `Toolbar`, `SideBadge`, `KindBadge`,
-  `CountPill`, and the icons.
+  `pressed`), `IconButton` (needs a `label`), `Dropdown` (T110), `SelectList`, `Tabs`,
+  `Toolbar`, `SideBadge`, `KindBadge`, `CountPill`, `Tag` (T110), and the icons.
 - **Keyboard:** every control is reachable with Tab and shows the focus ring. `SelectList`
   and `Tabs` are one Tab stop each; arrows, Home and End move inside them
   (`src/ui/keyboard.ts`, tested).
@@ -227,8 +226,56 @@ CSS custom properties with the names above, set on `:root` for light and in
   (ISC, and MIT for icons from Feather) is `src/ui/icons-LICENSE.txt` and must stay with
   them.
 
+## In code (T110)
+
+The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
+
+- **A/B pickers:** `Dropdown` (`src/ui/Dropdown.tsx`), our own menu instead of the
+  native `<select>`, so the menu can show icons, tags and groups. Each option has its
+  worktree or branch icon, tags ("opened", "main worktree", "current", from
+  `sideOptions` in `src/compare.ts`) and, when the other side picked it, that side's
+  badge. The menu is 12 px corners with the float shadow; the picked option has a check.
+- **Dropdown accessibility:** a WAI-ARIA "select-only combobox". Focus stays on the
+  dropdown; the menu is a grouped listbox; the active option is announced through
+  `aria-activedescendant`. What keys, clicks and blur do is plain functions in
+  `src/ui/dropdownState.ts` (on top of `dropdownKey` and `typeAheadIndex` in
+  `src/ui/keyboard.ts`), tested without a browser: Down, Up, Enter, Space open; Up/Down,
+  Home, End, Page Up/Down move; Enter, Space, Alt+Up pick; Tab picks and moves on;
+  Escape closes without picking; typing letters within 500 ms jumps to the option that
+  starts with them. Space is never part of a search, so it always picks. A click
+  elsewhere or a window switch closes **without** picking, as a Mac menu does, so a
+  stray click never reloads the diff. The active option is kept by key, so an option
+  list that changes while the menu is open can't move it. Without options the dropdown
+  is disabled: no Tab stop, no menu.
+- **Side badge in the dropdown:** drawn over the dropdown's left padding but outside its
+  element, and hidden from screen readers: the dropdown's name ("Side A") says it, and
+  WebKit could otherwise read the letter as part of the value.
+- **Menu placement:** below the dropdown, as tall as the room down to 16 px above the
+  window's bottom, shifted left when it would pass 16 px from the right edge
+  (`menuPlacement`); placed again when the window is resized or the options change. Keys scroll only the menu (`revealScrollTop`), never
+  `scrollIntoView`, which also scrolls every container around it, the window included.
+- **The window never scrolls:** `html` and `body` are `overflow: hidden`; only the
+  panels scroll. Without it, Space with nothing focused scrolled the whole app in WebKit.
+- **Open repository** stays enabled while the folder dialog is open (a second click is
+  ignored): a disabled button loses the keyboard focus, and it didn't come back.
+- **File list:** a "Changed files" heading with a `CountPill`, as tall as the diff
+  headers; it names the sidebar for screen readers.
+- **Diff headers:** side badge, the side's name, then the path in muted Geist Mono.
+- **Focus in the diff:** the side that has the focus gets a 2 px `accent` line under its
+  header, instead of a ring around its editor: the editor is as tall as the file, so a
+  ring showed only in part. The line needs `:has()`; where it is missing (WebKit before
+  Safari 15.4, macOS before 12.3) the ring stays.
+- **Short diffs** fill the pane: both sides, their line-number columns and the line
+  between them run to the bottom (`.merge` rules in `src/App.css`).
+- **Change markers:** drawn by CSS on CodeMirror's change gutter (one marker per
+  changed line), 16 px wide (`--change-marker-width`), on the line tint, in
+  `deleted-text` / `added-text`. `src/styles/tokens.test.ts` checks they reach
+  4.5 : 1.
+- **Stacking:** CodeMirror's gutters use `z-index: 200`, so the diff area is
+  `isolation: isolate` and menus sit at `z-index: 300`.
+
 ## Not decided here
 
-- Screen layout and navigation: T110 (comparison screen) and R0.4.
-- Custom dropdowns and finer polish: T140.
+- Navigation beyond the comparison screen: R0.4.
+- Finer visual polish: T140.
 - A manual light/dark switch.

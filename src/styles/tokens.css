@@ -85,6 +85,7 @@
   --diff-header-height: 40px;
   --line-height-code: 22px;
   --line-number-width: 44px;
+  --change-marker-width: 16px;
   --icon-size: 16px;
 
   /* Corners */

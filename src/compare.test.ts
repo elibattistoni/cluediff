@@ -47,6 +47,20 @@ describe("sideOptions", () => {
     expect(options[1].label).toBe("agent/x · app-agent");
     expect(options[2].label).toBe("detached at ccccccc · nested");
   });
+
+  it("tags the opened and the main worktree, and the current branch", () => {
+    const current = { ...branch("agent/x"), current: true };
+    const options = sideOptions(openedAt("/code/app-agent"), [current, branch("main")]);
+    expect(options.map((o) => o.tags)).toEqual([
+      ["main worktree"],
+      ["opened"],
+      [],
+      ["current"],
+      [],
+    ]);
+    const both = sideOptions(openedAt("/code/app"), []);
+    expect(both[0].tags).toEqual(["opened", "main worktree"]);
+  });
 });
 
 describe("defaultSides", () => {
