@@ -1217,6 +1217,121 @@ fn rejects_a_listed_worktree_of_another_repository() {
     assert!(file_contents(&s.repo, &rev("main"), &wt(&other), "private.txt", None).is_err());
 }
 
+/// The worktrees `list_worktrees` keeps, as canonical paths.
+fn kept_worktrees(repo: &Path) -> Vec<PathBuf> {
+    list_worktrees(repo)
+        .unwrap()
+        .iter()
+        .map(|w| fs::canonicalize(&w.path).unwrap())
+        .collect()
+}
+
+/// A worktree's `.git` that is a symlink is never followed: not to a file
+/// outside the worktree that names the right record (which git would
+/// accept), nor to a FIFO. The worktree is refused, and neither target is
+/// opened.
+#[cfg(unix)]
+#[test]
+fn a_worktree_git_symlink_is_never_followed() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    let dot_git = s.agent.join(".git");
+    let outside = root.join("outside-git");
+    fs::rename(&dot_git, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &dot_git).unwrap();
+    let out = plain_git(&s.agent)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "sanity: git follows the link");
+    let watched = view::watch::file(&outside);
+
+    assert_eq!(kept_worktrees(&s.repo), std::slice::from_ref(&s.repo));
+    let err = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap_err();
+    assert!(err.contains("not a worktree"), "{err}");
+    assert!(!watched.opened(), "the file the link leads to was opened");
+
+    // A FIFO there: refused without waiting on it or opening it.
+    fs::remove_file(&dot_git).unwrap();
+    let trap = Tripwire::new(root.join("trap"));
+    std::os::unix::fs::symlink(&trap.path, &dot_git).unwrap();
+    assert_eq!(kept_worktrees(&s.repo), std::slice::from_ref(&s.repo));
+    assert!(trap.untouched(), "the FIFO the link leads to was opened");
+}
+
+/// A worktree's `.git` file that points to another git folder than the
+/// record the repository lists for it is never followed into it: the
+/// worktree is refused, and nothing in that folder is opened, even when it
+/// names the repository as its common folder.
+#[cfg(unix)]
+#[test]
+fn a_worktree_git_file_never_leads_to_an_unlisted_git_folder() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    let record = s.repo.join(".git/worktrees/agent");
+    // A git folder nobody approved, as git would take it.
+    let unlisted = root.join("unlisted");
+    fs::create_dir(&unlisted).unwrap();
+    for name in ["HEAD", "index"] {
+        fs::copy(record.join(name), unlisted.join(name)).unwrap();
+    }
+    write(
+        &unlisted.join("commondir"),
+        format!("{}\n", git_path(&s.repo.join(".git"))),
+    );
+    write(
+        &s.agent.join(".git"),
+        format!("gitdir: {}\n", git_path(&unlisted)),
+    );
+    let out = plain_git(&s.agent)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        fs::canonicalize(output_line(&out.stdout)).unwrap(),
+        unlisted,
+        "sanity: git uses the folder the pointer names"
+    );
+    let watched: Vec<_> = ["HEAD", "commondir", "index"]
+        .iter()
+        .map(|name| (name, view::watch::file(&unlisted.join(name))))
+        .collect();
+
+    assert_eq!(kept_worktrees(&s.repo), std::slice::from_ref(&s.repo));
+    let err = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap_err();
+    assert!(err.contains("not a worktree"), "{err}");
+    for (name, watched) in &watched {
+        assert!(
+            !watched.opened(),
+            "{name} of the unlisted folder was opened"
+        );
+    }
+}
+
+/// The checks on a worktree's `.git` keep the normal cases: the main
+/// worktree, a linked one whose `.git` names its record by a relative path
+/// (as `worktree.useRelativePaths` writes it), and a linked one opened
+/// directly.
+#[test]
+fn accepts_worktrees_whose_git_leads_to_their_record() {
+    let s = sample();
+    // Written by hand: git before 2.48 writes only absolute paths.
+    write(
+        &s.agent.join(".git"),
+        "gitdir: ../repo/.git/worktrees/agent\n",
+    );
+    let out = plain_git(&s.agent)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "sanity: git reads the relative path");
+    let both = [s.repo.clone(), s.agent.clone()];
+    assert_eq!(kept_worktrees(&s.repo), both);
+    assert_eq!(kept_worktrees(&s.agent), both);
+    changed_files(&s.agent, &rev("main"), &wt(&s.agent)).unwrap();
+    changed_files(&s.repo, &wt(&s.repo), &wt(&s.agent)).unwrap();
+}
+
 #[test]
 fn rejects_a_worktree_whose_config_points_elsewhere() {
     let s = sample();

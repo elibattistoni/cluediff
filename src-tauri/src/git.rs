@@ -690,7 +690,7 @@ fn resolve_with<T: Send + 'static>(
     resolvers: &'static Resolvers,
     path: &Path,
     deadline: Instant,
-    op: fn(&Path) -> io::Result<T>,
+    op: impl FnOnce(&Path) -> io::Result<T> + Send + 'static,
 ) -> Result<T, Unresolved> {
     use std::sync::mpsc::RecvTimeoutError;
     let shown = path.display().to_string();
@@ -761,9 +761,11 @@ static SLOW_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::n
 /// the repository's common folder, and no `core.worktree` makes git use
 /// another folder; a main worktree also isn't bare. A crafted repository can
 /// list another project as one of its worktrees, or point `core.worktree`
-/// elsewhere; both fail this check. ClueDiff finds the git folder itself
-/// (see [`Location::find`]): git would read the config of whatever
-/// repository the listed folder holds.
+/// elsewhere; both fail this check. ClueDiff checks the listed folder's
+/// `.git` against the git folder the repository names for it (see
+/// [`Location::listed`]): a `.git` that is a symlink, or that points to
+/// any other git folder, is never followed (git would read the config of
+/// whatever repository the listed folder holds).
 ///
 /// `Ok(Some(the worktree))` (its folder canonical) for a worktree of the
 /// repository, `Ok(None)` for anything else, and an error when the answer
@@ -776,20 +778,28 @@ fn own_worktree(repo: &Repo, listed: &Listed, deadline: Instant) -> Result<Optio
     if is_network_path(&listed.path) {
         return Ok(None);
     }
-    let (path, location) = match locate_by(Path::new(&listed.path), deadline) {
+    let (git_dir, common) = (listed.git_dir.clone(), repo.location.common.clone());
+    let checked = resolve_with(
+        resolvers(),
+        Path::new(&listed.path),
+        deadline,
+        move |path| {
+            let path = fs::canonicalize(path)?;
+            let location = Location::listed(&path, &git_dir, &common)?;
+            Ok((path, location))
+        },
+    );
+    let (path, location) = match checked {
         Ok(found) => found,
         Err(Unresolved::Undecided(e)) => return Err(e),
         Err(Unresolved::No(_)) => return Ok(None),
     };
-    let own = location.worktree.as_deref() == Some(path.as_path())
-        && location.common == repo.location.common
-        && location.git_dir == listed.git_dir;
-    if !own {
+    let Some(location) = location else {
         if Instant::now() >= deadline {
             return Err(format!("{}: took too long to check", path.display()));
         }
         return Ok(None);
-    }
+    };
     let found = repo.sibling(location, deadline)?;
     let settings = &found.settings;
     if settings.worktree_moved || (listed.main && settings.bare == Some(true)) {

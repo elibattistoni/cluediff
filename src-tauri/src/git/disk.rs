@@ -440,6 +440,33 @@ impl Folder {
         sys::stat_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
     }
 
+    /// The entry `name`, opened for reading without following a symlink or
+    /// waiting on a FIFO: check what it is on the handle.
+    pub(super) fn open_file(&self, name: &std::ffi::OsStr) -> io::Result<File> {
+        sys::open_file_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
+    }
+
+    /// True when both handles are the same folder (disk and file id).
+    pub(super) fn same_as(&self, other: &Folder) -> io::Result<bool> {
+        Ok(self.id()? == other.id()?)
+    }
+
+    /// True when `path`, followed as git follows it, is this folder;
+    /// false when nothing is there. Only its metadata is looked up: nothing
+    /// at `path` is opened.
+    pub(super) fn is_at(&self, path: &Path) -> io::Result<bool> {
+        match std::fs::metadata(path) {
+            Ok(meta) => Ok(FileId::of(&meta) == self.id()?),
+            Err(e) if is_gone(&e) => Ok(false),
+            Err(e) => Err(with_path(path, e)),
+        }
+    }
+
+    fn id(&self) -> io::Result<FileId> {
+        let file = File::from(self.fd.try_clone()?);
+        Ok(FileId::of(&file.metadata()?))
+    }
+
     /// Gives the entry `name` of this folder a second name, the same, in
     /// `into` (a hard link). A symlink there is linked itself, never
     /// followed (`linkat` without `AT_SYMLINK_FOLLOW`): check what the new

@@ -277,10 +277,15 @@ Decisions:
   as one of its worktrees, or point `core.worktree` elsewhere. ClueDiff lists the
   worktrees itself, as `git worktree list` does (the folder that holds the common `.git`,
   then each record in `.git/worktrees`; on Windows a record naming another computer is
-  left out without being touched), and accepts one only if, looking from that
-  folder as git would, it finds there the `.git` that leads to that record of the
-  repository, and no `core.worktree` makes git use another folder (a main worktree also
-  isn't bare). Git never runs in a listed folder: it would read that folder's config.
+  left out without being touched), and accepts one only if that folder's own `.git`
+  leads to that record of the repository, and no `core.worktree` makes git use another
+  folder (a main worktree also isn't bare). The `.git` is checked from the record's side,
+  never followed: for the main worktree it must be the repository's git folder itself, a
+  real folder; for a linked one a plain file (a symlink there, which could lead to a file
+  outside the worktree, is refused) whose `gitdir:` path is the record, compared by disk
+  and file id (on Windows by resolved path) without opening anything there, and the record's `commondir` must name the
+  repository. A `.git` that points to any other git folder is never read from. Git never
+  runs in a listed folder: it would read that folder's config.
   Checking all listed worktrees has one 30-second budget: running out is an error, never a
   shorter list. The budget also covers resolving each listed path (`canonicalize`, which
   runs outside git): it runs in a helper thread, so a folder on a network drive that
