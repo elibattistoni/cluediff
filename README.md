@@ -128,7 +128,9 @@ sha256 against the one in `ci.yml`) with
 then put `<folder>/bin` first on the `PATH`.
 
 The tests that check that git never opens a file the repository names put a FIFO there
-(`Tripwire` in `src-tauri/src/git/tests.rs`): a helper thread records each open. First
+(`Tripwire` in `src-tauri/src/git/tests.rs`): a helper thread records whether at least one
+read-open was seen (every blocking open, as git's; a non-blocking open and close between
+its 1 ms tries can go unseen). First
 plain git must open it (`opened()`), then `rearm()` puts a new FIFO in its place, so only
 ClueDiff's opens count; `untouched()` stops the helper and only then reads the record, so
 no fixed wait decides. An earlier version trusted a fixed 300 ms wait for late records,
