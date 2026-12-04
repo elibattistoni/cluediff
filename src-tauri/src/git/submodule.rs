@@ -258,8 +258,8 @@ fn parse_ref(bytes: &[u8], len: usize) -> Result<Ref, String> {
 /// zeros (git's "no object").
 #[cfg(unix)]
 fn commit_id(text: &str, len: usize) -> Option<String> {
-    let hex = text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit());
-    (hex && !text.bytes().all(|b| b == b'0')).then(|| text.to_ascii_lowercase())
+    (is_hex(text.as_bytes(), len) && !text.bytes().all(|b| b == b'0'))
+        .then(|| text.to_ascii_lowercase())
 }
 
 /// A ref name below `refs/` that is safe to look up part by part: as git's
@@ -323,10 +323,27 @@ fn packed_ref(git: &Folder, name: &str, len: usize) -> Result<Option<String>, St
     let file = git
         .open_file(OsStr::new("packed-refs"))
         .map_err(|e| e.to_string())?;
-    let mut reader = BufReader::new(file.take(MAX_PACKED_REFS + 1));
-    let too_large = || "its packed-refs is too large".to_owned();
+    find_packed(BufReader::new(file.take(MAX_PACKED_REFS + 1)), name, len)
+}
+
+/// The commit that the `packed-refs` content `reader` lists for `name`.
+/// The whole file is checked first, as strictly as git (`packed-backend.c`
+/// in git 2.54): an optional first line `# pack-refs with: <traits>`, then
+/// records `<object id> <ref name>`, each maybe followed by its peeled id
+/// `^<object id>`, every line ending with a line break. Anything else is an
+/// error, which git reports too, even after `name` was found. Records must
+/// also be in ascending order with no ref listed twice, as git writes them:
+/// git searches a file marked sorted by halves and sorts any other, so in
+/// a file out of order it may find another record than a read from the top.
+#[cfg(unix)]
+fn find_packed(mut reader: impl BufRead, name: &str, len: usize) -> Result<Option<String>, String> {
+    let unexpected = || "its packed-refs has an unexpected line".to_owned();
     let mut read = 0u64;
     let mut line = Vec::new();
+    let mut previous: Vec<u8> = Vec::new();
+    let mut first = true;
+    let mut after_record = false;
+    let mut found = None;
     loop {
         line.clear();
         let n = (&mut reader)
@@ -334,27 +351,55 @@ fn packed_ref(git: &Folder, name: &str, len: usize) -> Result<Option<String>, St
             .read_until(b'\n', &mut line)
             .map_err(|e| e.to_string())?;
         if n == 0 {
-            return Ok(None);
+            return Ok(found);
         }
         read += n as u64;
         if read > MAX_PACKED_REFS || n as u64 > MAX_PACKED_LINE {
-            return Err(too_large());
+            return Err("its packed-refs is too large".to_owned());
         }
-        let text = line.strip_suffix(b"\n").unwrap_or(&line);
-        // `# pack-refs with: …` and peeled tags (`^<oid>`).
-        if text.starts_with(b"#") || text.starts_with(b"^") {
+        let Some(text) = line.strip_suffix(b"\n") else {
+            return Err("its packed-refs doesn't end with a line break".to_owned());
+        };
+        let header = first && text.starts_with(b"# pack-refs with:");
+        first = false;
+        if header {
             continue;
         }
-        let Some(space) = text.iter().position(|b| *b == b' ') else {
-            return Err("its packed-refs has an unexpected line".to_owned());
-        };
-        if &text[space + 1..] == name.as_bytes() {
-            let oid = std::str::from_utf8(&text[..space]).unwrap_or("");
-            return commit_id(oid, len)
-                .map(Some)
-                .ok_or_else(|| format!("its packed-refs has no commit id for {name}"));
+        if let Some(peeled) = text.strip_prefix(b"^") {
+            if !after_record || !is_hex(peeled, len) {
+                return Err(unexpected());
+            }
+            after_record = false;
+            continue;
         }
+        let (oid, refname) = match text.iter().position(|b| *b == b' ') {
+            Some(space) => (&text[..space], &text[space + 1..]),
+            None => return Err(unexpected()),
+        };
+        let refname = std::str::from_utf8(refname).map_err(|_| unexpected())?;
+        if !is_hex(oid, len) || !is_ref_name(refname) {
+            return Err(unexpected());
+        }
+        if !previous.is_empty() && previous.as_slice() >= refname.as_bytes() {
+            return Err("its packed-refs isn't sorted as git writes it".to_owned());
+        }
+        if refname == name {
+            let oid = std::str::from_utf8(oid).map_err(|_| unexpected())?;
+            let commit = commit_id(oid, len)
+                .ok_or_else(|| format!("its packed-refs has no commit id for {name}"))?;
+            found = Some(commit);
+        }
+        previous.clear();
+        previous.extend_from_slice(refname.as_bytes());
+        after_record = true;
     }
+}
+
+/// True when `bytes` is `len` hex digits, in any letter case, as git reads
+/// an object id.
+#[cfg(unix)]
+fn is_hex(bytes: &[u8], len: usize) -> bool {
+    bytes.len() == len && bytes.iter().all(u8::is_ascii_hexdigit)
 }
 
 /// What `name` in `folder` is, without following a symlink; `None` when
@@ -491,6 +536,64 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(bad)
             );
+        }
+    }
+
+    /// `name` looked up in a `packed-refs` holding `content`.
+    fn packed(content: &str, name: &str) -> Result<Option<String>, String> {
+        let tmp = crate::git::temp::TempDir::new("cluediff-packed").unwrap();
+        std::fs::write(tmp.path().join("packed-refs"), content).unwrap();
+        let git = Folder::open(tmp.path()).unwrap();
+        packed_ref(&git, name, 40)
+    }
+
+    const HEADER: &str = "# pack-refs with: peeled fully-peeled sorted \n";
+
+    /// A `packed-refs` as git writes it is read: header, sorted records,
+    /// peeled lines right after a record; no header at all; no file.
+    #[test]
+    fn reads_packed_refs_as_git_writes_them() {
+        let (a, b, p) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
+        let file = format!("{HEADER}{a} refs/heads/main\n{b} refs/tags/v1\n^{p}\n");
+        assert_eq!(packed(&file, "refs/heads/main"), Ok(Some(a.clone())));
+        assert_eq!(packed(&file, "refs/tags/v1"), Ok(Some(b.clone())));
+        assert_eq!(packed(&file, "refs/heads/other"), Ok(None));
+        let bare = format!("{a} refs/heads/main\n");
+        assert_eq!(packed(&bare, "refs/heads/main"), Ok(Some(a)));
+        assert_eq!(packed(HEADER, "refs/heads/main"), Ok(None));
+        assert_eq!(packed("", "refs/heads/main"), Ok(None));
+    }
+
+    /// Any line git would refuse makes the file unreadable, even after the
+    /// ref looked for was found: git reads such a file differently, or
+    /// not at all.
+    #[test]
+    fn refuses_packed_refs_git_would_not_read() {
+        let (a, b, p) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
+        let main = format!("{a} refs/heads/main\n");
+        for (why, file) in [
+            (
+                "unterminated last line",
+                format!("{HEADER}{a} refs/heads/main"),
+            ),
+            ("header not first", format!("{main}{HEADER}")),
+            ("another comment", format!("# sorted\n{main}")),
+            ("garbage line", format!("{main}garbage\n")),
+            ("garbage after a space", format!("{main}x y\n")),
+            (
+                "short id",
+                format!("{main}{} refs/heads/z\n", "b".repeat(39)),
+            ),
+            ("bad ref name", format!("{main}{b} refs/heads/a..b\n")),
+            ("tab, not a space", format!("{main}{b}\trefs/heads/z\n")),
+            ("CRLF", format!("{a} refs/heads/main\r\n")),
+            ("peeled first", format!("^{p}\n{main}")),
+            ("peeled twice", format!("{main}^{p}\n^{p}\n")),
+            ("bad peeled id", format!("{main}^{}\n", "c".repeat(39))),
+            ("unsorted", format!("{b} refs/heads/z\n{main}")),
+            ("twice", format!("{main}{b} refs/heads/main\n")),
+        ] {
+            assert!(packed(&file, "refs/heads/main").is_err(), "{why}");
         }
     }
 }
