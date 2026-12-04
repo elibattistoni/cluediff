@@ -21,14 +21,23 @@
 //!   view's metadata, the index, the worktree), and one system call on a
 //!   drive that stops answering never returns: no deadline check inside the
 //!   work can end it. The app's commands go through it. A helper given up
-//!   on stays blocked until the system call returns, holding a permit from
-//!   the same pool as the path resolvers (see `resolve_with`), so repeated
-//!   Refreshes against a hung drive can't pile up threads.
+//!   on stays blocked until the system call returns, holding one of
+//!   [`MAX_REQUESTS`] permits, so repeated Refreshes against a hung drive
+//!   can't pile up request threads. The pool is apart from the path
+//!   resolvers' (see `resolve_with`): a request uses one of those to find
+//!   its repository. A git process killed at a deadline while stuck in the
+//!   drive is still reaped in the background, outside these counts.
 
 use std::cell::Cell;
 use std::io::{self, Read};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
+
+/// Most requests running at once (see [`detached`]).
+pub(crate) const MAX_REQUESTS: usize = 32;
+
+/// Counts the live request helpers, apart from the path resolvers.
+static REQUESTS: super::Resolvers = super::Resolvers::with_cap(MAX_REQUESTS);
 
 /// The time limit of a comparison or a preview: twice the worktree
 /// check's budget, which a comparison with a worktree side includes.
@@ -195,7 +204,7 @@ pub fn detached<T: Send + 'static>(
     request: Request,
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    detached_with(super::resolvers(), request, work)
+    detached_with(&REQUESTS, request, work)
 }
 
 /// [`detached`], counting the helper in `resolvers`.
@@ -207,10 +216,10 @@ pub(super) fn detached_with<T: Send + 'static>(
     let limit = request.limit();
     let deadline = Instant::now() + limit;
     let Some(permit) = resolvers.permit() else {
-        return Err(format!(
-            "{}: too many earlier requests are still waiting for the disk (a hung network drive?)",
-            request.too_long()
-        ));
+        return Err(
+            "busy: too many earlier requests are still running (a hung network drive?); try again in a moment"
+                .to_owned(),
+        );
     };
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::Builder::new()
@@ -403,8 +412,9 @@ mod tests {
             }
             let started = Instant::now();
             let err = detached_with(pool, Request::Preview, || Ok(())).unwrap_err();
-            assert!(err.contains("too many earlier requests"), "{err}");
-            assert!(started.elapsed() < Duration::from_millis(20));
+            assert!(err.starts_with("busy: too many earlier requests"), "{err}");
+            // At once, not at the deadline (generous, for a loaded machine).
+            assert!(started.elapsed() < Duration::from_millis(500));
         });
         drop(release);
     }

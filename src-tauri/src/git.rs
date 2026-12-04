@@ -635,26 +635,34 @@ fn locate_by(path: &Path, deadline: Instant) -> Result<(PathBuf, Location), Unre
 /// Most helper threads alive at once.
 const MAX_RESOLVERS: usize = 32;
 
-/// Counts the live helper threads of [`canonicalize_by`].
+/// Counts the live helper threads of [`canonicalize_by`] (and, in a pool
+/// of their own, of requests: see [`request::detached`]).
 struct Resolvers {
     running: std::sync::atomic::AtomicUsize,
+    /// Most helpers alive at once.
+    cap: usize,
 }
 
 static RESOLVERS: Resolvers = Resolvers::new();
 
 impl Resolvers {
     const fn new() -> Self {
+        Self::with_cap(MAX_RESOLVERS)
+    }
+
+    const fn with_cap(cap: usize) -> Self {
         Self {
             running: std::sync::atomic::AtomicUsize::new(0),
+            cap,
         }
     }
 
-    /// A permit for one helper, if fewer than [`MAX_RESOLVERS`] run.
+    /// A permit for one helper, if fewer than its cap run.
     fn permit(&'static self) -> Option<ResolverPermit> {
         use std::sync::atomic::Ordering;
         self.running
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < MAX_RESOLVERS).then_some(n + 1)
+                (n < self.cap).then_some(n + 1)
             })
             .ok()
             .map(|_| ResolverPermit(self))

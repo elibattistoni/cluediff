@@ -6300,8 +6300,8 @@ fn a_comparison_stuck_on_the_disk_is_given_up_at_its_deadline() {
     let limit = Duration::from_millis(500);
     let start = Instant::now();
     let (err, expected) = with_limit(limit, || {
-        let err = with_resolvers(pool, || {
-            detached(Request::Comparison, move || {
+        let err = {
+            request::detached_with(pool, Request::Comparison, move || {
                 let mut hung = Some(hung);
                 view::BEFORE_OPEN.set(Some(Box::new(move |_: &Path| {
                     if let Some(hung) = hung.take() {
@@ -6313,7 +6313,7 @@ fn a_comparison_stuck_on_the_disk_is_given_up_at_its_deadline() {
                 let _ = ended.send(result.is_err());
                 result.map(|_| ())
             })
-        });
+        };
         (err, Request::Comparison.too_long())
     });
     let waited = start.elapsed();
@@ -6481,4 +6481,27 @@ fn metadata_reads_stop_at_the_requests_deadline() {
         let err = result.expect_err(&format!("read {n} went on past the deadline"));
         assert!(err.contains(&expected), "read {n}: {err}");
     }
+}
+
+/// Requests count in a pool of their own: with every path resolver busy
+/// (e.g. stuck on a hung drive), a request still starts, and finding its
+/// repository is what fails, saying why.
+#[test]
+fn requests_have_a_pool_apart_from_the_resolvers() {
+    let s = sample();
+    let full: &'static Resolvers = Box::leak(Box::new(Resolvers::new()));
+    full.running
+        .store(MAX_RESOLVERS, std::sync::atomic::Ordering::SeqCst);
+    let repo = s.repo.clone();
+    let err = with_resolvers(full, || {
+        assert_eq!(detached(Request::Listing, || Ok(7)), Ok(7));
+        // Inside it, resolving counts in this thread's resolvers: the full
+        // pool, on the caller's thread only. The helper uses the app-wide one.
+        detached(Request::Listing, move || {
+            let resolved = with_resolvers(full, || locate_by(&repo, far_deadline()));
+            resolved.map(|_| ()).map_err(|e| e.to_string())
+        })
+    })
+    .unwrap_err();
+    assert!(err.contains("too many folders are not answering"), "{err}");
 }
