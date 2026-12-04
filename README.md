@@ -122,6 +122,22 @@ sha256 with it (from kernel.org's `sha256sums.asc`); CI fails until they match. 
 GitHub retires the `ubuntu-24.04` image, move that run to a newer fixed Ubuntu version and
 update this paragraph.
 
+To run the Rust tests with git 2.45.4 on a Mac, build it from the same tarball (check its
+sha256 against the one in `ci.yml`) with
+`make prefix=<folder> NO_TCLTK=1 NO_GETTEXT=1 NO_CURL=1 NO_EXPAT=1 NO_PERL=1 NO_PYTHON=1 install`,
+then put `<folder>/bin` first on the `PATH`.
+
+The tests that check that git never opens a file the repository names put a FIFO there
+(`Tripwire` in `src-tauri/src/git/tests.rs`): a helper thread records whether at least one
+read-open was seen (every blocking open, as git's; a non-blocking open and close between
+its 1 ms tries can go unseen). First
+plain git must open it (`opened()`), then `rearm()` puts a new FIFO in its place, so only
+ClueDiff's opens count; `untouched()` stops the helper and only then reads the record, so
+no fixed wait decides. An earlier version trusted a fixed 300 ms wait for late records,
+and a test failed once in CI; a plausible cause is one open recorded twice, the second time
+after the wait. The reftable test also checks which git commands ran (`GIT_CALLS` in
+`src-tauri/src/git/runner.rs`, tests only), which doesn't depend on timing at all.
+
 ## Architecture
 
 ```

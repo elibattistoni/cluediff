@@ -3640,21 +3640,42 @@ fn an_unusable_old_shared_index_is_skipped() {
 
 // --- S5: the repository's config never makes git read other files --------
 
-/// A FIFO that records whether anyone opens it for reading. A helper keeps
-/// opening it for writing, which waits for a reader, and closes it at once:
-/// a reader (git) gets an empty file instead of waiting forever.
+/// A FIFO that records whether at least one read-open was seen. A helper
+/// keeps trying to open it for writing without blocking (every 1 ms): that
+/// succeeds only while a reader has it open, or waits in `open` for a
+/// writer. The helper then records it and closes its end at once, so the
+/// reader (git) gets an empty file instead of waiting forever.
+///
+/// A blocking read-open (as git's) can't finish without the helper, and the
+/// helper records it before it next checks whether to stop: once
+/// [`Tripwire::release`] has joined it, every blocking open finished before
+/// is recorded, with no fixed wait deciding. (A non-blocking reader that
+/// opens and closes between two tries can go unseen.) A test checks that plain git trips
+/// the trap with [`Tripwire::opened`], then calls [`Tripwire::rearm`] (a new
+/// FIFO and helper, so plain git's opens can't count against ClueDiff), runs
+/// ClueDiff, and ends with [`Tripwire::untouched`]. An earlier version
+/// recorded opens from a blocking `open` and trusted a fixed 300 ms wait for
+/// late records, which made a test fail once in CI with git 2.45.4 (a
+/// plausible cause: one open recorded twice, the second time late).
 #[cfg(unix)]
 struct Tripwire {
     path: PathBuf,
     tripped: std::sync::Arc<std::sync::atomic::AtomicBool>,
     released: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    helper: std::thread::JoinHandle<()>,
+    /// `None` once stopped.
+    helper: Option<std::thread::JoinHandle<()>>,
 }
+
+/// Longest wait for the record of an open that surely happened, and for a
+/// sanity-check git to finish.
+#[cfg(unix)]
+const TRIPWIRE_WAIT: Duration = Duration::from_secs(10);
 
 #[cfg(unix)]
 impl Tripwire {
     fn new(path: PathBuf) -> Self {
         use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
         let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
@@ -3666,13 +3687,25 @@ impl Tripwire {
             let (path, tripped, released) = (path.clone(), tripped.clone(), released.clone());
             std::thread::spawn(move || {
                 loop {
-                    // Waits until someone opens the FIFO for reading.
-                    let writer = fs::File::options().write(true).open(&path);
+                    let writer = fs::File::options()
+                        .write(true)
+                        .custom_flags(libc::O_NONBLOCK)
+                        .open(&path);
+                    match writer {
+                        Ok(writer) => {
+                            tripped.store(true, Ordering::SeqCst);
+                            drop(writer);
+                        }
+                        // No reader.
+                        Err(e) if e.raw_os_error() == Some(libc::ENXIO) => {}
+                        // Not a reader either: stops the test (at `release`)
+                        // instead of counting as one.
+                        Err(e) => panic!("tripwire {}: {e}", path.display()),
+                    }
                     if released.load(Ordering::SeqCst) {
                         break;
                     }
-                    tripped.store(true, Ordering::SeqCst);
-                    drop(writer);
+                    std::thread::sleep(Duration::from_millis(1));
                 }
             })
         };
@@ -3680,7 +3713,7 @@ impl Tripwire {
             path,
             tripped,
             released,
-            helper,
+            helper: Some(helper),
         }
     }
 
@@ -3689,28 +3722,84 @@ impl Tripwire {
         git_path(&self.path)
     }
 
-    /// True when someone opened the FIFO (and the trap is reset).
-    fn take(&self) -> bool {
-        // The helper records an open only after it returns, which can be
-        // after the git that opened the FIFO has exited (and git may open
-        // it more than once): give late records time to land first.
-        std::thread::sleep(Duration::from_millis(300));
-        self.tripped
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    /// Whether someone opened the FIFO: for an open that should have
+    /// happened (a sanity check), so it waits up to [`TRIPWIRE_WAIT`] for
+    /// the record.
+    fn opened(&self) -> bool {
+        let until = Instant::now() + TRIPWIRE_WAIT;
+        loop {
+            if self.tripped.load(std::sync::atomic::Ordering::SeqCst) {
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
-    /// Stops the helper: opens the FIFO for reading once more, after saying
-    /// it is this test.
-    fn release(self) {
-        use std::os::unix::fs::OpenOptionsExt;
+    /// The same trap, emptied: stops the helper, then puts a new FIFO and
+    /// helper at the same path. Only opens after this call count.
+    fn rearm(mut self) -> Self {
+        let path = self.path.clone();
+        self.release();
+        fs::remove_file(&path).unwrap();
+        Self::new(path)
+    }
+
+    /// Whether nobody opened the FIFO, and stops the helper: for an open
+    /// that mustn't happen. Call it once the commands under test have
+    /// finished.
+    fn untouched(mut self) -> bool {
+        self.release();
+        !self.tripped.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Stops the helper and waits for it to end: then every blocking open
+    /// finished before this call is recorded. Fails the test if the helper
+    /// failed.
+    fn release(&mut self) {
         self.released
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let _reader = fs::File::options()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&self.path)
-            .unwrap();
-        self.helper.join().unwrap();
+        if let Some(helper) = self.helper.take() {
+            helper.join().unwrap();
+        }
+    }
+}
+
+/// A trap left running (a test failed before using it up): stops its helper
+/// quietly, before the test's temporary folder and the FIFO in it go away.
+#[cfg(unix)]
+impl Drop for Tripwire {
+    fn drop(&mut self) {
+        self.released
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(helper) = self.helper.take() {
+            let _ = helper.join();
+        }
+    }
+}
+
+/// Runs a sanity-check git with stdout and stderr discarded. Kills it and
+/// fails the test after [`TRIPWIRE_WAIT`]: a git waiting on a trap whose
+/// helper failed would otherwise block forever.
+#[cfg(unix)]
+fn run_sanity(cmd: &mut Command) {
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + TRIPWIRE_WAIT;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("sanity git didn't finish within {TRIPWIRE_WAIT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -3755,58 +3844,52 @@ fn the_repository_config_cannot_make_git_read_other_files() {
     );
 
     // The traps work: plain git reads each file.
-    let _ = plain_git(&s.repo).args(["rev-parse", "--git-dir"]).output();
-    assert!(include.take(), "sanity: plain git follows include.path");
+    run_sanity(plain_git(&s.repo).args(["rev-parse", "--git-dir"]));
+    assert!(include.opened(), "sanity: plain git follows include.path");
     assert!(
-        include_if.take(),
+        include_if.opened(),
         "sanity: plain git follows includeIf gitdir"
     );
     assert!(
-        on_branch.take(),
+        on_branch.opened(),
         "sanity: plain git follows includeIf onbranch"
     );
-    let _ = plain_git(&s.repo)
-        .args(["check-attr", "-a", "a.txt"])
-        .output();
+    run_sanity(plain_git(&s.repo).args(["check-attr", "-a", "a.txt"]));
     assert!(
-        attributes.take(),
+        attributes.opened(),
         "sanity: plain git reads core.attributesFile"
     );
-    let _ = plain_git(&s.agent).args(["status", "--porcelain"]).output();
-    assert!(excludes.take(), "sanity: plain git reads core.excludesFile");
+    run_sanity(plain_git(&s.agent).args(["status", "--porcelain"]));
     assert!(
-        worktree_include.take(),
+        excludes.opened(),
+        "sanity: plain git reads core.excludesFile"
+    );
+    assert!(
+        worktree_include.opened(),
         "sanity: plain git reads the worktree's config"
     );
-    // Each plain git call above read the config again: reset every trap.
-    for trap in [&include, &include_if, &on_branch, &attributes] {
-        trap.take();
-    }
+    // Only ClueDiff's opens count from here (each plain git call above read
+    // the config again).
+    let include = include.rearm();
+    let include_if = include_if.rearm();
+    let on_branch = on_branch.rearm();
+    let attributes = attributes.rearm();
+    let excludes = excludes.rearm();
+    let worktree_include = worktree_include.rearm();
 
     run_everything(&s);
-    for (name, trap) in [
-        ("include.path", &include),
-        ("includeIf gitdir", &include_if),
-        ("includeIf onbranch", &on_branch),
-        ("core.attributesFile", &attributes),
-        ("core.excludesFile", &excludes),
-        ("config.worktree include.path", &worktree_include),
-    ] {
-        assert!(!trap.take(), "git read the file {name} names");
-    }
     // Still the same comparison.
     let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     assert_eq!(summary(&files), MAIN_TO_AGENT);
-
-    for trap in [
-        include,
-        include_if,
-        on_branch,
-        attributes,
-        excludes,
-        worktree_include,
+    for (name, trap) in [
+        ("include.path", include),
+        ("includeIf gitdir", include_if),
+        ("includeIf onbranch", on_branch),
+        ("core.attributesFile", attributes),
+        ("core.excludesFile", excludes),
+        ("config.worktree include.path", worktree_include),
     ] {
-        trap.release();
+        assert!(trap.untouched(), "git read the file {name} names");
     }
 }
 
@@ -4245,14 +4328,34 @@ fn a_reftable_manifest_cannot_name_files_outside() {
     let manifest = repo.join(".git/reftable/tables.list");
     let text = fs::read_to_string(&manifest).unwrap() + &from_anywhere(&trap.path) + "\n";
     fs::write(&manifest, text).unwrap();
-    let _ = plain_git(&repo).args(["for-each-ref"]).output();
-    assert!(trap.take(), "sanity: plain git opens the named file");
+    run_sanity(plain_git(&repo).args(["for-each-ref"]));
+    assert!(trap.opened(), "sanity: plain git opens the named file");
+    let trap = trap.rearm();
 
+    GIT_CALLS.set(Some(Vec::new()));
     let err = list_branches(&repo).unwrap_err();
     assert!(err.contains("not a reftable table"), "{err}");
     assert!(list_worktrees(&repo).is_err());
-    assert!(!trap.take(), "git opened the file the manifest names");
-    trap.release();
+    // Without timing: the manifest is refused before any git that could
+    // read refs. Only the version check and the config parse ran: exactly
+    // as `parse_config` runs it (no includes, from stdin, in ClueDiff's
+    // private folder with a git folder that doesn't exist).
+    let private = private_dir().unwrap();
+    let parser = ["config", "--file", "-", "--no-includes", "--list", "-z"];
+    for call in GIT_CALLS.take().unwrap() {
+        let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
+        let allowed = match args.first().map(|a| a.as_ref()) {
+            Some("--version") => args.len() == 1,
+            Some("config") => {
+                args == parser
+                    && call.dir == private
+                    && call.git_dir.as_deref() == Some(private.join("no-git-folder").as_os_str())
+            }
+            _ => false,
+        };
+        assert!(allowed, "git ran {call:?} before the manifest was refused");
+    }
+    assert!(trap.untouched(), "git opened the file the manifest names");
 }
 
 /// The repository's metadata folders must be real folders: a link could
@@ -4486,19 +4589,17 @@ fn a_multi_pack_index_cannot_name_files_outside() {
         .unwrap();
     fs::copy(&pack, s.repo.join(name.replace(".idx", ".pack"))).unwrap();
     let trap = Tripwire::new(s.repo.join(&name));
-    let _ = plain_git(&s.repo)
-        .args(["cat-file", "-p", &s.base])
-        .output();
-    assert!(trap.take(), "sanity: plain git opens the named index");
+    run_sanity(plain_git(&s.repo).args(["cat-file", "-p", &s.base]));
+    assert!(trap.opened(), "sanity: plain git opens the named index");
+    let trap = trap.rearm();
 
     run_everything(&s);
-    assert!(
-        !trap.take(),
-        "git opened the file the multi-pack index names"
-    );
     let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
     assert_eq!(summary(&files), MAIN_TO_AGENT);
-    trap.release();
+    assert!(
+        trap.untouched(),
+        "git opened the file the multi-pack index names"
+    );
 }
 
 /// An incremental multi-pack index keeps its layers in a folder inside

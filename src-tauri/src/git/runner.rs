@@ -124,6 +124,25 @@ pub(crate) fn allowed_protocol() -> &'static str {
     })
 }
 
+/// Tests: one git call as [`GIT_CALLS`] records it.
+#[cfg(test)]
+#[derive(Debug, Clone)]
+pub(crate) struct GitCall {
+    /// The folder git runs in (`-C`).
+    pub(crate) dir: PathBuf,
+    /// The arguments after the hardening options.
+    pub(crate) args: Vec<OsString>,
+    /// The `GIT_DIR` it gets, if any.
+    pub(crate) git_dir: Option<OsString>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: when `Some`, every git this thread starts, in order.
+    pub(crate) static GIT_CALLS: std::cell::RefCell<Option<Vec<GitCall>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// One hardened git call.
 pub(crate) struct Git {
     dir: PathBuf,
@@ -301,6 +320,21 @@ impl Git {
             return Err(timed_out());
         }
         let mut cmd = self.command()?;
+        #[cfg(test)]
+        GIT_CALLS.with_borrow_mut(|calls| {
+            if let Some(calls) = calls {
+                calls.push(GitCall {
+                    dir: self.dir.clone(),
+                    args: self.args.clone(),
+                    git_dir: self
+                        .env
+                        .iter()
+                        .rev()
+                        .find(|(key, _)| key == "GIT_DIR")
+                        .map(|(_, value)| value.clone()),
+                });
+            }
+        });
         cmd.stdin(if self.stdin.is_some() {
             Stdio::piped()
         } else {
