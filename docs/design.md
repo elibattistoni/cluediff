@@ -264,7 +264,8 @@ CSS custom properties with the names above, set on `:root` for light and in
   requires Next.js.
 - **Base components:** `src/ui` (import from `./ui`): `Button` (also a toggle with
   `pressed`), `IconButton` (needs a `label`), `Dropdown` (T110), `SelectList`, `Tabs`,
-  `Toolbar`, `SideBadge`, `KindBadge`, `CountPill`, `Tag` (T110), and the icons.
+  `Toolbar`, `SideBadge`, `KindBadge`, `CountPill`, `Tag` (T110), `Splitter` (T135), and
+  the icons.
 - **Keyboard:** every control is reachable with Tab and shows the focus ring. `SelectList`
   and `Tabs` are one Tab stop each; arrows, Home and End move inside them
   (`src/ui/keyboard.ts`, tested).
@@ -313,6 +314,23 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   Safari 15.4, macOS before 12.3) the ring stays.
 - **Short diffs** fill the pane: both sides, their line-number columns and the line
   between them run to the bottom (`.merge` rules in `src/App.css`).
+- **Divider between A and B (T135):** a 1 px `border` line from the headers to the
+  bottom, inside an 8 px grab area with the `col-resize` cursor; on hover, focus and drag
+  the line turns `accent` and 2 px wide, and keyboard focus adds the ring inside the grab
+  area. Drag it to share the width; double-click or Enter puts it back. It is a WAI-ARIA
+  "window splitter": a focusable `separator` whose value is A's percent ("A 40%, B
+  60%"), controlling A's editor. Left/Right move it 2 % of the width (10 % with Shift),
+  Home and End to the narrowest A or B. Each side keeps at least 160 px. It starts at
+  50/50 for every file (Elisa's choice: no memory across files or restarts); for an
+  added or deleted file the side that has it gets the whole width and the other header
+  is hidden, and the divider still pulls the missing side open. The logic is plain
+  functions in `src/ui/splitterState.ts`, tested without a browser; `Splitter`
+  (`src/ui/Splitter.tsx`) is generic, for the R0.4 left panel too. Layout: A's width in
+  px, measured on the merge view without its scrollbar, goes to `--diff-a-width`, which
+  sizes both the header grid and A's editor, so the headers stay above their side; the
+  grab area sits over the merge view, outside its scroll, so it stays put while the
+  diff scrolls. CodeMirror lines the rows up again on its own when wrapped lines change
+  height.
 - **Change markers:** drawn by CSS on CodeMirror's change gutter (one marker per
   changed line), 16 px wide (`--change-marker-width`), on the line tint, in
   `deleted-text` / `added-text`. `src/styles/tokens.test.ts` checks they reach
