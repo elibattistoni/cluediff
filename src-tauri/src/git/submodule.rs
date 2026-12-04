@@ -21,8 +21,8 @@
 //!   small limit.
 //! - `HEAD` holds a commit id (detached: the usual case after `git submodule
 //!   update`) or `ref: refs/…`, which is looked up as a loose ref file, then
-//!   in `packed-refs`, in that git folder (at most [`MAX_SYMREFS`] symbolic
-//!   refs, as git). Refs in reftable format, or shared with another git
+//!   in `packed-refs`, in that git folder (at most [`MAX_SYMREFS`] refs
+//!   read, `HEAD` included, as git). Refs in reftable format, or shared with another git
 //!   folder (`commondir`), aren't read.
 //! - The result must be a full commit id in the superproject's object
 //!   format (the length a gitlink has), not all zeros.
@@ -52,7 +52,8 @@ const MAX_SMALL: u64 = 16 * 1024;
 const MAX_PACKED_REFS: u64 = 64 * 1024 * 1024;
 #[cfg(unix)]
 const MAX_PACKED_LINE: u64 = 16 * 1024;
-/// Most symbolic refs followed from `HEAD`, as git (`SYMREF_MAXDEPTH`).
+/// Most refs read to resolve `HEAD`, `HEAD` included, as git
+/// (`SYMREF_MAXDEPTH`).
 #[cfg(unix)]
 const MAX_SYMREFS: usize = 5;
 
@@ -189,28 +190,38 @@ fn hex_len(format: &str) -> Result<usize, String> {
     }
 }
 
-/// The commit that `HEAD` in the git folder `git` leads to.
+/// The commit that `HEAD` in the git folder `git` leads to. As git's
+/// `refs_resolve_ref_unsafe`, at most [`MAX_SYMREFS`] refs are read in
+/// all, `HEAD` and the ref that holds the commit (loose or packed)
+/// included.
 #[cfg(unix)]
 fn head(git: &Folder, len: usize) -> Result<String, String> {
     if exists(git, "reftable")? {
         return Err("its refs are in reftable format, which ClueDiff doesn't read".to_owned());
     }
-    let mut content = read_small(git, "HEAD")?;
-    for _ in 0..=MAX_SYMREFS {
-        let name = match parse_ref(&content, len)? {
-            Ref::Commit(oid) => return Ok(oid),
-            Ref::Symbolic(name) => name,
-        };
-        if exists(git, "commondir")? {
-            return Err("its branches are in another git folder (commondir)".to_owned());
-        }
-        content = match loose_ref(git, &name)? {
-            Some(content) => content,
-            None => {
-                return packed_ref(git, &name, len)?
-                    .ok_or_else(|| format!("its branch {name} has no commit"));
+    // `None`: `HEAD`.
+    let mut next: Option<String> = None;
+    for _ in 0..MAX_SYMREFS {
+        let content = match &next {
+            None => read_small(git, "HEAD")?,
+            Some(name) => {
+                if exists(git, "commondir")? {
+                    return Err("its branches are in another git folder (commondir)".to_owned());
+                }
+                match loose_ref(git, name)? {
+                    Some(content) => content,
+                    // A packed ref is never symbolic.
+                    None => {
+                        return packed_ref(git, name, len)?
+                            .ok_or_else(|| format!("its branch {name} has no commit"));
+                    }
+                }
             }
         };
+        match parse_ref(&content, len)? {
+            Ref::Commit(oid) => return Ok(oid),
+            Ref::Symbolic(name) => next = Some(name),
+        }
     }
     Err("its HEAD goes through too many symbolic refs".to_owned())
 }

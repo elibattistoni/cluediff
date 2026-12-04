@@ -2203,6 +2203,62 @@ fn a_submodule_on_a_branch_is_read_from_loose_and_packed_refs() {
     assert_eq!(new(), subproject(&w.first));
 }
 
+/// Git reads at most 5 refs to resolve `HEAD`, `HEAD` itself and the ref
+/// holding the commit included (`SYMREF_MAXDEPTH`), whether that last ref
+/// is a loose file or in `packed-refs`: the deepest chain git accepts is
+/// read, one more symbolic ref makes the submodule unreadable.
+#[cfg(unix)]
+#[test]
+fn symbolic_ref_chains_stop_where_gits_do() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let git = s.repo.join(".git/modules/lib");
+    let heads = git.join("refs/heads");
+    let _ = fs::remove_file(git.join("packed-refs"));
+    let git_resolves = || {
+        plain_git(&git)
+            .args(["--git-dir", ".", "rev-parse", "--verify", "-q", "HEAD"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    // `c<n>` names `c<n+1>`, and `c4` names `t`, which holds `first`.
+    for n in 0..4 {
+        write(
+            &heads.join(format!("c{n}")),
+            format!("ref: refs/heads/c{}\n", n + 1),
+        );
+    }
+    write(&heads.join("c4"), "ref: refs/heads/t\n");
+    let packed = format!(
+        "# pack-refs with: peeled fully-peeled sorted \n{} refs/heads/t\n",
+        w.first
+    );
+    for terminal in ["loose", "packed"] {
+        if terminal == "loose" {
+            write(&heads.join("t"), format!("{}\n", w.first));
+        } else {
+            fs::remove_file(heads.join("t")).unwrap();
+            write(&git.join("packed-refs"), &packed);
+        }
+        // HEAD, c2, c3, c4, t: 5 reads.
+        write(&git.join("HEAD"), "ref: refs/heads/c2\n");
+        assert!(git_resolves(), "sanity: git reads 5 refs ({terminal})");
+        assert_eq!(main_vs(&s.repo, &s.repo), ["Modified lib"], "{terminal}");
+        assert_eq!(
+            lib_preview(&s.repo, &s.repo).unwrap().new,
+            subproject(&w.first),
+            "{terminal}"
+        );
+        // HEAD, c1, c2, c3, c4, t: 6 reads.
+        write(&git.join("HEAD"), "ref: refs/heads/c1\n");
+        assert!(!git_resolves(), "sanity: git stops at 6 refs ({terminal})");
+        let err = unreadable_reason(&s.repo, &s.repo);
+        assert!(err.contains("too many symbolic refs"), "{terminal}: {err}");
+    }
+}
+
 /// A submodule of a linked (agent) worktree keeps its git folder in that
 /// worktree's own git folder (`<common>/worktrees/<id>/modules`): read
 /// there, and nowhere else, not even in the main worktree's `modules`.
