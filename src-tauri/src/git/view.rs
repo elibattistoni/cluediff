@@ -246,9 +246,11 @@ impl Location {
     /// `.git` must be the common folder itself, a real folder. For a linked
     /// one it must be a plain file (not a symlink, which could lead to a
     /// file outside the worktree) whose `gitdir:` path is `git_dir`,
-    /// compared by identity without opening anything there, and `git_dir`
-    /// must hold a `HEAD` file and a `commondir` naming `common`. A `.git`
-    /// that points to any other git folder is never followed into it.
+    /// compared by identity without opening anything there or following a
+    /// symlink on the way (see [`MetaFolder::reached_by`]), and `git_dir`
+    /// must hold a `HEAD` file and a `commondir` naming `common`, compared
+    /// the same way. A `.git` that points to any other git folder is never
+    /// followed into it.
     ///
     /// Touches the disk: call it through a deadline (see `own_worktree` in
     /// `git.rs`).
@@ -295,7 +297,8 @@ fn linked_to(
     };
     let named = parse_pointer(&bytes, &file, worktree, "gitdir: ")?;
     let record = MetaFolder::open(git_dir).map_err(invalid)?;
-    if !record.is_at(&named)? || record.kind("HEAD".as_ref()).map_err(invalid)? != Some(Kind::File)
+    if !record.reached_by(&named, worktree)?
+        || record.kind("HEAD".as_ref()).map_err(invalid)? != Some(Kind::File)
     {
         return Ok(false);
     }
@@ -303,7 +306,7 @@ fn linked_to(
         return Ok(false);
     };
     let named = parse_pointer(&bytes, &git_dir.join("commondir"), git_dir, "")?;
-    common.is_at(&named)
+    common.reached_by(&named, git_dir)
 }
 
 /// `dir` as a git folder (with `worktree` as its worktree), or `None` when
@@ -786,11 +789,19 @@ impl MetaFolder {
         return Ok(fs::canonicalize(&self.path)? == fs::canonicalize(&other.path)?);
     }
 
-    /// True when `path`, followed as git follows it, is this folder; false
-    /// when nothing is there. Nothing at `path` is opened.
-    pub(crate) fn is_at(&self, path: &Path) -> io::Result<bool> {
+    /// True when `path`, a pointer an agent may have written, relative to
+    /// the canonical folder `base` (already joined to it), leads to this
+    /// folder; false when it leads elsewhere or nowhere.
+    ///
+    /// Unix: walked without following a symlink and only through the
+    /// approved folders, nothing there opened for reading (see
+    /// [`Folder::reached_by`]): a symlink on the way means false, though
+    /// git would follow it. Windows: followed as git follows it, by
+    /// canonicalizing it, which opens what `path` names (see the README's
+    /// open points).
+    pub(crate) fn reached_by(&self, path: &Path, _base: &Path) -> io::Result<bool> {
         #[cfg(unix)]
-        return self.folder.is_at(path);
+        return self.folder.reached_by(path, _base);
         #[cfg(not(unix))]
         match fs::canonicalize(path) {
             Ok(found) => Ok(found == fs::canonicalize(&self.path)?),

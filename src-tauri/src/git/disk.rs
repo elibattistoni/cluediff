@@ -391,6 +391,12 @@ impl Folder {
     /// does, so the folder they give is for looking up names in it (e.g.
     /// with [`Folder::folder`]), not for listing it.
     pub(super) fn open_without_links(path: &Path) -> io::Result<Self> {
+        Self::walk(path, |_| Ok(()))
+    }
+
+    /// [`Folder::open_without_links`], calling `each` with every folder on
+    /// the way, `/` and the last one included.
+    fn walk(path: &Path, mut each: impl FnMut(&Folder) -> io::Result<()>) -> io::Result<Self> {
         use std::path::Component;
         let refused = || with_path(path, io::ErrorKind::InvalidInput.into());
         let mut parts = path.components();
@@ -398,6 +404,7 @@ impl Folder {
             return Err(refused());
         }
         let mut folder = Self::open(Path::new("/"))?;
+        each(&folder)?;
         for part in parts {
             let Component::Normal(name) = part else {
                 return Err(refused());
@@ -405,8 +412,73 @@ impl Folder {
             let path = folder.path.join(name);
             let fd = sys::search_folder_at(&folder.fd, name).map_err(|e| with_path(&path, e))?;
             folder = Self { path, fd };
+            each(&folder)?;
         }
         Ok(folder)
+    }
+
+    /// True when the absolute path `path`, which an agent may have written
+    /// (a worktree's `gitdir:`, a `commondir`), leads to this folder; false
+    /// when it leads elsewhere or can't be followed as below. Nothing at
+    /// `path` is opened for reading, and no symlink on it is followed.
+    ///
+    /// The path is walked as the system walks it, one part at a time from
+    /// `/`, with each folder opened for lookups relative to the one before
+    /// and without following a symlink: a symlink anywhere on the path means
+    /// false, even one leading to this very folder (git would follow it;
+    /// ClueDiff refuses). `.` is skipped, and `..` is the parent of the
+    /// folder reached so far, opened relative to its handle (`..` is never
+    /// a symlink): the physical parent, as the system takes it. With no
+    /// symlink on the way, that is also where git's own resolution of the
+    /// path ends, so relative pointers (`gitdir: ../repo/.git/worktrees/x`,
+    /// as `worktree.useRelativePaths` writes it, joined to its `base`) keep
+    /// working. Taking `..` lexically instead would not do: `a/link/..` is
+    /// `a` as text but the link target's parent for git. The parts are
+    /// compared by disk and file id, not by name, so a name that differs
+    /// only in case on a case-insensitive disk still matches.
+    ///
+    /// The walk stays on the approved paths: the canonical folder `base`
+    /// the pointer is relative to (the worktree, or the folder holding
+    /// `commondir`), this folder (opened at its canonical path), and the
+    /// folders above each. It stops (false) at the first folder off them,
+    /// so names are only ever looked up in those folders, never inside one
+    /// the agent named, where the lookup alone can have effects (an
+    /// automount such as `/net/<host>/…` mounts a share, a hung network
+    /// mount blocks the check). Git writes these pointers from the real
+    /// paths, which always stay on them.
+    pub(super) fn reached_by(&self, path: &Path, base: &Path) -> io::Result<bool> {
+        use std::path::Component;
+        let mut approved = Vec::new();
+        for path in [base, self.path.as_path()] {
+            Self::walk(path, |folder| {
+                approved.push(folder.id()?);
+                Ok(())
+            })?;
+        }
+        let mut parts = path.components();
+        if parts.next() != Some(Component::RootDir) {
+            return Ok(false);
+        }
+        let mut folder = Self::open(Path::new("/"))?;
+        for part in parts {
+            let name = match part {
+                Component::CurDir => continue,
+                Component::ParentDir => std::ffi::OsStr::new(".."),
+                Component::Normal(name) => name,
+                Component::RootDir | Component::Prefix(_) => return Ok(false),
+            };
+            let path = folder.path.join(name);
+            folder = match sys::search_folder_at(&folder.fd, name) {
+                Ok(fd) => Self { path, fd },
+                // Nothing there, a symlink or not a folder.
+                Err(e) if is_gone(&e) => return Ok(false),
+                Err(e) => return Err(with_path(&path, e)),
+            };
+            if !approved.contains(&folder.id()?) {
+                return Ok(false);
+            }
+        }
+        Ok(folder.id()? == self.id()?)
     }
 
     /// The path the folder was opened at (for messages).
@@ -449,17 +521,6 @@ impl Folder {
     /// True when both handles are the same folder (disk and file id).
     pub(super) fn same_as(&self, other: &Folder) -> io::Result<bool> {
         Ok(self.id()? == other.id()?)
-    }
-
-    /// True when `path`, followed as git follows it, is this folder;
-    /// false when nothing is there. Only its metadata is looked up: nothing
-    /// at `path` is opened.
-    pub(super) fn is_at(&self, path: &Path) -> io::Result<bool> {
-        match std::fs::metadata(path) {
-            Ok(meta) => Ok(FileId::of(&meta) == self.id()?),
-            Err(e) if is_gone(&e) => Ok(false),
-            Err(e) => Err(with_path(path, e)),
-        }
     }
 
     fn id(&self) -> io::Result<FileId> {

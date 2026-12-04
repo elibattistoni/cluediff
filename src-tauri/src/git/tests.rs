@@ -1308,6 +1308,58 @@ fn a_worktree_git_file_never_leads_to_an_unlisted_git_folder() {
     }
 }
 
+/// A worktree's `.git` file whose `gitdir:` reaches the record the
+/// repository lists only through a symlink is refused, though git follows
+/// the link to that very record: ClueDiff walks the pointer without
+/// following one (see `Folder::reached_by` in `disk.rs`), so a pointer can't
+/// make it look a name up wherever a link leads. So is one that reaches the
+/// record through a real folder off the repository's and the worktree's
+/// paths (`<elsewhere>/..`), which git also accepts: names are never looked
+/// up inside a folder the pointer leads off to. Either way, nothing in the
+/// record is opened but the `gitdir` file the listing reads.
+#[cfg(unix)]
+#[test]
+fn a_worktree_git_file_never_reaches_its_record_through_a_link() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    let record = s.repo.join(".git/worktrees/agent");
+    let link = root.join("link");
+    std::os::unix::fs::symlink(s.repo.join(".git"), &link).unwrap();
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    for named in [
+        link.join("worktrees/agent"),
+        elsewhere.join("../repo/.git/worktrees/agent"),
+    ] {
+        let shown = named.display().to_string();
+        write(
+            &s.agent.join(".git"),
+            format!("gitdir: {}\n", git_path(&named)),
+        );
+        let out = plain_git(&s.agent)
+            .args(["rev-parse", "--git-dir"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            fs::canonicalize(output_line(&out.stdout)).unwrap(),
+            record,
+            "sanity: git reaches the record through {shown}"
+        );
+        // Its `gitdir` is read to list the worktree, before any check.
+        let mut watched = watch_files(&record);
+        watched.retain(|(path, _)| !path.ends_with("gitdir"));
+
+        assert_eq!(
+            kept_worktrees(&s.repo),
+            std::slice::from_ref(&s.repo),
+            "{shown}"
+        );
+        let err = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap_err();
+        assert!(err.contains("not a worktree"), "{shown}: {err}");
+        assert_none_opened(&watched, &shown);
+    }
+}
+
 /// The checks on a worktree's `.git` keep the normal cases: the main
 /// worktree, a linked one whose `.git` names its record by a relative path
 /// (as `worktree.useRelativePaths` writes it), and a linked one opened
