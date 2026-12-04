@@ -2092,8 +2092,9 @@ fn a_symlinked_submodule_git_folder_is_not_followed() {
 }
 
 /// A `.git` pointer that leads outside the worktree's `modules` folder,
-/// written as an absolute path or escaping with `..`, is refused before
-/// anything there is opened: its `HEAD` is a trap that git opens.
+/// written as an absolute path, escaping with `..`, or with a `..` after a
+/// folder name, is refused before anything there is opened: its `HEAD` is
+/// a trap that git opens.
 #[cfg(unix)]
 #[test]
 fn a_submodule_pointer_outside_modules_is_never_followed() {
@@ -2104,9 +2105,16 @@ fn a_submodule_pointer_outside_modules_is_never_followed() {
     fs::create_dir_all(outside.join("objects")).unwrap();
     fs::create_dir_all(outside.join("refs")).unwrap();
     let head = outside.join("HEAD");
-    for pointer in [
-        format!("gitdir: {}\n", git_path(&outside)),
-        "gitdir: ../.git/modules/../../../outside\n".to_owned(),
+    for (pointer, reason) in [
+        (
+            format!("gitdir: {}\n", git_path(&outside)),
+            "points outside",
+        ),
+        ("gitdir: ../../outside\n".to_owned(), "points outside"),
+        (
+            "gitdir: ../.git/modules/../../../outside\n".to_owned(),
+            "`..` after a folder name",
+        ),
     ] {
         let trap = Tripwire::new(head.clone());
         write(&s.repo.join("lib/.git"), &pointer);
@@ -2118,13 +2126,54 @@ fn a_submodule_pointer_outside_modules_is_never_followed() {
         let trap = trap.rearm();
 
         let err = unreadable_reason(&s.repo, &s.repo);
-        assert!(err.contains("points outside"), "{err}");
+        assert!(err.contains(reason), "{pointer:?}: {err}");
         assert!(
             trap.untouched(),
             "ClueDiff opened HEAD where {pointer:?} leads"
         );
         fs::remove_file(&head).unwrap();
     }
+}
+
+/// A `..` after a folder name in a `.git` pointer is refused: git goes
+/// back up from where that folder really leads, a symlink's target, while
+/// removing `a/..` as text lands in the worktree's own `modules` folder,
+/// whose commit (the index's) would hide the move git sees.
+#[cfg(unix)]
+#[test]
+fn a_submodule_pointer_with_dots_after_a_folder_is_refused() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let lib = s.repo.join("lib");
+    // `lib/a` leads to `decoy/x/y`: from there, `../..` is `decoy`, whose
+    // `.git/modules/lib` is at `first`.
+    let decoy = s.repo.parent().unwrap().join("decoy");
+    let decoy_git = decoy.join(".git/modules/lib");
+    fs::create_dir_all(decoy.join("x/y")).unwrap();
+    fs::create_dir_all(&decoy_git).unwrap();
+    setup_git(&decoy_git, &["init", "-q", "--bare"]);
+    write(&decoy_git.join("HEAD"), format!("{}\n", w.first));
+    std::os::unix::fs::symlink(decoy.join("x/y"), lib.join("a")).unwrap();
+    write(&lib.join(".git"), "gitdir: a/../../.git/modules/lib\n");
+    let seen = setup_git(&s.repo, &["diff", "--ignore-submodules=dirty", "lib"]);
+    assert!(
+        seen.contains(&format!("+Subproject commit {}", w.first)),
+        "sanity: git sees the decoy's commit: {seen}"
+    );
+    let err = unreadable_reason(&s.repo, &s.repo);
+    assert!(err.contains("`..` after a folder name"), "{err}");
+
+    // A real folder `a`: git lands in the worktree's own `modules`, but
+    // the pointer is refused all the same (see `pointer` in submodule.rs).
+    fs::remove_file(lib.join("a")).unwrap();
+    fs::create_dir(lib.join("a")).unwrap();
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--ignore-submodules=dirty", "lib"]),
+        "",
+        "sanity: git sees the index's commit"
+    );
+    let err = unreadable_reason(&s.repo, &s.repo);
+    assert!(err.contains("`..` after a folder name"), "{err}");
 }
 
 /// A submodule on a branch: its commit is read from the branch's loose ref

@@ -9,10 +9,11 @@
 //! never its files:
 //!
 //! - The submodule's `.git` is a folder (an older layout) or a file
-//!   `gitdir: <path>`. A path, taken as text (`..` removes the part before
-//!   it, as git writes them), must lead inside the `modules` folder of the
-//!   git folder of the worktree being read: `<common>/modules/…` for the
-//!   main worktree, `<common>/worktrees/<id>/modules/…` for a linked one
+//!   `gitdir: <path>`. The path, with `..` only at the start of a relative
+//!   path (as git writes it; see [`pointer`]), must lead inside the
+//!   `modules` folder of the git folder of the worktree being read:
+//!   `<common>/modules/…` for the main worktree,
+//!   `<common>/worktrees/<id>/modules/…` for a linked one
 //!   (`modules/a/modules/b` for a nested submodule's, which is never read).
 //! - Every folder is opened through handles, one part at a time from `/`,
 //!   never following a symlink (see [`Folder`]); every file must be a
@@ -113,6 +114,18 @@ fn read(folder: &Path, git_dir: &Path, format: &str) -> Result<CheckedOut, Strin
 /// the submodule's `folder` unless absolute; only a folder inside
 /// `<git_dir>/modules`. As git reads it: `gitdir: <path>`, trailing line
 /// endings removed.
+///
+/// Git resolves the path on disk: a `..` goes back up from where the folder
+/// before it really leads, e.g. a symlink's target. So `..` is accepted only
+/// at the start of a relative path, as git writes it (`../.git/modules/s`,
+/// `../../main/.git/worktrees/wt/modules/s`): there it goes back up from
+/// `folder` itself, whose parts are real folders (canonical worktree path,
+/// then folders listed without following a link, and just opened that way
+/// by [`read`]), so taking it as text gives the folder git reaches. A `.` or
+/// a `..` anywhere else (`a/../b`), or in an absolute path, is refused, even
+/// when `a` is a real folder: checking that would mean opening folders git
+/// never names in a path it writes, and a refused pointer shows the
+/// submodule as changed, never hides a move.
 #[cfg(unix)]
 fn pointer(bytes: &[u8], folder: &Path, git_dir: &Path) -> Result<PathBuf, String> {
     use std::os::unix::ffi::OsStrExt;
@@ -126,34 +139,44 @@ fn pointer(bytes: &[u8], folder: &Path, git_dir: &Path) -> Result<PathBuf, Strin
         .ok_or("its .git file isn't a \"gitdir:\" line")?;
     let modules = git_dir.join("modules");
     let outside = || format!("its .git points outside {}", modules.display());
-    let target = without_dots(&folder.join(OsStr::from_bytes(path))).ok_or_else(outside)?;
+    let absolute = path.starts_with(b"/");
+    let mut target = if absolute {
+        PathBuf::from("/")
+    } else {
+        let plain = folder
+            .components()
+            .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+        if !folder.is_absolute() || !plain {
+            return Err(format!(
+                "its folder {} isn't a plain path",
+                folder.display()
+            ));
+        }
+        folder.to_path_buf()
+    };
+    let mut leading = !absolute;
+    for part in path.split(|b| *b == b'/') {
+        match part {
+            // `a//b`, or a trailing `/`: no part, as for git.
+            b"" => {}
+            b".." if leading => {
+                if !target.pop() {
+                    return Err(outside());
+                }
+            }
+            b"." | b".." => {
+                return Err("its .git path has a `.`, or a `..` after a folder name".to_owned());
+            }
+            name => {
+                leading = false;
+                target.push(OsStr::from_bytes(name));
+            }
+        }
+    }
     if target == modules || !target.starts_with(&modules) {
         return Err(outside());
     }
     Ok(target)
-}
-
-/// The absolute path `path` with `.` and `..` parts taken as text (`a/../b`
-/// is `b`), without asking the disk: every part of the result is then
-/// opened without following a link, so it is the folder reached. `None`
-/// for a relative path or a `..` above `/`.
-#[cfg(unix)]
-fn without_dots(path: &Path) -> Option<PathBuf> {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::RootDir => out.push(part),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() || out.as_os_str().is_empty() {
-                    return None;
-                }
-            }
-            Component::Normal(name) => out.push(name),
-            Component::Prefix(_) => return None,
-        }
-    }
-    out.is_absolute().then_some(out)
 }
 
 /// The hex length of an object id in object format `format`.
@@ -407,8 +430,9 @@ mod tests {
         assert!(parse_ref(&[0xff, b'\n'], 40).is_err());
     }
 
-    /// Pointers are taken as text, and only a folder inside `modules` of
-    /// the worktree's git folder is accepted.
+    /// Pointers as git writes them (`..` only at the start) are accepted
+    /// when they lead inside `modules` of the worktree's git folder; a `.`
+    /// or a `..` after a folder name never is (see [`pointer`]).
     #[test]
     fn accepts_pointers_into_modules_only() {
         let git_dir = Path::new("/r/.git");
@@ -421,6 +445,19 @@ mod tests {
             pointer(b"gitdir: /r/.git/modules/a/modules/b", folder, git_dir),
             Ok(PathBuf::from("/r/.git/modules/a/modules/b"))
         );
+        // A linked worktree's submodule, as git writes its pointer.
+        assert_eq!(
+            pointer(
+                b"gitdir: ../../main/.git/worktrees/wt/modules/s1\n",
+                Path::new("/w/wt/s1"),
+                Path::new("/w/main/.git/worktrees/wt"),
+            ),
+            Ok(PathBuf::from("/w/main/.git/worktrees/wt/modules/s1"))
+        );
+        assert_eq!(
+            pointer(b"gitdir: ..//.git/modules/lib/", folder, git_dir),
+            Ok(PathBuf::from("/r/.git/modules/lib"))
+        );
         for bad in [
             &b"gitdir: ../.git/modules"[..],
             b"gitdir: ../.git/modules/..",
@@ -430,6 +467,13 @@ mod tests {
             b"gitdir: ../../../../../../..",
             b"gitdir: ",
             b"../.git/modules/lib",
+            // Text would give `/r/.git/modules/lib`; on disk, `a` may be
+            // a symlink that leads elsewhere.
+            b"gitdir: a/../../.git/modules/lib",
+            b"gitdir: ../.git/x/../modules/lib",
+            b"gitdir: /r/x/../.git/modules/lib",
+            b"gitdir: ./../.git/modules/lib",
+            b"gitdir: ../.git/./modules/lib",
         ] {
             assert!(
                 pointer(bad, folder, git_dir).is_err(),
