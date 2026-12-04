@@ -147,17 +147,7 @@
 
 /* The divider's line, continued through the headers. */
 .diff-header-a {
-  grid-column: 1;
   border-right: 1px solid var(--border);
-}
-
-.diff-header-b {
-  grid-column: 2;
-}
-
-/* A side with no width (the other has all of it): its header goes too. */
-.diff-header[hidden] {
-  display: none;
 }
 
 /* The side's name: room for a long branch, the path keeps the rest. */
@@ -220,6 +210,41 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/*
+ * The side without the file (an added or deleted one): kept, at its
+ * narrowest, in the filler colour, with "Not in <side>" in the middle of
+ * what shows. The note lets clicks through to the editor under it.
+ */
+.diff-empty-a .merge .cm-merge-a,
+.diff-empty-b .merge .cm-merge-b {
+  background-color: var(--diff-filler);
+}
+
+.diff-empty-note {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  margin: 0;
+  padding: 0 var(--space-16);
+  box-sizing: border-box;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font: var(--text-label);
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.diff-empty-note-a {
+  left: 0;
+  width: var(--diff-a-width, 50%);
+}
+
+.diff-empty-note-b {
+  left: var(--diff-a-width, 50%);
+  right: 0;
 }
 
 /* The merge view scrolls as one: both sides stay lined up. */

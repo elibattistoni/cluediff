@@ -38,7 +38,7 @@ import {
   syntaxColors,
 } from "./syntax";
 import { SideBadge, Splitter } from "./ui";
-import { shownShare } from "./ui/splitterState";
+import { clampShare } from "./ui/splitterState";
 
 const changedWord = Decoration.mark({ class: "wl-changedWord" });
 
@@ -216,31 +216,24 @@ export function DiffView({ file, contents, sideNames, wrap }: Props) {
   // The width of the two sides together, without the scrollbar; 0 until measured.
   const [width, setWidth] = useState(0);
   const limits = { width, minPane: MIN_SIDE };
-  const reset = startShare(oldMissing, newMissing);
-  const share = shownShare(split?.file === fileKey ? split.share : null, reset, limits);
+  const reset = clampShare(startShare(oldMissing, newMissing), limits);
+  const share = clampShare(split?.file === fileKey ? split.share : reset, limits);
   const widthA = textShown && width > 0 ? Math.round(share * width) : null;
   const paneA = useId();
+  // The side without the file (an added or deleted one), shown empty.
+  const empty = oldMissing && !newMissing ? "a" : newMissing && !oldMissing ? "b" : null;
 
   const style =
     widthA === null ? undefined : ({ "--diff-a-width": `${widthA}px` } as CSSProperties);
+  const classes = ["diff"];
+  if (widthA !== null) classes.push("diff-split");
+  if (textShown && empty) classes.push(`diff-empty-${empty}`);
 
   return (
-    <div className={widthA === null ? "diff" : "diff diff-split"} style={style}>
+    <div className={classes.join(" ")} style={style}>
       <div className="diff-headers">
-        <SideHeader
-          label="A"
-          name={sideNames.a}
-          path={oldPath}
-          missing={oldMissing}
-          hidden={widthA === 0}
-        />
-        <SideHeader
-          label="B"
-          name={sideNames.b}
-          path={file.path}
-          missing={newMissing}
-          hidden={widthA === width && widthA !== null}
-        />
+        <SideHeader label="A" name={sideNames.a} path={oldPath} missing={oldMissing} />
+        <SideHeader label="B" name={sideNames.b} path={file.path} missing={newMissing} />
       </div>
       {!textShown ? (
         <p className="notice">
@@ -257,6 +250,11 @@ export function DiffView({ file, contents, sideNames, wrap }: Props) {
           paneA={paneA}
           onWidth={setWidth}
         >
+          {empty && (
+            <p className={`diff-empty-note diff-empty-note-${empty}`}>
+              Not in {sideNames[empty] ?? empty.toUpperCase()}
+            </p>
+          )}
           {width > 0 && (
             <Splitter
               share={share}
@@ -284,21 +282,17 @@ function SideHeader({
   name,
   path,
   missing,
-  hidden,
 }: {
   label: "A" | "B";
   /** Already made visible (`SideOption.label`). */
   name: string | undefined;
   path: string;
   missing: boolean;
-  /** The side has no width (the other side has all of it). */
-  hidden: boolean;
 }) {
   return (
     <div
       className={`diff-header diff-header-${label.toLowerCase()}`}
       title={name ? `${label}: ${name}` : undefined}
-      hidden={hidden}
     >
       <SideBadge side={label} />
       {name && <span className="diff-side-name">{name}</span>}

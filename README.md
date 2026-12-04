@@ -59,8 +59,9 @@ local and remote branches. Pick a file on the left to see A and B side by side.
 **Refresh** reloads the branches, the file list and the open diff. **Wrap lines** wraps
 long lines instead of scrolling each side sideways; the app remembers the choice. Drag
 the line between A and B to give one side more room (or focus it with Tab and use the
-arrow keys); double-click it or press Enter to put it back. Every file opens at 50/50,
-or with the whole width for the only side that has the file.
+arrow keys); double-click it or press Enter to put it back. Every file opens at 50/50;
+an added or deleted file opens with the empty side narrow ("Not in main") and the most
+room for the side that has it.
 
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start

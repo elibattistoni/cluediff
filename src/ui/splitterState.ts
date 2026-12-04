@@ -27,15 +27,6 @@ export function clampShare(share: number, limits: SplitLimits): number {
   return Math.min(Math.max(share, lo), hi);
 }
 
-/**
- * The share to show for one a person set (`null`: none yet): kept in the
- * range, which moves with the width, except the reset share itself, which
- * may give a pane the whole width.
- */
-export function shownShare(set: number | null, reset: number, limits: SplitLimits): number {
-  return set === null || set === reset ? reset : clampShare(set, limits);
-}
-
 /** The share for a pointer `x` px from the left edge of the panes. */
 export function shareAt(x: number, limits: SplitLimits): number {
   return limits.width > 0 ? clampShare(x / limits.width, limits) : 0.5;

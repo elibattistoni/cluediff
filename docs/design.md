@@ -321,9 +321,11 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   "window splitter": a focusable `separator` whose value is A's percent ("A 40%, B
   60%"), controlling A's editor. Left/Right move it 2 % of the width (10 % with Shift),
   Home and End to the narrowest A or B. Each side keeps at least 160 px. It starts at
-  50/50 for every file (Elisa's choice: no memory across files or restarts); for an
-  added or deleted file the side that has it gets the whole width and the other header
-  is hidden, and the divider still pulls the missing side open. The logic is plain
+  50/50 for every file (Elisa's choice: no memory across files or restarts). For an
+  added or deleted file the side without it stays, at its narrowest (Elisa's choice: the
+  empty column shows the file is new or gone), keeps its header, takes the `diff-filler`
+  colour and says "Not in <side name>" in the middle; the other side gets the rest of
+  the width. The divider pulls the empty side wider as usual. The logic is plain
   functions in `src/ui/splitterState.ts`, tested without a browser; `Splitter`
   (`src/ui/Splitter.tsx`) is generic, for the R0.4 left panel too. Layout: A's width in
   px, measured on the merge view without its scrollbar, goes to `--diff-a-width`, which

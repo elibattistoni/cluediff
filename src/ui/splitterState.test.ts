@@ -5,7 +5,6 @@ import {
   grabArea,
   shareAt,
   shareRange,
-  shownShare,
   STEP,
   splitKey,
 } from "./splitterState";
@@ -43,23 +42,6 @@ describe("clampShare", () => {
 
   it("follows the width: a narrower window raises the minimum share", () => {
     expect(clampShare(0.15, { width: 500, minPane: 100 })).toBe(0.2);
-  });
-});
-
-describe("shownShare", () => {
-  it("is the reset share until a person sets one", () => {
-    expect(shownShare(null, 0.5, limits)).toBe(0.5);
-    expect(shownShare(null, 0, limits)).toBe(0);
-  });
-
-  it("keeps a share set by hand in the range, as the width changes", () => {
-    expect(shownShare(0.3, 0.5, limits)).toBe(0.3);
-    expect(shownShare(0.15, 0.5, { width: 500, minPane: 100 })).toBe(0.2);
-  });
-
-  it("goes back to a whole-width reset share (a missing side), not the minimum", () => {
-    expect(shownShare(0, 0, limits)).toBe(0);
-    expect(shownShare(1, 1, limits)).toBe(1);
   });
 });
 
