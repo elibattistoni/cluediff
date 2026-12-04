@@ -87,6 +87,7 @@ const AGENT_COMMIT: Snapshot = {
   "src/login.ts":
     'export async function login(user: string) {\n  const res = await fetch("/login", { method: "POST", body: user });\n  if (!res.ok) throw new Error("login failed");\n  return res;\n}\n',
   "src/math.ts": MAIN["src/utils.ts"],
+  // Shown as copied only in the demo (see DEMO_COPIES).
   "tools/stats_v2.py": MAIN["tools/stats.py"],
   "docs/latest.md": { link: "v2.md" },
 };
@@ -195,9 +196,25 @@ function isLink(value: Snapshot[string]): boolean {
 }
 
 /**
- * Like git: added, deleted, modified, exact renames, exact copies (of a file
- * that is still there) and type changes (a file that became a symlink or
- * back).
+ * Demo only: copies to show as copied (path in B: its source). The desktop
+ * app pairs only renames (`git diff -M`), so it lists an exact copy as added
+ * and never shows the C badge; the demo shows one so every badge can be seen.
+ */
+const DEMO_COPIES: Record<string, string> = {
+  "tools/stats_v2.py": "tools/stats.py",
+};
+
+/** The source of `path` in `DEMO_COPIES`, if it is still on both sides with the same content. */
+function copySource(a: Snapshot, b: Snapshot, path: string): string | undefined {
+  if (!Object.prototype.hasOwnProperty.call(DEMO_COPIES, path)) return undefined;
+  const source = DEMO_COPIES[path];
+  const kept = entry(a, source) !== undefined && entry(b, source) !== undefined;
+  return kept && same(a[source], b[path]) ? source : undefined;
+}
+
+/**
+ * Like git: added, deleted, modified, exact renames and type changes (a file
+ * that became a symlink or back); plus the demo-only copies above.
  */
 function diffSnapshots(a: Snapshot, b: Snapshot): ChangedFile[] {
   const deleted = Object.keys(a).filter((p) => !(p in b));
@@ -205,7 +222,7 @@ function diffSnapshots(a: Snapshot, b: Snapshot): ChangedFile[] {
   const files: ChangedFile[] = [];
   for (const path of added) {
     const from = deleted.find((old) => same(a[old], b[path]));
-    const source = Object.keys(a).find((old) => old in b && same(a[old], b[path]));
+    const source = copySource(a, b, path);
     if (from) {
       deleted.splice(deleted.indexOf(from), 1);
       files.push(changed("renamed", path, from));
