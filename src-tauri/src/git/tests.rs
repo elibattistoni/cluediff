@@ -6696,3 +6696,49 @@ fn the_index_scan_stops_at_the_checksum_and_the_deadline() {
     });
     assert_eq!(got, Err(expected));
 }
+
+/// When the first try fails after copying, its copies are removed and their
+/// bytes given back: the second try fits in a budget of one copy. (The
+/// shared index is moved away while the first try copies the index, so git
+/// fails, and back for the second.)
+#[test]
+fn a_failed_first_try_gives_its_bytes_back() {
+    let s = sample();
+    setup_git(&s.agent, &["update-index", "--split-index"]);
+    let (repo, view) = open(&s.repo).unwrap();
+    let used = view.bytes_used();
+    let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
+    let git_dir = agent.location.git_dir.clone();
+    let index_len = fs::metadata(git_dir.join("index")).unwrap().len();
+    let id = id_of(&fs::read(git_dir.join("index")).unwrap())
+        .unwrap()
+        .unwrap();
+    let shared = git_dir.join(format!("sharedindex.{id}"));
+    let shared_len = fs::metadata(&shared).unwrap().len();
+    let away = git_dir.join("away");
+    let view = View::of(
+        &repo,
+        Budget::limited(1000, used + index_len + shared_len, far_deadline()),
+    )
+    .unwrap();
+    let mut tries = 0;
+    let (from, to) = (shared.clone(), away.clone());
+    view::BEFORE_COPY.set(Some(Box::new(move |path: &Path| {
+        if path.file_name() == Some("index".as_ref()) {
+            tries += 1;
+            match tries {
+                1 => fs::rename(&from, &to).unwrap(),
+                _ => fs::rename(&to, &from).unwrap(),
+            }
+        }
+    })));
+    let private = TempDir::new("cluediff-test").unwrap();
+    let read = read_index(&view, &git_dir, private.path());
+    view::BEFORE_COPY.set(None);
+    assert!(!read.unwrap().is_empty());
+    assert!(
+        !private.path().join("index-git").exists(),
+        "sanity: a first try ran"
+    );
+    assert_eq!(view.bytes_used(), used + index_len + shared_len);
+}
