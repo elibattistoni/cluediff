@@ -1950,41 +1950,138 @@ fn check_ignore(
 /// which the private config allows (cone mode, one top-level pattern), so
 /// git keeps it as it is. Its sparse folders are expanded from checked
 /// copies (see [`expand_sparse`]). Anything git writes to stderr fails the
-/// read. A split index's shared part is copied next to it, so the
-/// repository's copy is never touched. The copies count against the view's
-/// copy budget (see [`View::copy_within_budget`]), so a huge index can't
-/// fill the temporary folder. `from` is the worktree's git folder
+/// read. For a split index, the shared part it uses (named in it, see
+/// [`shared_index_id`]) is copied next to it, so the repository's copy is
+/// never touched; older shared parts git keeps for a while are not. The
+/// copies count against the view's copy budget (see
+/// [`View::copy_within_budget`]), so a huge index can't fill the temporary
+/// folder. `from` is the worktree's git folder
 /// (canonical), opened without following a symlink and the index files read
 /// relative to it (see [`MetaFolder`]).
 fn read_index(view: &View, from: &Path, tmp: &Path) -> Result<Vec<u8>, String> {
     // Git may replace the index and remove an old shared part while it is
-    // copied: one more try, from a new copy.
-    read_index_copy(view, from, tmp, "index-git")
-        .or_else(|_| read_index_copy(view, from, tmp, "index-git-2"))
+    // copied: one more try, from a new copy. The first try's bytes are
+    // given back once its copies are gone.
+    let mut charged = 0;
+    read_index_copy(view, from, tmp, "index-git", &mut charged).or_else(|_| {
+        if fs::remove_dir_all(tmp.join("index-git")).is_ok() {
+            view.give_back(charged);
+        }
+        read_index_copy(view, from, tmp, "index-git-2", &mut 0)
+    })
 }
 
-/// Most entries of a worktree's git folder listed to find the shared index:
-/// real ones hold a few dozen.
-const MAX_GIT_FOLDER_ENTRIES: usize = 100_000;
+/// The id of the shared index a split index uses (`sharedindex.<id>` next
+/// to it), from its `link` extension; `None` when it isn't split. `index` is
+/// ClueDiff's own copy; its entries are only stepped over and its checksum
+/// isn't checked (git checks both when it reads the copy, so a cut copy
+/// fails there), and anything that doesn't fit the format is an error. `hash_len`: 20 bytes for SHA-1, 32 for SHA-256.
+fn shared_index_id(index: &[u8], hash_len: usize) -> Result<Option<String>, String> {
+    let bad = || "the worktree's index is malformed".to_owned();
+    let u32_at = |at: usize| {
+        at.checked_add(4)
+            .and_then(|end| index.get(at..end))
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+            .ok_or_else(bad)
+    };
+    // From `at`, the length of a NUL-terminated name.
+    let name_len = |at: usize| {
+        index
+            .get(at..)
+            .and_then(|rest| rest.iter().position(|&b| b == 0))
+            .ok_or_else(bad)
+    };
+    if index.get(..4) != Some(b"DIRC") {
+        return Err(bad());
+    }
+    let version = u32_at(4)?;
+    if !(2..=4).contains(&version) {
+        return Err(bad());
+    }
+    let mut at = 12;
+    for _ in 0..u32_at(8)? {
+        // Times, dev, inode, mode, uid, gid and size (40 bytes), the object
+        // id, the flags and, if they say so (version 3 and later), more.
+        let flags_at = at + 40 + hash_len;
+        let flags = index
+            .get(flags_at..flags_at + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]))
+            .ok_or_else(bad)?;
+        let mut name_at = flags_at + 2;
+        if flags & 0x4000 != 0 {
+            if version < 3 {
+                return Err(bad());
+            }
+            name_at += 2;
+        }
+        if version == 4 {
+            // How much of the previous name to keep (a number of 1 or more
+            // bytes, the last without the top bit), then the rest of it.
+            while index.get(name_at).ok_or_else(bad)? & 0x80 != 0 {
+                name_at += 1;
+            }
+            name_at += 1;
+            at = name_at + name_len(name_at)? + 1;
+        } else {
+            // The name, then 1 to 8 NULs, to a multiple of 8 bytes.
+            at += (name_at - at + name_len(name_at)? + 8) & !7;
+        }
+    }
+    // Extensions (a signature, the data's size, the data), then a checksum.
+    while at + 8 + hash_len <= index.len() {
+        let data = at + 8;
+        let end = data.checked_add(u32_at(at + 4)?).ok_or_else(bad)?;
+        if index.get(at..at + 4) == Some(b"link") {
+            let id = index
+                .get(data..end)
+                .and_then(|d| d.get(..hash_len))
+                .ok_or_else(bad)?;
+            // A null id: no shared part (git reads none).
+            return Ok(id
+                .iter()
+                .any(|&b| b != 0)
+                .then(|| id.iter().map(|b| format!("{b:02x}")).collect()));
+        }
+        at = end;
+    }
+    // Git ends them exactly at the checksum: anything else is a cut copy.
+    if Some(at) != index.len().checked_sub(hash_len) {
+        return Err(bad());
+    }
+    Ok(None)
+}
 
-/// One try of [`read_index`], in the private git folder `<tmp>/<name>`.
-fn read_index_copy(view: &View, from: &Path, tmp: &Path, name: &str) -> Result<Vec<u8>, String> {
+/// One try of [`read_index`], in the private git folder `<tmp>/<name>`;
+/// adds the bytes it copies to `charged`.
+fn read_index_copy(
+    view: &View,
+    from: &Path,
+    tmp: &Path,
+    name: &str,
+    charged: &mut u64,
+) -> Result<Vec<u8>, String> {
     let git_dir = private_git_dir(view.object_format(), tmp, name)?;
     let folder = MetaFolder::open(from)?;
-    view.copy_within_budget(&folder, "index".as_ref(), &git_dir.join("index"))?;
-    let Some(names) = folder.list(MAX_GIT_FOLDER_ENTRIES)? else {
-        return Err(format!("{}: too many entries", from.display()));
+    let index = git_dir.join("index");
+    view.copy_within_budget(&folder, "index".as_ref(), &index, charged)?;
+    let copied = match fs::read(&index) {
+        Ok(bytes) => Some(bytes),
+        // No index: git reads none.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", index.display())),
     };
-    for name in names {
-        let shared = name.to_str().and_then(|n| n.strip_prefix("sharedindex."));
-        // Only one shared part is in use; an old one that can't be copied
-        // doesn't matter (git fails if it needed it).
-        if shared.is_some_and(is_oid) {
-            let copy = git_dir.join(&name);
-            if view.copy_within_budget(&folder, &name, &copy).is_err() {
-                let _ = fs::remove_file(&copy);
-            }
-        }
+    let hash_len = if view.object_format() == "sha256" {
+        32
+    } else {
+        20
+    };
+    if let Some(id) = copied
+        .map(|bytes| shared_index_id(&bytes, hash_len))
+        .transpose()?
+        .flatten()
+    {
+        let shared = format!("sharedindex.{id}");
+        view.copy_within_budget(&folder, shared.as_ref(), &git_dir.join(&shared), charged)?;
     }
     let info = git_dir.join("info");
     fs::create_dir(&info).map_err(|e| format!("{}: {e}", info.display()))?;

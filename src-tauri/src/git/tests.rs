@@ -6354,6 +6354,10 @@ fn the_index_copy_counts_against_the_copy_budget() {
     let private = TempDir::new("cluediff-test").unwrap();
     let err = read_index(&short, git_dir, private.path()).unwrap_err();
     assert!(err.contains("too large to copy"), "{err}");
+    // Neither try leaves a copy behind, or charges for one.
+    assert!(!private.path().join("index-git").exists());
+    assert!(!private.path().join("index-git-2/index").exists());
+    assert_eq!(short.bytes_used(), used);
 
     let enough = View::of(
         &repo,
@@ -6504,4 +6508,152 @@ fn requests_have_a_pool_apart_from_the_resolvers() {
     })
     .unwrap_err();
     assert!(err.contains("too many folders are not answering"), "{err}");
+}
+
+/// The shared index a split index uses is read from its `link` extension,
+/// in every index version; an index that isn't split has none. A cut index
+/// is an error, or reads as one that is whole (its checksum isn't checked
+/// here: git checks it when it reads the copy, and fails): never with
+/// another shared index, never a panic.
+#[test]
+fn the_shared_index_in_use_is_read_from_the_index() {
+    let s = sample();
+    let index = PathBuf::from(setup_git(
+        &s.agent,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let git_dir = index.parent().unwrap().to_owned();
+    for version in ["2", "3", "4"] {
+        if version == "3" {
+            // Version 3 needs an extended entry: an intent-to-add file (git
+            // then writes version 3 in place of 2).
+            write(&s.agent.join("new.txt"), "new\n");
+            setup_git(&s.agent, &["add", "-N", "new.txt"]);
+        }
+        setup_git(
+            &s.agent,
+            &[
+                "update-index",
+                "--no-split-index",
+                "--index-version",
+                version,
+            ],
+        );
+        let bytes = fs::read(&index).unwrap();
+        assert_eq!(
+            &bytes[4..8],
+            &[0, 0, 0, version.parse::<u8>().unwrap()],
+            "sanity"
+        );
+        assert_eq!(shared_index_id(&bytes, 20), Ok(None), "version {version}");
+        assert!(shared_index_id(&bytes[..bytes.len() / 2], 20).is_err());
+        assert!(
+            shared_index_id(&[&bytes[..], &[0]].concat(), 20).is_err(),
+            "a byte more"
+        );
+
+        setup_git(&s.agent, &["update-index", "--split-index"]);
+        let bytes = fs::read(&index).unwrap();
+        let id = shared_index_id(&bytes, 20).unwrap().expect("split");
+        assert!(
+            git_dir.join(format!("sharedindex.{id}")).is_file(),
+            "version {version}"
+        );
+        for len in 0..bytes.len() {
+            let got = shared_index_id(&bytes[..len], 20);
+            assert!(
+                matches!(&got, Err(_) | Ok(None)) || got == Ok(Some(id.clone())),
+                "{len} bytes: {got:?}"
+            );
+        }
+        assert!(
+            shared_index_id(&bytes[..12 + 40], 20).is_err(),
+            "cut in an entry"
+        );
+    }
+
+    // SHA-256: 32-byte ids.
+    let dir = TempDir::new("cluediff-test").unwrap();
+    setup_git(dir.path(), &["init", "--quiet", "--object-format=sha256"]);
+    write(&dir.path().join("a.txt"), "a\n");
+    setup_git(dir.path(), &["add", "a.txt"]);
+    setup_git(dir.path(), &["update-index", "--split-index"]);
+    let bytes = fs::read(dir.path().join(".git/index")).unwrap();
+    let id = shared_index_id(&bytes, 32).unwrap().expect("split");
+    assert_eq!(id.len(), 64);
+    assert!(dir.path().join(format!(".git/sharedindex.{id}")).is_file());
+}
+
+/// Only the shared index in use is copied: an older one, which git keeps
+/// for a while, is neither copied nor counted, so it can't crowd the one in
+/// use out of the copy budget.
+#[test]
+fn an_old_shared_index_is_not_copied() {
+    let s = sample();
+    let before = summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap());
+    setup_git(&s.agent, &["update-index", "--split-index"]);
+    let (repo, view) = open(&s.repo).unwrap();
+    let used = view.bytes_used();
+    let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
+    let git_dir = &agent.location.git_dir;
+    let index_len = fs::metadata(git_dir.join("index")).unwrap().len();
+    let id = shared_index_id(&fs::read(git_dir.join("index")).unwrap(), 20)
+        .unwrap()
+        .unwrap();
+    let shared_len = fs::metadata(git_dir.join(format!("sharedindex.{id}")))
+        .unwrap()
+        .len();
+    let old = format!("sharedindex.{}", "1".repeat(40));
+    fs::write(git_dir.join(&old), vec![0; shared_len as usize]).unwrap();
+
+    // Exactly enough for the index and the shared index in use.
+    let exact = View::of(
+        &repo,
+        Budget::limited(1000, used + index_len + shared_len, far_deadline()),
+    )
+    .unwrap();
+    let private = TempDir::new("cluediff-test").unwrap();
+    assert!(
+        !read_index(&exact, git_dir, private.path())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(exact.bytes_used(), used + index_len + shared_len);
+    assert!(!private.path().join("index-git").join(&old).exists());
+    assert_eq!(
+        summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap()),
+        before
+    );
+}
+
+/// A file that grows past the copy budget while it is copied fails, and its
+/// copy is removed and not counted (it no longer takes space).
+#[test]
+fn a_copy_that_fails_is_removed_and_not_counted() {
+    let s = sample();
+    let (repo, view) = open(&s.repo).unwrap();
+    let used = view.bytes_used();
+    let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
+    let git_dir = agent.location.git_dir.clone();
+    let index_len = fs::metadata(git_dir.join("index")).unwrap().len();
+    let view = View::of(
+        &repo,
+        Budget::limited(1000, used + index_len, far_deadline()),
+    )
+    .unwrap();
+    let private = TempDir::new("cluediff-test").unwrap();
+    let to = private.path().join("index");
+    view::BEFORE_COPY.set(Some(Box::new(|path: &Path| {
+        let mut file = fs::File::options().append(true).open(path).unwrap();
+        io::Write::write_all(&mut file, b"more").unwrap();
+    })));
+    let folder = MetaFolder::open(&git_dir).unwrap();
+    let mut charged = 0;
+    let err = view
+        .copy_within_budget(&folder, "index".as_ref(), &to, &mut charged)
+        .unwrap_err();
+    view::BEFORE_COPY.set(None);
+    assert!(err.contains("too large to copy"), "{err}");
+    assert!(!to.exists());
+    assert_eq!((charged, view.bytes_used()), (0, used));
 }

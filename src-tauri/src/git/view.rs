@@ -484,7 +484,8 @@ fn read_opened(file: fs::File, path: &Path) -> io::Result<Vec<u8>> {
 
 /// Copies the regular file `name` of `from` to `to` (a new file), without
 /// following a symlink or waiting on a pipe, within `budget`: the file
-/// counts, and so do its bytes. A missing file copies nothing.
+/// counts, and so do its bytes. A missing file copies nothing. A failed copy
+/// is removed; if it can't be, the bytes written still count.
 fn copy_capped(
     from: &MetaFolder,
     name: &std::ffi::OsStr,
@@ -502,14 +503,36 @@ fn copy_capped(
         return Err(too_large());
     }
     let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    #[cfg(test)]
+    BEFORE_COPY.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook(&shown);
+        }
+    });
     // The file may grow meanwhile: never more than what is left.
     let copied = io::copy(&mut file.take(left + 1), &mut copy)
-        .map_err(|e| format!("{}: {e}", shown.display()))?;
-    if copied > left {
-        return Err(too_large());
+        .map_err(|e| format!("{}: {e}", shown.display()))
+        .and_then(|copied| {
+            if copied > left {
+                Err(too_large())
+            } else {
+                Ok(copied)
+            }
+        });
+    match copied {
+        Ok(copied) => {
+            budget.bytes += copied;
+            Ok(())
+        }
+        Err(e) => {
+            let written = copy.metadata().map_or(left + 1, |meta| meta.len());
+            drop(copy);
+            if fs::remove_file(to).is_err() {
+                budget.bytes = budget.bytes.saturating_add(written);
+            }
+            Err(e)
+        }
     }
-    budget.bytes += copied;
-    Ok(())
 }
 
 /// The regular file `from`, opened without following a symlink or waiting
@@ -1298,18 +1321,32 @@ impl View {
     /// Copies the regular file `name` of `from` to `to` (a new file) within
     /// the view's copy budget, which the file and its bytes count against:
     /// for metadata a request copies after the view is built (e.g. a
-    /// worktree's index).
+    /// worktree's index). Adds the bytes counted to `charged`, failed or
+    /// not, so they can be given back once the copy is removed (see
+    /// [`View::give_back`]).
     pub(crate) fn copy_within_budget(
         &self,
         from: &MetaFolder,
         name: &std::ffi::OsStr,
         to: &Path,
+        charged: &mut u64,
     ) -> Result<(), String> {
         let mut budget = self
             .budget
             .lock()
             .map_err(|_| "the view's copy budget is unusable".to_owned())?;
-        copy_capped(from, name, to, &mut budget)
+        let before = budget.bytes;
+        let copied = copy_capped(from, name, to, &mut budget);
+        *charged += budget.bytes - before;
+        copied
+    }
+
+    /// Gives `bytes` back to the copy budget: only for copies of
+    /// [`View::copy_within_budget`] that are known to be removed.
+    pub(crate) fn give_back(&self, bytes: u64) {
+        if let Ok(mut budget) = self.budget.lock() {
+            budget.bytes = budget.bytes.saturating_sub(bytes);
+        }
     }
 
     /// True when the view's folder no longer exists.
@@ -1352,6 +1389,12 @@ thread_local! {
     /// opened, so a test can swap it in between.
     #[allow(clippy::type_complexity)]
     pub(crate) static BEFORE_OPEN: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Tests: called on this thread with the path of each file
+    /// [`copy_capped`] copies, once its size is checked and just before its
+    /// bytes are copied, so a test can grow it in between.
+    #[allow(clippy::type_complexity)]
+    pub(crate) static BEFORE_COPY: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
         const { std::cell::RefCell::new(None) };
 }
 
