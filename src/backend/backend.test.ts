@@ -56,11 +56,33 @@ describe("demo backend", () => {
     expect(worktrees.map((w) => w.main)).toEqual([true, false]);
   });
 
-  it("compares two branches, with a rename", async () => {
+  it("compares two branches, with a rename, a copy, a deletion and a type change", async () => {
     const { files } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
     expect(
       files.map((f) => `${f.kind} ${f.oldPath ? `${f.oldPath} -> ` : ""}${f.path}`),
-    ).toEqual(["modified src/login.ts", "renamed src/utils.ts -> src/math.ts"]);
+    ).toEqual([
+      "typeChanged docs/latest.md",
+      "deleted src/legacy.ts",
+      "modified src/login.ts",
+      "renamed src/utils.ts -> src/math.ts",
+      "copied tools/stats.py -> tools/stats_v2.py",
+    ]);
+  });
+
+  it("shows every change kind between main and the agent's worktree", async () => {
+    const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
+    const agent: Side = { kind: "worktree", path: worktrees[1].path };
+    const { files } = await backend.changedFiles(DEMO_REPO_ID, main, agent);
+    expect(new Set(files.map((f) => f.kind))).toEqual(
+      new Set(["added", "modified", "deleted", "renamed", "copied", "typeChanged"]),
+    );
+  });
+
+  it("shows a symlink's target as its content", async () => {
+    const { comparison, files } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    const link = files.find((f) => f.kind === "typeChanged")!;
+    const contents = await backend.fileContents(comparison, link.id);
+    expect(contents.new).toEqual({ kind: "text", text: "v2.md" });
   });
 
   it("compares a branch with a worktree, uncommitted files included", async () => {
