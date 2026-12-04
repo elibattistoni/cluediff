@@ -484,22 +484,9 @@ fn read_opened(file: fs::File, path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Copies the regular file `name` of `from` to `to` (a new file), without
-/// following a symlink or waiting on a pipe. A missing file copies nothing.
-pub(crate) fn copy_regular(
-    from: &MetaFolder,
-    name: &std::ffi::OsStr,
-    to: &Path,
-) -> Result<(), String> {
-    let Some((mut file, _)) = from.open_regular(name)? else {
-        return Ok(());
-    };
-    let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    io::copy(&mut file, &mut copy)
-        .map_err(|e| format!("{}: {e}", from.path().join(name).display()))?;
-    Ok(())
-}
-
-/// [`copy_regular`] within `budget`: the file counts, and so do its bytes.
+/// following a symlink or waiting on a pipe, within `budget`: the file
+/// counts, and so do its bytes. A missing file copies nothing. A failed copy
+/// is removed; if it can't be, the bytes written still count.
 fn copy_capped(
     from: &MetaFolder,
     name: &std::ffi::OsStr,
@@ -517,14 +504,36 @@ fn copy_capped(
         return Err(too_large());
     }
     let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    #[cfg(test)]
+    BEFORE_COPY.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook(&shown);
+        }
+    });
     // The file may grow meanwhile: never more than what is left.
     let copied = io::copy(&mut file.take(left + 1), &mut copy)
-        .map_err(|e| format!("{}: {e}", shown.display()))?;
-    if copied > left {
-        return Err(too_large());
+        .map_err(|e| format!("{}: {e}", shown.display()))
+        .and_then(|copied| {
+            if copied > left {
+                Err(too_large())
+            } else {
+                Ok(copied)
+            }
+        });
+    match copied {
+        Ok(copied) => {
+            budget.bytes += copied;
+            Ok(())
+        }
+        Err(e) => {
+            let written = copy.metadata().map_or(left + 1, |meta| meta.len());
+            drop(copy);
+            if fs::remove_file(to).is_err() {
+                budget.bytes = budget.bytes.saturating_add(written);
+            }
+            Err(e)
+        }
     }
-    budget.bytes += copied;
-    Ok(())
 }
 
 /// The regular file `from`, opened without following a symlink or waiting
@@ -618,6 +627,10 @@ fn not_a_folder(path: &Path) -> String {
 /// outside the repository (`O_NOFOLLOW` on a full path covers only its last
 /// part). On Windows (no such calls in std) it is a path, each folder
 /// checked to be a real folder ([`real_dir`]) just before it is used.
+///
+/// Every open, lookup, listing and read fails once the current request's
+/// deadline has passed (see [`super::request`]), so a walk of the metadata
+/// stops in time.
 pub(crate) struct MetaFolder {
     #[cfg(unix)]
     folder: Folder,
@@ -631,6 +644,7 @@ impl MetaFolder {
     /// only (search permission, as a path needs), the folder itself for
     /// reading.
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
+        super::request::check()?;
         #[cfg(unix)]
         {
             let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
@@ -664,6 +678,7 @@ impl MetaFolder {
     /// What `name` is, without following a symlink; `None` when nothing is
     /// there.
     pub(crate) fn kind(&self, name: &std::ffi::OsStr) -> Result<Option<Kind>, String> {
+        super::request::check()?;
         #[cfg(unix)]
         let found = self.folder.stat(name).map(|stat| stat.kind);
         #[cfg(not(unix))]
@@ -719,6 +734,7 @@ impl MetaFolder {
     /// The content of the regular file `name` (see [`read_small`], never
     /// following a symlink), or `None` when there is none.
     pub(crate) fn read_small(&self, name: &std::ffi::OsStr) -> io::Result<Option<Vec<u8>>> {
+        super::request::check().map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e))?;
         #[cfg(unix)]
         {
             let shown = self.path().join(name);
@@ -740,6 +756,7 @@ impl MetaFolder {
         &self,
         name: &std::ffi::OsStr,
     ) -> Result<Option<(fs::File, u64)>, String> {
+        super::request::check()?;
         #[cfg(unix)]
         {
             let shown = self.path().join(name);
@@ -760,6 +777,7 @@ impl MetaFolder {
     /// The names in the folder, without `.` and `..`; `None` when it holds
     /// more than `at_most` (the listing stops there).
     pub(crate) fn list(&self, at_most: usize) -> Result<Option<Vec<OsString>>, String> {
+        super::request::check()?;
         #[cfg(unix)]
         return self.folder.list(at_most).map_err(|e| e.to_string());
         #[cfg(not(unix))]
@@ -1301,6 +1319,37 @@ impl View {
         self.tmp.mark_in_use()
     }
 
+    /// Copies the regular file `name` of `from` to `to` (a new file) within
+    /// the view's copy budget, which the file and its bytes count against:
+    /// for metadata a request copies after the view is built (e.g. a
+    /// worktree's index). Adds the bytes counted to `charged`, failed or
+    /// not, so they can be given back once the copy is removed (see
+    /// [`View::give_back`]).
+    pub(crate) fn copy_within_budget(
+        &self,
+        from: &MetaFolder,
+        name: &std::ffi::OsStr,
+        to: &Path,
+        charged: &mut u64,
+    ) -> Result<(), String> {
+        let mut budget = self
+            .budget
+            .lock()
+            .map_err(|_| "the view's copy budget is unusable".to_owned())?;
+        let before = budget.bytes;
+        let copied = copy_capped(from, name, to, &mut budget);
+        *charged += budget.bytes - before;
+        copied
+    }
+
+    /// Gives `bytes` back to the copy budget: only for copies of
+    /// [`View::copy_within_budget`] that are known to be removed.
+    pub(crate) fn give_back(&self, bytes: u64) {
+        if let Ok(mut budget) = self.budget.lock() {
+            budget.bytes = budget.bytes.saturating_sub(bytes);
+        }
+    }
+
     /// True when the view's folder no longer exists.
     pub(crate) fn is_gone(&self) -> bool {
         !self.git_dir.exists()
@@ -1341,6 +1390,12 @@ thread_local! {
     /// opened, so a test can swap it in between.
     #[allow(clippy::type_complexity)]
     pub(crate) static BEFORE_OPEN: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Tests: called on this thread with the path of each file
+    /// [`copy_capped`] copies, once its size is checked and just before its
+    /// bytes are copied, so a test can grow it in between.
+    #[allow(clippy::type_complexity)]
+    pub(crate) static BEFORE_COPY: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
         const { std::cell::RefCell::new(None) };
 }
 

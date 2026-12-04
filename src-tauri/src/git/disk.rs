@@ -82,7 +82,10 @@ pub(super) fn changed(path: &Path) -> String {
     format!("{} changed while being read; try again", path.display())
 }
 
-/// One worktree, opened once (see the module comment).
+/// One worktree, opened once (see the module comment). Each lookup, listing
+/// and open fails once the current request's deadline has passed (see
+/// [`super::request`]), so a long walk or hash stops in time; long reads
+/// stop too ([`OpenWorktree::blob_id`]).
 pub(super) struct OpenWorktree {
     root: PathBuf,
     #[cfg(unix)]
@@ -127,6 +130,7 @@ impl OpenWorktree {
     /// a file, or a symlink). A folder that can't be listed completely is an
     /// error: its files may still be readable by name.
     pub(super) fn list(&mut self, dir: &Path) -> Result<Option<HashSet<OsString>>, String> {
+        super::request::check()?;
         let shown = self.root.join(dir);
         let cant = |e: io::Error| format!("can't list folder {}: {e}", shown.display());
         #[cfg(unix)]
@@ -159,6 +163,7 @@ impl OpenWorktree {
     /// What is at `path`, without following a symlink; `None` when nothing
     /// is there, or a part of its folder isn't a folder.
     pub(super) fn stat(&mut self, path: &Path) -> Result<Option<Stat>, String> {
+        super::request::check()?;
         let shown = self.root.join(path);
         let fail = |e: io::Error| format!("{}: {e}", shown.display());
         let Some((dir, name)) = split(path) else {
@@ -194,6 +199,7 @@ impl OpenWorktree {
     /// it for another symlink and back in between can still win (see the
     /// README's known limits); one swap is caught.
     pub(super) fn read_link(&mut self, path: &Path, checked: &Stat) -> Result<PathBuf, String> {
+        super::request::check()?;
         let target = self.read_link_once(path)?;
         let again = self.stat(path)?;
         let same = again.is_some_and(|now| {
@@ -233,6 +239,7 @@ impl OpenWorktree {
     /// `checked` describes (when it was listed) and has one name only; else
     /// a "changed" error.
     pub(super) fn open_file(&mut self, path: &Path, checked: &Stat) -> Result<File, String> {
+        super::request::check()?;
         let shown = self.root.join(path);
         let changed = || changed(&shown);
         let (dir, name) = split(path).ok_or_else(changed)?;
@@ -296,11 +303,12 @@ impl OpenWorktree {
         checked: &Stat,
         format: &str,
     ) -> Result<String, String> {
-        let mut file = self.open_file(path, checked)?;
+        let file = self.open_file(path, checked)?;
         let len = file
             .metadata()
             .map_err(|_| changed(&self.root.join(path)))?
             .len();
+        let mut file = super::request::Timed::new(file);
         blob_id(format, len, &mut file).map_err(|e| match e.kind() {
             io::ErrorKind::InvalidData => changed(&self.root.join(path)),
             _ => format!("{}: {e}", self.root.join(path).display()),

@@ -3,7 +3,9 @@ mod git;
 mod repos;
 
 use comparisons::{ComparisonId, Comparisons};
-use git::{Branch, ChangedFile, Commit, Comparison, FileContents, PerSide, Side, Worktree};
+use git::{
+    Branch, ChangedFile, Commit, Comparison, FileContents, PerSide, Request, Side, Worktree,
+};
 use repos::{PickedRepo, RepoId, Repos};
 use serde::Serialize;
 use std::future::Future;
@@ -17,6 +19,9 @@ const DEFAULT_COMMIT_LIMIT: u32 = 100;
 ///
 /// Every command is async, with git in `spawn_blocking`: a command without
 /// `async` runs on the main thread, so a stalled git would freeze the window.
+/// Work on a repository also goes through [`git::detached`] (see
+/// [`request`]): it has one time limit, and a disk that stops answering
+/// can't hold the command past it.
 async fn blocking<T, F>(work: F) -> Result<T, String>
 where
     F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -25,6 +30,16 @@ where
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|e| format!("git task failed: {e}"))?
+}
+
+/// [`blocking`] work on a repository, as one `kind` of request with its
+/// time limit, given up at its deadline (see [`git::detached`]).
+async fn request<T, F>(kind: Request, work: F) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    blocking(move || git::detached(kind, work)).await
 }
 
 /// Version of the `git` command the app uses.
@@ -44,7 +59,7 @@ async fn list_branches(
     repo: RepoId,
 ) -> Result<Vec<Branch>, String> {
     let repo = repos.path(&repo)?;
-    blocking(move || git::list_branches(&repo)).await
+    request(Request::Listing, move || git::list_branches(&repo)).await
 }
 
 /// Recent commits reachable from `rev`, newest first.
@@ -57,7 +72,10 @@ async fn list_commits(
 ) -> Result<Vec<Commit>, String> {
     let repo = repos.path(&repo)?;
     let limit = limit.unwrap_or(DEFAULT_COMMIT_LIMIT);
-    blocking(move || git::list_commits(&repo, &rev, limit)).await
+    request(Request::Listing, move || {
+        git::list_commits(&repo, &rev, limit)
+    })
+    .await
 }
 
 /// Worktrees of the repository, main worktree first.
@@ -67,7 +85,7 @@ async fn list_worktrees(
     repo: RepoId,
 ) -> Result<Vec<Worktree>, String> {
     let repo = repos.path(&repo)?;
-    blocking(move || git::list_worktrees(&repo)).await
+    request(Request::Listing, move || git::list_worktrees(&repo)).await
 }
 
 /// What `changed_files` returns: the files that differ, the id of the
@@ -92,7 +110,7 @@ async fn changed_files(
 ) -> Result<ChangedFiles, String> {
     let repo = repos.path(&repo)?;
     let ticket = comparisons.start();
-    let comparison = blocking(move || git::compare(&repo, &a, &b)).await?;
+    let comparison = request(Request::Comparison, move || git::compare(&repo, &a, &b)).await?;
     let files = comparison.files().to_vec();
     let nested = comparison.nested_folders();
     let linked = comparison.linked_files();
@@ -120,7 +138,7 @@ async fn file_contents(
     file: String,
 ) -> Result<FileContents, String> {
     let comparison = comparisons.get(&comparison)?;
-    blocking(move || comparison.file_contents(&file)).await
+    request(Request::Preview, move || comparison.file_contents(&file)).await
 }
 
 /// The folder picker's result, once the user closes it.

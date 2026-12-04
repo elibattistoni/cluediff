@@ -5268,6 +5268,8 @@ fn a_git_folder_swapped_for_a_link_is_never_read() {
         setup_git(&repo_dir, &["worktree", "add", "-q", "../agent"]);
         let (_, location) = locate_by(&repo_dir, far_deadline()).unwrap();
         let repo = Repo::at(location.clone(), far_deadline()).unwrap();
+        // Built before the swap: the index is copied within its budget.
+        let (_, view) = open(&repo_dir).unwrap();
         let (target, moved) = match swapped {
             ".git" => (repo_dir.join(".git"), root.join("moved-git")),
             _ => (root.join("above"), root.join("moved-above")),
@@ -5290,7 +5292,7 @@ fn a_git_folder_swapped_for_a_link_is_never_read() {
         assert!(listed_worktrees(&repo, far_deadline()).is_err());
         assert_none_opened(&watched, &what("worktree list"));
         let private = TempDir::new("cluediff-test").unwrap();
-        assert!(read_index(&location.common, "sha1", private.path()).is_err());
+        assert!(read_index(&view, &location.common, private.path()).is_err());
         assert_none_opened(&watched, &what("index"));
     }
 }
@@ -6136,6 +6138,609 @@ fn a_symlink_swapped_before_it_is_read_is_refused() {
     fs::rename(s.agent.join("new"), s.agent.join("swapped")).unwrap();
     let err = disk.read_link(Path::new("swapped"), &checked).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
+}
+
+// --- One time limit per request -------------------------------------------
+
+/// Runs `f` with `limit` as the limit of every request started on this
+/// thread (see `request::TEST_LIMIT`).
+fn with_limit<T>(limit: Duration, f: impl FnOnce() -> T) -> T {
+    request::TEST_LIMIT.set(Some(limit));
+    let out = f();
+    request::TEST_LIMIT.set(None);
+    out
+}
+
+/// A git call inside a request ends at the request's deadline, even when
+/// its own timeout would allow longer, and the request says it took too
+/// long.
+#[test]
+fn a_git_call_ends_at_its_requests_deadline() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let start = Instant::now();
+    let (err, expected) = with_limit(Duration::from_millis(300), || {
+        let err = request::scoped(Request::Comparison, || {
+            no_repo_git(tmp.path())
+                .args(["-c", "alias.slow=!sleep 5", "slow"])
+                .timeout(Duration::from_secs(30))
+                .run()
+        });
+        (err, Request::Comparison.too_long())
+    });
+    assert_eq!(err.unwrap_err(), expected);
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+/// The task's check: a comparison that is slow at any step of building
+/// the repository's view stops at the request's limit, says so, and starts
+/// no git once its time is up.
+#[test]
+fn a_slow_comparison_stops_at_the_requests_limit() {
+    let s = sample();
+    let compare_with_agent = || compare(&s.repo, &rev("main"), &wt(&s.agent));
+    // How many metadata folders a comparison opens: one slow step each.
+    let steps = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = steps.clone();
+    view::BEFORE_OPEN.set(Some(Box::new(move |_: &Path| count.set(count.get() + 1))));
+    compare_with_agent().unwrap();
+    view::BEFORE_OPEN.set(None);
+    // The sample: the worktree list (0, 1), then the view: `info` (2),
+    // `refs` (3), its empty `tags` (5), `logs` (6), `objects` (9), an object
+    // folder (12), ...
+    let last = steps.get() - 1;
+    assert!(last >= 12, "setup: {} folders", steps.get());
+
+    let limit = Duration::from_millis(1500);
+    for slow in [0, 1, 2, 3, 5, 6, 9, 12, last] {
+        // (git calls when the slow step ended, when it ended)
+        let woke = std::rc::Rc::new(std::cell::Cell::new(None));
+        let seen = woke.clone();
+        // Whether a step ran after the slow one: the view went on copying.
+        let went_on = std::rc::Rc::new(std::cell::Cell::new(false));
+        let later = went_on.clone();
+        let mut step = 0;
+        view::BEFORE_OPEN.set(Some(Box::new(move |_: &Path| {
+            if step == slow {
+                std::thread::sleep(limit + Duration::from_millis(100));
+                let calls = GIT_CALLS.with_borrow(|c| c.as_ref().map_or(0, Vec::len));
+                seen.set(Some((calls, Instant::now())));
+            } else if step > slow {
+                later.set(true);
+            }
+            step += 1;
+        })));
+        GIT_CALLS.set(Some(Vec::new()));
+        let (result, expected) = with_limit(limit, || {
+            (compare_with_agent(), Request::Comparison.too_long())
+        });
+        view::BEFORE_OPEN.set(None);
+        let calls = GIT_CALLS.take().unwrap();
+        let err = result.map(|_| ()).unwrap_err();
+        assert_eq!(err, expected, "slow step {slow}");
+        let (calls_then, then) = woke.get().expect("the slow step ran");
+        assert_eq!(
+            calls.len(),
+            calls_then,
+            "slow step {slow}: git ran after the deadline"
+        );
+        assert!(
+            !went_on.get(),
+            "slow step {slow}: the view went on after the deadline"
+        );
+        assert!(then.elapsed() < Duration::from_secs(1), "slow step {slow}");
+    }
+}
+
+/// A snapshot whose request has run out stops before it runs git or
+/// copies anything: the index copy is the first thing it reads.
+#[test]
+fn a_snapshot_past_its_deadline_runs_no_git() {
+    let s = sample();
+    let (repo, view) = open(&s.repo).unwrap();
+    let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
+    GIT_CALLS.set(Some(Vec::new()));
+    let (err, expected) = with_limit(Duration::from_millis(20), || {
+        let err = request::scoped(Request::Comparison, || {
+            std::thread::sleep(Duration::from_millis(40));
+            snapshot(&view, &agent).map(|_| ())
+        });
+        (err, Request::Comparison.too_long())
+    });
+    assert_eq!(err.unwrap_err(), expected);
+    assert!(GIT_CALLS.take().unwrap().is_empty());
+}
+
+/// A preview has a limit of its own, from when it starts: not what is left
+/// of the comparison's. With no time at all, it fails without starting git.
+#[test]
+fn a_preview_has_a_limit_of_its_own() {
+    let s = sample();
+    // Long enough for a comparison while the other tests run.
+    let limit = Duration::from_secs(3);
+    let comparison = with_limit(limit, || compare(&s.repo, &rev("main"), &wt(&s.agent))).unwrap();
+    let id = comparison
+        .files()
+        .iter()
+        .find(|f| label(&f.path) == "a.txt")
+        .unwrap()
+        .id();
+    std::thread::sleep(limit + Duration::from_millis(100));
+    let contents = with_limit(limit, || comparison.file_contents(&id)).unwrap();
+    assert_eq!(
+        contents.new,
+        FileContent::Text {
+            text: "alpha from agent\n".into()
+        }
+    );
+
+    GIT_CALLS.set(Some(Vec::new()));
+    let (err, expected) = with_limit(Duration::ZERO, || {
+        (comparison.file_contents(&id), Request::Preview.too_long())
+    });
+    assert_eq!(err.unwrap_err(), expected);
+    assert!(GIT_CALLS.take().unwrap().is_empty());
+}
+
+/// A comparison stuck in a system call that never returns (a hung drive,
+/// here a metadata folder that never opens) is given up at its deadline:
+/// the caller gets the "took too long" error in time, the helper thread
+/// keeps its permit until the call returns, then ends with an error and
+/// frees it.
+#[test]
+fn a_comparison_stuck_on_the_disk_is_given_up_at_its_deadline() {
+    let s = sample();
+    let pool: &'static Resolvers = Box::leak(Box::new(Resolvers::new()));
+    let (release, hung) = std::sync::mpsc::channel::<()>();
+    let (ended, end) = std::sync::mpsc::channel::<bool>();
+    let (repo, agent) = (s.repo.clone(), wt(&s.agent));
+    let limit = Duration::from_millis(500);
+    let start = Instant::now();
+    let (err, expected) = with_limit(limit, || {
+        let err = {
+            request::detached_with(pool, Request::Comparison, move || {
+                let mut hung = Some(hung);
+                view::BEFORE_OPEN.set(Some(Box::new(move |_: &Path| {
+                    if let Some(hung) = hung.take() {
+                        let _ = hung.recv();
+                    }
+                })));
+                let result = compare(&repo, &rev("main"), &agent);
+                view::BEFORE_OPEN.set(None);
+                let _ = ended.send(result.is_err());
+                result.map(|_| ())
+            })
+        };
+        (err, Request::Comparison.too_long())
+    });
+    let waited = start.elapsed();
+    assert_eq!(err.unwrap_err(), expected);
+    assert!(
+        waited >= limit && waited < Duration::from_secs(2),
+        "{waited:?}"
+    );
+    let running = || pool.running.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(running(), 1, "the stuck helper holds its permit");
+
+    release.send(()).unwrap();
+    // Past its deadline, the rest of the comparison fails at once.
+    assert!(end.recv_timeout(Duration::from_secs(10)).unwrap());
+    let until = Instant::now() + Duration::from_secs(5);
+    while running() != 0 {
+        assert!(Instant::now() < until, "the permit was never given back");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The worktree's index is copied within the view's copy budget: one byte
+/// too many is refused, exactly enough is read and counted.
+#[test]
+fn the_index_copy_counts_against_the_copy_budget() {
+    let s = sample();
+    let (repo, view) = open(&s.repo).unwrap();
+    let used = view.bytes_used();
+    let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
+    let git_dir = &agent.location.git_dir;
+    let index_len = fs::metadata(git_dir.join("index")).unwrap().len();
+
+    let short = View::of(
+        &repo,
+        Budget::limited(1000, used + index_len - 1, far_deadline()),
+    )
+    .unwrap();
+    let private = TempDir::new("cluediff-test").unwrap();
+    let err = read_index(&short, git_dir, private.path()).unwrap_err();
+    assert!(err.contains("too large to copy"), "{err}");
+    // Neither try leaves a copy behind, or charges for one.
+    assert!(!private.path().join("index-git").exists());
+    assert!(!private.path().join("index-git-2/index").exists());
+    assert_eq!(short.bytes_used(), used);
+
+    let enough = View::of(
+        &repo,
+        Budget::limited(1000, used + index_len, far_deadline()),
+    )
+    .unwrap();
+    let private = TempDir::new("cluediff-test").unwrap();
+    assert!(
+        !read_index(&enough, git_dir, private.path())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(enough.bytes_used(), used + index_len);
+}
+
+/// Past the request's deadline, the worktree's own reads stop: lookups,
+/// listings and opens fail, and so do a hash and a copy into the staging
+/// folder that were under way.
+#[test]
+fn worktree_reads_stop_at_the_requests_deadline() {
+    let s = sample();
+    let big = vec![b'x'; 64 << 20];
+    write(&s.agent.join("big.bin"), &big);
+    let mut disk = OpenWorktree::open(&s.agent).unwrap();
+    let a = disk.stat(Path::new("a.txt")).unwrap().unwrap();
+    let big = disk.stat(Path::new("big.bin")).unwrap().unwrap();
+    let private = TempDir::new("cluediff-test").unwrap();
+    let mut staging = Staging::new(&private.path().join("objects")).unwrap();
+    let limit = Duration::from_millis(20);
+    let (errors, expected) = with_limit(limit, || {
+        let errors = request::scoped(Request::Comparison, || {
+            let file = disk.open_file(Path::new("a.txt"), &a).unwrap();
+            // Opened in time; hashing 64 MiB takes longer than the limit.
+            let hashed = disk.blob_id(Path::new("big.bin"), &big, "sha1");
+            std::thread::sleep(limit * 2);
+            Ok(vec![
+                hashed.map(|_| ()),
+                disk.list(Path::new("")).map(|_| ()),
+                disk.stat(Path::new("a.txt")).map(|_| ()),
+                disk.open_file(Path::new("a.txt"), &a).map(|_| ()),
+                staging.add_file(file, Path::new("a.txt")),
+            ])
+        })
+        .unwrap();
+        (errors, Request::Comparison.too_long())
+    });
+    for (n, result) in errors.into_iter().enumerate() {
+        let err = result.expect_err(&format!("read {n} went on past the deadline"));
+        assert!(err.contains(&expected), "read {n}: {err}");
+    }
+}
+
+/// A worktree side whose folder hangs (e.g. on a network drive that stops
+/// answering) stops the comparison at the request's limit, and a listing
+/// of worktrees at its own, not at the worktree check's 30 s.
+#[test]
+fn a_hung_worktree_stops_the_request_at_its_limit() {
+    let s = sample();
+    // Both spellings: git lists `C:/…` on Windows, where canonical paths
+    // are `\\?\C:\…`.
+    let slow = [s.agent.clone(), PathBuf::from(git_path(&s.agent))];
+    let limit = Duration::from_millis(500);
+    for request in [Request::Comparison, Request::Listing] {
+        SLOW_PATHS.lock().unwrap().extend(slow.clone());
+        let started = Instant::now();
+        let (err, expected) = with_limit(limit, || {
+            let err = match request {
+                Request::Comparison => compare(&s.repo, &rev("main"), &wt(&s.agent)).map(|_| ()),
+                _ => list_worktrees(&s.repo).map(|_| ()),
+            };
+            (err, request.too_long())
+        });
+        let elapsed = started.elapsed();
+        SLOW_PATHS.lock().unwrap().retain(|p| !slow.contains(p));
+        assert_eq!(err.unwrap_err(), expected);
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "{request:?} took {elapsed:?}"
+        );
+    }
+}
+
+/// Inside a request, finding the repository and building its view may use
+/// the whole request's time, not the 30 s a single step had before.
+#[test]
+fn a_requests_view_may_use_the_whole_request() {
+    let s = sample();
+    with_limit(Duration::from_secs(45), || {
+        request::scoped(Request::Comparison, || {
+            let (_, deadline) = locate(&s.repo)?;
+            assert_eq!(Some(deadline), request::deadline());
+            Ok(())
+        })
+    })
+    .unwrap();
+}
+
+/// Past the request's deadline, every read of git metadata stops: opening
+/// a git folder, looking up, opening and listing in it, reading a file.
+#[test]
+fn metadata_reads_stop_at_the_requests_deadline() {
+    let s = sample();
+    let git_dir = fs::canonicalize(s.repo.join(".git")).unwrap();
+    let folder = MetaFolder::open(&git_dir).unwrap();
+    let limit = Duration::from_millis(20);
+    let (errors, expected) = with_limit(limit, || {
+        let errors = request::scoped(Request::Comparison, || {
+            std::thread::sleep(limit * 2);
+            Ok(vec![
+                MetaFolder::open(&git_dir).map(|_| ()),
+                folder.kind("HEAD".as_ref()).map(|_| ()),
+                folder.folder("refs".as_ref()).map(|_| ()),
+                folder.open_regular("HEAD".as_ref()).map(|_| ()),
+                folder.list(1000).map(|_| ()),
+                folder
+                    .read_small("HEAD".as_ref())
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+            ])
+        })
+        .unwrap();
+        (errors, Request::Comparison.too_long())
+    });
+    for (n, result) in errors.into_iter().enumerate() {
+        let err = result.expect_err(&format!("read {n} went on past the deadline"));
+        assert!(err.contains(&expected), "read {n}: {err}");
+    }
+}
+
+/// Requests count in a pool of their own: with every path resolver busy
+/// (e.g. stuck on a hung drive), a request still starts, and finding its
+/// repository is what fails, saying why.
+#[test]
+fn requests_have_a_pool_apart_from_the_resolvers() {
+    let s = sample();
+    let full: &'static Resolvers = Box::leak(Box::new(Resolvers::new()));
+    full.running
+        .store(MAX_RESOLVERS, std::sync::atomic::Ordering::SeqCst);
+    let repo = s.repo.clone();
+    let err = with_resolvers(full, || {
+        assert_eq!(detached(Request::Listing, || Ok(7)), Ok(7));
+        // Inside it, resolving counts in this thread's resolvers: the full
+        // pool, on the caller's thread only. The helper uses the app-wide one.
+        detached(Request::Listing, move || {
+            let resolved = with_resolvers(full, || locate_by(&repo, far_deadline()));
+            resolved.map(|_| ()).map_err(|e| e.to_string())
+        })
+    })
+    .unwrap_err();
+    assert!(err.contains("too many folders are not answering"), "{err}");
+}
+
+/// [`shared_index_id`] of a SHA-1 index held in memory.
+fn id_of(index: &[u8]) -> Result<Option<String>, String> {
+    shared_index_id(index, index.len() as u64, 20)
+}
+
+/// The shared index a split index uses is read from its `link` extension,
+/// in every index version; an index that isn't split has none. A cut index
+/// is an error, or (cut where a shorter index could end: the checksum isn't
+/// checked) reads as one that isn't split or uses the same shared index:
+/// never another one, never a panic.
+#[test]
+fn the_shared_index_in_use_is_read_from_the_index() {
+    let s = sample();
+    let index = PathBuf::from(setup_git(
+        &s.agent,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let git_dir = index.parent().unwrap().to_owned();
+    for version in ["2", "3", "4"] {
+        if version == "3" {
+            // Version 3 needs an extended entry: an intent-to-add file (git
+            // then writes version 3 in place of 2).
+            write(&s.agent.join("new.txt"), "new\n");
+            setup_git(&s.agent, &["add", "-N", "new.txt"]);
+        }
+        setup_git(
+            &s.agent,
+            &[
+                "update-index",
+                "--no-split-index",
+                "--index-version",
+                version,
+            ],
+        );
+        let bytes = fs::read(&index).unwrap();
+        assert_eq!(
+            &bytes[4..8],
+            &[0, 0, 0, version.parse::<u8>().unwrap()],
+            "sanity"
+        );
+        assert_eq!(id_of(&bytes), Ok(None), "version {version}");
+        assert!(id_of(&bytes[..bytes.len() / 2]).is_err());
+        assert!(id_of(&[&bytes[..], &[0]].concat()).is_err(), "a byte more");
+
+        setup_git(&s.agent, &["update-index", "--split-index"]);
+        let bytes = fs::read(&index).unwrap();
+        let id = id_of(&bytes).unwrap().expect("split");
+        assert!(
+            git_dir.join(format!("sharedindex.{id}")).is_file(),
+            "version {version}"
+        );
+        for len in 0..bytes.len() {
+            let got = id_of(&bytes[..len]);
+            assert!(
+                matches!(&got, Err(_) | Ok(None)) || got == Ok(Some(id.clone())),
+                "{len} bytes: {got:?}"
+            );
+        }
+        assert!(id_of(&bytes[..12 + 40]).is_err(), "cut in an entry");
+    }
+
+    // SHA-256: 32-byte ids.
+    let dir = TempDir::new("cluediff-test").unwrap();
+    setup_git(dir.path(), &["init", "--quiet", "--object-format=sha256"]);
+    write(&dir.path().join("a.txt"), "a\n");
+    setup_git(dir.path(), &["add", "a.txt"]);
+    setup_git(dir.path(), &["update-index", "--split-index"]);
+    let bytes = fs::read(dir.path().join(".git/index")).unwrap();
+    let id = shared_index_id(&bytes[..], bytes.len() as u64, 32)
+        .unwrap()
+        .expect("split");
+    assert_eq!(id.len(), 64);
+    assert!(dir.path().join(format!(".git/sharedindex.{id}")).is_file());
+}
+
+/// Only the shared index in use is copied: an older one, which git keeps
+/// for a while, is neither copied nor counted, so it can't crowd the one in
+/// use out of the copy budget.
+#[test]
+fn an_old_shared_index_is_not_copied() {
+    let s = sample();
+    let before = summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap());
+    setup_git(&s.agent, &["update-index", "--split-index"]);
+    let (repo, view) = open(&s.repo).unwrap();
+    let used = view.bytes_used();
+    let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
+    let git_dir = &agent.location.git_dir;
+    let index_len = fs::metadata(git_dir.join("index")).unwrap().len();
+    let id = id_of(&fs::read(git_dir.join("index")).unwrap())
+        .unwrap()
+        .unwrap();
+    let shared_len = fs::metadata(git_dir.join(format!("sharedindex.{id}")))
+        .unwrap()
+        .len();
+    let old = format!("sharedindex.{}", "1".repeat(40));
+    fs::write(git_dir.join(&old), vec![0; shared_len as usize]).unwrap();
+
+    // Exactly enough for the index and the shared index in use.
+    let exact = View::of(
+        &repo,
+        Budget::limited(1000, used + index_len + shared_len, far_deadline()),
+    )
+    .unwrap();
+    let private = TempDir::new("cluediff-test").unwrap();
+    assert!(
+        !read_index(&exact, git_dir, private.path())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(exact.bytes_used(), used + index_len + shared_len);
+    assert!(!private.path().join("index-git").join(&old).exists());
+    assert_eq!(
+        summary(&changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap()),
+        before
+    );
+}
+
+/// A file that grows past the copy budget while it is copied fails, and its
+/// copy is removed and not counted (it no longer takes space).
+#[test]
+fn a_copy_that_fails_is_removed_and_not_counted() {
+    let s = sample();
+    let (repo, view) = open(&s.repo).unwrap();
+    let used = view.bytes_used();
+    let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
+    let git_dir = agent.location.git_dir.clone();
+    let index_len = fs::metadata(git_dir.join("index")).unwrap().len();
+    let view = View::of(
+        &repo,
+        Budget::limited(1000, used + index_len, far_deadline()),
+    )
+    .unwrap();
+    let private = TempDir::new("cluediff-test").unwrap();
+    let to = private.path().join("index");
+    view::BEFORE_COPY.set(Some(Box::new(|path: &Path| {
+        let mut file = fs::File::options().append(true).open(path).unwrap();
+        io::Write::write_all(&mut file, b"more").unwrap();
+    })));
+    let folder = MetaFolder::open(&git_dir).unwrap();
+    let mut charged = 0;
+    let err = view
+        .copy_within_budget(&folder, "index".as_ref(), &to, &mut charged)
+        .unwrap_err();
+    view::BEFORE_COPY.set(None);
+    assert!(err.contains("too large to copy"), "{err}");
+    assert!(!to.exists());
+    assert_eq!((charged, view.bytes_used()), (0, used));
+}
+
+/// The index is read only up to its checksum: an extension whose size
+/// reaches into it is an error (the `link` one, or the last one), and so is
+/// a scan past the request's deadline.
+#[test]
+fn the_index_scan_stops_at_the_checksum_and_the_deadline() {
+    let s = sample();
+    setup_git(&s.agent, &["update-index", "--split-index"]);
+    let index = PathBuf::from(setup_git(
+        &s.agent,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let bytes = fs::read(&index).unwrap();
+    let link = bytes.windows(4).position(|w| w == b"link").expect("sanity");
+    let mut longer = bytes.clone();
+    let size = u32::from_be_bytes(longer[link + 4..link + 8].try_into().unwrap());
+    longer[link + 4..link + 8].copy_from_slice(&(size + 1).to_be_bytes());
+    assert!(id_of(&longer).is_err());
+    // A last extension one byte longer than what is left before the checksum.
+    let mut last = bytes[..bytes.len() - 20].to_vec();
+    last.extend_from_slice(b"ZZZZ\0\0\0\x02x");
+    last.extend_from_slice(&[0; 20]);
+    assert!(id_of(&last).is_err());
+    assert!(
+        id_of(&[&last[..last.len() - 20], &[0; 21]].concat()).is_ok(),
+        "sanity"
+    );
+
+    let limit = Duration::from_millis(20);
+    let (got, expected) = with_limit(limit, || {
+        let got = request::scoped(Request::Comparison, || {
+            std::thread::sleep(limit * 2);
+            Ok(id_of(&bytes))
+        });
+        (got.unwrap(), Request::Comparison.too_long())
+    });
+    assert_eq!(got, Err(expected));
+}
+
+/// When the first try fails after copying, its copies are removed and their
+/// bytes given back: the second try fits in a budget of one copy. (The
+/// shared index is moved away while the first try copies the index, so git
+/// fails, and back for the second.)
+#[test]
+fn a_failed_first_try_gives_its_bytes_back() {
+    let s = sample();
+    setup_git(&s.agent, &["update-index", "--split-index"]);
+    let (repo, view) = open(&s.repo).unwrap();
+    let used = view.bytes_used();
+    let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
+    let git_dir = agent.location.git_dir.clone();
+    let index_len = fs::metadata(git_dir.join("index")).unwrap().len();
+    let id = id_of(&fs::read(git_dir.join("index")).unwrap())
+        .unwrap()
+        .unwrap();
+    let shared = git_dir.join(format!("sharedindex.{id}"));
+    let shared_len = fs::metadata(&shared).unwrap().len();
+    let away = git_dir.join("away");
+    let view = View::of(
+        &repo,
+        Budget::limited(1000, used + index_len + shared_len, far_deadline()),
+    )
+    .unwrap();
+    let mut tries = 0;
+    let (from, to) = (shared.clone(), away.clone());
+    view::BEFORE_COPY.set(Some(Box::new(move |path: &Path| {
+        if path.file_name() == Some("index".as_ref()) {
+            tries += 1;
+            match tries {
+                1 => fs::rename(&from, &to).unwrap(),
+                _ => fs::rename(&to, &from).unwrap(),
+            }
+        }
+    })));
+    let private = TempDir::new("cluediff-test").unwrap();
+    let read = read_index(&view, &git_dir, private.path());
+    view::BEFORE_COPY.set(None);
+    assert!(!read.unwrap().is_empty());
+    assert!(
+        !private.path().join("index-git").exists(),
+        "sanity: a first try ran"
+    );
+    assert_eq!(view.bytes_used(), used + index_len + shared_len);
 }
 
 // --- Ignore rules from private copies (T062) -------------------------------
