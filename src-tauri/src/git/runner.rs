@@ -124,6 +124,14 @@ pub(crate) fn allowed_protocol() -> &'static str {
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: when `Some`, the arguments of every git this thread starts
+    /// (after the hardening options), in order.
+    pub(crate) static GIT_CALLS: std::cell::RefCell<Option<Vec<Vec<OsString>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// One hardened git call.
 pub(crate) struct Git {
     dir: PathBuf,
@@ -301,6 +309,12 @@ impl Git {
             return Err(timed_out());
         }
         let mut cmd = self.command()?;
+        #[cfg(test)]
+        GIT_CALLS.with_borrow_mut(|calls| {
+            if let Some(calls) = calls {
+                calls.push(self.args.clone());
+            }
+        });
         cmd.stdin(if self.stdin.is_some() {
             Stdio::piped()
         } else {
