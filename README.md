@@ -128,6 +128,7 @@ update this paragraph.
 src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
   DiffView.tsx        Side-by-side diff (CodeMirror merge view)
+  syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, SelectList…), see docs/design.md
   styles/             Design tokens, fonts and page defaults
   compare.ts          A/B options, defaults and labels (no React; tested)
@@ -434,6 +435,17 @@ Decisions:
   to "ask why" later. A long detailed diff gives up after 2 s and falls back to a rougher
   one. CodeMirror packages are pinned to exact versions, with `overrides` in
   `package.json` for their shared dependencies.
+- **Syntax colours from the Lezer parsers, not the `@codemirror/lang-*` packages.**
+  `src/syntax.ts` wraps the parsers (`@lezer/javascript`, `rust`, `python`, `json`,
+  `css`, `markdown`) itself: a read-only diff needs no autocompletion or linting, so this
+  adds 6 packages instead of 17. Each parser is its own chunk of the build, loaded
+  with `import()` the first time a file needs it; the chunks are the app's own files, so
+  the CSP allows them. The colours are the five `--syntax-*` tokens of the design, and
+  CodeMirror's style tag carries the nonce like the rest. A diff whose larger side is
+  over 512 Ki characters stays plain: a parser reads a file from the start, and for a
+  2.5 MB file that took 1.4 s of work in 100 ms steps that delayed clicks and scrolling
+  (0.27 s for a 0.48 MB file). To add a language, add its Lezer parser (pinned, after the
+  security check) and an entry in `LANGUAGES`.
 
 ## Design
 
@@ -501,7 +513,9 @@ The git core is a prototype:
 
 The diff viewer is a first version:
 
-- No syntax highlighting yet.
+- Syntax colours cover TypeScript, JavaScript (with JSX), Rust, Python, JSON, CSS and
+  Markdown, chosen by the file extension; other files, code blocks inside Markdown and
+  diffs with a side over 512 Ki characters show plain text.
 - Refresh rebuilds the open diff, so its scroll position resets.
 - A defaults to the local `main` branch, which may be behind `origin/main` if it was
   never pulled; pick `origin/main` in A to compare with the remote.
