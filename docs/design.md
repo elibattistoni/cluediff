@@ -323,9 +323,11 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   Home and End to the narrowest A or B. Each side keeps at least 160 px. It starts at
   50/50 for every file (Elisa's choice: no memory across files or restarts). For an
   added or deleted file the side without it stays, at its narrowest (Elisa's choice: the
-  empty column shows the file is new or gone), keeps its header, takes the `diff-filler`
-  colour and says "Not in <side name>" in the middle; the other side gets the rest of
-  the width. The divider pulls the empty side wider as usual. The logic is plain
+  empty column shows the file is new or gone): hatched with thin `border` lines on
+  `diff-filler`, without line numbers, and its header says "no file" in place of the
+  path (short, to fit 160 px; the tooltip says it in full). Elisa's choice, after a
+  "Not in main" note in the middle of the column looked lost. The other side gets the
+  rest of the width; the divider pulls the empty side wider as usual. The logic is plain
   functions in `src/ui/splitterState.ts`, tested without a browser; `Splitter`
   (`src/ui/Splitter.tsx`) is generic, for the R0.4 left panel too. Layout: A's width in
   px, measured on the merge view without its scrollbar, goes to `--diff-a-width`, which

@@ -250,11 +250,6 @@ export function DiffView({ file, contents, sideNames, wrap }: Props) {
           paneA={paneA}
           onWidth={setWidth}
         >
-          {empty && (
-            <p className={`diff-empty-note diff-empty-note-${empty}`}>
-              Not in {sideNames[empty] ?? empty.toUpperCase()}
-            </p>
-          )}
           {width > 0 && (
             <Splitter
               share={share}
@@ -276,7 +271,11 @@ function describe(kind: "missing" | "text" | "binary" | "tooLarge"): string {
   return kind === "missing" ? "not in this side" : "text";
 }
 
-/** The side's badge and name, then the file's path in that side. */
+/**
+ * The side's badge and name, then the file's path in that side, or "no file"
+ * when the side doesn't have it (the other header has the path). Short, as
+ * that side opens at its narrowest; the tooltip says it in full.
+ */
 function SideHeader({
   label,
   name,
@@ -292,12 +291,21 @@ function SideHeader({
   return (
     <div
       className={`diff-header diff-header-${label.toLowerCase()}`}
-      title={name ? `${label}: ${name}` : undefined}
+      title={
+        missing
+          ? `${label}${name ? `: ${name}` : ""}, the file is not in this side`
+          : name
+            ? `${label}: ${name}`
+            : undefined
+      }
     >
       <SideBadge side={label} />
       {name && <span className="diff-side-name">{name}</span>}
-      <span className="path muted">{visibleText(path)}</span>
-      {missing && <span className="muted"> (not in {label})</span>}
+      {missing ? (
+        <span className="path muted">no file</span>
+      ) : (
+        <span className="path muted">{visibleText(path)}</span>
+      )}
     </div>
   );
 }

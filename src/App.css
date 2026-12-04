@@ -214,37 +214,29 @@
 
 /*
  * The side without the file (an added or deleted one): kept, at its
- * narrowest, in the filler colour, with "Not in <side>" in the middle of
- * what shows. The note lets clicks through to the editor under it.
+ * narrowest, hatched with thin `border` lines on the filler colour (a usual
+ * "nothing here" in diff tools); its header says "not in this side". No
+ * line numbers (the empty text still has a line 1) and no flat filler
+ * blocks across from the other side's lines, so the hatch runs unbroken.
  */
 .diff-empty-a .merge .cm-merge-a,
 .diff-empty-b .merge .cm-merge-b {
-  background-color: var(--diff-filler);
+  background: repeating-linear-gradient(
+      -45deg,
+      transparent 0 7px,
+      var(--border) 7px 8px
+    )
+    var(--diff-filler);
 }
 
-.diff-empty-note {
-  position: absolute;
-  top: 50%;
-  z-index: 1;
-  margin: 0;
-  padding: 0 var(--space-16);
-  box-sizing: border-box;
-  transform: translateY(-50%);
-  color: var(--muted);
-  font: var(--text-label);
-  text-align: center;
-  overflow-wrap: anywhere;
-  pointer-events: none;
+.diff-empty-a .merge .cm-merge-a .cm-gutters,
+.diff-empty-b .merge .cm-merge-b .cm-gutters {
+  display: none;
 }
 
-.diff-empty-note-a {
-  left: 0;
-  width: var(--diff-a-width, 50%);
-}
-
-.diff-empty-note-b {
-  left: var(--diff-a-width, 50%);
-  right: 0;
+.diff-empty-a .merge .cm-merge-a .cm-mergeSpacer,
+.diff-empty-b .merge .cm-merge-b .cm-mergeSpacer {
+  background: transparent;
 }
 
 /* The merge view scrolls as one: both sides stay lined up. */
