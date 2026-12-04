@@ -166,6 +166,7 @@ src/                  React + TypeScript UI (Vite)
     demo.ts           Demo adapter: fake data in the browser
 src-tauri/            Tauri 2 app (Rust)
   src/git.rs          Read-only git access: listing, comparison, safe file reads
+  src/git/request.rs  One time limit per request (comparison, preview, listing)
   src/git/runner.rs   The hardened git runner (every git call goes through it)
   src/git/submodule.rs A worktree submodule's checked-out commit, read without git
   src/git/temp.rs     Private temporary folders and their cleanup
@@ -196,12 +197,25 @@ Decisions:
   unguessable name per run, which the repository's config can't override; shows the
   repository's real objects, never replacements (`git replace` could make a commit or a
   file show other content); ignores inherited `GIT_*` variables; caps output at 64 MiB;
-  and has one deadline for the whole call, after which git (on Unix its whole process
-  group) is killed. Diffs also override the repository's config: paths always from the
+  and has one deadline for the whole call, never past the deadline of the request it is
+  part of (next point), after which git (on Unix its whole process group) is killed.
+  Diffs also override the repository's config: paths always from the
   top (`diff.relative` could make the list and the preview name different files),
   submodule changes always listed, git's default rename limit, git's own order
   (`diff.orderFile` could reorder the list, and a missing order file would break every
   comparison). The module comment lists each setting and why.
+- **One time limit per request** (`git/request.rs`). A comparison and the preview of one
+  file have 60 seconds each (twice the worktree check's budget, which a comparison with a
+  worktree side includes); listing branches, commits or worktrees has 30. Everything a
+  request does shares that one deadline: every git call, finding and checking the
+  repository and its worktrees, copying its metadata and the worktree's index, walking
+  and hashing the worktree. A preview's limit starts when the preview starts. Running out
+  is an error that says so ("the comparison took longer than 60 s and was stopped"),
+  never a partial list. ClueDiff also reads files in its own process, and one system call
+  on a drive that stops answering never returns: so each request runs in a helper
+  thread, and the app stops waiting at the deadline. A helper given up on stays blocked
+  until the call returns, holding one of the 32 permits the path resolutions also use
+  (next points): repeated Refreshes against a hung drive can't pile up threads.
 - **Git never reads the repository's own git folder** (`git/view.rs`). A repository's
   config can make git read files it names, with the user's permissions: another config
   (`include.path`, `includeIf`), another object store (`objects/info/alternates`),
@@ -261,7 +275,8 @@ Decisions:
   pack names it lists relative to `pack`, so `../x` leads outside) and the commit-graph
   (it can claim other parents for a commit); git lists the packs and reads each commit
   itself. At most 10,000 worktree records are read. The copies share one budget per request: 200,000 files, 256 MiB
-  and the request's deadline. The runner refuses any call that doesn't name a private git
+  (the worktree's index and a split index's shared part included) and the request's
+  deadline. The runner refuses any call that doesn't name a private git
   folder (`GIT_DIR`), except `git --version` and `git init`. Git still reads the user's
   own global config; its `includeIf "gitdir:…"` rules no longer match, since git sees the
   private folder. Settings are read per worktree: with `extensions.worktreeConfig`, the
@@ -281,7 +296,8 @@ Decisions:
   and only folders on the approved paths are opened, for lookups); an agent that can
   mount a file system (a disk image on macOS, FUSE on Linux) over a folder above the git
   folder can force that fallback; and a drive that stops answering in the middle of a
-  copy (a system call that never returns outlives the deadline).
+  copy: the request ends at its deadline, but its helper thread stays blocked until the
+  system call returns (see "One time limit per request").
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
@@ -656,7 +672,7 @@ The git core is a prototype:
   can't read itself).
 - On Unix, a FIFO named `.gitignore` in the worktree blocks `git check-ignore` until its
   deadline (git opens ignore files without following symlinks, but waits on a FIFO): the
-  comparison fails after 2 minutes. Nothing outside the worktree is read.
+  comparison fails at its 60-second limit. Nothing outside the worktree is read.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
