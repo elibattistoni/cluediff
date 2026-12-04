@@ -324,9 +324,10 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   width (10 % with Shift), Home and End to the narrowest A or B. Enter differs from the
   pattern on purpose: there it collapses and restores a pane, here it resets (Elisa's
   choice). A reset drops the width set by hand, so the start is worked out again at
-  every width. A drag follows one pointer (another finger can't move or end it) and
-  applies at most one position per frame; going up applies the last one at once. Each
-  side keeps at least 160 px. It starts at
+  every width, and ends a drag still going on. A drag follows one pointer (another
+  finger can't move or end it) and applies at most one position per frame; going up
+  applies where the pointer went up at once, and a click without a move changes
+  nothing. Each side keeps at least 160 px. It starts at
   50/50 for every file (Elisa's choice: no memory across files or restarts). For an
   added or deleted file the side without it stays, at its narrowest (Elisa's choice: the
   empty column shows the file is new or gone): hatched with thin `border` lines on
