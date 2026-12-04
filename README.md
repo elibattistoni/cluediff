@@ -433,11 +433,12 @@ Decisions:
   sparse index, which the private config (cone mode) keeps as it is. Anything git writes
   to stderr fails the snapshot, except its note that it skipped an optional index
   extension it doesn't know (e.g. written by another tool). Only the shared part in use
-  matters: ClueDiff reads its id from the copied index (the `link` extension) and copies
-  only that one, so older ones git keeps for a while never count against the copy
-  budget. The read is tried once more from a new copy if it fails (git may replace the
-  index meanwhile); the first try's copies are removed and their bytes given back. A
-  copy that fails is removed too, and if it can't be, its bytes still count. Writing a private
+  matters: ClueDiff reads its id from the copied index (the `link` extension), scanning
+  the copy as it goes rather than holding it in memory, and copies only that one, so
+  older ones git keeps for a while never count against the copy budget. The read is
+  tried once more from a new copy if it fails (git may replace the index meanwhile); the
+  first try's bytes are given back only once its folder is removed. A copy that fails is
+  removed too, and if it can't be, its bytes still count. Writing a private
   index fails on stderr output too: git leaves out a path its rules reject (e.g.
   `git~1/x`), says `Ignoring path` and exits with success. Sparse folders' trees are copied and listed in the
   snapshot's private folder, like the revision sides' trees. Untracked files are listed
