@@ -499,7 +499,10 @@ Decisions:
   over 512 Ki characters stays plain: a parser reads a file from the start, and for a
   2.5 MB file that took 1.4 s of work in 100 ms steps that delayed clicks and scrolling
   (0.27 s for a 0.48 MB file). To add a language, add its Lezer parser (pinned, after the
-  security check) and an entry in `LANGUAGES`.
+  security check) and an entry in `LANGUAGES`. When a side's file changes, it gets the
+  new parser at once if loaded, else plain text until it loads, never the earlier file's
+  parser; that choice is `switchLanguage` in `src/syntax.ts`, not the component, so it is
+  tested on plain `EditorState`s (the tests have no DOM, which `EditorView` needs).
 
 ## Design
 

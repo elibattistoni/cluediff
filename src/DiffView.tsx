@@ -20,7 +20,13 @@ import {
   visibleText,
 } from "./compare";
 import { styleNonce } from "./cspNonce";
-import { diffLanguages, syntaxColors } from "./syntax";
+import {
+  diffLanguages,
+  initialLanguage,
+  setLanguage,
+  switchLanguage,
+  syntaxColors,
+} from "./syntax";
 import { SideBadge } from "./ui";
 
 const changedWord = Decoration.mark({ class: "wl-changedWord" });
@@ -163,23 +169,6 @@ function wrapExtension(wrap: boolean): Extension {
 }
 
 /**
- * Holds each side's language. Empty until its parser has loaded (a few ms,
- * once per language); the text shows meanwhile, uncoloured.
- */
-const language = new Compartment();
-
-/**
- * The compartment's content for plain text. One shared value, so comparing a
- * side's current language with it tells whether anything needs to change.
- */
-const NO_LANGUAGE: Extension = [];
-
-/** A side's language now: its parser if loaded, else plain text until it is. */
-function languageNow(description: LanguageDescription | null): Extension {
-  return description?.support ?? NO_LANGUAGE;
-}
-
-/**
  * Limits of the detailed diff, after which CodeMirror falls back to a rougher
  * but fast one. `scanLimit: 500` is CodeMirror's own default, which a custom
  * `diffConfig` replaces: without it, two very different large single-line
@@ -313,7 +302,7 @@ function TextDiff({ oldText, newText, oldPath, newPath, wrap }: TextDiffProps) {
       sideExtensions,
       colorScheme(),
       wrapping.of(wrapExtension(wrapNow.current)),
-      language.of(languageNow(description)),
+      initialLanguage(description),
     ];
     const merge = new MergeView({
       a: { doc: oldText, extensions: extensions(languagesNow.current.a) },
@@ -349,21 +338,21 @@ function TextDiff({ oldText, newText, oldPath, newPath, wrap }: TextDiffProps) {
     const merge = view.current;
     if (!merge) return;
     let current = true;
-    const apply = (side: EditorView, support: Extension) => {
-      if (current && language.get(side.state) !== support) {
-        side.dispatch({ effects: language.reconfigure(support) });
-      }
-    };
     for (const [side, description] of [
       [merge.a, languageA],
       [merge.b, languageB],
     ] as const) {
-      apply(side, languageNow(description));
-      if (!description || description.support) continue;
-      description.load().then(
-        (support) => apply(side, support),
+      const { effect, load } = switchLanguage(side.state, description);
+      if (effect) side.dispatch({ effects: effect });
+      if (!load) continue;
+      load.load().then(
+        (support) => {
+          // Not after the file changed: the side's language is decided again.
+          const loaded = current ? setLanguage(side.state, support) : null;
+          if (loaded) side.dispatch({ effects: loaded });
+        },
         // A parser that fails to load leaves the side uncoloured, still readable.
-        (error: unknown) => console.warn(`no syntax colours for ${description.name}`, error),
+        (error: unknown) => console.warn(`no syntax colours for ${load.name}`, error),
       );
     }
     return () => {

@@ -1,13 +1,24 @@
-import { ensureSyntaxTree } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import {
+  ensureSyntaxTree,
+  language,
+  LanguageDescription,
+  LanguageSupport,
+  LRLanguage,
+} from "@codemirror/language";
+import { EditorState, type StateEffect } from "@codemirror/state";
 import { highlightTree } from "@lezer/highlight";
+import { parser as jsonParser } from "@lezer/json";
+import { parser as rustParser } from "@lezer/rust";
 import { describe, expect, it } from "vitest";
 import {
   diffLanguages,
   highlightStyle,
+  initialLanguage,
   LANGUAGES,
   languageOf,
+  setLanguage,
   SYNTAX_SIZE_LIMIT,
+  switchLanguage,
   withinSyntaxLimit,
 } from "./syntax";
 
@@ -208,5 +219,66 @@ describe("syntax colours", () => {
       "syntax-string",
       "syntax-type",
     ]);
+  });
+});
+
+/**
+ * The language a side of the diff view gets as its file changes (a rename, or
+ * another file in the same view). On EditorStates, without a page: the view
+ * dispatches the same effects. Own language descriptions, so whether a parser
+ * is loaded doesn't depend on the other tests.
+ */
+describe("a side's language in the diff view", () => {
+  const rust = new LanguageSupport(LRLanguage.define({ name: "rust", parser: rustParser }));
+  const json = new LanguageSupport(LRLanguage.define({ name: "json", parser: jsonParser }));
+  const loadedRust = LanguageDescription.of({ name: "Rust", support: rust });
+  const loadedJson = LanguageDescription.of({ name: "JSON", support: json });
+  /** A parser still loading: its promise never settles. */
+  const loadingJson = () =>
+    LanguageDescription.of({ name: "JSON", load: () => new Promise<LanguageSupport>(() => {}) });
+
+  /** The name of the side's active language, or null for plain text. */
+  const active = (state: EditorState) => state.facet(language)?.name ?? null;
+  const side = (description: LanguageDescription | null) =>
+    EditorState.create({ doc: "{}", extensions: initialLanguage(description) });
+  const after = (state: EditorState, effect: StateEffect<unknown> | null) =>
+    effect ? state.update({ effects: effect }).state : state;
+
+  it("is coloured from the start when the parser is already loaded", () => {
+    expect(active(side(loadedRust))).toBe("rust");
+  });
+
+  it("is plain text until the parser has loaded", () => {
+    expect(active(side(loadingJson()))).toBeNull();
+  });
+
+  it("switches at once to a parser that is already loaded", () => {
+    const { effect, load } = switchLanguage(side(loadedRust), loadedJson);
+    expect(active(after(side(loadedRust), effect))).toBe("json");
+    expect(load).toBeNull();
+  });
+
+  it("never keeps the earlier file's parser while the new one loads", () => {
+    const description = loadingJson();
+    const { effect, load } = switchLanguage(side(loadedRust), description);
+    expect(active(after(side(loadedRust), effect))).toBeNull();
+    expect(load).toBe(description);
+  });
+
+  it("gets the parser once it has loaded", () => {
+    const state = side(loadingJson());
+    expect(active(after(state, setLanguage(state, json)))).toBe("json");
+  });
+
+  it("drops the parser when the file becomes plain text", () => {
+    const { effect, load } = switchLanguage(side(loadedRust), null);
+    expect(active(after(side(loadedRust), effect))).toBeNull();
+    expect(load).toBeNull();
+  });
+
+  it("is left alone when it already has the right language", () => {
+    expect(switchLanguage(side(loadedRust), loadedRust)).toEqual({ effect: null, load: null });
+    expect(switchLanguage(side(null), null)).toEqual({ effect: null, load: null });
+    expect(setLanguage(side(loadedRust), rust)).toBeNull();
   });
 });

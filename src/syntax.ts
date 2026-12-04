@@ -9,7 +9,7 @@ import {
   syntaxHighlighting,
 } from "@codemirror/language";
 import { styleTags, tags as t } from "@lezer/highlight";
-import type { Extension } from "@codemirror/state";
+import { Compartment, type EditorState, type Extension, type StateEffect } from "@codemirror/state";
 
 /**
  * Syntax colours of the diff: the five `--syntax-*` tokens of the design
@@ -179,4 +179,50 @@ export function diffLanguages(
 ): { a: LanguageDescription | null; b: LanguageDescription | null } {
   if (!withinSyntaxLimit(a.text, b.text)) return { a: null, b: null };
   return { a: languageOf(a.path), b: languageOf(b.path) };
+}
+
+/**
+ * Holds each side's language in the diff view. Empty until its parser has
+ * loaded (a few ms, once per language); the text shows meanwhile, uncoloured.
+ */
+const languageCompartment = new Compartment();
+
+/**
+ * The compartment's content for plain text. One shared value, so comparing a
+ * side's current language with it tells whether anything needs to change.
+ */
+const NO_LANGUAGE: Extension = [];
+
+/** A side's language now: its parser if loaded, else plain text until it is. */
+function languageNow(description: LanguageDescription | null): Extension {
+  return description?.support ?? NO_LANGUAGE;
+}
+
+/** A side's language when its view is built: the parser if already loaded, else plain text. */
+export function initialLanguage(description: LanguageDescription | null): Extension {
+  return languageCompartment.of(languageNow(description));
+}
+
+/**
+ * Gives a side `support` (a loaded parser, or plain text): the effect to
+ * dispatch, or `null` when the side already has it.
+ */
+export function setLanguage(state: EditorState, support: Extension): StateEffect<unknown> | null {
+  return languageCompartment.get(state) === support ? null : languageCompartment.reconfigure(support);
+}
+
+/**
+ * What a side does when its file's language may have changed. `effect`: the
+ * new parser at once if loaded, else plain text, never the parser of an
+ * earlier path; `null` when the side already has the right one. `load`: the
+ * parser to load and then give the side with `setLanguage`, if any.
+ */
+export function switchLanguage(
+  state: EditorState,
+  description: LanguageDescription | null,
+): { effect: StateEffect<unknown> | null; load: LanguageDescription | null } {
+  return {
+    effect: setLanguage(state, languageNow(description)),
+    load: description && !description.support ? description : null,
+  };
 }
