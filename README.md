@@ -130,10 +130,11 @@ then put `<folder>/bin` first on the `PATH`.
 The tests that check that git never opens a file the repository names put a FIFO there
 (`Tripwire` in `src-tauri/src/git/tests.rs`): a helper thread records each open. First
 plain git must open it (`opened()`), then `rearm()` puts a new FIFO in its place, so only
-ClueDiff's opens count (`untouched()`). A record can land well after git has exited (a
-busy machine holds the helper up; on Linux one open can be recorded twice), so never
-check the same trap twice with only a fixed wait between: that made such a test fail once
-in CI.
+ClueDiff's opens count; `untouched()` stops the helper and only then reads the record, so
+no fixed wait decides. An earlier version trusted a fixed 300 ms wait for late records,
+and a test failed once in CI; a plausible cause is one open recorded twice, the second time
+after the wait. The reftable test also checks which git commands ran (`GIT_CALLS` in
+`src-tauri/src/git/runner.rs`, tests only), which doesn't depend on timing at all.
 
 ## Architecture
 
