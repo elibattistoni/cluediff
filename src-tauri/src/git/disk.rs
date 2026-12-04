@@ -448,7 +448,10 @@ impl Folder {
     /// folder the agent named is never opened nor looked into, where that
     /// alone can have effects (an automount such as `/net/<host>/…` mounts a
     /// share, a hung network mount blocks the check). Git writes these
-    /// pointers from the real paths, which always stay on them.
+    /// pointers from the real paths, which always stay on them, unless it
+    /// was given another spelling of the same folder as an explicit
+    /// `--git-dir` (macOS: `/System/Volumes/Data/…`): that one is refused
+    /// (see the README's worktree point).
     pub(super) fn reached_by(&self, path: &Path, base: &Path) -> io::Result<bool> {
         use std::path::Component;
         let mut approved = Vec::new();

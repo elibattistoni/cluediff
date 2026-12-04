@@ -300,7 +300,11 @@ Decisions:
   at a time, without following a link and only through the approved folders (those on
   the paths to the worktree and to the git folder, and above them), compared by disk and
   file id: each part is looked up before it is opened, folders are opened for lookups
-  only, and no metadata file is read through a rejected path. On Windows the path is
+  only, and no metadata file is read through a rejected path. So a pointer spelled
+  through another name for the same folder that leaves the approved folders is refused
+  and the worktree left out, without a reason shown: on macOS, a `gitdir:` through the
+  Data volume (`/System/Volumes/Data/Users/…`), which git writes only when it was given
+  such a path as an explicit `--git-dir`, is not supported. On Windows the path is
   resolved (`canonicalize`), which opens a handle on what it names, and compared as a
   resolved path (see "Still open" above). A `.git` that points to any other git folder is
   never read from. Git never runs in a listed folder: it would read that folder's config.
