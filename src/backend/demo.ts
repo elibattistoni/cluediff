@@ -38,12 +38,39 @@ function pickedPath(repo: RepoId): string {
 /** File contents of one side: text, or the size of a binary file. */
 type Snapshot = Record<string, string | { binary: number }>;
 
+/**
+ * A generated TypeScript file of about 2 MB (30,000 lines), to see that syntax
+ * colours don't slow a large diff down. The new version changes one line in
+ * the middle and adds one at the end.
+ */
+function largeFile(changed: boolean): string {
+  const lines: string[] = [];
+  for (let i = 0; i < 30_000; i++) {
+    const body = changed && i === 15_000 ? `"route " + (id + 1)` : `"route " + id`;
+    lines.push(`export function route${i}(id: number): string { return ${body}; } // ${i}`);
+  }
+  if (changed) lines.push("export const ROUTES = 30_000;");
+  return `${lines.join("\n")}\n`;
+}
+
+/** One small file per coloured language, before the agent's uncommitted edits. */
+const SAMPLES: Snapshot = {
+  "package.json": '{\n  "name": "demo-app",\n  "private": true,\n  "version": "0.1.0"\n}\n',
+  "src/app.css": "/* Layout */\n.app {\n  display: grid;\n  color: #222;\n}\n",
+  "src-tauri/src/main.rs":
+    'fn main() {\n    let name = String::from("demo");\n    println!("hello {}", name);\n}\n',
+  "tools/stats.py":
+    '# Counts the lines of a file.\ndef count(path):\n    with open(path) as f:\n        return len(f.readlines())\n',
+  "src/routes.ts": largeFile(false),
+};
+
 const MAIN: Snapshot = {
   "README.md": "# Demo app\n\nA small app to try ClueDiff.\n",
   "src/login.ts":
     'export function login(user: string) {\n  return fetch("/login", { body: user });\n}\n',
   "src/utils.ts": "export const add = (a: number, b: number) => a + b;\n",
   "logo.png": { binary: 2048 },
+  ...SAMPLES,
 };
 
 /** Branch `agent/fix-login`: one commit from a coding agent. */
@@ -60,6 +87,16 @@ const AGENT_WORKTREE_FILES: Snapshot = {
   "src/login.test.ts":
     'import { login } from "./login";\n\ntest("login", () => expect(login).toBeDefined());\n',
   "logo.png": { binary: 3072 },
+  "README.md":
+    "# Demo app\n\nA small app to try **ClueDiff**.\n\n## Run\n\nStart it with `npm run dev`, see [the docs](https://example.com/docs).\n",
+  "package.json":
+    '{\n  "name": "demo-app",\n  "private": true,\n  "version": "0.2.0",\n  "license": null\n}\n',
+  "src/app.css": "/* Layout */\n.app {\n  display: grid;\n  gap: 8px;\n  color: #222;\n}\n",
+  "src-tauri/src/main.rs":
+    '/// Greets the user.\nfn main() {\n    let name: String = String::from("demo");\n    println!("hello, {}!", name);\n}\n',
+  "tools/stats.py":
+    '# Counts the lines of a file.\ndef count(path, encoding="utf-8"):\n    with open(path, encoding=encoding) as f:\n        return sum(1 for _ in f)\n',
+  "src/routes.ts": largeFile(true),
 };
 
 const COMMITS: Record<string, Commit> = {
