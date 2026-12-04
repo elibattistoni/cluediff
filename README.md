@@ -268,11 +268,11 @@ Decisions:
   a metadata folder, or the metadata file at the end of the path (a listed worktree's
   root `.git` included), swapped for a link between its check and its open, and the
   `gitdir:` and `commondir` paths a worktree check compares, which it canonicalizes, so
-  it opens what they name (on Unix they are walked without following a link, and
-  nothing there is opened); an agent that can mount a file system (a disk image on
-  macOS, FUSE on Linux) over a folder above the git folder can force that fallback; and
-  a drive that stops answering in the middle of a copy (a system call that never
-  returns outlives the deadline).
+  it opens handles on what they name (on Unix they are walked without following a link,
+  and only folders on the approved paths are opened, for lookups); an agent that can
+  mount a file system (a disk image on macOS, FUSE on Linux) over a folder above the git
+  folder can force that fallback; and a drive that stops answering in the middle of a
+  copy (a system call that never returns outlives the deadline).
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
@@ -295,10 +295,15 @@ Decisions:
   folder (a main worktree also isn't bare). The `.git` is checked from the record's side,
   never followed: for the main worktree it must be the repository's git folder itself, a
   real folder; for a linked one a plain file (a symlink there, which could lead to a file
-  outside the worktree, is refused) whose `gitdir:` path is the record, compared by disk
-  and file id (on Windows by resolved path) without opening anything there, and the record's `commondir` must name the
-  repository. A `.git` that points to any other git folder is never read from. Git never
-  runs in a listed folder: it would read that folder's config.
+  outside the worktree, is refused) whose `gitdir:` path is the record, and the record's
+  `commondir` must name the repository. On Unix both paths are walked from `/` one part
+  at a time, without following a link and only through the approved folders (those on
+  the paths to the worktree and to the git folder, and above them), compared by disk and
+  file id: each part is looked up before it is opened, folders are opened for lookups
+  only, and no metadata file is read through a rejected path. On Windows the path is
+  resolved (`canonicalize`), which opens a handle on what it names, and compared as a
+  resolved path (see "Still open" above). A `.git` that points to any other git folder is
+  never read from. Git never runs in a listed folder: it would read that folder's config.
   Checking all listed worktrees has one 30-second budget: running out is an error, never a
   shorter list. The budget also covers resolving each listed path (`canonicalize`, which
   runs outside git): it runs in a helper thread, so a folder on a network drive that
