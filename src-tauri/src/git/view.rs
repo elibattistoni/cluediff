@@ -820,6 +820,8 @@ impl View {
     /// Builds the private view of `repo`'s git folder, copying within
     /// `budget` (also used by the worktree folders added later).
     pub(crate) fn of(repo: &Repo, mut budget: Budget) -> Result<Self, String> {
+        #[cfg(test)]
+        VIEWS_BUILT.with(|built| built.set(built.get() + 1));
         let location = &repo.location;
         let settings = &repo.settings;
         let private = private_dir()?;
@@ -1002,6 +1004,12 @@ enum ObjectLinks {
     /// made (another disk, or a file system without them): git reads the
     /// live folders, checked just before (see the README's open points).
     Folders,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how many views were started on this thread.
+    pub(crate) static VIEWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(all(test, unix))]

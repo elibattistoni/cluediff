@@ -345,11 +345,17 @@ pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, S
 /// The repository that holds the folder `dir`, found by ClueDiff itself,
 /// and its private view (see [`view`]).
 fn open(dir: &Path) -> Result<(Repo, View), String> {
-    let deadline = Instant::now() + DEFAULT_TIMEOUT;
-    let (_, location) = locate_by(dir, deadline).map_err(|e| e.to_string())?;
-    let repo = Repo::at(location, deadline)?;
+    let (repo, deadline) = locate(dir)?;
     let view = View::of(&repo, Budget::new(deadline))?;
     Ok((repo, view))
+}
+
+/// The repository that holds the folder `dir`, found by ClueDiff itself,
+/// and the deadline for building its view.
+fn locate(dir: &Path) -> Result<(Repo, Instant), String> {
+    let deadline = Instant::now() + DEFAULT_TIMEOUT;
+    let (_, location) = locate_by(dir, deadline).map_err(|e| e.to_string())?;
+    Ok((Repo::at(location, deadline)?, deadline))
 }
 
 /// The repository's worktrees, main worktree first. Bare and missing
@@ -812,9 +818,13 @@ pub struct Comparison {
 /// Compares A and B: the files that differ, with git's rename detection.
 pub fn compare(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
     ensure_supported_git()?;
-    let (repo, view) = open(repo)?;
-    let a = resolve(&repo, &view, a)?;
-    let b = resolve(&repo, &view, b)?;
+    let (repo, deadline) = locate(repo)?;
+    // Both worktree sides are checked before git runs in the view.
+    let worktree_a = side_worktree(&repo, a)?;
+    let worktree_b = side_worktree(&repo, b)?;
+    let view = View::of(&repo, Budget::new(deadline))?;
+    let a = resolve(&view, a, worktree_a.as_ref())?;
+    let b = resolve(&view, b, worktree_b.as_ref())?;
     let alternates = alternates(&[&a, &b])?;
     let files = changes(&view, &a, &b, &alternates)?;
     Ok(Comparison {
@@ -1334,7 +1344,23 @@ fn snapshot_gone() -> String {
     "this comparison's temporary files are gone; press Refresh".to_owned()
 }
 
-fn resolve(repo: &Repo, view: &View, side: &Side) -> Result<Resolved, String> {
+/// The worktree of a worktree side, found among the repository's own (see
+/// [`find_worktree`]) and checked not to hold ClueDiff's private folder
+/// (see [`view::outside_repository`]). Called for both sides before the
+/// view is built: once git runs in it for one side, a check of the other
+/// would come too late.
+fn side_worktree(repo: &Repo, side: &Side) -> Result<Option<Repo>, String> {
+    let Side::Worktree { path } = side else {
+        return Ok(None);
+    };
+    let worktree = find_worktree(repo, path)?;
+    view::outside_repository(&private_dir()?, &worktree.location)?;
+    Ok(Some(worktree))
+}
+
+/// The tree of `side`; for a worktree side, of `worktree`, its worktree
+/// found and checked by [`side_worktree`].
+fn resolve(view: &View, side: &Side, worktree: Option<&Repo>) -> Result<Resolved, String> {
     match side {
         Side::Rev { rev } => {
             check_rev(rev)?;
@@ -1351,10 +1377,10 @@ fn resolve(repo: &Repo, view: &View, side: &Side) -> Result<Resolved, String> {
                 disk: None,
             })
         }
-        Side::Worktree { path } => {
-            let worktree = find_worktree(repo, path)?;
-            snapshot(view, &worktree)
-        }
+        Side::Worktree { path } => match worktree {
+            Some(worktree) => snapshot(view, worktree),
+            None => Err(format!("{path}: worktree not checked")),
+        },
     }
 }
 
@@ -1467,17 +1493,15 @@ fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
 /// hooks, and a repository can declare hooks in its config, which no
 /// setting turns off; in the private folder git never reads that config.
 /// The repository's objects are read through `view`; `wt` is a checked
-/// worktree of it (see [`find_worktree`]).
+/// worktree of it (see [`side_worktree`]).
 fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
     let worktree = wt
         .location
         .worktree
         .as_deref()
         .ok_or_else(|| "not a worktree".to_owned())?;
-    // The view checked the repository it was opened for; this worktree may
-    // be another of its worktrees.
+    // `wt` was checked not to hold the private folder (see `side_worktree`).
     let private = private_dir()?;
-    view::outside_repository(&private, &wt.location)?;
     let tmp =
         TempDir::new_in(&private, SNAPSHOT_PREFIX).map_err(|e| format!("temporary folder: {e}"))?;
     let git_dir = private_git_dir(view.object_format(), tmp.path(), "git")?;

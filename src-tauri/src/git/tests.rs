@@ -9,6 +9,7 @@ use super::runner::*;
 use super::temp::*;
 #[cfg(unix)]
 use super::view::NO_HARD_LINKS;
+use super::view::VIEWS_BUILT;
 use super::*;
 use std::ffi::OsStr;
 use std::process::Command;
@@ -3999,6 +4000,40 @@ fn a_cache_folder_with_a_colon_is_not_used() {
     // The private folder is used by its resolved path.
     let private = private_dir().unwrap();
     assert_eq!(fs::canonicalize(&private).unwrap(), private);
+}
+
+/// The private folder goes in the first candidate whose resolved path git
+/// can be given: a cache path free of `:` that resolves to one holding it
+/// is passed over for the next.
+#[cfg(unix)]
+#[test]
+fn the_private_folder_is_chosen_by_its_resolved_path() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    fs::create_dir(root.join("a:b")).unwrap();
+    std::os::unix::fs::symlink(root.join("a:b"), root.join("cache")).unwrap();
+    fs::create_dir(root.join("temp")).unwrap();
+    let chosen = private_dir_in(&[root.join("cache"), root.join("temp")]).unwrap();
+    assert_eq!(chosen.parent(), Some(root.join("temp").as_path()));
+    let err = private_dir_in(&[root.join("cache")]).unwrap_err();
+    assert!(err.contains("a:b"), "{err}");
+}
+
+/// A worktree side that holds the private folder is refused before git
+/// runs in the view for the other side (here a revision on side A).
+#[test]
+fn a_worktree_holding_the_private_folder_is_refused_before_git_runs() {
+    let s = sample();
+    let private = s.agent.join("cache");
+    fs::create_dir(&private).unwrap();
+    PRIVATE_DIR.with(|dir| *dir.borrow_mut() = Some(private.clone()));
+    let views = VIEWS_BUILT.with(std::cell::Cell::get);
+    let compared = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    let built = VIEWS_BUILT.with(std::cell::Cell::get) - views;
+    PRIVATE_DIR.with(|dir| *dir.borrow_mut() = None);
+    let err = compared.err().expect("refused");
+    assert!(err.contains("inside this repository"), "{err}");
+    assert_eq!(built, 0, "a view was built before the check");
 }
 
 /// Where hard links can't be made, the view links the repository's folders,
