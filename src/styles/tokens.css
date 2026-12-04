@@ -18,15 +18,15 @@
   --error-bg: #fcebee;
 
   /* Sides A and B */
-  --side-a-bg: #efe7fe;
-  --side-a-text: #5b21b6;
-  --side-b-bg: #ddf5f1;
-  --side-b-text: #0b6156;
+  --side-a-bg: #fdebe0;
+  --side-a-text: #b23c00;
+  --side-b-bg: #e0f2fb;
+  --side-b-text: #005a86;
 
   /* Change kinds (file list badges) */
   --added: #0b7a52;
   --deleted: #c92a48;
-  --modified: #8f6200;
+  --modified: #f0b400;
   --renamed: #3b5bdb;
   /*
    * Badge letters: a little darker than the kind colours in light, so they
@@ -35,7 +35,7 @@
    */
   --added-text: #0a6c49;
   --deleted-text: #b22540;
-  --modified-text: #805800;
+  --modified-text: #6e4b00;
   --renamed-text: #2e50d9;
 
   /* Diff */
@@ -111,10 +111,10 @@
     --error: #ff6b81;
     --error-bg: #2a1220;
 
-    --side-a-bg: #2a2147;
-    --side-a-text: #cdb8ff;
-    --side-b-bg: #123a37;
-    --side-b-text: #7ee7d8;
+    --side-a-bg: #3a2216;
+    --side-a-text: #ff8a2a;
+    --side-b-bg: #0f2f45;
+    --side-b-text: #85d8ff;
 
     --added: #3ddc97;
     --deleted: #ff6b81;

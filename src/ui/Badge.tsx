@@ -21,7 +21,7 @@ export const KIND_COLOR: Record<ChangeKind, "added" | "deleted" | "modified" | "
   typeChanged: "modified",
 };
 
-/** The "A" or "B" badge, in the side's own colour (violet A, teal B). */
+/** The "A" or "B" badge, in the side's own colour (orange A, sky-blue B, as in the app icon). */
 export function SideBadge({ side }: { side: "A" | "B" }) {
   return <span className={`badge side-badge side-${side.toLowerCase()}`}>{side}</span>;
 }

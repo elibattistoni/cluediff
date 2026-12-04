@@ -6742,3 +6742,530 @@ fn a_failed_first_try_gives_its_bytes_back() {
     );
     assert_eq!(view.bytes_used(), used + index_len + shared_len);
 }
+
+// --- Ignore rules from private copies (T062) -------------------------------
+
+/// Sets the user's own git config and home folders that this thread's
+/// comparisons see (see `ignore::TEST_USER`) until dropped. `home` is also
+/// the folder the global config file is written in.
+struct TestUser;
+
+impl TestUser {
+    /// A user whose global config is `config`, with `home` and
+    /// `XDG_CONFIG_HOME` set as given.
+    fn set(home: &Path, config: &str, xdg_config_home: Option<&Path>) -> Self {
+        let global = home.join("global-config");
+        write(&global, config);
+        ignore::TEST_USER.set(Some(ignore::TestUser {
+            // As git reads a path (not `\\?\C:\…` on Windows).
+            global_config: PathBuf::from(git_path(&global)),
+            home: Some(home.as_os_str().to_owned()),
+            xdg_config_home: xdg_config_home.map(|p| p.as_os_str().to_owned()),
+        }));
+        Self
+    }
+
+    /// A user with no ignore rules of their own.
+    fn without_rules(s: &Sample) -> Self {
+        let home = s.repo.parent().unwrap().join("home");
+        fs::create_dir_all(&home).unwrap();
+        Self::set(&home, "", None)
+    }
+}
+
+impl Drop for TestUser {
+    fn drop(&mut self) {
+        ignore::TEST_USER.set(None);
+    }
+}
+
+/// The paths a comparison of `main` with `worktree` shows as new, and what
+/// git lists: its untracked files (`ls-files --others --exclude-standard`,
+/// without the user's own excludes file, as with [`TestUser::without_rules`])
+/// plus the files staged since `main`.
+fn new_paths_and_git(s: &Sample, worktree: &Path) -> (Vec<String>, Vec<String>) {
+    let c = compare(&s.repo, &rev("main"), &wt(worktree)).unwrap();
+    let mut added: Vec<String> = c
+        .files()
+        .iter()
+        .filter(|f| matches!(f.kind, ChangeKind::Added | ChangeKind::Renamed))
+        .map(|f| label(&f.path))
+        .collect();
+    added.sort();
+    let listed = setup_git(
+        worktree,
+        &[
+            "-c",
+            "core.excludesFile=",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+        ],
+    );
+    let mut expected: Vec<String> = listed
+        .lines()
+        .chain(
+            setup_git(
+                worktree,
+                &["diff", "--cached", "--name-only", "--diff-filter=A", "main"],
+            )
+            .lines(),
+        )
+        .map(str::to_owned)
+        .collect();
+    expected.sort();
+    (added, expected)
+}
+
+/// Git asks about ignore rules only in ClueDiff's private folder: never in
+/// the worktree, whose `.gitignore` files it would open by path.
+#[test]
+fn check_ignore_never_runs_in_the_worktree() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join("sub/.gitignore"), "*.tmp\n");
+    write(&s.agent.join("sub/new.txt"), "new\n");
+    write(&s.agent.join("sub/x.tmp"), "ignored\n");
+    GIT_CALLS.set(Some(Vec::new()));
+    let listed = summary(
+        compare(&s.repo, &rev("main"), &wt(&s.agent))
+            .unwrap()
+            .files(),
+    );
+    let calls = GIT_CALLS.take().unwrap();
+    assert!(
+        listed.contains(&"Added sub/new.txt".to_owned()),
+        "{listed:?}"
+    );
+    assert!(!listed.iter().any(|l| l.contains("x.tmp")), "{listed:?}");
+    let private = private_dir().unwrap();
+    let checks: Vec<_> = calls
+        .iter()
+        .filter(|c| c.args.iter().any(|a| a == "check-ignore"))
+        .collect();
+    assert!(!checks.is_empty(), "no check-ignore call recorded");
+    for call in checks {
+        assert!(call.dir.starts_with(&private), "{call:?}");
+        assert!(!call.dir.starts_with(&s.agent), "{call:?}");
+        let excludes = call
+            .args
+            .iter()
+            .find_map(|a| a.to_str()?.strip_prefix("core.excludesFile="))
+            .expect("the excludes file is named");
+        assert!(Path::new(excludes).starts_with(&private), "{call:?}");
+    }
+}
+
+/// A folder swapped for a symlink after ClueDiff read its `.gitignore`
+/// never leads git to the `.gitignore` it now points to: git reads the
+/// private copy, and the comparison still works (asked in the worktree,
+/// git would stop: the path is behind a symlink).
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_for_a_symlink_never_leads_git_outside() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    let outside = s.repo.parent().unwrap().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let trap = Tripwire::new(outside.join(".gitignore"));
+    write(&s.agent.join("sub/.gitignore"), "!keep.log\n");
+    write(&s.agent.join("sub/keep.log"), "kept\n");
+
+    // The trap works: git that opens it is seen. (Plain git refuses a path
+    // behind a symlink before it reads rules, so the attack is a race
+    // between that check and its open, which a test can't time.)
+    run_sanity(plain_git(&s.agent).args([
+        "-c",
+        &format!("core.excludesFile={}", trap.text()),
+        "check-ignore",
+        "--no-index",
+        "x",
+    ]));
+    assert!(trap.opened(), "sanity: git opening the file is seen");
+    let trap = trap.rearm();
+
+    // Swapped once ClueDiff has listed `sub` and read its rules, just
+    // before git is asked about its entries.
+    let (agent, swapped) = (s.agent.clone(), outside.clone());
+    ignore::BEFORE_CHECK.set(Some(Box::new(move |paths: &[Vec<u8>]| {
+        if paths.iter().any(|p| p.starts_with(b"sub/")) && !agent.join("sub-real").exists() {
+            fs::rename(agent.join("sub"), agent.join("sub-real")).unwrap();
+            std::os::unix::fs::symlink(&swapped, agent.join("sub")).unwrap();
+        }
+    })));
+    let result = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    ignore::BEFORE_CHECK.set(None);
+    assert!(s.agent.join("sub-real").exists(), "the swap happened");
+    assert!(
+        trap.untouched(),
+        "git read the .gitignore outside the worktree"
+    );
+    // The comparison still works; files behind the swapped folder are
+    // never read (see `never_follows_a_folder_swapped_for_a_symlink`).
+    let listed = summary(result.unwrap().files());
+    assert!(!listed.iter().any(|l| l.contains("sub/")), "{listed:?}");
+}
+
+/// A FIFO named `.gitignore` fails the comparison at once, without being
+/// opened: git would wait on it until its deadline.
+#[cfg(unix)]
+#[test]
+fn a_fifo_gitignore_fails_at_once() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join("sub/new.txt"), "new\n");
+    let trap = Tripwire::new(s.agent.join("sub/.gitignore"));
+    let started = Instant::now();
+    let err = compare(&s.repo, &rev("main"), &wt(&s.agent))
+        .err()
+        .expect("a FIFO .gitignore is refused");
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(err.contains("not a regular file"), "{err}");
+    assert!(trap.untouched(), "the FIFO was opened");
+}
+
+/// A `.gitignore` with more than one name can be a file outside the
+/// worktree: it fails the comparison instead of being read.
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_gitignore_is_never_read() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    let outside = s.repo.parent().unwrap().join("outside-rules");
+    write(&outside, "*\n");
+    fs::create_dir(s.agent.join("sub")).unwrap();
+    fs::hard_link(&outside, s.agent.join("sub/.gitignore")).unwrap();
+    let err = compare(&s.repo, &rev("main"), &wt(&s.agent))
+        .err()
+        .expect("a hard-linked .gitignore is refused");
+    assert!(err.contains("more than one name"), "{err}");
+}
+
+/// A `.gitignore` that is a symlink gives no rules, as with git (which
+/// warns): its negation doesn't apply, and the listing still matches git's.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_gitignore_gives_no_rules() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join("rules"), "!keep.log\n");
+    write(&s.agent.join("sub/keep.log"), "kept\n");
+    write(&s.agent.join("sub/new.txt"), "new\n");
+    std::os::unix::fs::symlink("../rules", s.agent.join("sub/.gitignore")).unwrap();
+    let (added, expected) = new_paths_and_git(&s, &s.agent);
+    assert_eq!(added, expected);
+    assert!(!added.contains(&"sub/keep.log".to_owned()), "{added:?}");
+    assert!(added.contains(&"sub/.gitignore".to_owned()), "{added:?}");
+}
+
+/// The sample's main worktree as a sparse checkout whose `sub/.gitignore`
+/// (`!keep.log`, against the top's `*.log`) is only in the index, with
+/// untracked `sub/keep.log` and `sub/other.log`. Returns the blob id of
+/// `sub/.gitignore`.
+fn sparse_only_gitignore(s: &Sample) -> String {
+    write(&s.repo.join("sub/.gitignore"), "!keep.log\n");
+    write(&s.repo.join("sub/t.txt"), "tracked\n");
+    setup_git(&s.repo, &["add", "sub"]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "sub"]);
+    setup_git(
+        &s.repo,
+        &[
+            "sparse-checkout",
+            "set",
+            "--no-cone",
+            "/*",
+            "!/sub/.gitignore",
+        ],
+    );
+    assert!(
+        !s.repo.join("sub/.gitignore").exists() && s.repo.join("sub/t.txt").exists(),
+        "setup: only sub/.gitignore left the disk"
+    );
+    write(&s.repo.join("sub/keep.log"), "kept\n");
+    write(&s.repo.join("sub/other.log"), "ignored\n");
+    setup_git(&s.repo, &["rev-parse", "HEAD:sub/.gitignore"])
+}
+
+/// In a sparse checkout, a folder's `.gitignore` that is only in the index
+/// applies, as git reads it from there: its negation lists `sub/keep.log`.
+#[test]
+fn a_sparse_only_gitignore_applies() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    sparse_only_gitignore(&s);
+    let (added, expected) = new_paths_and_git(&s, &s.repo);
+    assert_eq!(added, expected);
+    assert_eq!(added, ["sub/keep.log"]);
+}
+
+/// The index's copy of a sparse `.gitignore` is hashed again: other bytes
+/// stored under its id (a loose object file swapped for another's) fail the
+/// comparison instead of giving other rules.
+#[test]
+fn a_sparse_gitignore_with_other_content_fails() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    let oid = sparse_only_gitignore(&s);
+    let other = setup_git_stdin(&s.repo, &["hash-object", "-w", "--stdin"], &[], b"*\n");
+    let objects = s.repo.join(".git/objects");
+    let loose = |id: &str| objects.join(&id[..2]).join(&id[2..]);
+    assert!(loose(&oid).exists(), "setup: the blob is a loose object");
+    // Git writes object files read-only, which Windows won't delete.
+    #[cfg(windows)]
+    {
+        let mut permissions = fs::metadata(loose(&oid)).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(loose(&oid), permissions).unwrap();
+    }
+    fs::remove_file(loose(&oid)).unwrap();
+    fs::copy(loose(&other), loose(&oid)).unwrap();
+    let err = compare(&s.repo, &rev("main"), &wt(&s.repo))
+        .err()
+        .expect("other content under the blob's id is refused");
+    assert!(err.contains("the index's copy can't be read"), "{err}");
+}
+
+/// The user's own `core.excludesFile` (global config) applies, read
+/// through a symlink (dotfile managers link it); git's default file
+/// (`$XDG_CONFIG_HOME/git/ignore`, else `~/.config/git/ignore`) too.
+#[test]
+fn the_users_own_excludes_file_applies() {
+    let s = sample();
+    let home = s.repo.parent().unwrap().join("home");
+    write(&s.agent.join("global.txt"), "x\n");
+    write(&s.agent.join("xdg.txt"), "x\n");
+    write(&s.agent.join("home.txt"), "x\n");
+    let listed = |user: TestUser| {
+        let files = summary(
+            compare(&s.repo, &rev("main"), &wt(&s.agent))
+                .unwrap()
+                .files(),
+        );
+        drop(user);
+        ["global.txt", "xdg.txt", "home.txt"]
+            .into_iter()
+            .filter(|name| files.contains(&format!("Added {name}")))
+            .collect::<Vec<_>>()
+    };
+
+    write(&home.join("dotfiles/ignore"), "global.txt\n");
+    let named = home.join("named-ignore");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(home.join("dotfiles/ignore"), &named).unwrap();
+    #[cfg(not(unix))]
+    fs::copy(home.join("dotfiles/ignore"), &named).unwrap();
+    let config = format!("[core]\n\texcludesFile = {}\n", git_path(&named));
+    assert_eq!(
+        listed(TestUser::set(&home, &config, None)),
+        ["xdg.txt", "home.txt"]
+    );
+
+    let xdg = home.join("xdg");
+    write(&xdg.join("git/ignore"), "xdg.txt\n");
+    assert_eq!(
+        listed(TestUser::set(&home, "", Some(&xdg))),
+        ["global.txt", "home.txt"]
+    );
+
+    write(&home.join(".config/git/ignore"), "home.txt\n");
+    assert_eq!(
+        listed(TestUser::set(&home, "", None)),
+        ["global.txt", "xdg.txt"]
+    );
+    // An empty setting turns the default file off, as with git.
+    let empty = "[core]\n\texcludesFile =\n";
+    assert_eq!(
+        listed(TestUser::set(&home, empty, None)),
+        ["global.txt", "xdg.txt", "home.txt"]
+    );
+}
+
+/// The user's excludes file is opened without blocking: a FIFO there fails
+/// the comparison at once.
+#[cfg(unix)]
+#[test]
+fn a_fifo_as_the_users_excludes_file_fails_at_once() {
+    let s = sample();
+    let home = s.repo.parent().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    mkfifo(&home.join("ignore"));
+    let config = format!(
+        "[core]\n\texcludesFile = {}\n",
+        git_path(&home.join("ignore"))
+    );
+    let _user = TestUser::set(&home, &config, None);
+    let started = Instant::now();
+    let err = compare(&s.repo, &rev("main"), &wt(&s.agent))
+        .err()
+        .expect("a FIFO excludes file is refused");
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(err.contains("not a regular file"), "{err}");
+}
+
+/// On a disk that ignores letter case, git's open of `.gitignore` finds
+/// `.GitIgnore`, so its rules apply; the listing matches git's either way.
+#[test]
+fn a_gitignore_in_another_case_counts_where_git_finds_it() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join("sub/.GitIgnore"), "!keep.log\n");
+    write(&s.agent.join("sub/keep.log"), "kept\n");
+    let case_blind = s.agent.join("sub/.gitignore").exists();
+    let (added, expected) = new_paths_and_git(&s, &s.agent);
+    assert_eq!(added, expected);
+    assert_eq!(
+        added.contains(&"sub/keep.log".to_owned()),
+        case_blind,
+        "{added:?}"
+    );
+}
+
+/// A user excludes file inside the compared worktree is read like any of
+/// its files: never through a symlink (the agent controls it), while a
+/// regular one applies. A relative path is relative to the worktree's top,
+/// with or without `./`, and one ending in `/` names no file, as with git.
+#[cfg(unix)]
+#[test]
+fn the_users_excludes_file_in_the_worktree_is_read_safely() {
+    let s = sample();
+    let home = s.repo.parent().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    write(&s.agent.join("rules"), "global.txt\n");
+    write(&s.agent.join("global.txt"), "x\n");
+    let outside = s.repo.parent().unwrap().join("outside-rules");
+    write(&outside, "global.txt\n");
+    std::os::unix::fs::symlink(&outside, s.agent.join("linked")).unwrap();
+    // Whether `global.txt` is listed, and what git (reading this config)
+    // says when `parity` is set.
+    let listed = |value: &str, parity: bool| {
+        let config = format!("[core]\n\texcludesFile = {value}\n");
+        let user = TestUser::set(&home, &config, None);
+        let files = summary(
+            compare(&s.repo, &rev("main"), &wt(&s.agent))
+                .unwrap()
+                .files(),
+        );
+        drop(user);
+        let shown = files.contains(&"Added global.txt".to_owned());
+        if parity {
+            let global = git_path(&home.join("global-config"));
+            let git = setup_git_env(
+                &s.agent,
+                &["ls-files", "--others", "--exclude-standard"],
+                &[("GIT_CONFIG_GLOBAL", &global), ("HOME", &git_path(&home))],
+            );
+            assert_eq!(git.lines().any(|l| l == "global.txt"), shown, "{value}");
+        }
+        shown
+    };
+    let inside = git_path(&s.agent.join("rules"));
+    assert!(!listed(&inside, true), "a regular file inside applies");
+    assert!(!listed("rules", true), "relative to the worktree's top");
+    assert!(!listed("./rules", true), "with a leading ./");
+    assert!(listed("rules/", true), "a folder path names no file");
+    // Git follows the link; ClueDiff doesn't, inside the compared worktree.
+    assert!(listed(&git_path(&s.agent.join("linked")), false));
+    assert!(listed("linked", false));
+    // Also when the worktree is spelled another way: through a symlink of
+    // the user's to it, or in another letter case where the disk ignores it.
+    let alias = home.join("worktree-link");
+    std::os::unix::fs::symlink(&s.agent, &alias).unwrap();
+    assert!(!listed(&git_path(&alias.join("rules")), false));
+    assert!(listed(&git_path(&alias.join("linked")), false));
+    let upper = s.agent.with_file_name("AGENT");
+    if upper.join("rules").exists() {
+        assert!(listed(&git_path(&upper.join("linked")), false));
+    }
+}
+
+/// On Windows, a user excludes path ending in `\` names a folder, as with
+/// `/`: no rules, as with git; one ending in `\.` or `/.` names the file
+/// before it (Windows drops that part). A worktree path spelled `C:/…` (not
+/// the canonical `\\?\C:\…`) is read from the worktree.
+#[cfg(windows)]
+#[test]
+fn windows_excludes_paths_match_git() {
+    let s = sample();
+    let home = s.repo.parent().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    write(&s.agent.join("rules"), "global.txt\n");
+    write(&s.agent.join("global.txt"), "x\n");
+    let listed = |value: &str| {
+        // A backslash is escaped in a config file.
+        let config = format!("[core]\n\texcludesFile = {}\n", value.replace('\\', "\\\\"));
+        let user = TestUser::set(&home, &config, None);
+        let files = summary(
+            compare(&s.repo, &rev("main"), &wt(&s.agent))
+                .unwrap()
+                .files(),
+        );
+        drop(user);
+        let shown = files.contains(&"Added global.txt".to_owned());
+        let global = git_path(&home.join("global-config"));
+        let git = setup_git_env(
+            &s.agent,
+            &["ls-files", "--others", "--exclude-standard"],
+            &[("GIT_CONFIG_GLOBAL", &global), ("HOME", &git_path(&home))],
+        );
+        assert_eq!(git.lines().any(|l| l == "global.txt"), shown, "{value}");
+        shown
+    };
+    assert!(!listed("rules"));
+    assert!(listed("rules\\"));
+    // Windows drops a final `.` part: this is `rules`.
+    assert!(!listed("rules\\."));
+    assert!(!listed("rules/."));
+    assert!(!listed(&git_path(&s.agent.join("rules"))));
+}
+
+/// On Windows, an untracked name the system opens as another file
+/// (`notes.txt.` opens `notes.txt`) is left out, as before: it doesn't fail
+/// the comparison either.
+#[cfg(windows)]
+#[test]
+fn windows_names_the_mirror_cant_hold_are_skipped() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    // `s.agent` is canonical (`\\?\C:\…`): the trailing dot is kept.
+    fs::write(s.agent.join("notes.txt."), "x\n").unwrap();
+    fs::create_dir(s.agent.join("folder.")).unwrap();
+    fs::write(s.agent.join("folder.").join("f.txt"), "x\n").unwrap();
+    let listed = summary(
+        compare(&s.repo, &rev("main"), &wt(&s.agent))
+            .unwrap()
+            .files(),
+    );
+    assert!(
+        !listed.iter().any(|l| l.contains("notes.txt")),
+        "{listed:?}"
+    );
+}
+
+/// A file asked about that lands on a folder of the mirror (`BUILD` next to
+/// a folder `build`, mirrored on a disk that ignores letter case) fails the
+/// comparison: git would take it for the folder, and a rule for folders
+/// only would hide it.
+#[test]
+fn a_file_on_a_mirror_folder_is_refused() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    let (repo, view) = open(&s.repo).unwrap();
+    let private = TempDir::new_in(&private_dir().unwrap(), "test").unwrap();
+    let mut disk = OpenWorktree::open(&s.repo).unwrap();
+    let mut rules =
+        ignore::Rules::new(&view, &repo.settings, &mut disk, &[], private.path()).unwrap();
+    rules.add_folder(b"build").unwrap();
+    rules.check_file(b"other").unwrap();
+    let err = rules.check_file(b"build").unwrap_err();
+    assert!(err.contains("differs only in letter case"), "{err}");
+    let err = rules.add_folder(b"build").unwrap_err();
+    assert!(err.contains("differs only in letter case"), "{err}");
+}

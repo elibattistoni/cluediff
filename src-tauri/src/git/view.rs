@@ -41,8 +41,9 @@
 //!   swapped for a link after its check fails instead. The copies share one
 //!   budget per request (files, bytes, deadline).
 //!
-//! What git still reads: the user's own global and system config, the
-//! repository's objects and the worktree's files. The user's `includeIf
+//! What git still reads: the user's own global and system config and the
+//! repository's objects. Never a worktree's files: ignore rules come from
+//! private copies (see [`super::ignore`]). The user's `includeIf
 //! "gitdir:…"` rules no longer match, since git sees the private folder.
 
 #[cfg(unix)]
@@ -1253,8 +1254,8 @@ impl View {
         self.git_in(self.tmp.path())
     }
 
-    /// Git in this view, run in `dir` (e.g. a worktree, to match its ignore
-    /// rules).
+    /// Git in this view, run in `dir` (e.g. the private copy of a
+    /// worktree's ignore rules, see [`super::ignore`]).
     pub(crate) fn git_in(&self, dir: &Path) -> Git {
         self.git_with(dir, &self.git_dir)
     }

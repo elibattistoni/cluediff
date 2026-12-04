@@ -20,12 +20,13 @@
 //! ignored, never through a symlink, never from a FIFO or device, and only
 //! if the file opened is the one that was checked. ClueDiff opens them
 //! itself, folder by folder through handles (see [`disk`]): git never
-//! hashes a worktree file or scans a worktree, and only reads its ignore
-//! files (see [`check_ignore`]). A submodule shows the commit it has
+//! hashes a worktree file or scans a worktree, and never reads one of its
+//! files: ignore rules come from private copies (see [`ignore`]). A submodule shows the commit it has
 //! checked out, read by ClueDiff without git and without its files (see
 //! [`submodule`]).
 
 mod disk;
+mod ignore;
 mod request;
 mod runner;
 mod submodule;
@@ -47,7 +48,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 use submodule::CheckedOut;
 use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
-use view::{Budget, Location, MetaFolder, Repo, View, git_arg, git_text, is_network_path};
+use view::{Budget, Location, MetaFolder, Repo, View, git_text, is_network_path};
 
 /// Timeout for one of a snapshot's or a diff's longer git calls (e.g.
 /// hashing every new file at once). The request's deadline (see
@@ -1660,9 +1661,15 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
     }
 
     // Untracked files, without ignored ones (see `untracked`).
-    let found = untracked(&mut disk, &tracked, checkout, &mut lookups, |paths| {
-        check_ignore(view, wt, tmp.path(), paths)
-    })?;
+    let mut rules = ignore::Rules::new(view, &wt.settings, &mut disk, &tracked, tmp.path())?;
+    let found = untracked(
+        view,
+        &mut disk,
+        &tracked,
+        checkout,
+        &mut lookups,
+        &mut rules,
+    )?;
     for path in &found.files {
         if entries.contains_key(path) {
             continue;
@@ -1737,9 +1744,11 @@ struct Untracked {
 /// Telling git to skip such folders isn't enough: the agent can add one
 /// after ClueDiff looked. So ClueDiff walks the worktree itself, through
 /// folder handles, and git only says which of the paths found are ignored
-/// (`is_ignored`, see [`check_ignore`], which never looks for nested
+/// (see [`ignore::Rules::ignored`], which never looks for nested
 /// repositories). One question per folder depth, so an ignored folder
-/// (e.g. `node_modules`) is never walked.
+/// (e.g. `node_modules`) is never walked. Each folder's rules are copied
+/// into `rules` before its entries are asked about, and each folder asked
+/// about is added to its mirror (see [`ignore`]).
 ///
 /// As git does: entries named `.git` are skipped (in any letter case with
 /// `core.ignoreCase`, also when matching tracked paths); folders that hold
@@ -1749,11 +1758,12 @@ struct Untracked {
 /// in [`Untracked::nested`], so the page can say so: git leaves out only
 /// the valid repositories, silently.
 fn untracked(
+    view: &View,
     disk: &mut OpenWorktree,
     tracked: &[Tracked],
     checkout: Checkout,
     lookups: &mut Lookups,
-    mut is_ignored: impl FnMut(&[Vec<u8>]) -> Result<HashSet<Vec<u8>>, String>,
+    rules: &mut ignore::Rules,
 ) -> Result<Untracked, String> {
     let fold = |path: &[u8]| {
         if checkout.ignore_case {
@@ -1793,6 +1803,7 @@ fn untracked(
             };
             let mut names: Vec<OsString> = names.iter().cloned().collect();
             names.sort();
+            rules.read_folder(view, disk, lookups, native, git)?;
             for name in names {
                 if is_dot_git(&name, checkout.ignore_case) {
                     continue;
@@ -1830,7 +1841,13 @@ fn untracked(
         let ignored = if asked.is_empty() {
             HashSet::new()
         } else {
-            is_ignored(&asked)?
+            for (_, git, _) in &dirs {
+                rules.add_folder(git)?;
+            }
+            for file in &files {
+                rules.check_file(file)?;
+            }
+            rules.ignored(view, &asked)?
         };
         found
             .files
@@ -1876,63 +1893,6 @@ fn git_name(name: &std::ffi::OsStr, checkout: Checkout) -> Option<Vec<u8>> {
     {
         name.to_str().map(|n| n.as_bytes().to_vec())
     }
-}
-
-/// Which of `paths` (as git stores them) the ignore rules of worktree `wt`
-/// ignore, as `git check-ignore` says: the worktree's `.gitignore` files,
-/// the view's copy of `info/exclude`, and the user's own
-/// `core.excludesFile`, never one the repository's config names.
-/// `--no-index`: every path asked about is untracked, and git otherwise
-/// skips the rules for a path that matches a tracked file as a pattern
-/// (`a*` matches a tracked `ab`), so an ignored file would be listed. Git
-/// reads no index at all; `GIT_INDEX_FILE` names a file in the snapshot's
-/// private folder `private` that doesn't exist, so even a git that did
-/// would never read the repository's. The view's config holds the opened
-/// worktree's settings; names are matched with this worktree's own
-/// (`config.worktree` can differ). Each path is sent as `./<path>`: git
-/// reads a path that starts with `:` as a pattern with options (`:/foo`
-/// would ask about `foo`), and `check-ignore` refuses literal paths
-/// (`GIT_LITERAL_PATHSPECS`, which the runner sets for every other call),
-/// so this call turns it off. It answers with the paths as sent.
-fn check_ignore(
-    view: &View,
-    wt: &Repo,
-    private: &Path,
-    paths: &[Vec<u8>],
-) -> Result<HashSet<Vec<u8>>, String> {
-    let worktree = wt
-        .location
-        .worktree
-        .as_deref()
-        .ok_or_else(|| "not a worktree".to_owned())?;
-    let mut stdin = Vec::new();
-    for path in paths {
-        stdin.extend_from_slice(b"./");
-        stdin.extend_from_slice(path);
-        stdin.push(0);
-    }
-    let out = view
-        .git_in(worktree)
-        .env("GIT_WORK_TREE", git_arg(worktree))
-        .env("GIT_INDEX_FILE", private.join("no-index"))
-        .env("GIT_LITERAL_PATHSPECS", "0")
-        .arg("-c")
-        .arg(format!("core.precomposeUnicode={}", wt.settings.precompose))
-        .arg("-c")
-        .arg(format!("core.ignoreCase={}", wt.settings.ignore_case))
-        .args(["check-ignore", "--no-index", "--stdin", "-z"])
-        .stdin(stdin)
-        .timeout(SNAPSHOT_TIMEOUT)
-        // 1: none of the paths is ignored.
-        .success_codes(&[0, 1])
-        .run()?;
-    split_nul(&out)
-        .map(|path| {
-            path.strip_prefix(b"./")
-                .map(<[u8]>::to_vec)
-                .ok_or_else(|| format!("unexpected git check-ignore output: {:?}", label(path)))
-        })
-        .collect()
 }
 
 /// The worktree's index as `git ls-files -z -s -t --sparse` lists it, read
