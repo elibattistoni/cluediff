@@ -150,6 +150,29 @@ describe("createDrag", () => {
     expect(drag.active).toBe(false);
   });
 
+  it("applies where the pointer goes up, after a move", () => {
+    const { drag, applied, runFrames } = setup();
+    drag.start(1);
+    drag.move(1, 640);
+    runFrames();
+    drag.end(1, 690);
+    expect(applied).toEqual([640, 690]);
+  });
+
+  it("leaves the splitter where it is after a click without a move", () => {
+    const { drag, applied } = setup();
+    drag.start(1);
+    drag.end(1, 503);
+    expect(applied).toEqual([]);
+    // The next drag starts afresh: no move, nothing applied either.
+    drag.start(1);
+    drag.move(1, 300);
+    drag.end(1, 310);
+    drag.start(1);
+    drag.end(1, 503);
+    expect(applied).toEqual([310]);
+  });
+
   it("drops a position not yet applied when the drag is cancelled", () => {
     const { drag, applied, runFrames } = setup();
     drag.start(1);

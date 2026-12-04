@@ -109,8 +109,12 @@ export interface Drag {
   start(pointer: number): boolean;
   /** A pointer moves to `x` px from the panes' left edge; only the dragging one counts. */
   move(pointer: number, x: number): void;
-  /** The dragging pointer goes up: its last position is applied now. `false` for another pointer. */
-  end(pointer: number): boolean;
+  /**
+   * The dragging pointer goes up at `x`: if it moved during the drag, `x` is
+   * applied now (else the last move's position, or nothing); a click without
+   * a move leaves the splitter where it is. `false` for another pointer.
+   */
+  end(pointer: number, x?: number): boolean;
   /**
    * The drag stops without its last position (pointer cancelled, capture
    * lost, unmounted): positions already applied stay. With a pointer, only
@@ -128,6 +132,7 @@ export interface Drag {
 export function createDrag(frames: Frames, apply: (x: number) => void): Drag {
   let pointer: number | null = null;
   let pending: number | null = null;
+  let moved = false;
   let frame = 0;
   const flush = () => {
     frame = 0;
@@ -140,6 +145,7 @@ export function createDrag(frames: Frames, apply: (x: number) => void): Drag {
     if (frame) frames.cancel(frame);
     frame = 0;
     pending = null;
+    moved = false;
     pointer = null;
   };
   return {
@@ -153,12 +159,14 @@ export function createDrag(frames: Frames, apply: (x: number) => void): Drag {
     },
     move(id, x) {
       if (id !== pointer) return;
+      moved = true;
       pending = x;
       if (!frame) frame = frames.request(flush);
     },
-    end(id) {
+    end(id, x) {
       if (id !== pointer) return false;
       if (frame) frames.cancel(frame);
+      if (moved && x !== undefined) pending = x;
       flush();
       clear();
       return true;

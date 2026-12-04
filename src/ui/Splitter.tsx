@@ -3,6 +3,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -49,9 +50,11 @@ const animationFrames = {
 export function Splitter({ share, limits, onChange, onReset, label, controls, valueText }: Props) {
   const [dragging, setDragging] = useState(false);
   // Read when a drag applies a position: the width and handler of the latest
-  // render, not of the render the pointer moved in.
+  // committed render, not of the render the pointer moved in.
   const latest = useRef({ limits, onChange });
-  latest.current = { limits, onChange };
+  useLayoutEffect(() => {
+    latest.current = { limits, onChange };
+  });
   const drag = useRef<Drag | null>(null);
   drag.current ??= createDrag(animationFrames, (x) =>
     latest.current.onChange(shareAt(x, latest.current.limits)),
@@ -79,7 +82,16 @@ export function Splitter({ share, limits, onChange, onReset, label, controls, va
   };
 
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
-    if (drag.current?.end(event.pointerId)) setDragging(false);
+    const parent = event.currentTarget.parentElement;
+    const x = parent ? event.clientX - parent.getBoundingClientRect().left : undefined;
+    if (drag.current?.end(event.pointerId, x)) setDragging(false);
+  };
+
+  // A reset ends a drag still going on (Enter with the button down), so a
+  // position waiting for its frame can't undo the reset.
+  const reset = () => {
+    if (drag.current?.cancel()) setDragging(false);
+    onReset();
   };
 
   const onPointerStop = (event: PointerEvent<HTMLDivElement>) => {
@@ -90,7 +102,7 @@ export function Splitter({ share, limits, onChange, onReset, label, controls, va
     const next = splitKey(event, share, limits);
     if (next === null) return;
     event.preventDefault();
-    if (next === "reset") onReset();
+    if (next === "reset") reset();
     else onChange(next);
   };
 
@@ -116,7 +128,7 @@ export function Splitter({ share, limits, onChange, onReset, label, controls, va
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerStop}
       onLostPointerCapture={onPointerStop}
-      onDoubleClick={onReset}
+      onDoubleClick={reset}
       onKeyDown={onKeyDown}
     />
   );
