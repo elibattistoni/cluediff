@@ -21,10 +21,13 @@
 //! if the file opened is the one that was checked. ClueDiff opens them
 //! itself, folder by folder through handles (see [`disk`]): git never
 //! hashes a worktree file or scans a worktree, and only reads its ignore
-//! files (see [`check_ignore`]).
+//! files (see [`check_ignore`]). A submodule shows the commit it has
+//! checked out, read by ClueDiff without git and without its files (see
+//! [`submodule`]).
 
 mod disk;
 mod runner;
+mod submodule;
 mod temp;
 mod view;
 
@@ -40,6 +43,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
+use submodule::CheckedOut;
 use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
 use view::{
     Budget, Location, MetaFolder, Repo, View, copy_regular, git_arg, git_text, is_network_path,
@@ -915,7 +919,12 @@ impl Comparison {
     fn read(&self, side: &Resolved, blob: &Blob, path: &[u8]) -> Result<FileContent, String> {
         match blob.mode.as_str() {
             NO_MODE => return Ok(FileContent::Missing),
-            "160000" => return Ok(submodule(&blob.oid)),
+            "160000" => {
+                return match side.unreadable.get(path) {
+                    Some(why) => Err(unreadable_submodule(path, why)),
+                    None => Ok(submodule_commit(&blob.oid)),
+                };
+            }
             _ => {}
         }
         // A worktree side's own objects come from its private snapshot folder
@@ -1306,6 +1315,11 @@ struct Resolved {
     /// A worktree side's files with more than one name (hard links), by
     /// path as git stores it: never read (see [`Comparison::linked_files`]).
     linked: Vec<Vec<u8>>,
+    /// A worktree side's submodules whose checked-out commit couldn't be
+    /// read safely, by path as git stores it, with why. Each is in the
+    /// tree under a random id, never a real commit, so it always shows as
+    /// changed and its preview gives the reason (see [`submodule`]).
+    unreadable: HashMap<Vec<u8>, String>,
     /// A worktree side's files, as the snapshot found them on disk.
     disk: Option<Disk>,
 }
@@ -1378,6 +1392,7 @@ fn resolve(view: &View, side: &Side, worktree: Option<&Repo>) -> Result<Resolved
                 snapshot: None,
                 nested: Vec::new(),
                 linked: Vec::new(),
+                unreadable: HashMap::new(),
                 disk: None,
             })
         }
@@ -1431,7 +1446,8 @@ fn find_worktree(repo: &Repo, path: &str) -> Result<Repo, String> {
 
 /// Where the content of one snapshot entry comes from.
 enum Source {
-    /// Already an object id: submodules and sparse (skip-worktree) entries.
+    /// Already an object id: submodules (the commit checked out, see
+    /// [`add_submodule`]) and sparse (skip-worktree) entries.
     Oid(String),
     /// A regular file, read and hashed by ClueDiff itself, only if it is
     /// still the file that was listed (see [`hash_entries`]).
@@ -1517,6 +1533,8 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
     let mut entries = Entries::new();
     let mut lookups = Lookups::default();
     let mut linked = Vec::new();
+    let mut unreadable = HashMap::new();
+    let mut submodule_budget = submodule::Budget::new();
 
     let cached = read_index(&wt.location.git_dir, view.object_format(), tmp.path())?;
     let mut tracked = Vec::new();
@@ -1548,19 +1566,36 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
         if entries.contains_key(&entry.path) {
             continue; // Unmerged paths have one entry per stage.
         }
-        // A skip-worktree file present on disk anyway is read from disk,
-        // as git does in a sparse checkout.
-        let mut found = OnDiskAs::Absent;
-        if entry.mode != "160000" {
-            found = add_from_disk(
+        if entry.mode == "160000" {
+            let found = add_submodule(
                 &mut disk,
-                &entry.path,
-                Some(index_mode(&entry.mode)),
+                entry,
+                &wt.location.git_dir,
+                view.object_format(),
                 checkout,
                 &mut entries,
                 &mut lookups,
+                &mut submodule_budget,
             )?;
+            match found {
+                SubmoduleAs::Added => {}
+                SubmoduleAs::Linked => linked.push(entry.path.clone()),
+                SubmoduleAs::Unreadable(why) => {
+                    unreadable.insert(entry.path.clone(), why);
+                }
+            }
+            continue;
         }
+        // A skip-worktree file present on disk anyway is read from disk,
+        // as git does in a sparse checkout.
+        let found = add_from_disk(
+            &mut disk,
+            &entry.path,
+            Some(index_mode(&entry.mode)),
+            checkout,
+            &mut entries,
+            &mut lookups,
+        )?;
         // A file with more than one name is never read: it keeps the
         // content the index has, and the page names it.
         if found == OnDiskAs::Linked {
@@ -1574,20 +1609,14 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
             );
             continue;
         }
-        let present = found != OnDiskAs::Absent;
-        // Submodules, and skip-worktree files with nothing at their path:
-        // what the index says. Something else there (e.g. a folder) means
-        // the file is gone, as git sees it.
-        if (entry.mode == "160000" || entry.skip_worktree) && !present {
-            let mode = if entry.mode == "160000" {
-                "160000"
-            } else {
-                index_mode(&entry.mode)
-            };
+        // Skip-worktree files with nothing at their path: what the index
+        // says. Something else there (e.g. a folder) means the file is
+        // gone, as git sees it.
+        if entry.skip_worktree && found == OnDiskAs::Absent {
             entries.insert(
                 entry.path.clone(),
                 Entry {
-                    mode,
+                    mode: index_mode(&entry.mode),
                     source: Source::Oid(entry.oid.clone()),
                 },
             );
@@ -1643,6 +1672,7 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
         snapshot: Some(tmp),
         nested: found.nested,
         linked,
+        unreadable,
         disk: Some(Disk {
             worktree: worktree.to_path_buf(),
             files,
@@ -2107,25 +2137,7 @@ fn add_from_disk(
     entries: &mut Entries,
     lookups: &mut Lookups,
 ) -> Result<OnDiskAs, String> {
-    if !is_plain_git_path(path) {
-        return Ok(OnDiskAs::Absent);
-    }
-    // A name this system can't have on disk isn't there, like a deleted file.
-    let Some(relative) = disk_path(path) else {
-        return Ok(OnDiskAs::Absent);
-    };
-    if !is_safe_relative(&relative) {
-        return Ok(OnDiskAs::Absent);
-    }
-    let convert: Option<&GitSpelling> = if checkout.precompose {
-        Some(&git_precompose)
-    } else {
-        None
-    };
-    let Some(native) = on_disk(disk, &relative, convert, lookups)? else {
-        return Ok(OnDiskAs::Absent);
-    };
-    let Some(stat) = disk.stat(&native)? else {
+    let Some((native, stat)) = find_on_disk(disk, path, checkout, lookups)? else {
         return Ok(OnDiskAs::Absent);
     };
     let entry = match stat.kind {
@@ -2158,6 +2170,190 @@ enum OnDiskAs {
     Other,
 }
 
+/// What is at the git path `path` of the worktree, without following a
+/// symlink, and its spelling on disk (see [`on_disk`]); `None` when nothing
+/// is there under that name.
+fn find_on_disk(
+    disk: &mut OpenWorktree,
+    path: &[u8],
+    checkout: Checkout,
+    lookups: &mut Lookups,
+) -> Result<Option<(PathBuf, Stat)>, String> {
+    if !is_plain_git_path(path) {
+        return Ok(None);
+    }
+    // A name this system can't have on disk isn't there, like a deleted file.
+    let Some(relative) = disk_path(path) else {
+        return Ok(None);
+    };
+    if !is_safe_relative(&relative) {
+        return Ok(None);
+    }
+    let convert: Option<&GitSpelling> = if checkout.precompose {
+        Some(&git_precompose)
+    } else {
+        None
+    };
+    let Some(native) = on_disk(disk, &relative, convert, lookups)? else {
+        return Ok(None);
+    };
+    Ok(disk.stat(&native)?.map(|stat| (native, stat)))
+}
+
+/// Adds the submodule `entry` of the index as `git diff` sees it in the
+/// worktree, never entering it but to read its commit (see [`submodule`]):
+///
+/// - a folder: the commit it has checked out; without a `.git` (not
+///   initialized), the index's commit, unchanged;
+/// - a file or symlink in its place: that, a type change;
+/// - nothing, or a special file: deleted (outside a sparse checkout, the
+///   index's commit); but with `core.ignoreCase`, where git finds the folder
+///   under another letter case (see [`other_case_on_disk`]), unreadable.
+///
+/// A commit that can't be read safely is never replaced by the index's: the
+/// entry gets a random id, so the submodule shows as changed. What is read
+/// is spent from `budget`, shared by all of the snapshot's submodules.
+#[allow(clippy::too_many_arguments)]
+fn add_submodule(
+    disk: &mut OpenWorktree,
+    entry: &Tracked,
+    git_dir: &Path,
+    format: &'static str,
+    checkout: Checkout,
+    entries: &mut Entries,
+    lookups: &mut Lookups,
+    budget: &mut submodule::Budget,
+) -> Result<SubmoduleAs, String> {
+    let gitlink = |oid: String| Entry {
+        mode: "160000",
+        source: Source::Oid(oid),
+    };
+    let Some((native, stat)) = find_on_disk(disk, &entry.path, checkout, lookups)? else {
+        if entry.skip_worktree {
+            entries.insert(entry.path.clone(), gitlink(entry.oid.clone()));
+        } else if checkout.ignore_case
+            && let Some(other) = other_case_on_disk(disk, &entry.path, checkout, lookups)?
+        {
+            entries.insert(entry.path.clone(), gitlink(made_up_oid(format)));
+            return Ok(SubmoduleAs::Unreadable(format!(
+                "its folder's name differs in letter case (`{}`)",
+                label(&other)
+            )));
+        }
+        return Ok(SubmoduleAs::Added);
+    };
+    match stat.kind {
+        Kind::Folder => {}
+        Kind::File | Kind::Symlink => {
+            let found = add_from_disk(disk, &entry.path, None, checkout, entries, lookups)?;
+            // Never read: it keeps the index's commit, and the page names it.
+            if found == OnDiskAs::Linked {
+                entries.insert(entry.path.clone(), gitlink(entry.oid.clone()));
+                return Ok(SubmoduleAs::Linked);
+            }
+            return Ok(SubmoduleAs::Added);
+        }
+        Kind::Other => return Ok(SubmoduleAs::Added),
+    }
+    let oid = if disk.stat(&native.join(".git"))?.is_none() {
+        entry.oid.clone()
+    } else {
+        match submodule::checked_out(&disk.root().join(&native), git_dir, format, budget) {
+            CheckedOut::NotInitialized => entry.oid.clone(),
+            CheckedOut::Commit(oid) => oid,
+            CheckedOut::Unreadable(why) => {
+                entries.insert(entry.path.clone(), gitlink(made_up_oid(format)));
+                return Ok(SubmoduleAs::Unreadable(why));
+            }
+        }
+    };
+    entries.insert(entry.path.clone(), gitlink(oid));
+    Ok(SubmoduleAs::Added)
+}
+
+/// The git path of the folder on disk at `path` spelled with other letter
+/// case (ASCII, as git's `core.ignoreCase` and the untracked walk fold it),
+/// if any: on a case-insensitive volume git finds a submodule folder
+/// renamed `Sub` to `sub` under its old name, and the untracked walk leaves
+/// `sub` out, as the submodule. Only a single match counts: exactly one
+/// entry of each folder's listing folds to that part of `path`, and the
+/// last is a folder itself, not a file or a symlink (never followed).
+/// Otherwise `None`: the submodule is deleted, as git sees it on a volume
+/// that keeps such names apart. Only the folders' listings and the last
+/// entry's type are read, never what is in it; each listing is folded once
+/// per snapshot, however many submodules are missing under it.
+fn other_case_on_disk(
+    disk: &mut OpenWorktree,
+    path: &[u8],
+    checkout: Checkout,
+    lookups: &mut Lookups,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut native = PathBuf::new();
+    let mut found = Vec::new();
+    for part in path.split(|b| *b == b'/') {
+        let Lookups {
+            listings,
+            by_folded_name,
+            ..
+        } = &mut *lookups;
+        let Some(names) = listing(disk, listings, &native)? else {
+            return Ok(None);
+        };
+        let folded = by_folded_name.entry(native.clone()).or_insert_with(|| {
+            let mut map = Folded::new();
+            for name in names {
+                if let Some(git) = git_name(name, checkout) {
+                    let key = git.to_ascii_lowercase();
+                    map.entry(key).or_default().push((git, name.clone()));
+                }
+            }
+            map
+        });
+        let matches = folded.get(&part.to_ascii_lowercase());
+        let [(git, name)] = matches.map(Vec::as_slice).unwrap_or_default() else {
+            return Ok(None);
+        };
+        if !found.is_empty() {
+            found.push(b'/');
+        }
+        found.extend_from_slice(git);
+        native.push(name);
+    }
+    if !disk
+        .stat(&native)?
+        .is_some_and(|stat| stat.kind == Kind::Folder)
+    {
+        return Ok(None);
+    }
+    Ok((found != path).then_some(found))
+}
+
+/// What [`add_submodule`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SubmoduleAs {
+    /// Added as it is on disk, or left out (deleted).
+    Added,
+    /// A file or symlink with more than one name in its place: not read.
+    Linked,
+    /// Its commit couldn't be read safely: why.
+    Unreadable(String),
+}
+
+/// A random object id in object format `format`, for a submodule whose
+/// commit couldn't be read: unlike the index's commit, or any id an agent
+/// could pick, it matches nothing on the other side (bar a 1 in 2^160
+/// chance).
+fn made_up_oid(format: &str) -> String {
+    use std::hash::BuildHasher;
+    let len = if format == "sha256" { 64 } else { 40 };
+    // `RandomState` is seeded from the OS's random generator.
+    let state = std::collections::hash_map::RandomState::new();
+    let hex: String = (0..4u8)
+        .map(|i| format!("{:016x}", state.hash_one(i)))
+        .collect();
+    hex[..len].to_owned()
+}
+
 /// What the snapshot learned about the worktree's folders (see
 /// [`on_disk`]), each looked up once.
 #[derive(Default)]
@@ -2169,7 +2365,14 @@ struct Lookups {
     /// For a folder whose entries git converts (macOS), the entries by the
     /// name git gives them.
     by_git_name: HashMap<PathBuf, HashMap<OsString, Vec<OsString>>>,
+    /// For [`other_case_on_disk`], each folder's entries by the name git
+    /// gives them folded to lowercase (ASCII).
+    by_folded_name: HashMap<PathBuf, Folded>,
 }
+
+/// A folder's entries by the name git gives them folded to lowercase
+/// (ASCII): that name, and the entry.
+type Folded = HashMap<Vec<u8>, Vec<(Vec<u8>, OsString)>>;
 
 /// How git spells a name it reads from disk, when that differs from the
 /// name itself (see [`git_precompose`]).
@@ -2210,6 +2413,7 @@ fn on_disk(
         let Lookups {
             listings,
             by_git_name,
+            ..
         } = &mut *lookups;
         let Some(names) = listing(disk, listings, &dir)? else {
             return Ok(None);
@@ -2572,11 +2776,21 @@ fn not_available(path: &[u8]) -> String {
     )
 }
 
-/// How a submodule shows on both sides: the commit it points to.
-fn submodule(oid: &str) -> FileContent {
+/// How a submodule shows on both sides, as in `git diff`: the commit it
+/// points to (on a worktree side, the commit it has checked out).
+fn submodule_commit(oid: &str) -> FileContent {
     FileContent::Text {
         text: format!("Subproject commit {oid}\n"),
     }
+}
+
+/// The preview of a worktree's submodule whose checked-out commit couldn't
+/// be read safely (see [`add_submodule`]).
+fn unreadable_submodule(path: &[u8], why: &str) -> String {
+    format!(
+        "{}: ClueDiff can't safely read which commit this submodule has checked out ({why}), so it shows it as changed",
+        label(path)
+    )
 }
 
 /// The one rule for "binary": a NUL byte in the first 8000 bytes, the check

@@ -1447,6 +1447,7 @@ fn never_fetches_missing_objects() {
         snapshot: None,
         nested: Vec::new(),
         linked: Vec::new(),
+        unreadable: HashMap::new(),
         disk: None,
     };
     let oid = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
@@ -2051,6 +2052,668 @@ fn changed_submodules_are_never_hidden() {
     );
     let files = changed_files(&s.repo, &rev("mod1"), &rev("mod2")).unwrap();
     assert_eq!(summary(&files), ["Modified lib"]);
+}
+
+// --- Submodules in a worktree ---------------------------------------------
+
+/// A sample whose `main` has the submodule `lib`, from the repository
+/// `lib-src` (commits `first`, then `second`), at `second`, checked out in
+/// the main worktree `repo`; `git submodule add` leaves it on branch `main`
+/// there, with a loose ref.
+struct WithSubmodule {
+    s: Sample,
+    first: String,
+    second: String,
+}
+
+fn sample_with_submodule() -> WithSubmodule {
+    let s = sample();
+    let root = s.repo.parent().unwrap().to_path_buf();
+    let src = root.join("lib-src");
+    setup_git(&root, &["init", "-q", "-b", "main", "lib-src"]);
+    write(&src.join("lib.txt"), "first\n");
+    commit_all(&src, "first");
+    let first = setup_git(&src, &["rev-parse", "HEAD"]);
+    write(&src.join("lib.txt"), "second\n");
+    commit_all(&src, "second");
+    let second = setup_git(&src, &["rev-parse", "HEAD"]);
+    add_submodule_from(&s.repo, &src);
+    setup_git(&s.repo, &["commit", "-q", "-m", "add lib"]);
+    WithSubmodule { s, first, second }
+}
+
+/// `git submodule add` of the local repository `src` as `lib` in `dir`.
+fn add_submodule_from(dir: &Path, src: &Path) {
+    let url = file_url(src);
+    setup_git(
+        dir,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &url,
+            "lib",
+        ],
+    );
+}
+
+/// `git submodule update --init` in `dir`.
+fn init_submodules(dir: &Path) {
+    setup_git(
+        dir,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "--init",
+            "-q",
+        ],
+    );
+}
+
+fn subproject(oid: &str) -> FileContent {
+    text(&format!("Subproject commit {oid}\n"))
+}
+
+/// Branch `main` against the worktree `dir`.
+fn main_vs(repo: &Path, dir: &Path) -> Vec<String> {
+    summary(&changed_files(repo, &rev("main"), &wt(dir)).unwrap())
+}
+
+/// The preview of `lib`, branch `main` against the worktree `dir`.
+fn lib_preview(repo: &Path, dir: &Path) -> Result<FileContents, String> {
+    file_contents(repo, &rev("main"), &wt(dir), "lib", None)
+}
+
+/// The submodule's preview error: its commit couldn't be read, and why.
+fn unreadable_reason(repo: &Path, dir: &Path) -> String {
+    assert_eq!(main_vs(repo, dir), ["Modified lib"]);
+    let err = lib_preview(repo, dir).unwrap_err();
+    assert!(err.contains("can't safely read which commit"), "{err}");
+    err
+}
+
+/// A submodule checked out at another commit without staging it shows as
+/// modified, with both commits, as in `git diff`.
+#[cfg(unix)]
+#[test]
+fn a_moved_submodule_shows_both_commits() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    setup_git(
+        &s.repo.join("lib"),
+        &["checkout", "-q", "--detach", &w.first],
+    );
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-only"]),
+        "lib",
+        "sanity: git shows the move"
+    );
+    assert_eq!(main_vs(&s.repo, &s.repo), ["Modified lib"]);
+    let contents = lib_preview(&s.repo, &s.repo).unwrap();
+    assert_eq!(contents.old, subproject(&w.second));
+    assert_eq!(contents.new, subproject(&w.first));
+}
+
+/// A submodule at the commit the index has is unchanged: what ClueDiff
+/// reads is that commit.
+#[cfg(unix)]
+#[test]
+fn a_submodule_at_its_commit_is_unchanged() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    assert!(main_vs(&s.repo, &s.repo).is_empty());
+    // Detached at the same commit, as after `git submodule update`.
+    setup_git(&s.repo.join("lib"), &["checkout", "-q", "--detach"]);
+    assert!(main_vs(&s.repo, &s.repo).is_empty());
+}
+
+/// A submodule whose folder is gone shows as deleted, as in `git status`.
+#[test]
+fn a_missing_submodule_folder_is_deleted() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    fs::remove_dir_all(s.repo.join("lib")).unwrap();
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-status"]),
+        "D\tlib",
+        "sanity: git shows it deleted"
+    );
+    assert_eq!(main_vs(&s.repo, &s.repo), ["Deleted lib"]);
+}
+
+/// On a case-insensitive volume (macOS's default), a submodule folder
+/// renamed only in letter case is still the submodule for git. ClueDiff
+/// never reads it under another spelling, so it shows as changed with the
+/// reason, not as deleted (the untracked walk leaves `LIB` out as `lib`).
+#[test]
+fn a_submodule_folder_renamed_in_letter_case_shows_why() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    fs::rename(s.repo.join("lib"), s.repo.join("LIB")).unwrap();
+    if !s.repo.join("lib").exists() {
+        eprintln!("a case-sensitive volume: nothing to check");
+        return;
+    }
+    assert_eq!(
+        setup_git(&s.repo, &["config", "core.ignoreCase"]),
+        "true",
+        "sanity: git knows the volume ignores case"
+    );
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-only"]),
+        "",
+        "sanity: git still finds the submodule"
+    );
+    let err = unreadable_reason(&s.repo, &s.repo);
+    assert!(err.contains("differs in letter case (`LIB`)"), "{err}");
+}
+
+/// With `core.ignoreCase`, only a folder is taken for a submodule folder
+/// renamed in letter case: a file `LIB`, or a symlink `LIB` to a folder
+/// (never followed), in place of the submodule `lib` is not, so the
+/// submodule shows as deleted, without the letter-case reason. (On a
+/// case-insensitive volume git opens `LIB` as `lib` and shows a type
+/// change; ClueDiff never reads an entry under another spelling.)
+#[test]
+fn a_file_in_other_letter_case_is_not_the_submodule_folder() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    setup_git(&s.repo, &["config", "core.ignoreCase", "true"]);
+    let elsewhere = s.repo.parent().unwrap().join("elsewhere");
+    fs::rename(s.repo.join("lib"), &elsewhere).unwrap();
+    let deleted = |what: &str| {
+        let found = main_vs(&s.repo, &s.repo);
+        assert!(
+            found.contains(&"Deleted lib".to_owned()),
+            "{what}: {found:?}"
+        );
+        let contents = lib_preview(&s.repo, &s.repo).unwrap();
+        assert_eq!(contents.old, subproject(&w.second), "{what}");
+    };
+    write(&s.repo.join("LIB"), "a file\n");
+    deleted("a file");
+    #[cfg(unix)]
+    {
+        fs::remove_file(s.repo.join("LIB")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, s.repo.join("LIB")).unwrap();
+        deleted("a symlink");
+    }
+}
+
+/// With `core.ignoreCase` on a volume that keeps letter case apart, two
+/// folders `LIB` and `Lib` both fold to the submodule `lib`: neither is
+/// taken for it, and it shows as deleted, as git (which finds no `lib`)
+/// shows it.
+#[test]
+fn two_folders_in_other_letter_case_are_not_the_submodule_folder() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    setup_git(&s.repo, &["config", "core.ignoreCase", "true"]);
+    fs::remove_dir_all(s.repo.join("lib")).unwrap();
+    fs::create_dir(s.repo.join("LIB")).unwrap();
+    if fs::create_dir(s.repo.join("Lib")).is_err() {
+        eprintln!("a case-insensitive volume: nothing to check");
+        return;
+    }
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-status"]),
+        "D\tlib",
+        "sanity: git shows it deleted"
+    );
+    assert_eq!(main_vs(&s.repo, &s.repo), ["Deleted lib"]);
+}
+
+/// A submodule folder without `.git` (not initialized, or deinitialized)
+/// is unchanged, as in `git diff`, even with files in it, which are never
+/// read.
+#[test]
+fn an_uninitialized_submodule_is_unchanged() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    setup_git(&s.repo, &["submodule", "deinit", "-q", "-f", "lib"]);
+    assert!(s.repo.join("lib").is_dir(), "sanity: an empty folder stays");
+    assert_eq!(setup_git(&s.repo, &["diff", "--name-only"]), "", "sanity");
+    assert!(main_vs(&s.repo, &s.repo).is_empty());
+    write(&s.repo.join("lib/lib.txt"), "not compared\n");
+    assert_eq!(setup_git(&s.repo, &["diff", "--name-only"]), "", "sanity");
+    assert!(main_vs(&s.repo, &s.repo).is_empty());
+}
+
+/// A regular file in place of a submodule's folder is a type change, as in
+/// `git status`, and the preview shows the file.
+#[test]
+fn a_submodule_replaced_by_a_file_is_a_type_change() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    fs::remove_dir_all(s.repo.join("lib")).unwrap();
+    write(&s.repo.join("lib"), "a file now\n");
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-status"]),
+        "T\tlib",
+        "sanity: git shows a type change"
+    );
+    assert_eq!(main_vs(&s.repo, &s.repo), ["TypeChanged lib"]);
+    let contents = lib_preview(&s.repo, &s.repo).unwrap();
+    assert_eq!(contents.old, subproject(&w.second));
+    assert_eq!(contents.new, text("a file now\n"));
+}
+
+/// A symlink in place of a submodule's folder is a type change, and is
+/// never followed: the snapshot holds its target, not what it points to.
+#[cfg(unix)]
+#[test]
+fn a_submodule_replaced_by_a_symlink_is_a_type_change() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let elsewhere = s.repo.parent().unwrap().join("elsewhere");
+    fs::rename(s.repo.join("lib"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, s.repo.join("lib")).unwrap();
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-status"]),
+        "T\tlib",
+        "sanity: git shows a type change"
+    );
+    assert_eq!(main_vs(&s.repo, &s.repo), ["TypeChanged lib"]);
+    let contents = lib_preview(&s.repo, &s.repo).unwrap();
+    assert_eq!(contents.new, text(&git_path(&elsewhere)));
+}
+
+/// A `.git` that is a symlink, or a pointer through one, is never
+/// followed: the submodule shows as changed, with the reason, though git
+/// (which follows it) sees the same commit.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_submodule_git_folder_is_not_followed() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let lib = s.repo.join("lib");
+    let modules = s.repo.join(".git/modules");
+    fs::remove_file(lib.join(".git")).unwrap();
+    std::os::unix::fs::symlink(modules.join("lib"), lib.join(".git")).unwrap();
+    assert_eq!(setup_git(&s.repo, &["diff", "--name-only"]), "", "sanity");
+    let err = unreadable_reason(&s.repo, &s.repo);
+    assert!(err.contains("its .git is a symlink"), "{err}");
+
+    // A real pointer file, through a symlink inside `modules`: as its last
+    // part, or a folder on the way.
+    fs::remove_file(lib.join(".git")).unwrap();
+    std::os::unix::fs::symlink(modules.join("lib"), modules.join("last")).unwrap();
+    std::os::unix::fs::symlink(&modules, modules.join("between")).unwrap();
+    for pointer in [
+        "gitdir: ../.git/modules/last\n",
+        "gitdir: ../.git/modules/between/lib\n",
+    ] {
+        write(&lib.join(".git"), pointer);
+        assert_eq!(setup_git(&s.repo, &["diff", "--name-only"]), "", "sanity");
+        let err = unreadable_reason(&s.repo, &s.repo);
+        assert!(err.contains("without following a link"), "{pointer}: {err}");
+    }
+}
+
+/// A `.git` pointer that leads outside the worktree's `modules` folder,
+/// written as an absolute path, escaping with `..`, or with a `..` after a
+/// folder name, is refused before anything there is opened: its `HEAD` is
+/// a trap that git opens.
+#[cfg(unix)]
+#[test]
+fn a_submodule_pointer_outside_modules_is_never_followed() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let root = s.repo.parent().unwrap();
+    let outside = root.join("outside");
+    fs::create_dir_all(outside.join("objects")).unwrap();
+    fs::create_dir_all(outside.join("refs")).unwrap();
+    let head = outside.join("HEAD");
+    for (pointer, reason) in [
+        (
+            format!("gitdir: {}\n", git_path(&outside)),
+            "points outside",
+        ),
+        ("gitdir: ../../outside\n".to_owned(), "points outside"),
+        (
+            "gitdir: ../.git/modules/../../../outside\n".to_owned(),
+            "`..` after a folder name",
+        ),
+    ] {
+        let trap = Tripwire::new(head.clone());
+        write(&s.repo.join("lib/.git"), &pointer);
+        run_sanity(plain_git(&s.repo).args(["status", "--porcelain"]));
+        assert!(
+            trap.opened(),
+            "sanity: git opens HEAD where {pointer:?} leads"
+        );
+        let trap = trap.rearm();
+
+        let err = unreadable_reason(&s.repo, &s.repo);
+        assert!(err.contains(reason), "{pointer:?}: {err}");
+        assert!(
+            trap.untouched(),
+            "ClueDiff opened HEAD where {pointer:?} leads"
+        );
+        fs::remove_file(&head).unwrap();
+    }
+}
+
+/// A `..` after a folder name in a `.git` pointer is refused: git goes
+/// back up from where that folder really leads, a symlink's target, while
+/// removing `a/..` as text lands in the worktree's own `modules` folder,
+/// whose commit (the index's) would hide the move git sees.
+#[cfg(unix)]
+#[test]
+fn a_submodule_pointer_with_dots_after_a_folder_is_refused() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let lib = s.repo.join("lib");
+    // `lib/a` leads to `decoy/x/y`: from there, `../..` is `decoy`, whose
+    // `.git/modules/lib` is at `first`.
+    let decoy = s.repo.parent().unwrap().join("decoy");
+    let decoy_git = decoy.join(".git/modules/lib");
+    fs::create_dir_all(decoy.join("x/y")).unwrap();
+    fs::create_dir_all(&decoy_git).unwrap();
+    setup_git(&decoy_git, &["init", "-q", "--bare"]);
+    write(&decoy_git.join("HEAD"), format!("{}\n", w.first));
+    std::os::unix::fs::symlink(decoy.join("x/y"), lib.join("a")).unwrap();
+    write(&lib.join(".git"), "gitdir: a/../../.git/modules/lib\n");
+    let seen = setup_git(&s.repo, &["diff", "--ignore-submodules=dirty", "lib"]);
+    assert!(
+        seen.contains(&format!("+Subproject commit {}", w.first)),
+        "sanity: git sees the decoy's commit: {seen}"
+    );
+    let err = unreadable_reason(&s.repo, &s.repo);
+    assert!(err.contains("`..` after a folder name"), "{err}");
+
+    // A real folder `a`: git lands in the worktree's own `modules`, but
+    // the pointer is refused all the same (see `pointer` in submodule.rs).
+    fs::remove_file(lib.join("a")).unwrap();
+    fs::create_dir(lib.join("a")).unwrap();
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--ignore-submodules=dirty", "lib"]),
+        "",
+        "sanity: git sees the index's commit"
+    );
+    let err = unreadable_reason(&s.repo, &s.repo);
+    assert!(err.contains("`..` after a folder name"), "{err}");
+}
+
+/// A submodule on a branch: its commit is read from the branch's loose ref
+/// file, then from `packed-refs` once the refs are packed.
+#[cfg(unix)]
+#[test]
+fn a_submodule_on_a_branch_is_read_from_loose_and_packed_refs() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let lib = s.repo.join("lib");
+    let refs = s.repo.join(".git/modules/lib");
+    setup_git(&lib, &["checkout", "-q", "-B", "main", &w.first]);
+    assert_eq!(
+        setup_git(&lib, &["symbolic-ref", "HEAD"]),
+        "refs/heads/main"
+    );
+    assert!(
+        refs.join("refs/heads/main").is_file(),
+        "sanity: a loose ref"
+    );
+    let new = || lib_preview(&s.repo, &s.repo).unwrap().new;
+    assert_eq!(new(), subproject(&w.first));
+
+    setup_git(&lib, &["pack-refs", "--all"]);
+    assert!(!refs.join("refs/heads/main").exists(), "sanity: packed");
+    assert_eq!(main_vs(&s.repo, &s.repo), ["Modified lib"]);
+    assert_eq!(new(), subproject(&w.first));
+}
+
+/// Every ref name git accepts, also one with a part ending in `.` or one
+/// that isn't UTF-8, is read from `packed-refs`: such a name never makes
+/// another branch unreadable, and `HEAD` can name one.
+#[cfg(unix)]
+#[test]
+fn a_submodule_reads_packed_refs_with_any_name_git_accepts() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let lib = s.repo.join("lib");
+    let git = s.repo.join(".git/modules/lib");
+    setup_git(&lib, &["checkout", "-q", "-B", "main", &w.first]);
+    setup_git(&lib, &["pack-refs", "--all"]);
+    let mut packed = format!(
+        "# pack-refs with: peeled fully-peeled sorted \n\
+         {second} refs/heads/a./b\n\
+         {first} refs/heads/main\n\
+         {second} refs/heads/",
+        first = w.first,
+        second = w.second
+    )
+    .into_bytes();
+    packed.extend_from_slice(b"\xff\xfe\n");
+    fs::write(git.join("packed-refs"), &packed).unwrap();
+    let git_resolves = |name: &str| setup_git(&lib, &["rev-parse", "--verify", "-q", name]);
+    assert_eq!(git_resolves("main"), w.first, "sanity: git reads the file");
+    assert_eq!(git_resolves("a./b"), w.second, "sanity");
+    let new = || lib_preview(&s.repo, &s.repo).unwrap().new;
+    assert_eq!(main_vs(&s.repo, &s.repo), ["Modified lib"]);
+    assert_eq!(new(), subproject(&w.first));
+
+    write(&git.join("HEAD"), "ref: refs/heads/a./b\n");
+    assert_eq!(git_resolves("HEAD"), w.second, "sanity");
+    assert!(main_vs(&s.repo, &s.repo).is_empty());
+}
+
+/// Git reads at most 5 refs to resolve `HEAD`, `HEAD` itself and the ref
+/// holding the commit included (`SYMREF_MAXDEPTH`), whether that last ref
+/// is a loose file or in `packed-refs`: the deepest chain git accepts is
+/// read, one more symbolic ref makes the submodule unreadable.
+#[cfg(unix)]
+#[test]
+fn symbolic_ref_chains_stop_where_gits_do() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let git = s.repo.join(".git/modules/lib");
+    let heads = git.join("refs/heads");
+    let _ = fs::remove_file(git.join("packed-refs"));
+    let git_resolves = || {
+        plain_git(&git)
+            .args(["--git-dir", ".", "rev-parse", "--verify", "-q", "HEAD"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    // `c<n>` names `c<n+1>`, and `c4` names `t`, which holds `first`.
+    for n in 0..4 {
+        write(
+            &heads.join(format!("c{n}")),
+            format!("ref: refs/heads/c{}\n", n + 1),
+        );
+    }
+    write(&heads.join("c4"), "ref: refs/heads/t\n");
+    let packed = format!(
+        "# pack-refs with: peeled fully-peeled sorted \n{} refs/heads/t\n",
+        w.first
+    );
+    for terminal in ["loose", "packed"] {
+        if terminal == "loose" {
+            write(&heads.join("t"), format!("{}\n", w.first));
+        } else {
+            fs::remove_file(heads.join("t")).unwrap();
+            write(&git.join("packed-refs"), &packed);
+        }
+        // HEAD, c2, c3, c4, t: 5 reads.
+        write(&git.join("HEAD"), "ref: refs/heads/c2\n");
+        assert!(git_resolves(), "sanity: git reads 5 refs ({terminal})");
+        assert_eq!(main_vs(&s.repo, &s.repo), ["Modified lib"], "{terminal}");
+        assert_eq!(
+            lib_preview(&s.repo, &s.repo).unwrap().new,
+            subproject(&w.first),
+            "{terminal}"
+        );
+        // HEAD, c1, c2, c3, c4, t: 6 reads.
+        write(&git.join("HEAD"), "ref: refs/heads/c1\n");
+        assert!(!git_resolves(), "sanity: git stops at 6 refs ({terminal})");
+        let err = unreadable_reason(&s.repo, &s.repo);
+        assert!(err.contains("too many symbolic refs"), "{terminal}: {err}");
+    }
+}
+
+/// One budget of bytes covers the git files read for all of a snapshot's
+/// submodules: once spent, the submodule being read and every one after it
+/// are unreadable, with the reason.
+#[cfg(unix)]
+#[test]
+fn submodule_reads_share_one_budget() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let lib = s.repo.join("lib");
+    let git_dir = s.repo.join(".git");
+    let read =
+        |budget: &mut submodule::Budget| submodule::checked_out(&lib, &git_dir, "sha1", budget);
+    let commit = CheckedOut::Commit(w.second.clone());
+    assert_eq!(read(&mut submodule::Budget::new()), commit);
+    // One read: the `.git` file, `HEAD`, then the loose ref of `main`.
+    let size = |path: PathBuf| fs::metadata(path).unwrap().len();
+    let modules = git_dir.join("modules/lib");
+    let cost =
+        size(lib.join(".git")) + size(modules.join("HEAD")) + size(modules.join("refs/heads/main"));
+
+    let mut budget = submodule::Budget::of(cost);
+    assert_eq!(read(&mut budget), commit, "exactly enough");
+    let CheckedOut::Unreadable(why) = read(&mut budget) else {
+        panic!("a second read past the budget");
+    };
+    assert!(why.contains("ClueDiff reads for them"), "{why}");
+
+    let mut budget = submodule::Budget::of(cost - 1);
+    for nth in ["first", "next"] {
+        let CheckedOut::Unreadable(why) = read(&mut budget) else {
+            panic!("{nth} read past the budget");
+        };
+        assert!(why.contains("ClueDiff reads for them"), "{nth}: {why}");
+    }
+}
+
+/// A snapshot holds one budget for all of its submodules, not one each:
+/// with room for the git files of `lib` (read first) and all but one byte
+/// of those of `lib2`, `lib` is read and `lib2` shows as changed.
+#[cfg(unix)]
+#[test]
+fn a_snapshots_submodules_share_one_budget() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let src = s.repo.parent().unwrap().join("lib-src");
+    let url = file_url(&src);
+    setup_git(
+        &s.repo,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &url,
+            "lib2",
+        ],
+    );
+    setup_git(&s.repo, &["commit", "-q", "-m", "add lib2"]);
+    // Each read: the `.git` file, `HEAD`, then the loose ref of `main`.
+    let size = |path: PathBuf| fs::metadata(path).unwrap().len();
+    let cost = |name: &str| {
+        let modules = s.repo.join(".git/modules").join(name);
+        size(s.repo.join(name).join(".git"))
+            + size(modules.join("HEAD"))
+            + size(modules.join("refs/heads/main"))
+    };
+    let both = cost("lib") + cost("lib2");
+    let with_budget = |total: u64| {
+        submodule::TEST_SNAPSHOT_BYTES.set(Some(total));
+        let found = main_vs(&s.repo, &s.repo);
+        submodule::TEST_SNAPSHOT_BYTES.set(None);
+        found
+    };
+    assert!(with_budget(both).is_empty(), "exactly enough");
+    assert_eq!(with_budget(both - 1), ["Modified lib2"]);
+}
+
+/// A submodule of a linked (agent) worktree keeps its git folder in that
+/// worktree's own git folder (`<common>/worktrees/<id>/modules`): read
+/// there, and nowhere else, not even in the main worktree's `modules`.
+#[cfg(unix)]
+#[test]
+fn a_submodule_of_a_linked_worktree_is_read_from_its_own_git_folder() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let dir = branch_worktree(s, "with-lib");
+    // Not initialized yet: an empty folder.
+    assert!(main_vs(&s.repo, &dir).is_empty());
+
+    init_submodules(&dir);
+    let pointer = fs::read_to_string(dir.join("lib/.git")).unwrap();
+    assert!(
+        pointer.contains(".git/worktrees/with-lib/modules/lib"),
+        "sanity: {pointer}"
+    );
+    assert!(main_vs(&s.repo, &dir).is_empty());
+    setup_git(&dir.join("lib"), &["checkout", "-q", "--detach", &w.first]);
+    assert_eq!(main_vs(&s.repo, &dir), ["Modified lib"]);
+    assert_eq!(
+        lib_preview(&s.repo, &dir).unwrap().new,
+        subproject(&w.first)
+    );
+
+    // The main worktree's submodule git folder isn't this worktree's.
+    let main_modules = s.repo.join(".git/modules/lib");
+    write(
+        &dir.join("lib/.git"),
+        format!("gitdir: {}\n", git_path(&main_modules)),
+    );
+    let err = unreadable_reason(&s.repo, &dir);
+    assert!(err.contains("points outside"), "{err}");
+}
+
+/// A `HEAD` that can't be read safely or names no commit makes the
+/// submodule show as changed with the reason, never as the index's commit.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_submodule_commit_shows_as_changed() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let git = s.repo.join(".git/modules/lib");
+    let head = git.join("HEAD");
+    let saved = fs::read(&head).unwrap();
+    let cases: [(&str, &dyn Fn()); 6] = [
+        ("has no commit", &|| {
+            write(&head, "ref: refs/heads/unborn\n")
+        }),
+        ("neither a commit id nor a ref", &|| {
+            write(&head, "garbage\n")
+        }),
+        ("neither a commit id nor a ref", &|| {
+            write(&head, format!("{}\n", "0".repeat(40)))
+        }),
+        ("too large", &|| write(&head, "x".repeat(20_000))),
+        ("not a regular file", &|| {
+            fs::remove_file(&head).unwrap();
+            let name = std::ffi::CString::new(head.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: a valid NUL-terminated path.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        }),
+        ("not a regular file with one name", &|| {
+            fs::hard_link(&head, git.join("HEAD-copy")).unwrap();
+        }),
+    ];
+    for (reason, spoil) in cases {
+        spoil();
+        let err = unreadable_reason(&s.repo, &s.repo);
+        assert!(err.contains(reason), "{reason}: {err}");
+        let _ = fs::remove_file(git.join("HEAD-copy"));
+        let _ = fs::remove_file(&head);
+        fs::write(&head, &saved).unwrap();
+    }
+    // Refs in reftable format aren't read.
+    fs::create_dir(git.join("reftable")).unwrap();
+    let err = unreadable_reason(&s.repo, &s.repo);
+    assert!(err.contains("reftable"), "{err}");
 }
 
 /// New content swapped for a symlink after the file was checked never
