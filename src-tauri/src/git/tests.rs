@@ -6510,11 +6510,16 @@ fn requests_have_a_pool_apart_from_the_resolvers() {
     assert!(err.contains("too many folders are not answering"), "{err}");
 }
 
+/// [`shared_index_id`] of a SHA-1 index held in memory.
+fn id_of(index: &[u8]) -> Result<Option<String>, String> {
+    shared_index_id(index, index.len() as u64, 20)
+}
+
 /// The shared index a split index uses is read from its `link` extension,
 /// in every index version; an index that isn't split has none. A cut index
-/// is an error, or reads as one that is whole (its checksum isn't checked
-/// here: git checks it when it reads the copy, and fails): never with
-/// another shared index, never a panic.
+/// is an error, or (cut where a shorter index could end: the checksum isn't
+/// checked) reads as one that isn't split or uses the same shared index:
+/// never another one, never a panic.
 #[test]
 fn the_shared_index_in_use_is_read_from_the_index() {
     let s = sample();
@@ -6545,31 +6550,25 @@ fn the_shared_index_in_use_is_read_from_the_index() {
             &[0, 0, 0, version.parse::<u8>().unwrap()],
             "sanity"
         );
-        assert_eq!(shared_index_id(&bytes, 20), Ok(None), "version {version}");
-        assert!(shared_index_id(&bytes[..bytes.len() / 2], 20).is_err());
-        assert!(
-            shared_index_id(&[&bytes[..], &[0]].concat(), 20).is_err(),
-            "a byte more"
-        );
+        assert_eq!(id_of(&bytes), Ok(None), "version {version}");
+        assert!(id_of(&bytes[..bytes.len() / 2]).is_err());
+        assert!(id_of(&[&bytes[..], &[0]].concat()).is_err(), "a byte more");
 
         setup_git(&s.agent, &["update-index", "--split-index"]);
         let bytes = fs::read(&index).unwrap();
-        let id = shared_index_id(&bytes, 20).unwrap().expect("split");
+        let id = id_of(&bytes).unwrap().expect("split");
         assert!(
             git_dir.join(format!("sharedindex.{id}")).is_file(),
             "version {version}"
         );
         for len in 0..bytes.len() {
-            let got = shared_index_id(&bytes[..len], 20);
+            let got = id_of(&bytes[..len]);
             assert!(
                 matches!(&got, Err(_) | Ok(None)) || got == Ok(Some(id.clone())),
                 "{len} bytes: {got:?}"
             );
         }
-        assert!(
-            shared_index_id(&bytes[..12 + 40], 20).is_err(),
-            "cut in an entry"
-        );
+        assert!(id_of(&bytes[..12 + 40]).is_err(), "cut in an entry");
     }
 
     // SHA-256: 32-byte ids.
@@ -6579,7 +6578,9 @@ fn the_shared_index_in_use_is_read_from_the_index() {
     setup_git(dir.path(), &["add", "a.txt"]);
     setup_git(dir.path(), &["update-index", "--split-index"]);
     let bytes = fs::read(dir.path().join(".git/index")).unwrap();
-    let id = shared_index_id(&bytes, 32).unwrap().expect("split");
+    let id = shared_index_id(&bytes[..], bytes.len() as u64, 32)
+        .unwrap()
+        .expect("split");
     assert_eq!(id.len(), 64);
     assert!(dir.path().join(format!(".git/sharedindex.{id}")).is_file());
 }
@@ -6597,7 +6598,7 @@ fn an_old_shared_index_is_not_copied() {
     let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
     let git_dir = &agent.location.git_dir;
     let index_len = fs::metadata(git_dir.join("index")).unwrap().len();
-    let id = shared_index_id(&fs::read(git_dir.join("index")).unwrap(), 20)
+    let id = id_of(&fs::read(git_dir.join("index")).unwrap())
         .unwrap()
         .unwrap();
     let shared_len = fs::metadata(git_dir.join(format!("sharedindex.{id}")))
@@ -6656,4 +6657,42 @@ fn a_copy_that_fails_is_removed_and_not_counted() {
     assert!(err.contains("too large to copy"), "{err}");
     assert!(!to.exists());
     assert_eq!((charged, view.bytes_used()), (0, used));
+}
+
+/// The index is read only up to its checksum: an extension whose size
+/// reaches into it is an error (the `link` one, or the last one), and so is
+/// a scan past the request's deadline.
+#[test]
+fn the_index_scan_stops_at_the_checksum_and_the_deadline() {
+    let s = sample();
+    setup_git(&s.agent, &["update-index", "--split-index"]);
+    let index = PathBuf::from(setup_git(
+        &s.agent,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let bytes = fs::read(&index).unwrap();
+    let link = bytes.windows(4).position(|w| w == b"link").expect("sanity");
+    let mut longer = bytes.clone();
+    let size = u32::from_be_bytes(longer[link + 4..link + 8].try_into().unwrap());
+    longer[link + 4..link + 8].copy_from_slice(&(size + 1).to_be_bytes());
+    assert!(id_of(&longer).is_err());
+    // A last extension one byte longer than what is left before the checksum.
+    let mut last = bytes[..bytes.len() - 20].to_vec();
+    last.extend_from_slice(b"ZZZZ\0\0\0\x02x");
+    last.extend_from_slice(&[0; 20]);
+    assert!(id_of(&last).is_err());
+    assert!(
+        id_of(&[&last[..last.len() - 20], &[0; 21]].concat()).is_ok(),
+        "sanity"
+    );
+
+    let limit = Duration::from_millis(20);
+    let (got, expected) = with_limit(limit, || {
+        let got = request::scoped(Request::Comparison, || {
+            std::thread::sleep(limit * 2);
+            Ok(id_of(&bytes))
+        });
+        (got.unwrap(), Request::Comparison.too_long())
+    });
+    assert_eq!(got, Err(expected));
 }

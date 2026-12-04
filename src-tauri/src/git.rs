@@ -1972,83 +1972,160 @@ fn read_index(view: &View, from: &Path, tmp: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// The id of the shared index a split index uses (`sharedindex.<id>` next
-/// to it), from its `link` extension; `None` when it isn't split. `index` is
-/// ClueDiff's own copy; its entries are only stepped over and its checksum
-/// isn't checked (git checks both when it reads the copy, so a cut copy
-/// fails there), and anything that doesn't fit the format is an error. `hash_len`: 20 bytes for SHA-1, 32 for SHA-256.
-fn shared_index_id(index: &[u8], hash_len: usize) -> Result<Option<String>, String> {
-    let bad = || "the worktree's index is malformed".to_owned();
-    let u32_at = |at: usize| {
-        at.checked_add(4)
-            .and_then(|end| index.get(at..end))
-            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
-            .ok_or_else(bad)
+/// to it), from its `link` extension; `None` when it isn't split. `index`
+/// is ClueDiff's own copy, `len` bytes long, read as it goes (never held in
+/// memory: it can be as large as the copy budget). The entries are only
+/// stepped over and the checksum isn't checked (`git ls-files` doesn't check
+/// it either); every step must end before the checksum, and the extensions
+/// exactly there. A malformed index can't name another file: the id is hex,
+/// and the agent's index is its own anyway. `hash_len`: 20 bytes for SHA-1,
+/// 32 for SHA-256.
+fn shared_index_id(
+    index: impl io::BufRead,
+    len: u64,
+    hash_len: usize,
+) -> Result<Option<String>, String> {
+    let mut scan = IndexScan {
+        index,
+        at: 0,
+        end: len
+            .checked_sub(hash_len as u64)
+            .ok_or_else(malformed_index)?,
     };
-    // From `at`, the length of a NUL-terminated name.
-    let name_len = |at: usize| {
-        index
-            .get(at..)
-            .and_then(|rest| rest.iter().position(|&b| b == 0))
-            .ok_or_else(bad)
-    };
-    if index.get(..4) != Some(b"DIRC") {
-        return Err(bad());
+    let header: [u8; 12] = scan.bytes()?;
+    let version = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
+    let count = u32::from_be_bytes([header[8], header[9], header[10], header[11]]);
+    if &header[..4] != b"DIRC" || !(2..=4).contains(&version) {
+        return Err(malformed_index());
     }
-    let version = u32_at(4)?;
-    if !(2..=4).contains(&version) {
-        return Err(bad());
-    }
-    let mut at = 12;
-    for _ in 0..u32_at(8)? {
+    for n in 0..count {
+        if n % 4096 == 0 {
+            request::check()?;
+        }
         // Times, dev, inode, mode, uid, gid and size (40 bytes), the object
         // id, the flags and, if they say so (version 3 and later), more.
-        let flags_at = at + 40 + hash_len;
-        let flags = index
-            .get(flags_at..flags_at + 2)
-            .map(|b| u16::from_be_bytes([b[0], b[1]]))
-            .ok_or_else(bad)?;
-        let mut name_at = flags_at + 2;
+        let mut fixed = 40 + hash_len as u64;
+        scan.skip(fixed)?;
+        let flags = u16::from_be_bytes(scan.bytes()?);
+        fixed += 2;
         if flags & 0x4000 != 0 {
             if version < 3 {
-                return Err(bad());
+                return Err(malformed_index());
             }
-            name_at += 2;
+            scan.skip(2)?;
+            fixed += 2;
         }
         if version == 4 {
             // How much of the previous name to keep (a number of 1 or more
             // bytes, the last without the top bit), then the rest of it.
-            while index.get(name_at).ok_or_else(bad)? & 0x80 != 0 {
-                name_at += 1;
-            }
-            name_at += 1;
-            at = name_at + name_len(name_at)? + 1;
+            while scan.bytes::<1>()?[0] & 0x80 != 0 {}
+            scan.skip_name()?;
         } else {
-            // The name, then 1 to 8 NULs, to a multiple of 8 bytes.
-            at += (name_at - at + name_len(name_at)? + 8) & !7;
+            // The name and its NUL, then up to 7 more NULs, to a multiple
+            // of 8 bytes.
+            let name = scan.skip_name()? - 1;
+            let size = (fixed + name + 8) & !7;
+            scan.skip(size - (fixed + name + 1))?;
         }
     }
-    // Extensions (a signature, the data's size, the data), then a checksum.
-    while at + 8 + hash_len <= index.len() {
-        let data = at + 8;
-        let end = data.checked_add(u32_at(at + 4)?).ok_or_else(bad)?;
-        if index.get(at..at + 4) == Some(b"link") {
-            let id = index
-                .get(data..end)
-                .and_then(|d| d.get(..hash_len))
-                .ok_or_else(bad)?;
+    // Extensions (a signature, the data's size, the data), up to the checksum.
+    let mut id = None;
+    while scan.at < scan.end {
+        request::check()?;
+        let header: [u8; 8] = scan.bytes()?;
+        let size = u64::from(u32::from_be_bytes([
+            header[4], header[5], header[6], header[7],
+        ]));
+        if &header[..4] == b"link" {
+            let mut oid = vec![0; hash_len];
+            scan.read(&mut oid)?;
+            scan.skip(
+                size.checked_sub(hash_len as u64)
+                    .ok_or_else(malformed_index)?,
+            )?;
             // A null id: no shared part (git reads none).
-            return Ok(id
+            id = oid
                 .iter()
                 .any(|&b| b != 0)
-                .then(|| id.iter().map(|b| format!("{b:02x}")).collect()));
+                .then(|| oid.iter().map(|b| format!("{b:02x}")).collect());
+        } else {
+            scan.skip(size)?;
         }
-        at = end;
     }
-    // Git ends them exactly at the checksum: anything else is a cut copy.
-    if Some(at) != index.len().checked_sub(hash_len) {
-        return Err(bad());
+    Ok(id)
+}
+
+fn malformed_index() -> String {
+    "the worktree's index is malformed".to_owned()
+}
+
+/// [`shared_index_id`]'s reader: `at` bytes read so far, never past `end`
+/// (where the checksum starts).
+struct IndexScan<R> {
+    index: R,
+    at: u64,
+    end: u64,
+}
+
+impl<R: io::BufRead> IndexScan<R> {
+    /// Counts `n` more bytes; an error if they would go past `end`.
+    fn advance(&mut self, n: u64) -> Result<(), String> {
+        match self.at.checked_add(n) {
+            Some(at) if at <= self.end => {
+                self.at = at;
+                Ok(())
+            }
+            _ => Err(malformed_index()),
+        }
     }
-    Ok(None)
+
+    fn read(&mut self, into: &mut [u8]) -> Result<(), String> {
+        self.advance(into.len() as u64)?;
+        self.index
+            .read_exact(into)
+            .map_err(|e| format!("the worktree's index: {e}"))
+    }
+
+    fn bytes<const N: usize>(&mut self) -> Result<[u8; N], String> {
+        let mut bytes = [0; N];
+        self.read(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn skip(&mut self, n: u64) -> Result<(), String> {
+        self.advance(n)?;
+        let skipped = io::copy(&mut (&mut self.index).take(n), &mut io::sink())
+            .map_err(|e| format!("the worktree's index: {e}"))?;
+        if skipped != n {
+            return Err(malformed_index());
+        }
+        Ok(())
+    }
+
+    /// Skips a NUL-terminated name, without keeping it; its length, the NUL
+    /// included.
+    fn skip_name(&mut self) -> Result<u64, String> {
+        let mut n = 0;
+        loop {
+            let buf = self
+                .index
+                .fill_buf()
+                .map_err(|e| format!("the worktree's index: {e}"))?;
+            if buf.is_empty() {
+                return Err(malformed_index());
+            }
+            let (used, done) = match buf.iter().position(|&b| b == 0) {
+                Some(i) => (i + 1, true),
+                None => (buf.len(), false),
+            };
+            self.index.consume(used);
+            self.advance(used as u64)?;
+            n += used as u64;
+            if done {
+                return Ok(n);
+            }
+        }
+    }
 }
 
 /// One try of [`read_index`], in the private git folder `<tmp>/<name>`;
@@ -2064,22 +2141,24 @@ fn read_index_copy(
     let folder = MetaFolder::open(from)?;
     let index = git_dir.join("index");
     view.copy_within_budget(&folder, "index".as_ref(), &index, charged)?;
-    let copied = match fs::read(&index) {
-        Ok(bytes) => Some(bytes),
-        // No index: git reads none.
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("{}: {e}", index.display())),
-    };
     let hash_len = if view.object_format() == "sha256" {
         32
     } else {
         20
     };
-    if let Some(id) = copied
-        .map(|bytes| shared_index_id(&bytes, hash_len))
-        .transpose()?
-        .flatten()
-    {
+    let id = match fs::File::open(&index) {
+        Ok(file) => {
+            let len = file
+                .metadata()
+                .map_err(|e| format!("{}: {e}", index.display()))?
+                .len();
+            shared_index_id(io::BufReader::with_capacity(64 << 10, file), len, hash_len)?
+        }
+        // No index: git reads none.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", index.display())),
+    };
+    if let Some(id) = id {
         let shared = format!("sharedindex.{id}");
         view.copy_within_budget(&folder, shared.as_ref(), &git_dir.join(&shared), charged)?;
     }
