@@ -321,7 +321,7 @@ fn head(git: &Folder, len: usize, budget: &mut Budget) -> Result<String, String>
         return Err("its refs are in reftable format, which ClueDiff doesn't read".to_owned());
     }
     // `None`: `HEAD`.
-    let mut next: Option<String> = None;
+    let mut next: Option<Vec<u8>> = None;
     for _ in 0..MAX_SYMREFS {
         let content = match &next {
             None => read_small(git, "HEAD", budget)?,
@@ -334,7 +334,7 @@ fn head(git: &Folder, len: usize, budget: &mut Budget) -> Result<String, String>
                     // A packed ref is never symbolic.
                     None => {
                         return packed_ref(git, name, len, budget)?
-                            .ok_or_else(|| format!("its branch {name} has no commit"));
+                            .ok_or_else(|| format!("its branch {} has no commit", shown(name)));
                     }
                 }
             }
@@ -352,8 +352,8 @@ fn head(git: &Folder, len: usize, budget: &mut Budget) -> Result<String, String>
 #[derive(Debug, PartialEq, Eq)]
 enum Ref {
     Commit(String),
-    /// `ref: <name>`.
-    Symbolic(String),
+    /// `ref: <name>`: a ref name is bytes, as for git, not always UTF-8.
+    Symbolic(Vec<u8>),
 }
 
 /// `HEAD` or a loose ref file, as git reads one: a commit id, or `ref:`
@@ -361,17 +361,18 @@ enum Ref {
 #[cfg(unix)]
 fn parse_ref(bytes: &[u8], len: usize) -> Result<Ref, String> {
     let bad = || "its HEAD or branch is neither a commit id nor a ref".to_owned();
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| bad())?
-        .trim_ascii_end();
-    if let Some(name) = text.strip_prefix("ref:") {
-        let name = name.trim_start_matches([' ', '\t']);
+    let text = bytes.trim_ascii_end();
+    if let Some(mut name) = text.strip_prefix(b"ref:") {
+        while let [b' ' | b'\t', rest @ ..] = name {
+            name = rest;
+        }
         return if is_ref_name(name) {
-            Ok(Ref::Symbolic(name.to_owned()))
+            Ok(Ref::Symbolic(name.to_vec()))
         } else {
             Err(bad())
         };
     }
+    let text = std::str::from_utf8(text).map_err(|_| bad())?;
     commit_id(text, len).map(Ref::Commit).ok_or_else(bad)
 }
 
@@ -383,32 +384,46 @@ fn commit_id(text: &str, len: usize) -> Option<String> {
         .then(|| text.to_ascii_lowercase())
 }
 
-/// A ref name below `refs/` that is safe to look up part by part: as git's
-/// rules (`git check-ref-format`), so no part is empty, `.` or `..`.
+/// A ref name below `refs/` that git accepts, checked as bytes as git does
+/// (`check_refname_format` in git 2.54's `refs.c`, no options): each part
+/// as [`is_ref_part`], and the whole name not ending with `.` (a part may:
+/// `refs/heads/a./b`). Bytes outside ASCII are accepted, as by git, so a
+/// name isn't always UTF-8. No part is empty, `.` or `..`, so the name is
+/// safe to look up part by part.
 #[cfg(unix)]
-fn is_ref_name(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("refs/") else {
-        return false;
-    };
-    !name.contains("..")
-        && !name.contains("@{")
-        && rest.split('/').all(|part| {
-            !part.is_empty()
-                && !part.starts_with('.')
-                && !part.ends_with('.')
-                && !part.ends_with(".lock")
-                && part
-                    .bytes()
-                    .all(|b| b > b' ' && b != 0x7f && !b" ~^:?*[\\".contains(&b))
-        })
+fn is_ref_name(name: &[u8]) -> bool {
+    name.starts_with(b"refs/")
+        && !name.ends_with(b".")
+        && name.split(|b| *b == b'/').all(is_ref_part)
+}
+
+/// A part of a ref name as git's `check_refname_component`: not empty, not
+/// starting with `.` or ending with `.lock`, without `..` or `@{`, and
+/// without an ASCII control character, space, `~ ^ : ? * [` or `\`.
+#[cfg(unix)]
+fn is_ref_part(part: &[u8]) -> bool {
+    !part.is_empty()
+        && !part.starts_with(b".")
+        && !part.ends_with(b".lock")
+        && !part.windows(2).any(|pair| pair == b".." || pair == b"@{")
+        && part
+            .iter()
+            .all(|&b| b > b' ' && b != 0x7f && !b"~^:?*[\\".contains(&b))
+}
+
+/// A ref name for a message: bytes that aren't UTF-8 replaced.
+#[cfg(unix)]
+fn shown(name: &[u8]) -> std::borrow::Cow<'_, str> {
+    String::from_utf8_lossy(name)
 }
 
 /// The content of the loose ref `name` (checked by [`is_ref_name`]) in
 /// `git`, its folders opened one by one; `None` when there is none (git
 /// then looks in `packed-refs`).
 #[cfg(unix)]
-fn loose_ref(git: &Folder, name: &str, budget: &mut Budget) -> Result<Option<Vec<u8>>, String> {
-    let parts: Vec<&str> = name.split('/').collect();
+fn loose_ref(git: &Folder, name: &[u8], budget: &mut Budget) -> Result<Option<Vec<u8>>, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let parts: Vec<&OsStr> = name.split(|b| *b == b'/').map(OsStr::from_bytes).collect();
     let (last, folders) = parts.split_last().ok_or("empty ref name")?;
     let mut folder: Option<Folder> = None;
     for part in folders {
@@ -419,7 +434,7 @@ fn loose_ref(git: &Folder, name: &str, budget: &mut Budget) -> Result<Option<Vec
             None | Some(Kind::File) => return Ok(None),
             Some(Kind::Symlink | Kind::Other) => return Err(not_followed(name)),
         }
-        folder = Some(here.folder(OsStr::new(part)).map_err(|e| e.to_string())?);
+        folder = Some(here.folder(part).map_err(|e| e.to_string())?);
     }
     let here = folder.as_ref().unwrap_or(git);
     match kind(here, last)? {
@@ -430,8 +445,11 @@ fn loose_ref(git: &Folder, name: &str, budget: &mut Budget) -> Result<Option<Vec
 }
 
 #[cfg(unix)]
-fn not_followed(name: &str) -> String {
-    format!("its ref {name} goes through a symlink or special file")
+fn not_followed(name: &[u8]) -> String {
+    format!(
+        "its ref {} goes through a symlink or special file",
+        shown(name)
+    )
 }
 
 /// The commit that `packed-refs` in `git` lists for `name`, if any. Read a
@@ -439,7 +457,7 @@ fn not_followed(name: &str) -> String {
 #[cfg(unix)]
 fn packed_ref(
     git: &Folder,
-    name: &str,
+    name: &[u8],
     len: usize,
     budget: &mut Budget,
 ) -> Result<Option<String>, String> {
@@ -466,7 +484,11 @@ fn packed_ref(
 /// git searches a file marked sorted by halves and sorts any other, so in
 /// a file out of order it may find another record than a read from the top.
 #[cfg(unix)]
-fn find_packed(mut reader: impl BufRead, name: &str, len: usize) -> Result<Option<String>, String> {
+fn find_packed(
+    mut reader: impl BufRead,
+    name: &[u8],
+    len: usize,
+) -> Result<Option<String>, String> {
     let unexpected = || "its packed-refs has an unexpected line".to_owned();
     let mut read = 0u64;
     let mut line = Vec::new();
@@ -506,21 +528,21 @@ fn find_packed(mut reader: impl BufRead, name: &str, len: usize) -> Result<Optio
             Some(space) => (&text[..space], &text[space + 1..]),
             None => return Err(unexpected()),
         };
-        let refname = std::str::from_utf8(refname).map_err(|_| unexpected())?;
         if !is_hex(oid, len) || !is_ref_name(refname) {
             return Err(unexpected());
         }
-        if !previous.is_empty() && previous.as_slice() >= refname.as_bytes() {
+        // Bytewise, as git sorts and compares ref names.
+        if !previous.is_empty() && previous.as_slice() >= refname {
             return Err("its packed-refs isn't sorted as git writes it".to_owned());
         }
         if refname == name {
             let oid = std::str::from_utf8(oid).map_err(|_| unexpected())?;
             let commit = commit_id(oid, len)
-                .ok_or_else(|| format!("its packed-refs has no commit id for {name}"))?;
+                .ok_or_else(|| format!("its packed-refs has no commit id for {}", shown(name)))?;
             found = Some(commit);
         }
         previous.clear();
-        previous.extend_from_slice(refname.as_bytes());
+        previous.extend_from_slice(refname);
         after_record = true;
     }
 }
@@ -535,8 +557,8 @@ fn is_hex(bytes: &[u8], len: usize) -> bool {
 /// What `name` in `folder` is, without following a symlink; `None` when
 /// nothing is there.
 #[cfg(unix)]
-fn kind(folder: &Folder, name: &str) -> Result<Option<Kind>, String> {
-    match folder.stat(OsStr::new(name)) {
+fn kind(folder: &Folder, name: impl AsRef<OsStr>) -> Result<Option<Kind>, String> {
+    match folder.stat(name.as_ref()) {
         Ok(stat) => Ok(Some(stat.kind)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
@@ -551,13 +573,16 @@ fn exists(folder: &Folder, name: &str) -> Result<bool, String> {
 /// The regular file `name` in `folder`, at most [`MAX_SMALL`] bytes, read
 /// through `budget` (see [`Metered`]).
 #[cfg(unix)]
-fn read_small(folder: &Folder, name: &str, budget: &mut Budget) -> Result<Vec<u8>, String> {
-    let file = folder
-        .open_file(OsStr::new(name))
-        .map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => format!("it has no {name}"),
-            _ => e.to_string(),
-        })?;
+fn read_small(
+    folder: &Folder,
+    name: impl AsRef<OsStr>,
+    budget: &mut Budget,
+) -> Result<Vec<u8>, String> {
+    let name = name.as_ref();
+    let file = folder.open_file(name).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => format!("it has no {}", name.display()),
+        _ => e.to_string(),
+    })?;
     let mut bytes = Vec::new();
     Metered {
         inner: file,
@@ -567,7 +592,7 @@ fn read_small(folder: &Folder, name: &str, budget: &mut Budget) -> Result<Vec<u8
     .read_to_end(&mut bytes)
     .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_SMALL {
-        return Err(format!("its {name} is too large"));
+        return Err(format!("its {} is too large", name.display()));
     }
     Ok(bytes)
 }
@@ -591,12 +616,67 @@ mod tests {
         );
         assert_eq!(
             parse_ref(b"ref: refs/heads/main\n", 40),
-            Ok(Ref::Symbolic("refs/heads/main".to_owned()))
+            Ok(Ref::Symbolic(b"refs/heads/main".to_vec()))
         );
         assert_eq!(
             parse_ref(b"ref:refs/heads/x", 40),
-            Ok(Ref::Symbolic("refs/heads/x".to_owned()))
+            Ok(Ref::Symbolic(b"refs/heads/x".to_vec()))
         );
+    }
+
+    /// Ref names git accepts (`git check-ref-format`, git 2.54): a part
+    /// may end with `.` or hold `@` and bytes that aren't UTF-8.
+    #[test]
+    fn accepts_ref_names_git_accepts() {
+        for name in [
+            &b"refs/heads/main"[..],
+            b"refs/heads/a./b",
+            b"refs/heads/a.b",
+            b"refs/heads/a@b",
+            b"refs/heads/@",
+            b"refs/heads/\xff\xfe",
+            "refs/heads/caf\u{e9}".as_bytes(),
+        ] {
+            assert!(is_ref_name(name), "{}", shown(name));
+            let mut file = b"ref: ".to_vec();
+            file.extend_from_slice(name);
+            file.push(b'\n');
+            assert_eq!(parse_ref(&file, 40), Ok(Ref::Symbolic(name.to_vec())));
+        }
+    }
+
+    /// Ref names git refuses, as `git check-ref-format` does.
+    #[test]
+    fn refuses_ref_names_git_refuses() {
+        for name in [
+            &b"refs/heads/a/b."[..],
+            b"refs/heads/a.",
+            b"refs/heads/x/",
+            b"refs/heads//x",
+            b"refs/heads/.x",
+            b"refs/heads/a/.",
+            b"refs/heads/a..b",
+            b"refs/heads/a.lock",
+            b"refs/heads/x.lock/y",
+            b"refs/heads/a@{b",
+            b"refs/heads/a b",
+            b"refs/heads/a\tb",
+            b"refs/heads/a\x7fb",
+            b"refs/heads/a\0b",
+            b"refs/heads/a~b",
+            b"refs/heads/a^b",
+            b"refs/heads/a:b",
+            b"refs/heads/a?b",
+            b"refs/heads/a*b",
+            b"refs/heads/a[b",
+            b"refs/heads/a\\b",
+            b"refs/",
+            b"refs",
+            b"HEAD",
+            b"@",
+        ] {
+            assert!(!is_ref_name(name), "{}", shown(name));
+        }
     }
 
     /// A short, long, all-zero or garbled id and ref names that would lead
@@ -675,11 +755,11 @@ mod tests {
     }
 
     /// `name` looked up in a `packed-refs` holding `content`.
-    fn packed(content: &str, name: &str) -> Result<Option<String>, String> {
+    fn packed(content: impl AsRef<[u8]>, name: &str) -> Result<Option<String>, String> {
         let tmp = crate::git::temp::TempDir::new("cluediff-packed").unwrap();
         std::fs::write(tmp.path().join("packed-refs"), content).unwrap();
         let git = Folder::open(tmp.path()).unwrap();
-        packed_ref(&git, name, 40, &mut Budget::new())
+        packed_ref(&git, name.as_bytes(), 40, &mut Budget::new())
     }
 
     const HEADER: &str = "# pack-refs with: peeled fully-peeled sorted \n";
@@ -697,6 +777,29 @@ mod tests {
         assert_eq!(packed(&bare, "refs/heads/main"), Ok(Some(a)));
         assert_eq!(packed(HEADER, "refs/heads/main"), Ok(None));
         assert_eq!(packed("", "refs/heads/main"), Ok(None));
+    }
+
+    /// Names git accepts never make the file unreadable, also when they
+    /// aren't UTF-8; they are sorted bytewise, as git sorts them.
+    #[test]
+    fn reads_packed_refs_with_any_name_git_accepts() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let mut file = format!("{HEADER}{b} refs/heads/a./b\n{a} refs/heads/main\n").into_bytes();
+        file.extend_from_slice(format!("{b} refs/heads/").as_bytes());
+        file.extend_from_slice(b"\xff\xfe\n");
+        assert_eq!(packed(&file, "refs/heads/main"), Ok(Some(a)));
+        assert_eq!(packed(&file, "refs/heads/a./b"), Ok(Some(b.clone())));
+        let found = packed_ref_bytes(&file, b"refs/heads/\xff\xfe");
+        assert_eq!(found, Ok(Some(b)));
+    }
+
+    /// The bytes name `name` looked up in a `packed-refs` holding `content`.
+    fn packed_ref_bytes(content: &[u8], name: &[u8]) -> Result<Option<String>, String> {
+        let metered = Metered {
+            inner: content,
+            budget: &mut Budget::new(),
+        };
+        find_packed(BufReader::new(metered), name, 40)
     }
 
     /// Any line git would refuse makes the file unreadable, even after the
@@ -741,7 +844,7 @@ mod tests {
         };
         find_packed(
             BufReader::new(metered.take(MAX_PACKED_REFS + 1)),
-            "refs/heads/main",
+            b"refs/heads/main",
             40,
         )
     }

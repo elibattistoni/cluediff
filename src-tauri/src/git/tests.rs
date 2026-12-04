@@ -2230,6 +2230,41 @@ fn a_submodule_on_a_branch_is_read_from_loose_and_packed_refs() {
     assert_eq!(new(), subproject(&w.first));
 }
 
+/// Every ref name git accepts, also one with a part ending in `.` or one
+/// that isn't UTF-8, is read from `packed-refs`: such a name never makes
+/// another branch unreadable, and `HEAD` can name one.
+#[cfg(unix)]
+#[test]
+fn a_submodule_reads_packed_refs_with_any_name_git_accepts() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    let lib = s.repo.join("lib");
+    let git = s.repo.join(".git/modules/lib");
+    setup_git(&lib, &["checkout", "-q", "-B", "main", &w.first]);
+    setup_git(&lib, &["pack-refs", "--all"]);
+    let mut packed = format!(
+        "# pack-refs with: peeled fully-peeled sorted \n\
+         {second} refs/heads/a./b\n\
+         {first} refs/heads/main\n\
+         {second} refs/heads/",
+        first = w.first,
+        second = w.second
+    )
+    .into_bytes();
+    packed.extend_from_slice(b"\xff\xfe\n");
+    fs::write(git.join("packed-refs"), &packed).unwrap();
+    let git_resolves = |name: &str| setup_git(&lib, &["rev-parse", "--verify", "-q", name]);
+    assert_eq!(git_resolves("main"), w.first, "sanity: git reads the file");
+    assert_eq!(git_resolves("a./b"), w.second, "sanity");
+    let new = || lib_preview(&s.repo, &s.repo).unwrap().new;
+    assert_eq!(main_vs(&s.repo, &s.repo), ["Modified lib"]);
+    assert_eq!(new(), subproject(&w.first));
+
+    write(&git.join("HEAD"), "ref: refs/heads/a./b\n");
+    assert_eq!(git_resolves("HEAD"), w.second, "sanity");
+    assert!(main_vs(&s.repo, &s.repo).is_empty());
+}
+
 /// Git reads at most 5 refs to resolve `HEAD`, `HEAD` itself and the ref
 /// holding the commit included (`SYMREF_MAXDEPTH`), whether that last ref
 /// is a loose file or in `packed-refs`: the deepest chain git accepts is
