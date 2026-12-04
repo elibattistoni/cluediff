@@ -483,22 +483,8 @@ fn read_opened(file: fs::File, path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Copies the regular file `name` of `from` to `to` (a new file), without
-/// following a symlink or waiting on a pipe. A missing file copies nothing.
-pub(crate) fn copy_regular(
-    from: &MetaFolder,
-    name: &std::ffi::OsStr,
-    to: &Path,
-) -> Result<(), String> {
-    let Some((mut file, _)) = from.open_regular(name)? else {
-        return Ok(());
-    };
-    let mut copy = fs::File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    io::copy(&mut file, &mut copy)
-        .map_err(|e| format!("{}: {e}", from.path().join(name).display()))?;
-    Ok(())
-}
-
-/// [`copy_regular`] within `budget`: the file counts, and so do its bytes.
+/// following a symlink or waiting on a pipe, within `budget`: the file
+/// counts, and so do its bytes. A missing file copies nothing.
 fn copy_capped(
     from: &MetaFolder,
     name: &std::ffi::OsStr,
@@ -1306,6 +1292,23 @@ impl View {
     /// error if it is gone.
     pub(crate) fn mark_in_use(&self) -> io::Result<()> {
         self.tmp.mark_in_use()
+    }
+
+    /// Copies the regular file `name` of `from` to `to` (a new file) within
+    /// the view's copy budget, which the file and its bytes count against:
+    /// for metadata a request copies after the view is built (e.g. a
+    /// worktree's index).
+    pub(crate) fn copy_within_budget(
+        &self,
+        from: &MetaFolder,
+        name: &std::ffi::OsStr,
+        to: &Path,
+    ) -> Result<(), String> {
+        let mut budget = self
+            .budget
+            .lock()
+            .map_err(|_| "the view's copy budget is unusable".to_owned())?;
+        copy_capped(from, name, to, &mut budget)
     }
 
     /// True when the view's folder no longer exists.

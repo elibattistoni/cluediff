@@ -47,9 +47,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 use submodule::CheckedOut;
 use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
-use view::{
-    Budget, Location, MetaFolder, Repo, View, copy_regular, git_arg, git_text, is_network_path,
-};
+use view::{Budget, Location, MetaFolder, Repo, View, git_arg, git_text, is_network_path};
 
 /// Timeout for one of a snapshot's or a diff's longer git calls (e.g.
 /// hashing every new file at once). The request's deadline (see
@@ -1566,7 +1564,7 @@ fn snapshot(view: &View, wt: &Repo) -> Result<Resolved, String> {
     let mut unreadable = HashMap::new();
     let mut submodule_budget = submodule::Budget::new();
 
-    let cached = read_index(&wt.location.git_dir, view.object_format(), tmp.path())?;
+    let cached = read_index(view, &wt.location.git_dir, tmp.path())?;
     let mut tracked = Vec::new();
     let mut sparse_dirs = Vec::new();
     for record in split_nul(&cached) {
@@ -1945,15 +1943,16 @@ fn check_ignore(
 /// git keeps it as it is. Its sparse folders are expanded from checked
 /// copies (see [`expand_sparse`]). Anything git writes to stderr fails the
 /// read. A split index's shared part is copied next to it, so the
-/// repository's copy is never touched. `from` is the worktree's git folder
+/// repository's copy is never touched. The copies count against the view's
+/// copy budget (see [`View::copy_within_budget`]), so a huge index can't
+/// fill the temporary folder. `from` is the worktree's git folder
 /// (canonical), opened without following a symlink and the index files read
-/// relative to it (see [`MetaFolder`]); `format` the repository's object
-/// format.
-fn read_index(from: &Path, format: &str, tmp: &Path) -> Result<Vec<u8>, String> {
+/// relative to it (see [`MetaFolder`]).
+fn read_index(view: &View, from: &Path, tmp: &Path) -> Result<Vec<u8>, String> {
     // Git may replace the index and remove an old shared part while it is
     // copied: one more try, from a new copy.
-    read_index_copy(from, format, tmp, "index-git")
-        .or_else(|_| read_index_copy(from, format, tmp, "index-git-2"))
+    read_index_copy(view, from, tmp, "index-git")
+        .or_else(|_| read_index_copy(view, from, tmp, "index-git-2"))
 }
 
 /// Most entries of a worktree's git folder listed to find the shared index:
@@ -1961,10 +1960,10 @@ fn read_index(from: &Path, format: &str, tmp: &Path) -> Result<Vec<u8>, String> 
 const MAX_GIT_FOLDER_ENTRIES: usize = 100_000;
 
 /// One try of [`read_index`], in the private git folder `<tmp>/<name>`.
-fn read_index_copy(from: &Path, format: &str, tmp: &Path, name: &str) -> Result<Vec<u8>, String> {
-    let git_dir = private_git_dir(format, tmp, name)?;
+fn read_index_copy(view: &View, from: &Path, tmp: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let git_dir = private_git_dir(view.object_format(), tmp, name)?;
     let folder = MetaFolder::open(from)?;
-    copy_regular(&folder, "index".as_ref(), &git_dir.join("index"))?;
+    view.copy_within_budget(&folder, "index".as_ref(), &git_dir.join("index"))?;
     let Some(names) = folder.list(MAX_GIT_FOLDER_ENTRIES)? else {
         return Err(format!("{}: too many entries", from.display()));
     };
@@ -1974,7 +1973,7 @@ fn read_index_copy(from: &Path, format: &str, tmp: &Path, name: &str) -> Result<
         // doesn't matter (git fails if it needed it).
         if shared.is_some_and(is_oid) {
             let copy = git_dir.join(&name);
-            if copy_regular(&folder, &name, &copy).is_err() {
+            if view.copy_within_budget(&folder, &name, &copy).is_err() {
                 let _ = fs::remove_file(&copy);
             }
         }

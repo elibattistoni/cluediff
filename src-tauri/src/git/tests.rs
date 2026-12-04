@@ -5268,6 +5268,8 @@ fn a_git_folder_swapped_for_a_link_is_never_read() {
         setup_git(&repo_dir, &["worktree", "add", "-q", "../agent"]);
         let (_, location) = locate_by(&repo_dir, far_deadline()).unwrap();
         let repo = Repo::at(location.clone(), far_deadline()).unwrap();
+        // Built before the swap: the index is copied within its budget.
+        let (_, view) = open(&repo_dir).unwrap();
         let (target, moved) = match swapped {
             ".git" => (repo_dir.join(".git"), root.join("moved-git")),
             _ => (root.join("above"), root.join("moved-above")),
@@ -5290,7 +5292,7 @@ fn a_git_folder_swapped_for_a_link_is_never_read() {
         assert!(listed_worktrees(&repo, far_deadline()).is_err());
         assert_none_opened(&watched, &what("worktree list"));
         let private = TempDir::new("cluediff-test").unwrap();
-        assert!(read_index(&location.common, "sha1", private.path()).is_err());
+        assert!(read_index(&view, &location.common, private.path()).is_err());
         assert_none_opened(&watched, &what("index"));
     }
 }
@@ -6331,6 +6333,40 @@ fn a_comparison_stuck_on_the_disk_is_given_up_at_its_deadline() {
         assert!(Instant::now() < until, "the permit was never given back");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// The worktree's index is copied within the view's copy budget: one byte
+/// too many is refused, exactly enough is read and counted.
+#[test]
+fn the_index_copy_counts_against_the_copy_budget() {
+    let s = sample();
+    let (repo, view) = open(&s.repo).unwrap();
+    let used = view.bytes_used();
+    let agent = find_worktree(&repo, &git_path(&s.agent)).unwrap();
+    let git_dir = &agent.location.git_dir;
+    let index_len = fs::metadata(git_dir.join("index")).unwrap().len();
+
+    let short = View::of(
+        &repo,
+        Budget::limited(1000, used + index_len - 1, far_deadline()),
+    )
+    .unwrap();
+    let private = TempDir::new("cluediff-test").unwrap();
+    let err = read_index(&short, git_dir, private.path()).unwrap_err();
+    assert!(err.contains("too large to copy"), "{err}");
+
+    let enough = View::of(
+        &repo,
+        Budget::limited(1000, used + index_len, far_deadline()),
+    )
+    .unwrap();
+    let private = TempDir::new("cluediff-test").unwrap();
+    assert!(
+        !read_index(&enough, git_dir, private.path())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(enough.bytes_used(), used + index_len);
 }
 
 /// Past the request's deadline, the worktree's own reads stop: lookups,
