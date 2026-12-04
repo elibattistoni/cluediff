@@ -318,24 +318,35 @@ Decisions:
   config the agent controls (`core.fsmonitor` starts a program), so git never runs in a
   submodule and ClueDiff reads only the commit id itself (`src-tauri/src/git/submodule.rs`),
   never the submodule's files. The submodule's `.git` is a folder (older layout) or a
-  file `gitdir: <path>`; the path, taken as text (`..` removes the part before it), must
-  lead inside the `modules` folder of the git folder of the worktree being read:
-  `<common>/modules/…` for the main worktree, `<common>/worktrees/<id>/modules/…` for a
-  linked one (checked with git 2.54; a nested submodule's is `modules/a/modules/b`). Every
-  folder on the way is opened through handles, one part at a time from `/`, never
-  following a symlink; every file must be a regular file with one name (never a FIFO)
-  and is read only up to 16 KiB (`packed-refs`: 64 MiB, a line at a time). `HEAD` must
-  hold a full commit id of the repository's object format (detached, the usual case
-  after `git submodule update`) or `ref: refs/…`, found as a loose ref file or in
-  `packed-refs` in that git folder. When the commit can't be read that way (a symlink, a
-  pointer elsewhere, e.g. a custom `submodule.<name>.gitdir` outside `modules`, reftable
-  refs, a branch without a commit, an oversized or unexpected file), it is never taken
-  from the index, which would hide a move: the submodule shows as changed (under a random
-  id) and its preview says why. A submodule folder without `.git` (not initialized) is
-  unchanged, as in `git diff`; a missing folder is deleted; a file or symlink in its
-  place is a type change. On Windows the reader isn't available yet (no `openat` in
-  Rust's standard library): an initialized submodule always shows as changed, with that
-  reason.
+  file `gitdir: <path>`; the path must lead inside the `modules` folder of the git
+  folder of the worktree being read: `<common>/modules/…` for the main worktree,
+  `<common>/worktrees/<id>/modules/…` for a linked one (checked with git 2.54; a nested
+  submodule's is `modules/a/modules/b`). `..` is accepted only at the start of a relative
+  path, as git writes it (`../.git/modules/lib`): git resolves the path on disk, so a
+  `..` after a folder name (`a/../`) goes back up from wherever `a` leads, e.g. a
+  symlink's target; such a path, and any `.`, is refused. Every folder on the way is
+  opened through handles, one part at a time from `/`, never following a symlink; every
+  file must be a regular file with one name (never a FIFO) and is read only up to 16 KiB
+  (`packed-refs`: 64 MiB, a line at a time), and all the files read for one comparison
+  side's submodules together only up to 64 MiB. `HEAD` must hold a full commit id of the
+  repository's object format (detached, the usual case after `git submodule update`) or
+  `ref: refs/…`, found as a loose ref file or in `packed-refs` in that git folder, with
+  at most 5 refs read, `HEAD` included, as git. `packed-refs` must be exactly in the form
+  git writes (`refs/packed-backend.c`): the `# pack-refs with:` header only as the first
+  line, every record `<full object id> <valid ref name>`, a peeled `^<id>` line only
+  right after a record, refs in ascending order, and a line break at the end; any other
+  line makes it unreadable, even after the ref was found. When the commit can't be read
+  that way (a symlink, a pointer elsewhere, e.g. a custom `submodule.<name>.gitdir`
+  outside `modules`, reftable refs, a branch without a commit, an oversized or
+  unexpected file), it is never taken from the index, which would hide a move: the
+  submodule shows as changed (under a random id) and its preview says why. A submodule
+  folder without `.git` (not initialized) is unchanged, as in `git diff`; a missing
+  folder is deleted; a file or symlink in its place is a type change. With
+  `core.ignoreCase` (macOS, Windows), a folder renamed only in letter case (`lib` to
+  `LIB`) is still the submodule for git but is never read under the other spelling: it
+  shows as changed, and its preview names that spelling. On Windows the reader isn't
+  available yet (no `openat` in Rust's standard library): an initialized submodule
+  always shows as changed, with that reason.
 - **The file list never reads the repository's object store.** Git doesn't check that an
   object's content matches its id when it reads it, an object store can hold two objects
   under one id (e.g. one loose, one in a pack), and git looks in the repository's store
@@ -555,8 +566,9 @@ The git core is a prototype:
   checked-out commit isn't read there yet (see "A submodule shows the commit it has
   checked out").
 - A submodule whose git folder isn't inside the worktree's `modules` folder (e.g. a
-  custom `submodule.<name>.gitdir`), or that git can read only by following a symlink,
-  shows as changed with the reason, even if it didn't move.
+  custom `submodule.<name>.gitdir`), whose `.git` path has a `..` after a folder name,
+  that git can read only by following a symlink, or whose folder was renamed only in
+  letter case, shows as changed with the reason, even if it didn't move.
 - On macOS, with `core.precomposeUnicode=true` left on for a volume that keeps Unicode
   forms apart (e.g. a repository moved there), an untracked file whose name the disk
   keeps decomposed isn't listed.
