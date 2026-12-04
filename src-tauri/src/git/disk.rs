@@ -364,8 +364,8 @@ impl OpenWorktree {
 /// looked up at the moment it is used, without following a symlink, so a
 /// part swapped for a symlink fails instead of leading elsewhere, and a
 /// folder moved after it was opened still only reaches what it holds. Used
-/// for the repository's object store (see `view.rs`); fit for any git
-/// metadata folder.
+/// for every git metadata folder ClueDiff reads (see `MetaFolder` in
+/// `view.rs`) and for the object store it links.
 #[cfg(unix)]
 pub(super) struct Folder {
     path: PathBuf,
@@ -391,6 +391,12 @@ impl Folder {
     /// does, so the folder they give is for looking up names in it (e.g.
     /// with [`Folder::folder`]), not for listing it.
     pub(super) fn open_without_links(path: &Path) -> io::Result<Self> {
+        Self::walk(path, |_| Ok(()))
+    }
+
+    /// [`Folder::open_without_links`], calling `each` with every folder on
+    /// the way, `/` and the last one included.
+    fn walk(path: &Path, mut each: impl FnMut(&Folder) -> io::Result<()>) -> io::Result<Self> {
         use std::path::Component;
         let refused = || with_path(path, io::ErrorKind::InvalidInput.into());
         let mut parts = path.components();
@@ -398,6 +404,7 @@ impl Folder {
             return Err(refused());
         }
         let mut folder = Self::open(Path::new("/"))?;
+        each(&folder)?;
         for part in parts {
             let Component::Normal(name) = part else {
                 return Err(refused());
@@ -405,8 +412,94 @@ impl Folder {
             let path = folder.path.join(name);
             let fd = sys::search_folder_at(&folder.fd, name).map_err(|e| with_path(&path, e))?;
             folder = Self { path, fd };
+            each(&folder)?;
         }
         Ok(folder)
+    }
+
+    /// True when the absolute path `path`, which an agent may have written
+    /// (a worktree's `gitdir:`, a `commondir`), leads to this folder; false
+    /// when it leads elsewhere or can't be followed as below. Nothing at
+    /// `path` is opened for reading, and no symlink on it is followed.
+    ///
+    /// The path is walked as the system walks it, one part at a time from
+    /// `/`, with each folder opened for lookups relative to the one before
+    /// and without following a symlink: a symlink anywhere on the path means
+    /// false, even one leading to this very folder (git would follow it;
+    /// ClueDiff refuses). `.` is skipped, and `..` is the parent of the
+    /// folder reached so far, opened relative to its handle (`..` is never
+    /// a symlink): the physical parent, as the system takes it. With no
+    /// symlink on the way, that is also where git's own resolution of the
+    /// path ends, so relative pointers (`gitdir: ../repo/.git/worktrees/x`,
+    /// as `worktree.useRelativePaths` writes it, joined to its `base`) keep
+    /// working. Taking `..` lexically instead would not do: `a/link/..` is
+    /// `a` as text but the link target's parent for git. The parts are
+    /// compared by disk and file id, not by name, so a name that differs
+    /// only in case on a case-insensitive disk still matches.
+    ///
+    /// The walk stays on the approved paths: the canonical folder `base`
+    /// the pointer is relative to (the worktree, or the folder holding
+    /// `commondir`), this folder (opened at its canonical path), and the
+    /// folders above each. Each part is looked up (`fstatat`, not followed)
+    /// before it is opened, and only a folder whose disk and file id is one
+    /// of those is opened (then checked to be that same folder, in case it
+    /// was swapped in between). It stops (false) at the first part off
+    /// them, so names are only ever looked up in those folders, and a
+    /// folder the agent named is never opened nor looked into, where that
+    /// alone can have effects (an automount such as `/net/<host>/…` mounts a
+    /// share, a hung network mount blocks the check). Git writes these
+    /// pointers from the real paths, which always stay on them, unless it
+    /// was given another spelling of the same folder as an explicit
+    /// `--git-dir` (macOS: `/System/Volumes/Data/…`): that one is refused
+    /// (see the README's worktree point).
+    pub(super) fn reached_by(&self, path: &Path, base: &Path) -> io::Result<bool> {
+        use std::path::Component;
+        let mut approved = Vec::new();
+        for path in [base, self.path.as_path()] {
+            Self::walk(path, |folder| {
+                approved.push(folder.id()?);
+                Ok(())
+            })?;
+        }
+        let mut parts = path.components();
+        if parts.next() != Some(Component::RootDir) {
+            return Ok(false);
+        }
+        let mut folder = Self::open(Path::new("/"))?;
+        for part in parts {
+            let name = match part {
+                Component::CurDir => continue,
+                Component::ParentDir => std::ffi::OsStr::new(".."),
+                Component::Normal(name) => name,
+                Component::RootDir | Component::Prefix(_) => return Ok(false),
+            };
+            let path = folder.path.join(name);
+            // Looked up first, without following a symlink: only an approved
+            // folder is ever opened.
+            #[cfg(test)]
+            walked(Step::Look, &path);
+            let found = match sys::stat_at(&folder.fd, name) {
+                Ok(found) => found,
+                Err(e) if is_gone(&e) => return Ok(false),
+                Err(e) => return Err(with_path(&path, e)),
+            };
+            if found.kind != Kind::Folder || !approved.contains(&found.id) {
+                return Ok(false);
+            }
+            #[cfg(test)]
+            walked(Step::Open, &path);
+            folder = match sys::search_folder_at(&folder.fd, name) {
+                Ok(fd) => Self { path, fd },
+                // Swapped since for nothing, a symlink or not a folder.
+                Err(e) if is_gone(&e) => return Ok(false),
+                Err(e) => return Err(with_path(&path, e)),
+            };
+            // Swapped since for another folder.
+            if folder.id()? != found.id {
+                return Ok(false);
+            }
+        }
+        Ok(folder.id()? == self.id()?)
     }
 
     /// The path the folder was opened at (for messages).
@@ -438,6 +531,22 @@ impl Folder {
     /// What `name` is, without following a symlink.
     pub(super) fn stat(&self, name: &std::ffi::OsStr) -> io::Result<Stat> {
         sys::stat_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
+    }
+
+    /// The entry `name`, opened for reading without following a symlink or
+    /// waiting on a FIFO: check what it is on the handle.
+    pub(super) fn open_file(&self, name: &std::ffi::OsStr) -> io::Result<File> {
+        sys::open_file_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
+    }
+
+    /// True when both handles are the same folder (disk and file id).
+    pub(super) fn same_as(&self, other: &Folder) -> io::Result<bool> {
+        Ok(self.id()? == other.id()?)
+    }
+
+    fn id(&self) -> io::Result<FileId> {
+        let file = File::from(self.fd.try_clone()?);
+        Ok(FileId::of(&file.metadata()?))
     }
 
     /// Gives the entry `name` of this folder a second name, the same, in
@@ -475,6 +584,34 @@ impl Folder {
     pub(super) fn lacks_hard_links(&self) -> io::Result<bool> {
         sys::lacks_hard_links(&self.fd).map_err(|e| with_path(&self.path, e))
     }
+}
+
+/// Tests: a step of [`Folder::reached_by`]'s walk.
+#[cfg(all(test, unix))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// A name looked up, not followed.
+    Look,
+    /// A folder opened, just before the open.
+    Open,
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    /// Tests: called on this thread with each step of
+    /// [`Folder::reached_by`]'s walk.
+    #[allow(clippy::type_complexity)]
+    static WALKED: std::cell::RefCell<Option<Box<dyn FnMut(Step, &Path)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(test, unix))]
+fn walked(step: Step, path: &Path) {
+    WALKED.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook(step, path);
+        }
+    });
 }
 
 /// `e`, with `path` in its message.
@@ -936,5 +1073,89 @@ mod sys {
         unsafe {
             *libc::__errno_location() = value;
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::git::temp::TempDir;
+    use std::fs;
+
+    /// A canonical temp folder holding the worktree `wt`, the record
+    /// `repo/x` and `off`, a folder off both paths, with `off/x`.
+    fn sample() -> (TempDir, PathBuf) {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        for dir in ["wt", "repo/x", "off/x"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        (tmp, root)
+    }
+
+    /// `record.reached_by(pointer, base)`, with every step of its walk.
+    fn walk(
+        record: &Folder,
+        pointer: &Path,
+        base: &Path,
+        mut also: impl FnMut(Step, &Path) + 'static,
+    ) -> (bool, Vec<(Step, PathBuf)>) {
+        let steps = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = steps.clone();
+        WALKED.set(Some(Box::new(move |step, path| {
+            seen.borrow_mut().push((step, path.to_path_buf()));
+            also(step, path);
+        })));
+        let reached = record.reached_by(pointer, base);
+        WALKED.set(None);
+        let steps = steps.borrow().clone();
+        (reached.unwrap(), steps)
+    }
+
+    /// A pointer through a folder off the approved paths (`off/..`) stops
+    /// at that folder: it is looked up, never opened, and nothing is looked
+    /// up inside it. The same record by its own path is reached.
+    #[test]
+    fn a_pointer_walk_never_opens_a_folder_off_the_approved_paths() {
+        let (_tmp, root) = sample();
+        let record = Folder::open(&root.join("repo/x")).unwrap();
+        let (base, off) = (root.join("wt"), root.join("off"));
+        let (reached, steps) = walk(&record, &off.join("../repo/x"), &base, |_, _| {});
+        assert!(!reached);
+        assert!(steps.contains(&(Step::Look, off.clone())), "{steps:?}");
+        assert!(!steps.contains(&(Step::Open, off.clone())), "{steps:?}");
+        assert!(
+            !steps
+                .iter()
+                .any(|(_, path)| path.starts_with(off.join("..")))
+        );
+
+        let (reached, steps) = walk(&record, &root.join("repo/x"), &base, |_, _| {});
+        assert!(reached, "{steps:?}");
+        assert!(steps.contains(&(Step::Open, root.join("repo/x"))));
+    }
+
+    /// An approved folder swapped for another between its lookup and its
+    /// open is caught on the opened handle: nothing is looked up inside the
+    /// folder swapped in.
+    #[test]
+    fn a_pointer_walk_stops_at_a_folder_swapped_after_its_lookup() {
+        let (_tmp, root) = sample();
+        let record = Folder::open(&root.join("repo/x")).unwrap();
+        let repo = root.join("repo");
+        let swapped = repo.clone();
+        let (reached, steps) = walk(
+            &record,
+            &repo.join("x"),
+            &root.join("wt"),
+            move |step, path| {
+                if (step, path) == (Step::Open, swapped.as_path()) {
+                    fs::rename(&swapped, swapped.with_file_name("moved")).unwrap();
+                    fs::create_dir_all(swapped.join("x")).unwrap();
+                }
+            },
+        );
+        assert!(!reached);
+        assert!(!steps.contains(&(Step::Look, repo.join("x"))), "{steps:?}");
     }
 }
