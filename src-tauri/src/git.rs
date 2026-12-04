@@ -2267,12 +2267,16 @@ fn add_submodule(
     Ok(SubmoduleAs::Added)
 }
 
-/// The git path of what is on disk at `path` spelled with other letter
+/// The git path of the folder on disk at `path` spelled with other letter
 /// case (ASCII, as git's `core.ignoreCase` and the untracked walk fold it),
-/// if anything: on a case-insensitive volume git finds a submodule folder
+/// if any: on a case-insensitive volume git finds a submodule folder
 /// renamed `Sub` to `sub` under its old name, and the untracked walk leaves
-/// `sub` out, as the submodule. Only the folders' listings are read, never
-/// what is found.
+/// `sub` out, as the submodule. Only a single match counts: exactly one
+/// entry of each folder's listing folds to that part of `path`, and the
+/// last is a folder itself, not a file or a symlink (never followed).
+/// Otherwise `None`: the submodule is deleted, as git sees it on a volume
+/// that keeps such names apart. Only the folders' listings and the last
+/// entry's type are read, never what is in it.
 fn other_case_on_disk(
     disk: &mut OpenWorktree,
     path: &[u8],
@@ -2285,13 +2289,11 @@ fn other_case_on_disk(
         let Some(names) = listing(disk, &mut lookups.listings, &native)? else {
             return Ok(None);
         };
-        let mut matches: Vec<(Vec<u8>, &OsString)> = names
+        let mut matches = names
             .iter()
             .filter_map(|name| Some((git_name(name, checkout)?, name)))
-            .filter(|(git, _)| git.eq_ignore_ascii_case(part))
-            .collect();
-        matches.sort();
-        let Some((git, name)) = matches.into_iter().next() else {
+            .filter(|(git, _)| git.eq_ignore_ascii_case(part));
+        let (Some((git, name)), None) = (matches.next(), matches.next()) else {
             return Ok(None);
         };
         if !found.is_empty() {
@@ -2299,6 +2301,12 @@ fn other_case_on_disk(
         }
         found.extend_from_slice(&git);
         native.push(name);
+    }
+    if !disk
+        .stat(&native)?
+        .is_some_and(|stat| stat.kind == Kind::Folder)
+    {
+        return Ok(None);
     }
     Ok((found != path).then_some(found))
 }

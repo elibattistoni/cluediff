@@ -2031,6 +2031,61 @@ fn a_submodule_folder_renamed_in_letter_case_shows_why() {
     assert!(err.contains("differs in letter case (`LIB`)"), "{err}");
 }
 
+/// With `core.ignoreCase`, only a folder is taken for a submodule folder
+/// renamed in letter case: a file `LIB`, or a symlink `LIB` to a folder
+/// (never followed), in place of the submodule `lib` is not, so the
+/// submodule shows as deleted, without the letter-case reason. (On a
+/// case-insensitive volume git opens `LIB` as `lib` and shows a type
+/// change; ClueDiff never reads an entry under another spelling.)
+#[test]
+fn a_file_in_other_letter_case_is_not_the_submodule_folder() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    setup_git(&s.repo, &["config", "core.ignoreCase", "true"]);
+    let elsewhere = s.repo.parent().unwrap().join("elsewhere");
+    fs::rename(s.repo.join("lib"), &elsewhere).unwrap();
+    let deleted = |what: &str| {
+        let found = main_vs(&s.repo, &s.repo);
+        assert!(
+            found.contains(&"Deleted lib".to_owned()),
+            "{what}: {found:?}"
+        );
+        let contents = lib_preview(&s.repo, &s.repo).unwrap();
+        assert_eq!(contents.old, subproject(&w.second), "{what}");
+    };
+    write(&s.repo.join("LIB"), "a file\n");
+    deleted("a file");
+    #[cfg(unix)]
+    {
+        fs::remove_file(s.repo.join("LIB")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, s.repo.join("LIB")).unwrap();
+        deleted("a symlink");
+    }
+}
+
+/// With `core.ignoreCase` on a volume that keeps letter case apart, two
+/// folders `LIB` and `Lib` both fold to the submodule `lib`: neither is
+/// taken for it, and it shows as deleted, as git (which finds no `lib`)
+/// shows it.
+#[test]
+fn two_folders_in_other_letter_case_are_not_the_submodule_folder() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    setup_git(&s.repo, &["config", "core.ignoreCase", "true"]);
+    fs::remove_dir_all(s.repo.join("lib")).unwrap();
+    fs::create_dir(s.repo.join("LIB")).unwrap();
+    if fs::create_dir(s.repo.join("Lib")).is_err() {
+        eprintln!("a case-insensitive volume: nothing to check");
+        return;
+    }
+    assert_eq!(
+        setup_git(&s.repo, &["diff", "--name-status"]),
+        "D\tlib",
+        "sanity: git shows it deleted"
+    );
+    assert_eq!(main_vs(&s.repo, &s.repo), ["Deleted lib"]);
+}
+
 /// A submodule folder without `.git` (not initialized, or deinitialized)
 /// is unchanged, as in `git diff`, even with files in it, which are never
 /// read.
