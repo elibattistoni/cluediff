@@ -676,10 +676,11 @@ The git core is a prototype:
   folder or file whose names differ only in case (`Docs` and `docs`, `BUILD` next to
   `build`): in the private copy of its ignore rules they would be one, so the comparison
   fails.
-- A `core.excludesFile` inside a compared worktree is read without following symlinks
-  only when its path, as written or once resolved, starts with the worktree's path: one
-  spelled another way (another letter case, a firmlink) is read as the user's own file,
-  following a symlink the agent may have put there.
+- A `core.excludesFile` inside a compared worktree is read without following symlinks:
+  ClueDiff resolves the folders of its path from the top until one leads to the
+  worktree, so any spelling of the worktree's path counts. One gap: a symlink of the
+  user's into a worktree subfolder that the agent has swapped for a symlink leads
+  outside before the worktree is recognised, and the file there is read.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
