@@ -6137,3 +6137,371 @@ fn a_symlink_swapped_before_it_is_read_is_refused() {
     let err = disk.read_link(Path::new("swapped"), &checked).unwrap_err();
     assert!(err.contains("changed while being read"), "{err}");
 }
+
+// --- Ignore rules from private copies (T062) -------------------------------
+
+/// Sets the user's own git config and home folders that this thread's
+/// comparisons see (see `ignore::TEST_USER`) until dropped. `home` is also
+/// the folder the global config file is written in.
+struct TestUser;
+
+impl TestUser {
+    /// A user whose global config is `config`, with `home` and
+    /// `XDG_CONFIG_HOME` set as given.
+    fn set(home: &Path, config: &str, xdg_config_home: Option<&Path>) -> Self {
+        let global = home.join("global-config");
+        write(&global, config);
+        ignore::TEST_USER.set(Some(ignore::TestUser {
+            global_config: global,
+            home: Some(home.as_os_str().to_owned()),
+            xdg_config_home: xdg_config_home.map(|p| p.as_os_str().to_owned()),
+        }));
+        Self
+    }
+
+    /// A user with no ignore rules of their own.
+    fn without_rules(s: &Sample) -> Self {
+        let home = s.repo.parent().unwrap().join("home");
+        fs::create_dir_all(&home).unwrap();
+        Self::set(&home, "", None)
+    }
+}
+
+impl Drop for TestUser {
+    fn drop(&mut self) {
+        ignore::TEST_USER.set(None);
+    }
+}
+
+/// The paths a comparison of `main` with `worktree` shows as new, and what
+/// git lists: its untracked files (`ls-files --others --exclude-standard`)
+/// plus the files staged since `main`.
+fn new_paths_and_git(s: &Sample, worktree: &Path) -> (Vec<String>, Vec<String>) {
+    let c = compare(&s.repo, &rev("main"), &wt(worktree)).unwrap();
+    let mut added: Vec<String> = c
+        .files()
+        .iter()
+        .filter(|f| matches!(f.kind, ChangeKind::Added | ChangeKind::Renamed))
+        .map(|f| label(&f.path))
+        .collect();
+    added.sort();
+    let mut expected: Vec<String> =
+        setup_git(worktree, &["ls-files", "--others", "--exclude-standard"])
+            .lines()
+            .chain(
+                setup_git(
+                    worktree,
+                    &["diff", "--cached", "--name-only", "--diff-filter=A", "main"],
+                )
+                .lines(),
+            )
+            .map(str::to_owned)
+            .collect();
+    expected.sort();
+    (added, expected)
+}
+
+/// Git asks about ignore rules only in ClueDiff's private folder: never in
+/// the worktree, whose `.gitignore` files it would open by path.
+#[test]
+fn check_ignore_never_runs_in_the_worktree() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join("sub/.gitignore"), "*.tmp\n");
+    write(&s.agent.join("sub/new.txt"), "new\n");
+    write(&s.agent.join("sub/x.tmp"), "ignored\n");
+    GIT_CALLS.set(Some(Vec::new()));
+    let listed = summary(
+        compare(&s.repo, &rev("main"), &wt(&s.agent))
+            .unwrap()
+            .files(),
+    );
+    let calls = GIT_CALLS.take().unwrap();
+    assert!(
+        listed.contains(&"Added sub/new.txt".to_owned()),
+        "{listed:?}"
+    );
+    assert!(!listed.iter().any(|l| l.contains("x.tmp")), "{listed:?}");
+    let private = private_dir().unwrap();
+    let checks: Vec<_> = calls
+        .iter()
+        .filter(|c| c.args.iter().any(|a| a == "check-ignore"))
+        .collect();
+    assert!(!checks.is_empty(), "no check-ignore call recorded");
+    for call in checks {
+        assert!(call.dir.starts_with(&private), "{call:?}");
+        assert!(!call.dir.starts_with(&s.agent), "{call:?}");
+    }
+}
+
+/// A folder swapped for a symlink after ClueDiff read its `.gitignore`
+/// never leads git to the `.gitignore` it now points to: git reads the
+/// private copy, and the comparison still works (asked in the worktree,
+/// git would stop: the path is behind a symlink).
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_for_a_symlink_never_leads_git_outside() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    let outside = s.repo.parent().unwrap().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let trap = Tripwire::new(outside.join(".gitignore"));
+    write(&s.agent.join("sub/.gitignore"), "!keep.log\n");
+    write(&s.agent.join("sub/keep.log"), "kept\n");
+
+    // The trap works: git that opens it is seen. (Plain git refuses a path
+    // behind a symlink before it reads rules, so the attack is a race
+    // between that check and its open, which a test can't time.)
+    run_sanity(plain_git(&s.agent).args([
+        "-c",
+        &format!("core.excludesFile={}", trap.text()),
+        "check-ignore",
+        "--no-index",
+        "x",
+    ]));
+    assert!(trap.opened(), "sanity: git opening the file is seen");
+    let trap = trap.rearm();
+
+    // Swapped once ClueDiff has listed `sub` and read its rules, just
+    // before git is asked about its entries.
+    let (agent, swapped) = (s.agent.clone(), outside.clone());
+    ignore::BEFORE_CHECK.set(Some(Box::new(move |paths: &[Vec<u8>]| {
+        if paths.iter().any(|p| p.starts_with(b"sub/")) && !agent.join("sub-real").exists() {
+            fs::rename(agent.join("sub"), agent.join("sub-real")).unwrap();
+            std::os::unix::fs::symlink(&swapped, agent.join("sub")).unwrap();
+        }
+    })));
+    let result = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    ignore::BEFORE_CHECK.set(None);
+    assert!(s.agent.join("sub-real").exists(), "the swap happened");
+    assert!(
+        trap.untouched(),
+        "git read the .gitignore outside the worktree"
+    );
+    // The comparison still works; files behind the swapped folder are
+    // never read (see `never_follows_a_folder_swapped_for_a_symlink`).
+    let listed = summary(result.unwrap().files());
+    assert!(!listed.iter().any(|l| l.contains("sub/")), "{listed:?}");
+}
+
+/// A FIFO named `.gitignore` fails the comparison at once, without being
+/// opened: git would wait on it until its deadline.
+#[cfg(unix)]
+#[test]
+fn a_fifo_gitignore_fails_at_once() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join("sub/new.txt"), "new\n");
+    let trap = Tripwire::new(s.agent.join("sub/.gitignore"));
+    let started = Instant::now();
+    let err = compare(&s.repo, &rev("main"), &wt(&s.agent))
+        .err()
+        .expect("a FIFO .gitignore is refused");
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(err.contains("not a regular file"), "{err}");
+    assert!(trap.untouched(), "the FIFO was opened");
+}
+
+/// A `.gitignore` with more than one name can be a file outside the
+/// worktree: it fails the comparison instead of being read.
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_gitignore_is_never_read() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    let outside = s.repo.parent().unwrap().join("outside-rules");
+    write(&outside, "*\n");
+    fs::create_dir(s.agent.join("sub")).unwrap();
+    fs::hard_link(&outside, s.agent.join("sub/.gitignore")).unwrap();
+    let err = compare(&s.repo, &rev("main"), &wt(&s.agent))
+        .err()
+        .expect("a hard-linked .gitignore is refused");
+    assert!(err.contains("more than one name"), "{err}");
+}
+
+/// A `.gitignore` that is a symlink gives no rules, as with git (which
+/// warns): its negation doesn't apply, and the listing still matches git's.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_gitignore_gives_no_rules() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join("rules"), "!keep.log\n");
+    write(&s.agent.join("sub/keep.log"), "kept\n");
+    write(&s.agent.join("sub/new.txt"), "new\n");
+    std::os::unix::fs::symlink("../rules", s.agent.join("sub/.gitignore")).unwrap();
+    let (added, expected) = new_paths_and_git(&s, &s.agent);
+    assert_eq!(added, expected);
+    assert!(!added.contains(&"sub/keep.log".to_owned()), "{added:?}");
+    assert!(added.contains(&"sub/.gitignore".to_owned()), "{added:?}");
+}
+
+/// The sample's main worktree as a sparse checkout whose `sub/.gitignore`
+/// (`!keep.log`, against the top's `*.log`) is only in the index, with
+/// untracked `sub/keep.log` and `sub/other.log`. Returns the blob id of
+/// `sub/.gitignore`.
+fn sparse_only_gitignore(s: &Sample) -> String {
+    write(&s.repo.join("sub/.gitignore"), "!keep.log\n");
+    write(&s.repo.join("sub/t.txt"), "tracked\n");
+    setup_git(&s.repo, &["add", "sub"]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "sub"]);
+    setup_git(
+        &s.repo,
+        &[
+            "sparse-checkout",
+            "set",
+            "--no-cone",
+            "/*",
+            "!/sub/.gitignore",
+        ],
+    );
+    assert!(
+        !s.repo.join("sub/.gitignore").exists() && s.repo.join("sub/t.txt").exists(),
+        "setup: only sub/.gitignore left the disk"
+    );
+    write(&s.repo.join("sub/keep.log"), "kept\n");
+    write(&s.repo.join("sub/other.log"), "ignored\n");
+    setup_git(&s.repo, &["rev-parse", "HEAD:sub/.gitignore"])
+}
+
+/// In a sparse checkout, a folder's `.gitignore` that is only in the index
+/// applies, as git reads it from there: its negation lists `sub/keep.log`.
+#[test]
+fn a_sparse_only_gitignore_applies() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    sparse_only_gitignore(&s);
+    let (added, expected) = new_paths_and_git(&s, &s.repo);
+    assert_eq!(added, expected);
+    assert_eq!(added, ["sub/keep.log"]);
+}
+
+/// The index's copy of a sparse `.gitignore` is hashed again: other bytes
+/// stored under its id (a loose object file swapped for another's) fail the
+/// comparison instead of giving other rules.
+#[test]
+fn a_sparse_gitignore_with_other_content_fails() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    let oid = sparse_only_gitignore(&s);
+    let other = setup_git_stdin(&s.repo, &["hash-object", "-w", "--stdin"], &[], b"*\n");
+    let objects = s.repo.join(".git/objects");
+    let loose = |id: &str| objects.join(&id[..2]).join(&id[2..]);
+    assert!(loose(&oid).exists(), "setup: the blob is a loose object");
+    // Git writes object files read-only, which Windows won't delete.
+    #[cfg(windows)]
+    {
+        let mut permissions = fs::metadata(loose(&oid)).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(loose(&oid), permissions).unwrap();
+    }
+    fs::remove_file(loose(&oid)).unwrap();
+    fs::copy(loose(&other), loose(&oid)).unwrap();
+    let err = compare(&s.repo, &rev("main"), &wt(&s.repo))
+        .err()
+        .expect("other content under the blob's id is refused");
+    assert!(err.contains("the index's copy can't be read"), "{err}");
+}
+
+/// The user's own `core.excludesFile` (global config) applies, read
+/// through a symlink (dotfile managers link it); git's default file
+/// (`$XDG_CONFIG_HOME/git/ignore`, else `~/.config/git/ignore`) too.
+#[test]
+fn the_users_own_excludes_file_applies() {
+    let s = sample();
+    let home = s.repo.parent().unwrap().join("home");
+    write(&s.agent.join("global.txt"), "x\n");
+    write(&s.agent.join("xdg.txt"), "x\n");
+    write(&s.agent.join("home.txt"), "x\n");
+    let listed = |user: TestUser| {
+        let files = summary(
+            compare(&s.repo, &rev("main"), &wt(&s.agent))
+                .unwrap()
+                .files(),
+        );
+        drop(user);
+        ["global.txt", "xdg.txt", "home.txt"]
+            .into_iter()
+            .filter(|name| files.contains(&format!("Added {name}")))
+            .collect::<Vec<_>>()
+    };
+
+    write(&home.join("dotfiles/ignore"), "global.txt\n");
+    let named = home.join("named-ignore");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(home.join("dotfiles/ignore"), &named).unwrap();
+    #[cfg(not(unix))]
+    fs::copy(home.join("dotfiles/ignore"), &named).unwrap();
+    let config = format!("[core]\n\texcludesFile = {}\n", git_path(&named));
+    assert_eq!(
+        listed(TestUser::set(&home, &config, None)),
+        ["xdg.txt", "home.txt"]
+    );
+
+    let xdg = home.join("xdg");
+    write(&xdg.join("git/ignore"), "xdg.txt\n");
+    assert_eq!(
+        listed(TestUser::set(&home, "", Some(&xdg))),
+        ["global.txt", "home.txt"]
+    );
+
+    write(&home.join(".config/git/ignore"), "home.txt\n");
+    assert_eq!(
+        listed(TestUser::set(&home, "", None)),
+        ["global.txt", "xdg.txt"]
+    );
+    // An empty setting turns the default file off, as with git.
+    let empty = "[core]\n\texcludesFile =\n";
+    assert_eq!(
+        listed(TestUser::set(&home, empty, None)),
+        ["global.txt", "xdg.txt", "home.txt"]
+    );
+}
+
+/// The user's excludes file is opened without blocking: a FIFO there fails
+/// the comparison at once.
+#[cfg(unix)]
+#[test]
+fn a_fifo_as_the_users_excludes_file_fails_at_once() {
+    let s = sample();
+    let home = s.repo.parent().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    mkfifo(&home.join("ignore"));
+    let config = format!(
+        "[core]\n\texcludesFile = {}\n",
+        git_path(&home.join("ignore"))
+    );
+    let _user = TestUser::set(&home, &config, None);
+    let started = Instant::now();
+    let err = compare(&s.repo, &rev("main"), &wt(&s.agent))
+        .err()
+        .expect("a FIFO excludes file is refused");
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(err.contains("not a regular file"), "{err}");
+}
+
+/// On a disk that ignores letter case, git's open of `.gitignore` finds
+/// `.GitIgnore`, so its rules apply; the listing matches git's either way.
+#[test]
+fn a_gitignore_in_another_case_counts_where_git_finds_it() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join("sub/.GitIgnore"), "!keep.log\n");
+    write(&s.agent.join("sub/keep.log"), "kept\n");
+    let case_blind = s.agent.join("sub/.gitignore").exists();
+    let (added, expected) = new_paths_and_git(&s, &s.agent);
+    assert_eq!(added, expected);
+    assert_eq!(
+        added.contains(&"sub/keep.log".to_owned()),
+        case_blind,
+        "{added:?}"
+    );
+}
