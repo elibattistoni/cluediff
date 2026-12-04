@@ -119,6 +119,20 @@
   background: var(--panel);
 }
 
+/*
+ * The divider between A and B (DiffView.tsx): `--diff-a-width` is A's width
+ * in px, measured on the merge view without its scrollbar. The headers and
+ * the two editors take it, so the headers stay above their side. The merge
+ * view puts A first (orientation "a-b").
+ */
+.diff-split .diff-headers {
+  grid-template-columns: var(--diff-a-width) 1fr;
+}
+
+.diff-split .merge .cm-mergeViewEditor:first-child {
+  flex: 0 0 var(--diff-a-width);
+}
+
 .diff-header {
   height: var(--diff-header-height);
   padding: 0 14px;
@@ -128,6 +142,22 @@
   align-items: center;
   overflow: hidden;
   white-space: nowrap;
+  min-width: 0;
+}
+
+/* The divider's line, continued through the headers. */
+.diff-header-a {
+  grid-column: 1;
+  border-right: 1px solid var(--border);
+}
+
+.diff-header-b {
+  grid-column: 2;
+}
+
+/* A side with no width (the other has all of it): its header goes too. */
+.diff-header[hidden] {
+  display: none;
 }
 
 /* The side's name: room for a long branch, the path keeps the rest. */
@@ -178,6 +208,18 @@
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
+}
+
+/*
+ * The merge view and the divider over it. The divider stays put while the
+ * merge view scrolls under it.
+ */
+.merge-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* The merge view scrolls as one: both sides stay lined up. */
