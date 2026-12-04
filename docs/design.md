@@ -314,13 +314,19 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   Safari 15.4, macOS before 12.3) the ring stays.
 - **Short diffs** fill the pane: both sides, their line-number columns and the line
   between them run to the bottom (`.merge` rules in `src/App.css`).
-- **Divider between A and B (T135):** a 1 px `border` line from the headers to the
-  bottom, inside an 8 px grab area with the `col-resize` cursor; on hover, focus and drag
-  the line turns `accent` and 2 px wide, and keyboard focus adds the ring inside the grab
-  area. Drag it to share the width; double-click or Enter puts it back. It is a WAI-ARIA
-  "window splitter": a focusable `separator` whose value is A's percent ("A 40%, B
-  60%"), controlling A's editor. Left/Right move it 2 % of the width (10 % with Shift),
-  Home and End to the narrowest A or B. Each side keeps at least 160 px. It starts at
+- **Divider between A and B (T135):** a 1 px `border` line between the sides: a border
+  in the headers, then the line of the grab area over the diff (a line-endings notice
+  in between runs across it). The grab area is 8 px wide with the `col-resize` cursor;
+  on hover, focus and drag the line turns `accent` and 2 px wide, and keyboard focus
+  adds the ring inside the grab area. Drag it to share the width; double-click or Enter
+  puts it back. It is a WAI-ARIA "window splitter": a focusable `separator` whose value
+  is A's percent ("A 40%, B 60%"), controlling A's editor. Left/Right move it 2 % of the
+  width (10 % with Shift), Home and End to the narrowest A or B. Enter differs from the
+  pattern on purpose: there it collapses and restores a pane, here it resets (Elisa's
+  choice). A reset drops the width set by hand, so the start is worked out again at
+  every width. A drag follows one pointer (another finger can't move or end it) and
+  applies at most one position per frame; going up applies the last one at once. Each
+  side keeps at least 160 px. It starts at
   50/50 for every file (Elisa's choice: no memory across files or restarts). For an
   added or deleted file the side without it stays, at its narrowest (Elisa's choice: the
   empty column shows the file is new or gone): hatched with thin `border` lines on
