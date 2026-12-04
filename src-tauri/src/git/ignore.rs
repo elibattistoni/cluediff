@@ -155,7 +155,11 @@ impl Rules {
                 "more than {MAX_MIRROR_FOLDERS} folders to check against ignore rules"
             ));
         }
-        let path = self.mirror_path(git)?;
+        // A name the mirror can't hold is never opened in the worktree
+        // either (see `disk_path`).
+        let Some(path) = self.mirror_path(git) else {
+            return Ok(());
+        };
         match fs::create_dir(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(mixed(git)),
@@ -168,7 +172,10 @@ impl Rules {
     /// mirror that ignores letter case: git would take it for that folder,
     /// and rules for folders only would hide it.
     pub(super) fn check_file(&self, git: &[u8]) -> Result<(), String> {
-        match fs::symlink_metadata(self.mirror_path(git)?) {
+        let Some(path) = self.mirror_path(git) else {
+            return Ok(()); // Never read (see `add_folder`).
+        };
+        match fs::symlink_metadata(path) {
             Ok(meta) if meta.is_dir() => Err(mixed(git)),
             _ => Ok(()),
         }
@@ -198,7 +205,10 @@ impl Rules {
             return Ok(());
         };
         self.count(content.len() as u64)?;
-        let path = self.mirror_path(git)?.join(GITIGNORE);
+        let Some(folder) = self.mirror_path(git) else {
+            return Ok(()); // Never opened (see `add_folder`).
+        };
+        let path = folder.join(GITIGNORE);
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -276,11 +286,10 @@ impl Rules {
             .collect()
     }
 
-    /// Where folder `git` goes in the mirror.
-    fn mirror_path(&self, git: &[u8]) -> Result<PathBuf, String> {
-        disk_path(git)
-            .map(|relative| self.mirror.join(relative))
-            .ok_or_else(|| format!("{:?}: can't copy ignore rules for this folder", label(git)))
+    /// Where path `git` goes in the mirror: `None` for a name the mirror
+    /// can't hold (on Windows, e.g. `notes.txt.`).
+    fn mirror_path(&self, git: &[u8]) -> Option<PathBuf> {
+        disk_path(git).map(|relative| self.mirror.join(relative))
     }
 
     /// Counts `bytes` more of copied rules, within [`MAX_RULES_BYTES`].
@@ -405,30 +414,22 @@ fn user_excludes(view: &View, no_objects: &Path) -> Result<Option<Vec<u8>>, Stri
 /// - A relative path is relative to the worktree (git runs at its top), so
 ///   it is read like a worktree file (see [`read_worktree_file`]); a
 ///   leading `./` is allowed, `..` is not.
-/// - An absolute path inside the compared worktree, as written or once
-///   resolved, is read the same way: the agent controls that file and the
+/// - An absolute path that leads into the compared worktree is read the
+///   same way (see [`below_worktree`]): the agent controls that file and the
 ///   folders above it, and a symlink there could lead anywhere.
 /// - Any other path is the user's own: read following symlinks (see
-///   [`read_user_file`]). A spelling of a worktree path that differs from
-///   both (letter case, a firmlink) and leads outside through a symlink
-///   isn't caught (see the README's known limits).
+///   [`read_user_file`]).
 fn read_user_rules(disk: &mut OpenWorktree, raw: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    if raw.ends_with(b"/") || raw.ends_with(b"/.") {
+    let names_folder =
+        |separator: u8| raw.ends_with(&[separator]) || raw.ends_with(&[separator, b'.']);
+    if names_folder(b'/') || (cfg!(windows) && names_folder(b'\\')) {
         return Ok(None);
     }
     let Some(path) = super::disk_path_any(raw) else {
         return Ok(None);
     };
     let in_worktree = if path.is_absolute() {
-        let root = disk.root().to_path_buf();
-        let inside = |p: &Path| p.strip_prefix(&root).ok().map(Path::to_path_buf);
-        match inside(&path) {
-            Some(relative) => Some(relative),
-            None => match fs::canonicalize(&path) {
-                Ok(resolved) => inside(&resolved),
-                Err(_) => None,
-            },
-        }
+        below_worktree(&path, disk.root())
     } else {
         Some(
             path.components()
@@ -447,6 +448,26 @@ fn read_user_rules(disk: &mut OpenWorktree, raw: &[u8]) -> Result<Option<Vec<u8>
         Some(_) => Ok(None),
         None => read_user_file(&path),
     }
+}
+
+/// The part of the absolute path `path` inside the worktree `root`
+/// (canonical), if it leads there: its folders are resolved from the top,
+/// and the first one that resolves to `root` or into it starts the part.
+/// So any spelling of the worktree's path counts (letter case, a firmlink,
+/// `\\?\` on Windows, a symlink of the user's to it), and nothing below
+/// the worktree's top is resolved here. One gap: a symlink of the user's
+/// into a worktree folder that the agent has since swapped for a symlink
+/// resolves outside, and isn't caught (see the README's known limits).
+fn below_worktree(path: &Path, root: &Path) -> Option<PathBuf> {
+    let ancestors: Vec<&Path> = path.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
+        // Missing: so is the file, which git then skips too.
+        let resolved = fs::canonicalize(ancestor).ok()?;
+        if let Ok(inside) = resolved.strip_prefix(root) {
+            return Some(inside.join(path.strip_prefix(ancestor).ok()?));
+        }
+    }
+    None
 }
 
 /// The user's own excludes file at `path` (absolute), following symlinks:

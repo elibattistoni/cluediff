@@ -6569,6 +6569,76 @@ fn the_users_excludes_file_in_the_worktree_is_read_safely() {
     // Git follows the link; ClueDiff doesn't, inside the compared worktree.
     assert!(listed(&git_path(&s.agent.join("linked")), false));
     assert!(listed("linked", false));
+    // Also when the worktree is spelled another way: through a symlink of
+    // the user's to it, or in another letter case where the disk ignores it.
+    let alias = home.join("worktree-link");
+    std::os::unix::fs::symlink(&s.agent, &alias).unwrap();
+    assert!(!listed(&git_path(&alias.join("rules")), false));
+    assert!(listed(&git_path(&alias.join("linked")), false));
+    let upper = s.agent.with_file_name("AGENT");
+    if upper.join("rules").exists() {
+        assert!(listed(&git_path(&upper.join("linked")), false));
+    }
+}
+
+/// On Windows, a user excludes path ending in `\` names a folder, as with
+/// `/`: no rules, as with git. A worktree path spelled `C:/…` (not the
+/// canonical `\\?\C:\…`) is read from the worktree.
+#[cfg(windows)]
+#[test]
+fn windows_excludes_paths_match_git() {
+    let s = sample();
+    let home = s.repo.parent().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    write(&s.agent.join("rules"), "global.txt\n");
+    write(&s.agent.join("global.txt"), "x\n");
+    let listed = |value: &str| {
+        // A backslash is escaped in a config file.
+        let config = format!("[core]\n\texcludesFile = {}\n", value.replace('\\', "\\\\"));
+        let user = TestUser::set(&home, &config, None);
+        let files = summary(
+            compare(&s.repo, &rev("main"), &wt(&s.agent))
+                .unwrap()
+                .files(),
+        );
+        drop(user);
+        let shown = files.contains(&"Added global.txt".to_owned());
+        let global = git_path(&home.join("global-config"));
+        let git = setup_git_env(
+            &s.agent,
+            &["ls-files", "--others", "--exclude-standard"],
+            &[("GIT_CONFIG_GLOBAL", &global), ("HOME", &git_path(&home))],
+        );
+        assert_eq!(git.lines().any(|l| l == "global.txt"), shown, "{value}");
+        shown
+    };
+    assert!(!listed("rules"));
+    assert!(listed("rules\\"));
+    assert!(listed("rules\\."));
+    assert!(!listed(&git_path(&s.agent.join("rules"))));
+}
+
+/// On Windows, an untracked name the system opens as another file
+/// (`notes.txt.` opens `notes.txt`) is left out, as before: it doesn't fail
+/// the comparison either.
+#[cfg(windows)]
+#[test]
+fn windows_names_the_mirror_cant_hold_are_skipped() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    // `s.agent` is canonical (`\\?\C:\…`): the trailing dot is kept.
+    fs::write(s.agent.join("notes.txt."), "x\n").unwrap();
+    fs::create_dir(s.agent.join("folder.")).unwrap();
+    fs::write(s.agent.join("folder.").join("f.txt"), "x\n").unwrap();
+    let listed = summary(
+        compare(&s.repo, &rev("main"), &wt(&s.agent))
+            .unwrap()
+            .files(),
+    );
+    assert!(
+        !listed.iter().any(|l| l.contains("notes.txt")),
+        "{listed:?}"
+    );
 }
 
 /// A file asked about that lands on a folder of the mirror (`BUILD` next to
