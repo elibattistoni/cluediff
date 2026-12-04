@@ -3,6 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { highlightTree } from "@lezer/highlight";
 import { describe, expect, it } from "vitest";
 import {
+  diffLanguages,
   highlightStyle,
   LANGUAGES,
   languageOf,
@@ -46,6 +47,25 @@ describe("withinSyntaxLimit", () => {
   it("leaves both sides plain when either is over it", () => {
     expect(withinSyntaxLimit(`${atLimit}x`, "small")).toBe(false);
     expect(withinSyntaxLimit("small", `${atLimit}x`)).toBe(false);
+  });
+});
+
+describe("diffLanguages", () => {
+  it("picks each side's language by its own path, as after a rename", () => {
+    const langs = diffLanguages({ path: "tools/stats.py", text: "x" }, { path: "src/stats.ts", text: "x" });
+    expect(langs.a?.name).toBe("Python");
+    expect(langs.b?.name).toBe("TypeScript");
+  });
+
+  it("leaves an oversized diff plain even when its parser is already loaded", async () => {
+    const typescript = languageOf("a.ts");
+    await typescript?.load();
+    expect(typescript?.support).toBeDefined();
+    const big = "x".repeat(SYNTAX_SIZE_LIMIT + 1);
+    expect(diffLanguages({ path: "a.ts", text: big }, { path: "a.ts", text: "small" })).toEqual({
+      a: null,
+      b: null,
+    });
   });
 });
 

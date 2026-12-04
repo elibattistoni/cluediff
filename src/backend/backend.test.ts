@@ -8,6 +8,7 @@ import {
   selectBackendKind,
   type Side,
 } from "./index";
+import { SYNTAX_SIZE_LIMIT } from "../syntax";
 
 /** A file id as the page would send it (for files the list didn't give). */
 const id = (file: string) => file as FileId;
@@ -84,6 +85,17 @@ describe("demo backend", () => {
       "modified src/routes.ts",
       "modified tools/stats.py",
     ]);
+  });
+
+  it("has a large file over the syntax colour limit on both sides", async () => {
+    const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
+    const agent: Side = { kind: "worktree", path: worktrees[1].path };
+    const { comparison } = await backend.changedFiles(DEMO_REPO_ID, main, agent);
+    const { old, new: next } = await backend.fileContents(comparison, id("src/routes.ts"));
+    for (const side of [old, next]) {
+      expect(side.kind).toBe("text");
+      if (side.kind === "text") expect(side.text.length).toBeGreaterThan(SYNTAX_SIZE_LIMIT);
+    }
   });
 
   it("returns old and new file contents from the comparison", async () => {

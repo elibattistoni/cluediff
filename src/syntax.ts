@@ -161,3 +161,22 @@ export const SYNTAX_SIZE_LIMIT = 512 * 1024;
 export function withinSyntaxLimit(oldText: string, newText: string): boolean {
   return oldText.length <= SYNTAX_SIZE_LIMIT && newText.length <= SYNTAX_SIZE_LIMIT;
 }
+
+/** One side of a diff, as far as its colours go. */
+export interface SideText {
+  path: string;
+  text: string;
+}
+
+/**
+ * The language of each side: by its own path (they differ after a rename),
+ * and none for either side when the diff is over the size limit, even if the
+ * parser is already loaded.
+ */
+export function diffLanguages(
+  a: SideText,
+  b: SideText,
+): { a: LanguageDescription | null; b: LanguageDescription | null } {
+  if (!withinSyntaxLimit(a.text, b.text)) return { a: null, b: null };
+  return { a: languageOf(a.path), b: languageOf(b.path) };
+}
