@@ -4562,23 +4562,46 @@ fn packed_sample() -> Sample {
 
 /// The multi-pack index names packs that git opens relative to the `pack`
 /// folder: the view turns it off, so a name leading outside is never
-/// opened, and git still finds the packs itself.
+/// opened, and git still finds the packs itself. Here the view hard-links
+/// the pack files.
 #[cfg(unix)]
 #[test]
 fn a_multi_pack_index_cannot_name_files_outside() {
+    multi_pack_index_trap(false);
+}
+
+/// The same where the view links the repository's `pack` folder instead
+/// (no hard links).
+#[cfg(unix)]
+#[test]
+fn a_multi_pack_index_cannot_name_files_outside_through_folder_links() {
+    multi_pack_index_trap(true);
+}
+
+/// A multi-pack index naming a trap that git, with the index on, reaches
+/// from the repository's `pack` folder and from the view's, in the layout
+/// `no_links` asks for; ClueDiff never opens it.
+#[cfg(unix)]
+fn multi_pack_index_trap(no_links: bool) {
     let s = packed_sample();
+    // The views go in the sample's own folder, `root`: four levels up from
+    // `root/repo/.git/objects/pack` and from the view's
+    // `root/snapshot…/common/objects/pack`. Where that `pack` is a link to
+    // the repository's folder, `..` starts from the repository's: `root`
+    // as well.
+    let root = s.repo.parent().unwrap().to_path_buf();
     setup_git(&s.repo, &["multi-pack-index", "write"]);
     let midx = s.repo.join(".git/objects/pack/multi-pack-index");
     let mut bytes = fs::read(&midx).unwrap();
-    // The pack's name, `pack-<id>.idx`, becomes `../../../aaa….idx` (the
-    // same length): from `.git/objects/pack`, a file in the main worktree.
+    // The pack's name, `pack-<id>.idx`, becomes `../../../../aaa….idx` (the
+    // same length): a file in `root`.
     let start = bytes
         .windows(5)
         .position(|w| w == b"pack-")
         .expect("a pack name");
     let len = bytes[start..].iter().position(|b| *b == 0).unwrap();
-    let name = format!("{}.idx", "a".repeat(len - 9 - 4));
-    let outside = format!("../../../{name}");
+    let name = format!("{}.idx", "a".repeat(len - 12 - 4));
+    let outside = format!("../../../../{name}");
     bytes[start..start + len].copy_from_slice(outside.as_bytes());
     fs::write(&midx, bytes).unwrap();
     // Git only opens an index whose pack exists.
@@ -4587,18 +4610,52 @@ fn a_multi_pack_index_cannot_name_files_outside() {
         .map(|e| e.unwrap().path())
         .find(|p| p.extension() == Some(OsStr::new("pack")))
         .unwrap();
-    fs::copy(&pack, s.repo.join(name.replace(".idx", ".pack"))).unwrap();
-    let trap = Tripwire::new(s.repo.join(&name));
+    fs::copy(&pack, root.join(name.replace(".idx", ".pack"))).unwrap();
+
+    let trap = Tripwire::new(root.join(&name));
     run_sanity(plain_git(&s.repo).args(["cat-file", "-p", &s.base]));
     assert!(trap.opened(), "sanity: plain git opens the named index");
     let trap = trap.rearm();
 
+    // The thread's views go in `root`, in the layout under test.
+    PRIVATE_DIR.with(|dir| *dir.borrow_mut() = Some(root.clone()));
+    NO_HARD_LINKS.with(|no| no.set(no_links));
+    let (_, view) = open(&s.repo).unwrap();
+    let private_pack = view.private_objects().join("pack");
+    let linked = fs::symlink_metadata(&private_pack).unwrap().is_symlink();
+    assert_eq!(linked, no_links, "sanity: the layout under test");
+    let common = view.private_objects().parent().unwrap().to_path_buf();
+    run_sanity(plain_git(&root).env("GIT_DIR", &common).args([
+        "-c",
+        "core.multiPackIndex=true",
+        "cat-file",
+        "-p",
+        &s.base,
+    ]));
+    assert!(
+        trap.opened(),
+        "sanity: plain git in the view, with the index on, opens the named index"
+    );
+    let trap = trap.rearm();
+
     run_everything(&s);
     let files = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    NO_HARD_LINKS.with(|no| no.set(false));
+    PRIVATE_DIR.with(|dir| *dir.borrow_mut() = None);
     assert_eq!(summary(&files), MAIN_TO_AGENT);
     assert!(
         trap.untouched(),
         "git opened the file the multi-pack index names"
+    );
+    let setting = plain_git(&root)
+        .env("GIT_DIR", &common)
+        .args(["config", "--bool", "core.multiPackIndex"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&setting.stdout).trim(),
+        "false",
+        "the view turns the multi-pack index off"
     );
 }
 
