@@ -35,8 +35,11 @@ function pickedPath(repo: RepoId): string {
   return PICKED[repo];
 }
 
-/** File contents of one side: text, or the size of a binary file. */
-type Snapshot = Record<string, string | { binary: number }>;
+/**
+ * File contents of one side: text, the size of a binary file, or the target
+ * of a symlink.
+ */
+type Snapshot = Record<string, string | { binary: number } | { link: string }>;
 
 /**
  * A generated TypeScript file of about 2 MB (30,000 lines), to see that syntax
@@ -70,15 +73,22 @@ const MAIN: Snapshot = {
     'export function login(user: string) {\n  return fetch("/login", { body: user });\n}\n',
   "src/utils.ts": "export const add = (a: number, b: number) => a + b;\n",
   "logo.png": { binary: 2048 },
+  "src/legacy.ts": "// Old login, replaced by login.ts.\nexport const legacyLogin = () => null;\n",
+  "docs/latest.md": "# Latest\n\nThe newest notes are in v2.md.\n",
   ...SAMPLES,
 };
 
-/** Branch `agent/fix-login`: one commit from a coding agent. */
+/**
+ * Branch `agent/fix-login`: one commit from a coding agent. With the
+ * worktree's added file, comparing to `main` shows every change kind.
+ */
 const AGENT_COMMIT: Snapshot = {
-  ...withoutKeys(MAIN, ["src/utils.ts"]),
+  ...withoutKeys(MAIN, ["src/utils.ts", "src/legacy.ts"]),
   "src/login.ts":
     'export async function login(user: string) {\n  const res = await fetch("/login", { method: "POST", body: user });\n  if (!res.ok) throw new Error("login failed");\n  return res;\n}\n',
   "src/math.ts": MAIN["src/utils.ts"],
+  "tools/stats_v2.py": MAIN["tools/stats.py"],
+  "docs/latest.md": { link: "v2.md" },
 };
 
 /** The agent's worktree: the commit plus uncommitted work. */
@@ -180,16 +190,27 @@ function changed(kind: ChangeKind, path: string, oldPath: string | null = null):
   return { kind, id, path, oldPath };
 }
 
-/** Like git: added, deleted, modified, and exact renames. */
+function isLink(value: Snapshot[string]): boolean {
+  return typeof value === "object" && "link" in value;
+}
+
+/**
+ * Like git: added, deleted, modified, exact renames, exact copies (of a file
+ * that is still there) and type changes (a file that became a symlink or
+ * back).
+ */
 function diffSnapshots(a: Snapshot, b: Snapshot): ChangedFile[] {
   const deleted = Object.keys(a).filter((p) => !(p in b));
   const added = Object.keys(b).filter((p) => !(p in a));
   const files: ChangedFile[] = [];
   for (const path of added) {
     const from = deleted.find((old) => same(a[old], b[path]));
+    const source = Object.keys(a).find((old) => old in b && same(a[old], b[path]));
     if (from) {
       deleted.splice(deleted.indexOf(from), 1);
       files.push(changed("renamed", path, from));
+    } else if (source) {
+      files.push(changed("copied", path, source));
     } else {
       files.push(changed("added", path));
     }
@@ -199,7 +220,7 @@ function diffSnapshots(a: Snapshot, b: Snapshot): ChangedFile[] {
   }
   for (const path of Object.keys(b)) {
     if (path in a && !same(a[path], b[path])) {
-      files.push(changed("modified", path));
+      files.push(changed(isLink(a[path]) === isLink(b[path]) ? "modified" : "typeChanged", path));
     }
   }
   return files.sort((x, y) => x.path.localeCompare(y.path));
@@ -209,6 +230,8 @@ function contentOf(snapshot: Snapshot, path: string): FileContent {
   const value = entry(snapshot, path);
   if (value === undefined) return { kind: "missing" };
   if (typeof value === "string") return { kind: "text", text: value };
+  // Like git, a symlink's content is its target.
+  if ("link" in value) return { kind: "text", text: value.link };
   return { kind: "binary", size: value.binary };
 }
 
