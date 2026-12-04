@@ -1360,6 +1360,20 @@ fn a_worktree_git_file_never_reaches_its_record_through_a_link() {
     }
 }
 
+/// Positive control for the read watch (`view::watch`): it sees an open
+/// made in another thread, here the agent's `commondir`, which only the
+/// worktree check reads, in its resolver helper thread (see `own_worktree`
+/// in `git.rs`). Without it, a test asserting that a file was never opened
+/// could pass because the watch missed the thread that opened it.
+#[cfg(unix)]
+#[test]
+fn the_read_watch_sees_opens_in_the_worktree_check_thread() {
+    let s = sample();
+    let watched = view::watch::file(&s.repo.join(".git/worktrees/agent/commondir"));
+    assert_eq!(kept_worktrees(&s.repo), [s.repo.clone(), s.agent.clone()]);
+    assert!(watched.opened(), "the check's read of commondir was missed");
+}
+
 /// The checks on a worktree's `.git` keep the normal cases: the main
 /// worktree, a linked one whose `.git` names its record by a relative path
 /// (as `worktree.useRelativePaths` writes it), and a linked one opened
