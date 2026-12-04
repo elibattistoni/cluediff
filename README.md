@@ -214,8 +214,12 @@ Decisions:
   never a partial list. ClueDiff also reads files in its own process, and one system call
   on a drive that stops answering never returns: so each request runs in a helper
   thread, and the app stops waiting at the deadline. A helper given up on stays blocked
-  until the call returns, holding one of the 32 permits the path resolutions also use
-  (next points): repeated Refreshes against a hung drive can't pile up threads.
+  until the call returns, holding one of 32 request permits: repeated Refreshes against
+  a hung drive can't pile up request threads, and once all 32 are held a new request
+  fails at once with "busy". The path resolutions (next points) have 32 permits of their
+  own, so a request never waits for one of its own kind. Not counted: a git process
+  killed at the deadline while stuck on the drive, which is reaped in the background
+  once the drive answers.
 - **Git never reads the repository's own git folder** (`git/view.rs`). A repository's
   config can make git read files it names, with the user's permissions: another config
   (`include.path`, `includeIf`), another object store (`objects/info/alternates`),
@@ -429,8 +433,11 @@ Decisions:
   sparse index, which the private config (cone mode) keeps as it is. Anything git writes
   to stderr fails the snapshot, except its note that it skipped an optional index
   extension it doesn't know (e.g. written by another tool). Only the shared part in use
-  matters: an old one that can't be copied is skipped, and the read is tried once more
-  from a new copy if it fails (git may replace the index meanwhile). Writing a private
+  matters: ClueDiff reads its id from the copied index (the `link` extension) and copies
+  only that one, so older ones git keeps for a while never count against the copy
+  budget. The read is tried once more from a new copy if it fails (git may replace the
+  index meanwhile); the first try's copies are removed and their bytes given back. A
+  copy that fails is removed too, and if it can't be, its bytes still count. Writing a private
   index fails on stderr output too: git leaves out a path its rules reject (e.g.
   `git~1/x`), says `Ignoring path` and exits with success. Sparse folders' trees are copied and listed in the
   snapshot's private folder, like the revision sides' trees. Untracked files are listed
