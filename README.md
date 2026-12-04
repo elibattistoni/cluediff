@@ -193,7 +193,9 @@ Decisions:
   is made relative to folder handles, opened one path part at a time from `/` without
   following a symlink (a `.git`, a folder above it such as a submodule's `.git/modules`,
   `objects` or an object folder swapped for a link since fails), then checked to be a
-  regular file. An `objects` on another disk than its git folder is refused. A folder is
+  regular file. On the way down the handles need only search permission, as a path does
+  (`O_SEARCH` on macOS, `O_PATH` on Linux). An `objects` on another disk than its git
+  folder is refused. A folder is
   listed only up to the object-file limit (200,000 per request; past it, `git gc` packs
   them). Hard links stay on one disk: for a repository on another disk than ClueDiff's
   private folder (on Linux, another mount: a bind mount of the same disk refuses them
@@ -201,9 +203,13 @@ Decisions:
   folders instead, checked just before (see "Still open" below). That choice depends only
   on the disks, never on one file: a file that can't be linked is an error. A repository
   that holds ClueDiff's private folder (e.g. one whose worktree is the home folder), or a
-  compared worktree that holds it, is refused: the agent could change the view. Folders
+  compared worktree that holds it, is refused: the agent could change the view. Its
+  folders include the one holding a git folder named `.git`, so opening `.git` itself
+  doesn't skip the worktree, and compared worktrees are checked before git runs. Folders
   are compared by disk and file id, since one folder can have two resolved paths (macOS
-  firmlinks). Windows has no links without admin rights:
+  firmlinks), and the private folder's path is looked up without following a symlink: a
+  part the agent points elsewhere during the check is refused. Windows has no links
+  without admin rights:
   git reads the object folder itself, checked just before. A repository that borrows
   objects through alternates is refused, and so is one with a format version or
   extension ClueDiff doesn't know (or a version-1 extension in a version-0 repository,
@@ -362,7 +368,9 @@ Decisions:
   `~/.cache` elsewhere; the system temp folder without a home folder, or when that path
   holds a `:` or a newline, which git can't take in a list of folders or paths),
   `cluediff` in the temp folder on Windows, which must be free of them too (`;` there).
-  ClueDiff resolves its path once and uses only that. ClueDiff uses it only if it
+  ClueDiff resolves its path once, checks the resolved path for those characters (a
+  cache folder reached through a link to such a path falls back to the temp folder) and
+  uses only that path. ClueDiff uses it only if it
   belongs to the user and is closed to
   others. The cache folder is usually on the same disk as the user's repositories, so a
   view can hard-link their object files; the system temp folder is in memory on many
