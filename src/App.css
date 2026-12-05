@@ -69,12 +69,20 @@
 }
 
 .body {
+  /* The left panel's splitter is placed over it. */
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
 }
 
+/*
+ * Width: `useSidebarWidth` in App.tsx (272 px, `--sidebar-width`, by
+ * default), border included, so the border is the splitter's line (on the
+ * panel's last pixel) and the edge stays 1 px.
+ */
 .files {
+  box-sizing: border-box;
   width: var(--sidebar-width);
   background: var(--panel);
   flex-shrink: 0;
@@ -291,4 +299,12 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* How many files a folder of the Files tab holds, at the row's end. */
+.tree-count {
+  margin-left: auto;
+  padding-left: var(--space-8);
+  font: var(--text-label);
+  color: var(--muted);
 }
