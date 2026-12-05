@@ -318,7 +318,7 @@ export function createDemoBackend(): Backend {
         linked: { a: [], b: [] },
         ignored: showIgnored ? { a: ignoredOf(a), b: ignoredOf(b) } : { a: [], b: [] },
         // The demo's lists are short.
-        ignoredCutShort: { a: false, b: false },
+        ignoredCutShort: { a: null, b: null },
       };
     },
     fileContents: async (comparison, file) => {

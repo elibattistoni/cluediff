@@ -272,22 +272,32 @@ export function changedWordRanges(chunks: readonly Chunk[], isA: boolean): [numb
 }
 
 /**
- * The Files tab's note when a side's ignored names were cut short at the
- * backend's size limit (Elisa's choice: a notice above the tree), e.g.
- * "Ignored names cut short in B: showing the first 10,000." `null` when
- * nothing was cut.
+ * The Files tab's note when a side's ignored names were cut short (Elisa's
+ * choice: a notice above the tree). At the size limit: "Ignored names cut
+ * short in B: showing the first 10,000." When an ignored folder with
+ * tracked files had too many entries to list: "Ignored names cut short in
+ * B: a folder with tracked files had too many entries to list them all."
+ * `null` when nothing was cut.
  */
 export function ignoredCutShortNote(
   ignored: ChangedFiles["ignored"],
   cutShort: ChangedFiles["ignoredCutShort"],
 ): string | null {
   const count = (side: "a" | "b") => ignored[side].length.toLocaleString("en-US");
-  if (cutShort.a && cutShort.b) {
+  const tooMany = "a folder with tracked files had too many entries to list them all";
+  if (cutShort.a === "limit" && cutShort.b === "limit") {
     return `Ignored names cut short in A and B: showing the first ${count("a")} in A and the first ${count("b")} in B.`;
   }
-  const side = cutShort.a ? "a" : cutShort.b ? "b" : null;
-  if (side === null) return null;
-  return `Ignored names cut short in ${side.toUpperCase()}: showing the first ${count(side)}.`;
+  if (cutShort.a === "walk" && cutShort.b === "walk") {
+    return `Ignored names cut short in A and B: ${tooMany}.`;
+  }
+  const notes = (["a", "b"] as const).flatMap((side) => {
+    const cut = cutShort[side];
+    if (cut === null) return [];
+    const why = cut === "walk" ? tooMany : `showing the first ${count(side)}`;
+    return [`Ignored names cut short in ${side.toUpperCase()}: ${why}.`];
+  });
+  return notes.length > 0 ? notes.join(" ") : null;
 }
 
 /**

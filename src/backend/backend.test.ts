@@ -77,7 +77,7 @@ describe("demo backend", () => {
       a: [],
       b: [".env.local", "dist/", "node_modules/", "src/debug.log"],
     });
-    expect(asked.ignoredCutShort).toEqual({ a: false, b: false });
+    expect(asked.ignoredCutShort).toEqual({ a: null, b: null });
     const both: Side = { kind: "worktree", path: worktrees[0].path };
     const two = await backend.changedFiles(DEMO_REPO_ID, both, agent, { showIgnored: true });
     expect(two.ignored.a).toEqual(["dist/", "node_modules/"]);

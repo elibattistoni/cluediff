@@ -251,23 +251,38 @@ describe("changedWordRanges, edge cases", () => {
 
 describe("ignoredCutShortNote", () => {
   const names = (n: number) => Array.from({ length: n }, (_, i) => `f${i}.o`);
+  const tooMany = "a folder with tracked files had too many entries to list them all";
 
   it("says nothing when no side was cut short", () => {
-    expect(ignoredCutShortNote({ a: [], b: names(3) }, { a: false, b: false })).toBeNull();
+    expect(ignoredCutShortNote({ a: [], b: names(3) }, { a: null, b: null })).toBeNull();
   });
 
-  it("names the side cut short and how many names it shows", () => {
-    expect(ignoredCutShortNote({ a: [], b: names(10_000) }, { a: false, b: true })).toBe(
+  it("at the size limit, names the side and how many names it shows", () => {
+    expect(ignoredCutShortNote({ a: [], b: names(10_000) }, { a: null, b: "limit" })).toBe(
       "Ignored names cut short in B: showing the first 10,000.",
     );
-    expect(ignoredCutShortNote({ a: names(9_812), b: [] }, { a: true, b: false })).toBe(
+    expect(ignoredCutShortNote({ a: names(9_812), b: [] }, { a: "limit", b: null })).toBe(
       "Ignored names cut short in A: showing the first 9,812.",
+    );
+    expect(
+      ignoredCutShortNote({ a: names(10_000), b: names(812) }, { a: "limit", b: "limit" }),
+    ).toBe(
+      "Ignored names cut short in A and B: showing the first 10,000 in A and the first 812 in B.",
     );
   });
 
-  it("names both sides when both were cut short", () => {
-    expect(ignoredCutShortNote({ a: names(10_000), b: names(812) }, { a: true, b: true })).toBe(
-      "Ignored names cut short in A and B: showing the first 10,000 in A and the first 812 in B.",
+  it("when a folder wasn't fully listed, doesn't say \"the first\"", () => {
+    expect(ignoredCutShortNote({ a: [], b: names(5) }, { a: null, b: "walk" })).toBe(
+      `Ignored names cut short in B: ${tooMany}.`,
+    );
+    expect(ignoredCutShortNote({ a: names(5), b: names(5) }, { a: "walk", b: "walk" })).toBe(
+      `Ignored names cut short in A and B: ${tooMany}.`,
+    );
+  });
+
+  it("gives each side its own reason when they differ", () => {
+    expect(ignoredCutShortNote({ a: names(10), b: names(10_000) }, { a: "walk", b: "limit" })).toBe(
+      `Ignored names cut short in A: ${tooMany}. Ignored names cut short in B: showing the first 10,000.`,
     );
   });
 });

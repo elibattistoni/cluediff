@@ -4,7 +4,7 @@ mod repos;
 
 use comparisons::{ComparisonId, Comparisons};
 use git::{
-    Branch, ChangedFile, Commit, Comparison, FileContents, PerSide, Request, Side, SideFlags,
+    Branch, ChangedFile, Commit, Comparison, FileContents, IgnoredCutShort, PerSide, Request, Side,
     Worktree,
 };
 use repos::{PickedRepo, RepoId, Repos};
@@ -102,8 +102,9 @@ struct ChangedFiles {
     /// [`Comparison::take_ignored_files`]); empty unless the page asked for
     /// them, and then at most [`git::IgnoredLimits`] per side.
     ignored: PerSide,
-    /// Whether a side's `ignored` was cut short at a limit.
-    ignored_cut_short: SideFlags,
+    /// Whether and why a side's `ignored` was cut short: `"limit"` (the
+    /// first names are kept) or `"walk"` (some folders weren't fully listed).
+    ignored_cut_short: IgnoredCutShort,
 }
 
 /// What `changed_files` collects: ignored names only when the page asks
