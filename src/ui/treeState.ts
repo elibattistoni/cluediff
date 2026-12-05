@@ -64,8 +64,10 @@ export function treeKey(
 }
 
 /**
- * The row that gets the tree's Tab stop (`tabIndex` 0): the row last
- * focused, else the selected one, else the first, among the shown rows.
+ * The row that gets the tree's Tab stop (`tabIndex` 0), among the shown
+ * rows: the focused one while the focus is in the tree (`focusedKey`), else
+ * the selected one, else the first, as the WAI-ARIA tree view says for
+ * entering a single-select tree.
  */
 export function treeTabStop(
   rows: readonly TreeItem[],

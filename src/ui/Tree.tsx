@@ -44,17 +44,24 @@ export function Tree<R extends TreeItem>({
   rowTitle,
 }: TreeProps<R>) {
   const elements = useRef<(HTMLLIElement | null)[]>([]);
-  /** The key of the row that has (or last had) the focus: it keeps the Tab stop. */
+  /**
+   * The row that has the focus, while the focus is in the tree: it keeps the
+   * Tab stop. Forgotten when the focus leaves, so Tab comes back to the
+   * selected file (WAI-ARIA tree view), not to a folder the user passed.
+   */
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
-  /** Whether the focus is in the tree, for the effect below. */
+  /** The row focused last and whether the focus may still be in the tree, for the effect below. */
+  const lastFocused = useRef<string | null>(null);
   const focusInside = useRef(false);
   const tabStop = treeTabStop(rows, focusedKey, selectedKey);
 
-  // When the focused row goes away (a Refresh removed it), the browser drops
-  // focus to the page: give it to the tree's Tab stop instead.
+  // When the focused row goes away (the rows changed under it), the browser
+  // drops focus to the page: give it to the tree's Tab stop instead.
   useLayoutEffect(() => {
-    if (!focusInside.current || focusedKey === null) return;
-    if (rows.some((row) => row.key === focusedKey)) return;
+    const key = lastFocused.current;
+    if (!focusInside.current || key === null) return;
+    if (rows.some((row) => row.key === key)) return;
+    lastFocused.current = null;
     const active = document.activeElement;
     if (active === null || active === document.body) elements.current[tabStop]?.focus();
   });
@@ -94,11 +101,12 @@ export function Tree<R extends TreeItem>({
         focusInside.current = true;
       }}
       onBlur={(event) => {
+        const to = event.relatedTarget;
+        if (to && event.currentTarget.contains(to)) return; // Row to row.
+        setFocusedKey(null);
         // A row removed while focused gives no other element: the focus is
         // still "inside" for the effect above.
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
-          focusInside.current = false;
-        }
+        if (to) focusInside.current = false;
       }}
     >
       {rows.map((row, index) => {
@@ -125,7 +133,10 @@ export function Tree<R extends TreeItem>({
               isSelected && "selected",
             )}
             style={{ "--tree-depth": row.depth } as CSSProperties}
-            onFocus={() => setFocusedKey(row.key)}
+            onFocus={() => {
+              lastFocused.current = row.key;
+              setFocusedKey(row.key);
+            }}
             onClick={() => activate(row)}
           >
             {isFolder && (
