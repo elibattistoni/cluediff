@@ -55,21 +55,27 @@ describe("IconButton", () => {
 });
 
 describe("KindBadge", () => {
-  const symbols: [ChangeKind, ReactElement, string][] = [
-    ["added", <PlusIcon size={12} />, "added"],
-    ["deleted", <MinusIcon size={12} />, "deleted"],
-    ["modified", <DotIcon size={12} />, "modified"],
-    ["typeChanged", <SwapIcon size={12} />, "type changed"],
-    ["renamed", <ArrowIcon size={12} />, "renamed"],
-    ["copied", <CopyIcon size={12} />, "copied"],
+  // The last column is written out here, not taken from the icons: it fails if
+  // an icon's shape changes (Lucide 1.86.0; the dot is filled).
+  const symbols: [ChangeKind, ReactElement, string, string][] = [
+    ["added", <PlusIcon size={12} />, "added", '<path d="M12 5v14">'],
+    ["deleted", <MinusIcon size={12} />, "deleted", 'focusable="false"><path d="M5 12h14"></path></svg>'],
+    ["modified", <DotIcon size={12} />, "modified", '<circle cx="12" cy="12" r="6" fill="currentColor">'],
+    ["typeChanged", <SwapIcon size={12} />, "type changed", '<path d="M8 3 4 7l4 4">'],
+    ["renamed", <ArrowIcon size={12} />, "renamed", '<path d="m12 5 7 7-7 7">'],
+    ["copied", <CopyIcon size={12} />, "copied", '<rect width="14" height="14" x="8" y="8" rx="2" ry="2">'],
   ];
 
-  it.each(symbols)("shows %s as its symbol and says the word to screen readers", (kind, icon, name) => {
-    const markup = html(<KindBadge kind={kind} />);
-    expect(markup).toContain(html(icon));
-    expect(markup).toContain(`<span class="visually-hidden">${name}</span>`);
-    expect(markup).toContain(`title="${name}"`);
-  });
+  it.each(symbols)(
+    "shows %s as its symbol and says the word to screen readers",
+    (kind, icon, name, shape) => {
+      const markup = html(<KindBadge kind={kind} />);
+      expect(markup).toContain(html(icon));
+      expect(markup).toContain(shape);
+      expect(markup).toContain(`<span class="visually-hidden">${name}</span>`);
+      expect(markup).toContain(`title="${name}"`);
+    },
+  );
 
   it("gives every kind a different shape", () => {
     const shapes = symbols.map(([, icon]) => html(icon));
