@@ -280,16 +280,21 @@
   background: var(--side-b-bg);
 }
 
-/* The letter in the kind's colour on a 12 % tint of it. */
+/* The symbol in the kind's colour on a 12 % tint of it. */
 .kind-badge {
   --kind: var(--modified);
   --kind-text: var(--modified-text);
   width: 20px;
-  font-family: var(--mono);
+  padding: 0;
   color: var(--kind-text);
   /* WebKit before Safari 16.2 has no color-mix(): a plain control background. */
   background: var(--raised);
   background: color-mix(in srgb, var(--kind) 12%, transparent);
+}
+
+/* 3 units on the 24-unit grid: 1.5 px at 12 px, close to the old bold letters. */
+.kind-badge .icon {
+  stroke-width: 3px;
 }
 
 .kind-added {
