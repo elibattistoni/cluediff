@@ -166,20 +166,21 @@ each version (5 Dec 2026). The 60 s request limit is far off.
 
 | | Before (T060) | After |
 | --- | --- | --- |
-| HEAD vs worktree (a Refresh) | 5.5 to 5.6 s | 2.5 to 2.6 s |
-| First comparison of a run | 5.7 to 8.5 s | 2.6 to 2.9 s |
-| A worktree vs itself | 10.7 s | 2.3 s |
-| Dropping a comparison (at quit, each) | 610 to 650 ms | 16 to 29 ms |
-| HEAD~50 vs HEAD (no worktree side) | 0.37 s | 0.40 s |
+| HEAD vs worktree (a Refresh) | 5.5 to 5.6 s | 2.5 to 2.8 s |
+| First comparison of a run | 5.7 to 8.5 s | 2.6 to 4.4 s |
+| A worktree vs itself | 10.7 s | 2.3 to 2.9 s |
+| Dropping a comparison (at quit, each) | 610 to 650 ms | 8 to 29 ms |
+| HEAD~50 vs HEAD (no worktree side) | 0.37 s | 0.40 to 0.42 s |
 
 What changed: the snapshot's trees are written as one pack, not one file each (2.1 to
-2.7 s → 0.1 s, see "The file list never reads the repository's object store"); the
+2.7 s → 0.16 s, see "The file list never reads the repository's object store"); the
 ignore rules' copy is deleted in the background after the walk; a worktree compared
 with itself is snapshotted once; files are hashed on up to 8 threads (1.9 s → 0.65 s).
 A Refresh now spends about 0.73 s walking for untracked files, 0.65 s hashing, 0.36 s
 finding the tracked files on disk, 0.23 s in the diff, 0.14 s asking which objects the
-repository lacks, and about 0.1 s each reading the index, writing the private index and
-writing the trees.
+repository lacks, 0.16 s writing the trees, and about 0.1 s each reading the index and
+writing the private index. Hashing uses fewer threads in a deep worktree, so that their
+folder handles stay within what a macOS app may hold open (256 files).
 
 ## Architecture
 
@@ -550,7 +551,7 @@ Decisions:
   a folder left by a quit a moment ago waits for a later start. The OS doesn't
   reliably clean its temp folder (macOS and Windows' Storage Sense only sometimes do).
   If the start-up cleanup removes the folder of a comparison another window still shows,
-  its previews ask for a Refresh. Deleting at quit is synchronous: 16 to 29 ms per kept
+  its previews ask for a Refresh. Deleting at quit is synchronous: 8 to 29 ms per kept
   comparison of `rust-lang/rust` (see "Speed on a large repository"), as a snapshot
   folder then holds a few files (the trees' pack, the private index, new files' objects).
 - **Untracked files are found by ClueDiff, not by git's scan.** While scanning, git
@@ -699,7 +700,7 @@ specified in [docs/design.md](docs/design.md). New UI follows it.
 The git core is a prototype:
 
 - Each comparison reads and hashes every file of a worktree side, where `git status`
-  trusts the times its index records (which an agent can fake): about 2.5 s for
+  trusts the times its index records (which an agent can fake): about 2.7 s for
   `rust-lang/rust` on an M3 (see "Speed on a large repository").
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
