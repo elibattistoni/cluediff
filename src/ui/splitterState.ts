@@ -9,16 +9,20 @@
 export interface SplitLimits {
   width: number;
   minPane: number;
+  /** The largest share of the first pane (the left panel: half the window); none when left out. */
+  maxShare?: number;
 }
 
 /**
  * The lowest and highest share a person can give the first pane: both panes
- * keep `minPane`. When the container is too narrow for two minimums, the
- * only share is 0.5.
+ * keep `minPane`, and the first one stays within `maxShare`. When the
+ * container is too narrow for that, the only share is 0.5.
  */
-export function shareRange({ width, minPane }: SplitLimits): [number, number] {
+export function shareRange({ width, minPane, maxShare = 1 }: SplitLimits): [number, number] {
   if (!(width > 0) || 2 * minPane >= width) return [0.5, 0.5];
-  return [minPane / width, 1 - minPane / width];
+  const lo = minPane / width;
+  const hi = Math.min(1 - minPane / width, maxShare);
+  return hi < lo ? [0.5, 0.5] : [lo, hi];
 }
 
 /** `share` moved into the range (see `shareRange`). */

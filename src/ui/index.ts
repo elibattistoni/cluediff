@@ -12,4 +12,6 @@ export * from "./icons";
 export { SelectList } from "./SelectList";
 export { Splitter } from "./Splitter";
 export { type Tab, Tabs } from "./Tabs";
+export { Tree } from "./Tree";
+export type { TreeItem } from "./treeState";
 export { Toolbar, ToolbarSpacer } from "./Toolbar";

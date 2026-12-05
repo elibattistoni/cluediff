@@ -1,0 +1,79 @@
+/**
+ * The keyboard of a tree (the Files tab's folders and files), as in the
+ * WAI-ARIA "tree view" pattern. Kept apart from the component (Tree.tsx), so
+ * it is tested without a DOM.
+ */
+import { nextIndex } from "./keyboard";
+
+/** What the tree needs to know about a shown row. */
+export interface TreeItem {
+  /** Unique among the rows. */
+  key: string;
+  /** 0 at the top. */
+  depth: number;
+  /** The key of the folder row it is in; `null` at the top. */
+  parent: string | null;
+  /** Its place among the rows of its folder (1-based) and how many there are. */
+  position: number;
+  siblings: number;
+  /** A folder: whether it is open. `null` for a leaf (a file). */
+  open: boolean | null;
+}
+
+export type TreeAction =
+  /** Move the focus to this row; on a leaf, select it too. */
+  | { type: "focus"; index: number }
+  /** Open or close this folder. */
+  | { type: "toggle"; index: number; open: boolean }
+  /** Enter or Space: select a leaf, open or close a folder. */
+  | { type: "activate"; index: number };
+
+/**
+ * What a key does on the focused row (`focused`, -1 when none):
+ * - Up/Down, Home and End move between the shown rows, stopping at the ends.
+ * - Right opens a closed folder; on an open one it goes to its first row.
+ * - Left closes an open folder; elsewhere it goes to the folder the row is in.
+ * - Enter and Space select a file, or open or close a folder.
+ */
+export function treeKey(
+  key: string,
+  rows: readonly TreeItem[],
+  focused: number,
+): TreeAction | null {
+  const row = focused >= 0 && focused < rows.length ? rows[focused] : undefined;
+  switch (key) {
+    case "ArrowRight":
+      if (!row || row.open === null) return null;
+      if (!row.open) return { type: "toggle", index: focused, open: true };
+      return rows[focused + 1]?.parent === row.key ? { type: "focus", index: focused + 1 } : null;
+    case "ArrowLeft": {
+      if (!row) return null;
+      if (row.open) return { type: "toggle", index: focused, open: false };
+      if (row.parent === null) return null;
+      const parent = rows.findIndex((r) => r.key === row.parent);
+      return parent === -1 ? null : { type: "focus", index: parent };
+    }
+    case "Enter":
+    case " ":
+      return row ? { type: "activate", index: focused } : null;
+    default: {
+      const to = nextIndex(key, focused, rows.length, "vertical");
+      return to === null ? null : { type: "focus", index: to };
+    }
+  }
+}
+
+/**
+ * The row that gets the tree's Tab stop (`tabIndex` 0): the row last
+ * focused, else the selected one, else the first, among the shown rows.
+ */
+export function treeTabStop(
+  rows: readonly TreeItem[],
+  focusedKey: string | null,
+  selectedKey: string | undefined,
+): number {
+  const focused = focusedKey === null ? -1 : rows.findIndex((r) => r.key === focusedKey);
+  if (focused !== -1) return focused;
+  const selected = selectedKey === undefined ? -1 : rows.findIndex((r) => r.key === selectedKey);
+  return selected !== -1 ? selected : 0;
+}

@@ -23,6 +23,8 @@ import {
   SideBadge,
   Splitter,
   Tabs,
+  Tree,
+  type TreeItem,
 } from ".";
 
 const html = (node: React.ReactNode) => renderToStaticMarkup(node);
@@ -208,6 +210,58 @@ describe("SelectList", () => {
 
   it("puts the Tab stop on the first row when nothing is selected", () => {
     expect(tabIndexes(list(undefined), "option")).toEqual(["0", "-1", "-1"]);
+  });
+});
+
+describe("Tree", () => {
+  const rows: TreeItem[] = [
+    { key: "d:a", depth: 0, parent: null, position: 1, siblings: 2, open: true },
+    { key: "d:a/b", depth: 1, parent: "d:a", position: 1, siblings: 2, open: false },
+    { key: "f:a/c.ts", depth: 1, parent: "d:a", position: 2, siblings: 2, open: null },
+    { key: "f:d.ts", depth: 0, parent: null, position: 2, siblings: 2, open: null },
+  ];
+  const tree = (selectedKey: string | undefined) =>
+    html(
+      <Tree
+        label="Changed files"
+        rows={rows}
+        selectedKey={selectedKey}
+        onSelect={() => {}}
+        onToggle={() => {}}
+        renderRow={(row) => row.key}
+      />,
+    );
+
+  it("is a named tree whose folders say whether they are open", () => {
+    const markup = tree("f:a/c.ts");
+    expect(markup).toContain('role="tree"');
+    expect(markup).toContain('aria-label="Changed files"');
+    expect([...markup.matchAll(/aria-expanded="(\w+)"/g)].map((m) => m[1])).toEqual([
+      "true",
+      "false",
+    ]);
+  });
+
+  it("selects one file; folders have no selected state", () => {
+    const markup = tree("f:a/c.ts");
+    expect(markup.match(/aria-selected="true"/g)).toHaveLength(1);
+    expect(markup.match(/aria-selected="false"/g)).toHaveLength(1);
+  });
+
+  it("says each row's level and place among its folder's rows", () => {
+    const markup = tree(undefined);
+    expect([...markup.matchAll(/aria-level="(\d)"/g)].map((m) => m[1])).toEqual([
+      "1",
+      "2",
+      "2",
+      "1",
+    ]);
+    expect(markup).toContain('aria-setsize="2" aria-posinset="2"');
+  });
+
+  it("has one Tab stop: the selected file, else the first row", () => {
+    expect(tabIndexes(tree("f:d.ts"), "treeitem")).toEqual(["-1", "-1", "-1", "0"]);
+    expect(tabIndexes(tree(undefined), "treeitem")).toEqual(["0", "-1", "-1", "-1"]);
   });
 });
 
