@@ -179,8 +179,9 @@ with itself is snapshotted once; files are hashed on up to 8 threads (1.9 s → 
 A Refresh now spends about 0.73 s walking for untracked files, 0.65 s hashing, 0.36 s
 finding the tracked files on disk, 0.23 s in the diff, 0.14 s asking which objects the
 repository lacks, 0.16 s writing the trees, and about 0.1 s each reading the index and
-writing the private index. Hashing uses fewer threads in a deep worktree, so that their
-folder handles stay within what a macOS app may hold open (256 files).
+writing the private index. Hashing uses fewer threads in a deep worktree, and comparisons that
+overlap share one budget of folder handles for their extra threads, so that together
+they stay within what a macOS app may hold open (256 files).
 
 ## Architecture
 
