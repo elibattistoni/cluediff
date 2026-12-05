@@ -655,7 +655,18 @@ fn with_path(path: &Path, e: io::Error) -> io::Error {
 /// crafted to share its id with other content (which would then look
 /// unchanged) is an error, never an id.
 pub(super) fn blob_id(format: &str, len: u64, content: &mut impl Read) -> io::Result<String> {
-    let header = format!("blob {len}\0");
+    object_id("blob", format, len, content)
+}
+
+/// Git's id for an object of type `kind` (`blob` or `tree`), as
+/// [`blob_id`] computes it for a blob.
+pub(super) fn object_id(
+    kind: &str,
+    format: &str,
+    len: u64,
+    content: &mut impl Read,
+) -> io::Result<String> {
+    let header = format!("{kind} {len}\0");
     let hash = match format {
         "sha256" => {
             use sha2::Digest;
@@ -679,6 +690,21 @@ pub(super) fn blob_id(format: &str, len: u64, content: &mut impl Read) -> io::Re
         }
     };
     Ok(hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The hash of `bytes` in object format `format`, as git checks a pack's
+/// last bytes against it.
+pub(super) fn checksum(format: &str, bytes: &[u8]) -> Vec<u8> {
+    match format {
+        "sha256" => {
+            use sha2::Digest;
+            sha2::Sha256::digest(bytes).to_vec()
+        }
+        _ => {
+            use sha1_checked::Digest;
+            sha1_checked::Sha1::digest(bytes).to_vec()
+        }
+    }
 }
 
 /// Feeds exactly `len` bytes of `content` to `consume`; `InvalidData` when

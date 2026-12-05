@@ -1768,8 +1768,9 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
     let oids = hash_entries(view, &mut disk, &objects, &entries)?;
     step("snapshot: files hashed");
 
-    // Build the tree in a temporary index and object directory. Paths go in
-    // as the exact bytes git listed.
+    // Git checks every path first, in a temporary index: one its rules
+    // reject fails the snapshot (see `write_index`). Paths go in as the
+    // exact bytes git listed.
     let mut info = Vec::new();
     for (path, entry) in &entries {
         let oid = &oids[path];
@@ -1779,14 +1780,7 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
     }
     write_index(tmp.path(), &git_dir, &index, info)?;
     step("snapshot: index written");
-    // `--missing-ok`: blobs the repository already has aren't in the
-    // private folder, and git must not look for them in (and touch) the
-    // repository's object store while writing.
-    let tree = Git::new(tmp.path())
-        .args(["write-tree", "--missing-ok"])
-        .env("GIT_DIR", &git_dir)
-        .env("GIT_INDEX_FILE", &index)
-        .run()?;
+    let tree = write_trees(tmp.path(), &git_dir, view.object_format(), &entries, &oids)?;
     step("snapshot: tree written");
 
     let files = entries
@@ -1797,7 +1791,7 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         })
         .collect();
     Ok(Resolved {
-        tree: String::from_utf8_lossy(&tree).trim().to_string(),
+        tree,
         snapshot: Some(tmp),
         nested: found.nested,
         linked,
@@ -3094,6 +3088,212 @@ fn hash_entries(
         oids.insert(path.clone(), oid);
     }
     Ok(oids)
+}
+
+/// The id of the tree of `entries` (with their ids `oids`), written with
+/// every tree below it into the private git folder `git_dir` (in `tmp`):
+/// the tree `git write-tree` writes for the same index. Every tree, also
+/// one the repository holds: the list comes from a diff that never reads
+/// the repository's store (see [`changes`]).
+///
+/// ClueDiff builds the trees itself and hands them to git as one pack:
+/// `write-tree` writes a file per folder (about 4,900 for `rust-lang/rust`,
+/// over 2 s, and as many to delete with the snapshot). `git index-pack`
+/// computes each tree's id from its bytes and checks its format
+/// (`--fsck-objects`, see [`TREE_FSCK`]); the root must then be there, as a
+/// tree, under the id ClueDiff computed.
+///
+/// The folders are built in one pass over the paths, in order, without
+/// recursion: a worktree can be nested deeper than a thread's stack allows.
+fn write_trees(
+    tmp: &Path,
+    git_dir: &Path,
+    format: &str,
+    entries: &Entries,
+    oids: &Oids,
+) -> Result<String, String> {
+    let mut trees = Vec::new();
+    // The folders open in the pass, from the root down: name, and items.
+    // In path order, everything below a folder comes in one run.
+    let mut open: Vec<(&[u8], Vec<TreeItem>)> = vec![(&[], Vec::new())];
+    for (path, entry) in entries {
+        let mut parts: Vec<&[u8]> = path.split(|&b| b == b'/').collect();
+        let name = parts.pop().unwrap_or_default();
+        let kept = 1 + open[1..]
+            .iter()
+            .zip(&parts)
+            .take_while(|((name, _), part)| name == *part)
+            .count();
+        while open.len() > kept {
+            close_folder(&mut open, format, &mut trees)?;
+        }
+        for part in &parts[kept - 1..] {
+            open.push((*part, Vec::new()));
+        }
+        let (_, items) = open.last_mut().expect("the root stays open");
+        items.push(TreeItem::new(name, false, entry.mode, oids[path].clone()));
+    }
+    while open.len() > 1 {
+        close_folder(&mut open, format, &mut trees)?;
+    }
+    let (_, items) = open.pop().expect("the root stays open");
+    let root = tree_object(format, items, &mut trees)?;
+
+    // Each tree once: folders with the same content share one.
+    let mut seen = HashSet::new();
+    trees.retain(|(oid, _)| seen.insert(oid.clone()));
+    Git::new(tmp)
+        .env("GIT_DIR", git_dir)
+        .args(["index-pack", "--stdin", TREE_FSCK])
+        .stdin(tree_pack(format, &trees)?)
+        .timeout(SNAPSHOT_TIMEOUT)
+        .run()?;
+    let kind = Git::new(tmp)
+        .env("GIT_DIR", git_dir)
+        .args(["cat-file", "-t", &root])
+        .run()?;
+    if output_line(&kind) != "tree" {
+        return Err(format!("the snapshot's tree {root} wasn't written"));
+    }
+    Ok(root)
+}
+
+/// How `index-pack` checks the snapshot's trees: their format (sorting,
+/// duplicate names, modes) fails the snapshot, but not what git checks in
+/// `.gitattributes` and `.gitmodules`, as `write-tree` didn't. Those checks
+/// read the files' content, which is mostly in the repository, not in the
+/// private folder (then the check fails), and a worktree may hold such a
+/// file that git's rules refuse (e.g. a `.gitmodules` with an option as a
+/// url): the review still shows it. (A `.gitmodules` symlink never gets
+/// here: `write_index` refuses it.)
+const TREE_FSCK: &str = "--fsck-objects=\
+    gitattributesBlob=ignore,gitattributesLarge=ignore,\
+    gitattributesLineLength=ignore,gitattributesMissing=ignore,\
+    gitmodulesBlob=ignore,gitmodulesLarge=ignore,gitmodulesMissing=ignore,\
+    gitmodulesName=ignore,gitmodulesPath=ignore,gitmodulesUpdate=ignore,\
+    gitmodulesUrl=ignore";
+
+/// One entry of a tree being built (see [`write_trees`]).
+struct TreeItem {
+    /// The name, with a final `/` for a folder: git sorts a tree's entries
+    /// by it.
+    key: Vec<u8>,
+    mode: &'static str,
+    oid: String,
+}
+
+impl TreeItem {
+    fn new(name: &[u8], folder: bool, mode: &'static str, oid: String) -> Self {
+        let mut key = name.to_vec();
+        if folder {
+            key.push(b'/');
+        }
+        Self { key, mode, oid }
+    }
+
+    fn name(&self) -> &[u8] {
+        self.key.strip_suffix(b"/").unwrap_or(&self.key)
+    }
+}
+
+/// Closes the innermost open folder of [`write_trees`]: its tree goes into
+/// `trees` and becomes an entry of the folder holding it.
+fn close_folder(
+    open: &mut Vec<(&[u8], Vec<TreeItem>)>,
+    format: &str,
+    trees: &mut Vec<(String, Vec<u8>)>,
+) -> Result<(), String> {
+    let (name, items) = open.pop().expect("a folder below the root");
+    let oid = tree_object(format, items, trees)?;
+    let (_, parent) = open.last_mut().expect("the root stays open");
+    parent.push(TreeItem::new(name, true, "40000", oid));
+    Ok(())
+}
+
+/// The id of the tree holding `items`, in object format `format`; the tree
+/// (id, content) is added to `trees`.
+fn tree_object(
+    format: &str,
+    mut items: Vec<TreeItem>,
+    trees: &mut Vec<(String, Vec<u8>)>,
+) -> Result<String, String> {
+    items.sort_by(|a, b| a.key.cmp(&b.key));
+    let oid_len = if format == "sha256" { 64 } else { 40 };
+    let mut content = Vec::new();
+    for item in &items {
+        if item.oid.len() != oid_len || !is_oid(&item.oid) {
+            return Err(format!("unexpected object id {:?}", item.oid));
+        }
+        content.extend_from_slice(item.mode.as_bytes());
+        content.push(b' ');
+        content.extend_from_slice(item.name());
+        content.push(0);
+        for at in (0..oid_len).step_by(2) {
+            let byte = u8::from_str_radix(&item.oid[at..at + 2], 16)
+                .map_err(|e| format!("object id {:?}: {e}", item.oid))?;
+            content.push(byte);
+        }
+    }
+    let oid = disk::object_id(
+        "tree",
+        format,
+        content.len() as u64,
+        &mut content.as_slice(),
+    )
+    .map_err(|e| format!("tree: {e}"))?;
+    trees.push((oid.clone(), content));
+    Ok(oid)
+}
+
+/// A pack (version 2) of the trees `trees` (id, content), stored without
+/// compression, for `git index-pack`.
+fn tree_pack(format: &str, trees: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    const TREE: u8 = 2;
+    let count = u32::try_from(trees.len()).map_err(|_| "too many folders".to_owned())?;
+    let mut pack = b"PACK".to_vec();
+    pack.extend_from_slice(&2u32.to_be_bytes());
+    pack.extend_from_slice(&count.to_be_bytes());
+    for (_, content) in trees {
+        // The type and the size: 4 bits of it, then 7 bits a byte, low
+        // bits first, each byte but the last with its top bit set.
+        let mut size = content.len();
+        let mut byte = (TREE << 4) | (size & 0x0f) as u8;
+        size >>= 4;
+        while size > 0 {
+            pack.push(byte | 0x80);
+            byte = (size & 0x7f) as u8;
+            size >>= 7;
+        }
+        pack.push(byte);
+        zlib_stored(&mut pack, content);
+    }
+    let checksum = disk::checksum(format, &pack);
+    pack.extend_from_slice(&checksum);
+    Ok(pack)
+}
+
+/// Appends `data` to `out` as a zlib stream of stored (uncompressed)
+/// deflate blocks (RFC 1950 and 1951).
+fn zlib_stored(out: &mut Vec<u8>, data: &[u8]) {
+    // Deflate, 32 KiB window, no dictionary; a multiple of 31 as required.
+    out.extend_from_slice(&[0x78, 0x01]);
+    let mut blocks = data.chunks(usize::from(u16::MAX)).peekable();
+    if data.is_empty() {
+        out.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+    }
+    while let Some(block) = blocks.next() {
+        out.push(u8::from(blocks.peek().is_none())); // Final block?
+        let len = block.len() as u16; // At most `u16::MAX`.
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
 }
 
 /// A staged file's own path and the id ClueDiff computed for it.

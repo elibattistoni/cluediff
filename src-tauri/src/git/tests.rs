@@ -5085,6 +5085,89 @@ fn large_repo_cost() {
     }
 }
 
+/// A worktree side's tree is the one `git write-tree` writes for the same
+/// files, in both object formats: names that sort around a folder's
+/// (`a-b`, `a.txt` and `a0` around `a/`), nested folders, an executable
+/// file, a symlink, two folders with the same content (one tree for both),
+/// a submodule, a folder whose tree is over 64 KiB (more than one block in
+/// the pack), a `.gitattributes` only the repository holds, and a
+/// `.gitmodules` git's rules refuse (an option as its url), which doesn't
+/// fail the snapshot, as with `write-tree`. Every tree is in the snapshot's
+/// own store, also one the repository holds: the list's diff reads only
+/// that store.
+#[cfg(unix)]
+#[test]
+fn builds_the_trees_git_writes() {
+    use std::os::unix::fs::PermissionsExt;
+    for format in ["sha1", "sha256"] {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let repo = root.join("repo");
+        let init = format!("--object-format={format}");
+        setup_git(&root, &["init", "-q", "-b", "main", &init, "repo"]);
+        write(&repo.join("a/x"), "x\n");
+        write(&repo.join("a.txt"), "a\n");
+        write(&repo.join("kept/k.txt"), "k\n");
+        write(&repo.join(".gitattributes"), "*.txt text\n");
+        setup_git(&repo, &["add", "."]);
+        setup_git(&repo, &["commit", "-q", "-m", "first"]);
+        let head = setup_git(&repo, &["rev-parse", "HEAD"]);
+        let submodule = "160000,".to_owned() + &head + ",sub";
+        setup_git(&repo, &["update-index", "--add", "--cacheinfo", &submodule]);
+        fs::create_dir(repo.join("sub")).unwrap(); // Not checked out.
+
+        // Uncommitted: trees the repository doesn't hold yet.
+        write(&repo.join("a-b"), "a-b\n");
+        write(&repo.join("a0"), "a0\n");
+        write(&repo.join("a/b/c/d.txt"), "d\n");
+        write(&repo.join("same/one/f.txt"), "same\n");
+        write(&repo.join("same/two/f.txt"), "same\n");
+        write(&repo.join("run.sh"), "#!/bin/sh\n");
+        fs::set_permissions(repo.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("a.txt", repo.join("link")).unwrap();
+        let refused = "[submodule \"sub\"]\n\tpath = sub\n\turl = -bad\n";
+        write(&repo.join(".gitmodules"), refused);
+        for i in 0..1200 {
+            write(&repo.join(format!("many/{i:0>60}")), "many\n");
+        }
+
+        let compared = compare(&repo, &rev("HEAD"), &wt(&repo)).unwrap();
+        assert!(!compared.files().is_empty(), "{format}");
+        // Git's own tree of the same files, written after ClueDiff's.
+        setup_git(&repo, &["add", "-A"]);
+        let expected = setup_git(&repo, &["write-tree"]);
+        assert_eq!(compared.b.tree, expected, "{format}");
+        let private = compared.b.snapshot.as_ref().unwrap().path().join("git");
+        let private = [("GIT_DIR", private.to_str().unwrap())];
+        let listed = setup_git(
+            &repo,
+            &[
+                "ls-tree",
+                "-r",
+                "-d",
+                "--format=%(objecttype) %(objectname)",
+                &expected,
+            ],
+        );
+        let trees: Vec<&str> = listed
+            .lines()
+            .filter_map(|line| line.strip_prefix("tree "))
+            .chain([expected.as_str()])
+            .collect();
+        assert_eq!(trees.len(), 9, "{format}: {listed}");
+        for tree in trees {
+            setup_git_env(&root, &["cat-file", "-e", tree], &private);
+        }
+        let listed = setup_git(
+            &repo,
+            &["ls-tree", "-r", "--format=%(objectmode)", &expected],
+        );
+        for mode in ["100644", "100755", "120000", "160000"] {
+            assert!(listed.contains(mode), "{format}: no {mode} in\n{listed}");
+        }
+    }
+}
+
 /// No git call can run without a private git folder: git would look for the
 /// repository itself and read its config.
 #[test]
