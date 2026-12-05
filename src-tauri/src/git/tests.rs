@@ -5118,6 +5118,59 @@ fn a_worktree_compared_with_itself_is_snapshotted_once() {
     }
 }
 
+/// The files of `dir` named `names`, as a snapshot finds them on disk.
+fn on_disk_files(disk: &mut OpenWorktree, names: &[String]) -> Vec<(Vec<u8>, OnDisk)> {
+    names
+        .iter()
+        .map(|name| {
+            let native = PathBuf::from(name);
+            let stat = disk.stat(&native).unwrap().unwrap();
+            (name.as_bytes().to_vec(), OnDisk { native, stat })
+        })
+        .collect()
+}
+
+/// Files hashed on several threads get git's ids, each with its own file,
+/// in order, across many runs of files and folders.
+#[test]
+fn files_hashed_on_threads_keep_their_order() {
+    let s = sample();
+    let names: Vec<String> = (0..300).map(|i| format!("d{}/f{i}.txt", i % 7)).collect();
+    for (i, name) in names.iter().enumerate() {
+        write(&s.agent.join(name), format!("file {i}\n").repeat(i));
+    }
+    let mut disk = OpenWorktree::open(&s.agent).unwrap();
+    let found = on_disk_files(&mut disk, &names);
+    let files: Vec<(&Vec<u8>, &OnDisk)> = found.iter().map(|(p, f)| (p, f)).collect();
+    let oids = hash_files(&mut disk, "sha1", &files).unwrap();
+    assert_eq!(oids.len(), names.len());
+    for (name, oid) in names.iter().zip(&oids) {
+        assert_eq!(*oid, setup_git(&s.agent, &["hash-object", name]), "{name}");
+    }
+}
+
+/// The threads hashing a worktree's files stop at the request's deadline,
+/// as the request's own thread does.
+#[test]
+fn hashing_threads_stop_at_the_requests_deadline() {
+    let s = sample();
+    let names: Vec<String> = (0..16).map(|i| format!("big{i}.bin")).collect();
+    for name in &names {
+        write(&s.agent.join(name), vec![b'x'; 16 << 20]);
+    }
+    let mut disk = OpenWorktree::open(&s.agent).unwrap();
+    let found = on_disk_files(&mut disk, &names);
+    let files: Vec<(&Vec<u8>, &OnDisk)> = found.iter().map(|(p, f)| (p, f)).collect();
+    let limit = Duration::from_millis(20);
+    let (hashed, expected) = with_limit(limit, || {
+        let hashed = request::scoped(Request::Comparison, || {
+            hash_files(&mut disk, "sha1", &files)
+        });
+        (hashed, Request::Comparison.too_long())
+    });
+    assert_eq!(hashed, Err(expected));
+}
+
 /// The copies of the ignore rules (one folder per worktree folder) are
 /// deleted in the background once the walk is done, not with the
 /// comparison (at quit, on the main thread). The snapshot's objects stay,

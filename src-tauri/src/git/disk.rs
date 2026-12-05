@@ -121,6 +121,31 @@ impl OpenWorktree {
         }
     }
 
+    /// The same worktree, for another thread: a copy of the handle this one
+    /// opened (on Unix, `dup`), never a new open by path, which could now
+    /// lead elsewhere. Its folders below the root are opened again as
+    /// needed.
+    pub(super) fn try_clone(&self) -> Result<Self, String> {
+        #[cfg(unix)]
+        {
+            let fd = self
+                .fd
+                .try_clone()
+                .map_err(|e| format!("can't open worktree {}: {e}", self.root.display()))?;
+            Ok(Self {
+                root: self.root.clone(),
+                fd,
+                open: Vec::new(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(Self {
+                root: self.root.clone(),
+            })
+        }
+    }
+
     pub(super) fn root(&self) -> &Path {
         &self.root
     }

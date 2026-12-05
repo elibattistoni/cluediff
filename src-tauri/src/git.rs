@@ -45,6 +45,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use submodule::CheckedOut;
 use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
@@ -64,6 +65,8 @@ const MAX_COMMITS: u32 = 1000;
 /// git calls each), so a repository listing thousands of fake ones can't
 /// stall the app. Running out is an error, never a partial list.
 const WORKTREE_CHECK_BUDGET: Duration = Duration::from_secs(30);
+/// Most threads hashing a worktree's files (see [`hash_files`]).
+const HASH_THREADS: usize = 8;
 
 #[cfg(test)]
 thread_local! {
@@ -3058,13 +3061,19 @@ fn hash_entries(
     // symlink).
     let mut staged: Vec<(&Vec<u8>, Option<FileCheck>)> = Vec::new();
 
-    let mut hashed: Vec<(&Vec<u8>, &OnDisk, String)> = Vec::new();
-    for (path, entry) in entries {
-        if let Source::File(found) = &entry.source {
-            let oid = disk.blob_id(&found.native, &found.stat, view.object_format())?;
-            hashed.push((path, found, oid));
-        }
-    }
+    let files: Vec<(&Vec<u8>, &OnDisk)> = entries
+        .iter()
+        .filter_map(|(path, entry)| match &entry.source {
+            Source::File(found) => Some((path, found)),
+            _ => None,
+        })
+        .collect();
+    let file_oids = hash_files(disk, view.object_format(), &files)?;
+    let hashed: Vec<(&Vec<u8>, &OnDisk, String)> = files
+        .into_iter()
+        .zip(file_oids)
+        .map(|((path, found), oid)| (path, found, oid))
+        .collect();
     step("hash: worktree files hashed by ClueDiff");
     if !hashed.is_empty() {
         let stdin = hashed
@@ -3115,6 +3124,108 @@ fn hash_entries(
         oids.insert(path.clone(), oid);
     }
     Ok(oids)
+}
+
+/// The blob ids of the worktree files `files` (path as git stores it, and
+/// as found on disk), in order. Hashing is most of a snapshot's time on a
+/// large worktree (SHA-1 with collision detection: about 1.9 s for the
+/// 65,000 files of `rust-lang/rust` on one thread), so up to
+/// [`HASH_THREADS`] threads share it. Each reads through its own copy of
+/// the worktree's handle (see [`OpenWorktree::try_clone`]), under the
+/// request's deadline (see [`request::within`]). The files go in runs of
+/// neighbours in path order, which share their folders' handles, taken in
+/// turn by whichever thread is free. After an error the threads stop, and
+/// the error of the first file in path order that failed is returned.
+fn hash_files(
+    disk: &mut OpenWorktree,
+    format: &str,
+    files: &[(&Vec<u8>, &OnDisk)],
+) -> Result<Vec<String>, String> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(HASH_THREADS)
+        .min(files.len());
+    if threads <= 1 {
+        return files
+            .iter()
+            .map(|(_, found)| disk.blob_id(&found.native, &found.stat, format))
+            .collect();
+    }
+    let runs: Vec<&[(&Vec<u8>, &OnDisk)]> =
+        files.chunks(files.len().div_ceil(threads * 8)).collect();
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let carried = request::carry();
+    let disks = (0..threads)
+        .map(|_| disk.try_clone())
+        .collect::<Result<Vec<_>, _>>()?;
+    // Each thread: the ids of the runs it hashed, by run; or the first
+    // failure, with its run.
+    let done: Vec<Result<Vec<(usize, Vec<String>)>, (usize, String)>> =
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = disks
+                .into_iter()
+                .map(|mut disk| {
+                    let (runs, next, failed) = (&runs, &next, &failed);
+                    scope.spawn(move || {
+                        request::within(carried, || {
+                            let mut hashed = Vec::new();
+                            loop {
+                                let at = next.fetch_add(1, Ordering::Relaxed);
+                                if at >= runs.len() || failed.load(Ordering::Relaxed) {
+                                    return Ok(hashed);
+                                }
+                                let mut oids = Vec::with_capacity(runs[at].len());
+                                for (_, found) in runs[at] {
+                                    match disk.blob_id(&found.native, &found.stat, format) {
+                                        Ok(oid) => oids.push(oid),
+                                        Err(e) => {
+                                            failed.store(true, Ordering::Relaxed);
+                                            return Err((at, e));
+                                        }
+                                    }
+                                }
+                                hashed.push((at, oids));
+                            }
+                        })
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| {
+                    worker
+                        .join()
+                        .unwrap_or_else(|_| Err((0, "hashing stopped unexpectedly".to_owned())))
+                })
+                .collect()
+        });
+    let mut by_run: Vec<Option<Vec<String>>> = vec![None; runs.len()];
+    let mut first_error: Option<(usize, String)> = None;
+    for result in done {
+        match result {
+            Ok(hashed) => {
+                for (at, oids) in hashed {
+                    by_run[at] = Some(oids);
+                }
+            }
+            Err((at, e)) => {
+                if first_error.as_ref().is_none_or(|(first, _)| at < *first) {
+                    first_error = Some((at, e));
+                }
+            }
+        }
+    }
+    if let Some((_, e)) = first_error {
+        return Err(e);
+    }
+    // Without an error every run was hashed; a missing one would pair ids
+    // with the wrong files.
+    let runs = by_run
+        .into_iter()
+        .map(|oids| oids.ok_or_else(|| "hashing stopped unexpectedly".to_owned()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(runs.into_iter().flatten().collect())
 }
 
 /// The id of the tree of `entries` (with their ids `oids`), written with
