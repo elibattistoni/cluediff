@@ -179,9 +179,17 @@ with itself is snapshotted once; files are hashed on up to 8 threads (1.9 s → 
 A Refresh now spends about 0.73 s walking for untracked files, 0.65 s hashing, 0.36 s
 finding the tracked files on disk, 0.23 s in the diff, 0.14 s asking which objects the
 repository lacks, 0.16 s writing the trees, and about 0.1 s each reading the index and
-writing the private index. Hashing uses fewer threads in a deep worktree, and comparisons that
-overlap share one budget of folder handles for their extra threads, so that together
-they stay within what a macOS app may hold open (256 files).
+writing the private index.
+
+Each request holds an open handle for every folder of the path it reads, and its hashing
+threads hold more. A macOS app may hold only 256 files open by default, so overlapping
+comparisons of a deep worktree could run out (even before the hashing threads: five at
+once, 64 folders deep). At start the app raises that limit to 10,240 (macOS's
+`OPEN_MAX`, or the system's hard limit if lower). Hashing also uses fewer threads in a
+deep worktree, and the extra threads of overlapping comparisons share one budget of 128
+folder handles. Check: run three or five comparisons at once of a worktree 64 folders
+deep under `ulimit -S -n 256`; without the raise 4 of 12 and 13 of 20 failed, with it
+none.
 
 ## Architecture
 
