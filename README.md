@@ -544,15 +544,21 @@ Decisions:
   comparison at once; so do more than 64 MiB of `.gitignore` files and excludes file
   together, or more than 1,000,000 folders in the private copy.
 - **Ignored files: names only, and only on request.** `changed_files` takes
-  `showIgnored` (off when left out); with it, the reply's `ignored` names each worktree
-  side's ignored files and folders, as `git status --ignored` lists them: an ignored
-  folder is one line (`node_modules/`), and so is an untracked folder that holds only
-  ignored entries (`logs/` for a folder of `*.log` files; empty folders and FIFOs don't
-  count). The names come from the same walk that finds untracked files, so git doesn't
-  scan the worktree for them (`git ls-files --ignored` would, see above) and an ignored
-  folder is still never walked. Their content is never read and never shown: they stay
-  out of the comparison, so `file_contents` refuses them, and nothing ignored can reach
-  an agent's prompt. The page has no switch for it yet.
+  `showIgnored` (off when left out); only with it does the walk collect them, and the
+  reply's `ignored` names each worktree side's ignored files and folders, as `git status
+  --ignored` lists them: an ignored folder is one line (`node_modules/`), and so is an
+  untracked folder that holds only ignored entries (`logs/` for a folder of `*.log` files;
+  empty folders and FIFOs don't count). A folder an ignore rule matches that holds tracked
+  files is listed instead, as git does: its untracked entries are all ignored, so they are
+  named without asking git, and an untracked folder there is one line. The names come from
+  the same walk that finds untracked files, so git doesn't scan the worktree for them (`git
+  ls-files --ignored` would, see above), and an untracked ignored folder is never walked.
+  So, unlike git, such a folder is named even when it is empty or holds only a FIFO. On its
+  own side an ignored file is never read and never compared, so `file_contents` refuses it
+  and nothing ignored reaches an agent's prompt; the only ignored files ever read are
+  `.gitignore` files and the user's excludes file, for their rules. The same path can still
+  be a change when the other side tracks it (e.g. a deleted file), with that side's
+  content. The page has no switch for it yet.
 - **A worktree file is read only if it is tracked, or untracked and not ignored,**
   only under its own name, never through a symlink (at the end of the path or in a
   parent folder), and never from a FIFO or device. "Its own name": every part of the

@@ -149,11 +149,12 @@ export interface ChangedFiles {
    */
   linked: { a: string[]; b: string[] };
   /**
-   * Ignored files of a worktree side, names only: their content is never
-   * read, and they are not in `files`. An ignored folder (or an untracked
-   * one holding only ignored entries) is one label ending in `/`, as `git
-   * status --ignored` lists it. Empty unless `showIgnored` was set.
-   * Display labels.
+   * Ignored files of a worktree side, names only, as `git status --ignored`
+   * lists them: an ignored folder (or an untracked one holding only ignored
+   * entries) is one label ending in `/`. On that side their content is never
+   * read and they aren't compared; the same path can still be in `files`
+   * when the other side tracks it (e.g. deleted), with that side's content.
+   * Empty unless `showIgnored` was set. Display labels.
    */
   ignored: { a: string[]; b: string[] };
 }
