@@ -29,9 +29,16 @@ export interface Backend {
   listWorktrees(repo: RepoId): Promise<Worktree[]>;
   /**
    * Files that differ between A and B, and the id of this comparison: the
-   * backend keeps it, so previews show the same state as the list.
+   * backend keeps it, so previews show the same state as the list. With
+   * `showIgnored` (off when left out), `ignored` also names each worktree
+   * side's ignored files.
    */
-  changedFiles(repo: RepoId, a: Side, b: Side): Promise<ChangedFiles>;
+  changedFiles(
+    repo: RepoId,
+    a: Side,
+    b: Side,
+    options?: { showIgnored?: boolean },
+  ): Promise<ChangedFiles>;
   /**
    * Old content (in A) and new content (in B) of one file of the
    * comparison's list, named by its `id`. Any other file is refused, and so
@@ -141,6 +148,16 @@ export interface ChangedFiles {
    * the content the index has; an untracked one is left out. Display labels.
    */
   linked: { a: string[]; b: string[] };
+  /**
+   * Ignored files of a worktree side, names only, as `git status --ignored`
+   * lists them: an ignored folder (or an untracked one holding only ignored
+   * entries) is one label ending in `/`. On that side they aren't compared
+   * and their content is never read, except `.gitignore` files and the
+   * user's excludes file, which are read for their rules. The same path can
+   * still be in `files` when the other side tracks it (e.g. deleted), with
+   * that side's content. Empty unless `showIgnored` was set. Display labels.
+   */
+  ignored: { a: string[]; b: string[] };
 }
 
 export type FileContent =

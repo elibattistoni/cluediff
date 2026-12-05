@@ -96,10 +96,27 @@ struct ChangedFiles {
     files: Vec<ChangedFile>,
     nested: PerSide,
     linked: PerSide,
+    /// Ignored files and folders of each worktree side, names only (see
+    /// [`Comparison::take_ignored_files`]); empty unless the page asked for
+    /// them.
+    ignored: PerSide,
+}
+
+/// What `changed_files` collects: ignored names only when the page asks
+/// with `show_ignored` set to true. The option is off when left out, so a
+/// page that doesn't know about it never gets them, and the comparison
+/// doesn't even collect them.
+fn compare_options(show_ignored: Option<bool>) -> git::Options {
+    git::Options {
+        ignored_names: show_ignored == Some(true),
+    }
 }
 
 /// Files that differ between A and B. The comparison is kept (see
 /// `comparisons.rs`), so the previews show the same state as the list.
+/// With `show_ignored` (`showIgnored` on the page; off when left out), the
+/// reply also names each worktree side's ignored files, never their
+/// content.
 #[tauri::command]
 async fn changed_files(
     repos: tauri::State<'_, Repos>,
@@ -107,13 +124,20 @@ async fn changed_files(
     repo: RepoId,
     a: Side,
     b: Side,
+    show_ignored: Option<bool>,
 ) -> Result<ChangedFiles, String> {
     let repo = repos.path(&repo)?;
     let ticket = comparisons.start();
-    let comparison = request(Request::Comparison, move || git::compare(&repo, &a, &b)).await?;
+    let options = compare_options(show_ignored);
+    let mut comparison = request(Request::Comparison, move || {
+        git::compare_with(&repo, &a, &b, options)
+    })
+    .await?;
     let files = comparison.files().to_vec();
     let nested = comparison.nested_folders();
     let linked = comparison.linked_files();
+    // Taken out before the comparison is kept for its previews.
+    let ignored = comparison.take_ignored_files();
     let (id, dropped) = comparisons.add(ticket, comparison);
     // Dropping a comparison deletes its snapshot folder: off the async workers.
     if let Some(dropped) = dropped {
@@ -126,6 +150,7 @@ async fn changed_files(
         files,
         nested,
         linked,
+        ignored,
     })
 }
 
@@ -248,6 +273,18 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// Ignored names are collected only when the page turns the option
+    /// on: off when left out.
+    #[test]
+    fn ignored_names_are_off_unless_asked_for() {
+        for off in [None, Some(false)] {
+            assert!(!compare_options(off).ignored_names, "{off:?}");
+        }
+        assert!(compare_options(Some(true)).ignored_names);
+    }
+
     /// The window may call exactly these commands. Granting one more (e.g.
     /// `list_commits`, which the UI doesn't use yet) must be a deliberate
     /// change to this list.

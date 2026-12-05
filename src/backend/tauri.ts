@@ -22,8 +22,13 @@ export function createTauriBackend(): Backend {
     listCommits: (repo, rev, limit) =>
       invoke<Commit[]>("list_commits", { repo, rev, limit }),
     listWorktrees: (repo) => invoke<Worktree[]>("list_worktrees", { repo }),
-    changedFiles: (repo, a, b) =>
-      invoke<ChangedFiles>("changed_files", { repo, a, b }),
+    changedFiles: (repo, a, b, options) =>
+      invoke<ChangedFiles>("changed_files", {
+        repo,
+        a,
+        b,
+        showIgnored: options?.showIgnored ?? false,
+      }),
     fileContents: (comparison, file) =>
       invoke<FileContents>("file_contents", { comparison, file }),
   };

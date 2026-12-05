@@ -69,6 +69,15 @@ describe("demo backend", () => {
     ]);
   });
 
+  it("names no ignored files: the demo's worktrees have none", async () => {
+    const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
+    const agent: Side = { kind: "worktree", path: worktrees[1].path };
+    const { ignored } = await backend.changedFiles(DEMO_REPO_ID, main, agent, {
+      showIgnored: true,
+    });
+    expect(ignored).toEqual({ a: [], b: [] });
+  });
+
   it("shows every change kind between main and the agent's worktree", async () => {
     const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
     const agent: Side = { kind: "worktree", path: worktrees[1].path };
