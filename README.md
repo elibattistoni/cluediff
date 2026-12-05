@@ -628,8 +628,10 @@ Decisions:
   grouping, so a folder of 100,000 ignored `*.log` files is still one name (`logs/`): the
   main walk visits those entries for the comparison anyway, so it has no limit of its
   own. The extra walk through ignored folders that hold tracked files (done only for
-  names) stops after visiting 100,000 entries, tracked ones included, so it can't use up
-  the request's deadline; then the names kept aren't the first ones. The reply's
+  names) stops after visiting 100,000 entries, tracked ones included, and reads no further
+  folder once none is left, so its work is bounded; each folder it reads is still covered
+  by the request's deadline, like the main walk's. After such a cut the names kept aren't
+  the first ones. The reply's
   `ignoredCutShort` says per side whether and why the list was cut (`limit` or `walk`,
   else `null`). The labels are made inside the comparison's request, under its deadline.
   The Files tab's **Ignored** toggle asks for them (off on every repository opened).
