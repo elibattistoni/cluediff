@@ -5171,6 +5171,34 @@ fn hashing_threads_stop_at_the_requests_deadline() {
     assert_eq!(hashed, Err(expected));
 }
 
+/// Each hashing thread holds a handle for every folder of the path it
+/// reads: a deep worktree gets fewer threads, so together they stay within
+/// what a macOS app may hold open (256 files). Run this test alone under
+/// `ulimit -n 256` to check that limit.
+#[test]
+fn a_deep_worktree_is_hashed_within_the_open_files_limit() {
+    assert_eq!(hash_threads(90, 32, 8), 1);
+    assert_eq!(hash_threads(20, 1000, 8), 6);
+    assert_eq!(hash_threads(10, 1000, 8), 8);
+    assert_eq!(hash_threads(3, 2, 8), 2);
+    assert_eq!(hash_threads(3, 1000, 1), 1);
+    let s = sample();
+    let deep: String = (0..89).map(|i| format!("d{i}/")).collect();
+    for i in 0..32 {
+        write(
+            &s.agent.join(&deep).join(format!("f{i}.txt")),
+            format!("{i}\n"),
+        );
+    }
+    let compared = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        compared
+            .files()
+            .iter()
+            .any(|f| f.path.ends_with(b"f31.txt"))
+    );
+}
+
 /// The copies of the ignore rules (one folder per worktree folder) are
 /// deleted in the background once the walk is done, not with the
 /// comparison (at quit, on the main thread). The snapshot's objects stay,

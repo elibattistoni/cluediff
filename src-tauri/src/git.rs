@@ -67,6 +67,10 @@ const MAX_COMMITS: u32 = 1000;
 const WORKTREE_CHECK_BUDGET: Duration = Duration::from_secs(30);
 /// Most threads hashing a worktree's files (see [`hash_files`]).
 const HASH_THREADS: usize = 8;
+/// Most folder handles the hashing threads hold together (see
+/// [`hash_threads`]): a macOS app may have 256 files open by default, and
+/// git's pipes and the request's own handles need some.
+const HASH_HANDLES: usize = 128;
 
 #[cfg(test)]
 thread_local! {
@@ -3130,7 +3134,8 @@ fn hash_entries(
 /// as found on disk), in order. Hashing is most of a snapshot's time on a
 /// large worktree (SHA-1 with collision detection: about 1.9 s for the
 /// 65,000 files of `rust-lang/rust` on one thread), so up to
-/// [`HASH_THREADS`] threads share it. Each reads through its own copy of
+/// [`HASH_THREADS`] threads share it (fewer in a deep worktree, see
+/// [`hash_threads`]). Each reads through its own copy of
 /// the worktree's handle (see [`OpenWorktree::try_clone`]), under the
 /// request's deadline (see [`request::within`]). The files go in runs of
 /// neighbours in path order, which share their folders' handles, taken in
@@ -3141,10 +3146,13 @@ fn hash_files(
     format: &str,
     files: &[(&Vec<u8>, &OnDisk)],
 ) -> Result<Vec<String>, String> {
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .min(HASH_THREADS)
-        .min(files.len());
+    let deepest = files
+        .iter()
+        .map(|(_, found)| found.native.components().count())
+        .max()
+        .unwrap_or(0);
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = hash_threads(deepest, files.len(), cores);
     if threads <= 1 {
         return files
             .iter()
@@ -3226,6 +3234,20 @@ fn hash_files(
         .map(|oids| oids.ok_or_else(|| "hashing stopped unexpectedly".to_owned()))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(runs.into_iter().flatten().collect())
+}
+
+/// How many threads hash `files` files whose deepest path has `deepest`
+/// parts, on `cores` cores: up to [`HASH_THREADS`]. Each thread holds a
+/// handle for every part of the path it reads (a copy of the worktree's,
+/// and one per folder: see [`OpenWorktree`]), so a deep worktree gets fewer
+/// threads, together within [`HASH_HANDLES`]; one thread uses the request's
+/// own handles.
+fn hash_threads(deepest: usize, files: usize, cores: usize) -> usize {
+    cores
+        .min(HASH_THREADS)
+        .min(files)
+        .min(HASH_HANDLES / deepest.max(1))
+        .max(1)
 }
 
 /// The id of the tree of `entries` (with their ids `oids`), written with
