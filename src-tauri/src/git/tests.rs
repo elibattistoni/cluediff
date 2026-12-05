@@ -5171,6 +5171,25 @@ fn hashing_threads_stop_at_the_requests_deadline() {
     assert_eq!(hashed, Err(expected));
 }
 
+/// When the system can't start hashing threads, the request's own thread
+/// hashes every file: same ids, no error.
+#[test]
+fn hashing_goes_on_when_no_thread_can_start() {
+    let s = sample();
+    let names: Vec<String> = (0..50).map(|i| format!("d{}/f{i}.txt", i % 3)).collect();
+    for (i, name) in names.iter().enumerate() {
+        write(&s.agent.join(name), format!("file {i}\n"));
+    }
+    let mut disk = OpenWorktree::open(&s.agent).unwrap();
+    let found = on_disk_files(&mut disk, &names);
+    let files: Vec<(&Vec<u8>, &OnDisk)> = found.iter().map(|(p, f)| (p, f)).collect();
+    let with_threads = hash_files(&mut disk, "sha1", &files).unwrap();
+    NO_HASH_THREADS.set(true);
+    let alone = hash_files(&mut disk, "sha1", &files);
+    NO_HASH_THREADS.set(false);
+    assert_eq!(alone.unwrap(), with_threads);
+}
+
 /// Each hashing thread holds a handle for every folder of the path it
 /// reads: a deep worktree gets fewer threads, so together they stay within
 /// what a macOS app may hold open (256 files). Run this test alone under

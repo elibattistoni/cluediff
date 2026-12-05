@@ -3164,49 +3164,43 @@ fn hash_files(
     let next = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);
     let carried = request::carry();
-    let disks = (0..threads)
+    let copies = (1..threads)
         .map(|_| disk.try_clone())
         .collect::<Result<Vec<_>, _>>()?;
     // Each thread: the ids of the runs it hashed, by run; or the first
-    // failure, with its run.
+    // failure, with its run. The request's own thread hashes too, so a
+    // thread the system can't start (an error, never a panic, which would
+    // end the app) leaves its share to the others.
     let done: Vec<Result<Vec<(usize, Vec<String>)>, (usize, String)>> =
         std::thread::scope(|scope| {
-            let workers: Vec<_> = disks
-                .into_iter()
-                .map(|mut disk| {
-                    let (runs, next, failed) = (&runs, &next, &failed);
-                    scope.spawn(move || {
+            let (runs, next, failed) = (&runs, &next, &failed);
+            let mut workers = Vec::new();
+            for mut copy in copies {
+                if threads_refused() {
+                    break;
+                }
+                let started = std::thread::Builder::new()
+                    .name("cluediff-hash".to_owned())
+                    .spawn_scoped(scope, move || {
                         request::within(carried, || {
-                            let mut hashed = Vec::new();
-                            loop {
-                                let at = next.fetch_add(1, Ordering::Relaxed);
-                                if at >= runs.len() || failed.load(Ordering::Relaxed) {
-                                    return Ok(hashed);
-                                }
-                                let mut oids = Vec::with_capacity(runs[at].len());
-                                for (_, found) in runs[at] {
-                                    match disk.blob_id(&found.native, &found.stat, format) {
-                                        Ok(oid) => oids.push(oid),
-                                        Err(e) => {
-                                            failed.store(true, Ordering::Relaxed);
-                                            return Err((at, e));
-                                        }
-                                    }
-                                }
-                                hashed.push((at, oids));
-                            }
+                            hash_runs(&mut copy, format, runs, next, failed)
                         })
-                    })
-                })
-                .collect();
-            workers
-                .into_iter()
-                .map(|worker| {
+                    });
+                match started {
+                    Ok(worker) => workers.push(worker),
+                    Err(_) => break,
+                }
+            }
+            let mut done = vec![hash_runs(disk, format, runs, next, failed)];
+            for worker in workers {
+                // Only where a panic unwinds (tests): the app ends on one.
+                done.push(
                     worker
                         .join()
-                        .unwrap_or_else(|_| Err((0, "hashing stopped unexpectedly".to_owned())))
-                })
-                .collect()
+                        .unwrap_or_else(|_| Err((0, "hashing stopped unexpectedly".to_owned()))),
+                );
+            }
+            done
         });
     let mut by_run: Vec<Option<Vec<String>>> = vec![None; runs.len()];
     let mut first_error: Option<(usize, String)> = None;
@@ -3234,6 +3228,51 @@ fn hash_files(
         .map(|oids| oids.ok_or_else(|| "hashing stopped unexpectedly".to_owned()))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(runs.into_iter().flatten().collect())
+}
+
+/// One thread's share of [`hash_files`]: the runs of `runs` it takes in
+/// turn through `next`, until none is left or one failed (`failed`). The
+/// ids by run, or the first failure with its run.
+fn hash_runs(
+    disk: &mut OpenWorktree,
+    format: &str,
+    runs: &[&[(&Vec<u8>, &OnDisk)]],
+    next: &AtomicUsize,
+    failed: &AtomicBool,
+) -> Result<Vec<(usize, Vec<String>)>, (usize, String)> {
+    let mut hashed = Vec::new();
+    loop {
+        let at = next.fetch_add(1, Ordering::Relaxed);
+        if at >= runs.len() || failed.load(Ordering::Relaxed) {
+            return Ok(hashed);
+        }
+        let mut oids = Vec::with_capacity(runs[at].len());
+        for (_, found) in runs[at] {
+            match disk.blob_id(&found.native, &found.stat, format) {
+                Ok(oid) => oids.push(oid),
+                Err(e) => {
+                    failed.store(true, Ordering::Relaxed);
+                    return Err((at, e));
+                }
+            }
+        }
+        hashed.push((at, oids));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: hashing threads can't be started, as when the system has no
+    /// more (see [`hash_files`]).
+    static NO_HASH_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// True when the tests refuse hashing threads (see [`NO_HASH_THREADS`]).
+fn threads_refused() -> bool {
+    #[cfg(test)]
+    return NO_HASH_THREADS.get();
+    #[cfg(not(test))]
+    false
 }
 
 /// How many threads hash `files` files whose deepest path has `deepest`
