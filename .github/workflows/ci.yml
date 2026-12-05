@@ -3,13 +3,19 @@
 # and on Linux a test with a second user account (temporary folder owner).
 # Security: read-only token, no pull_request_target, actions pinned to commit
 # SHAs, checkout without stored credentials, downloads checked by sha256.
+# Changes only to the product page (site/) skip it: site.yml checks those.
+# Safe while main requires no status checks (a skipped run would block one).
 name: CI
 
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - site/**
   push:
     branches: [main]
+    paths-ignore:
+      - site/**
   workflow_dispatch:
 
 permissions:
