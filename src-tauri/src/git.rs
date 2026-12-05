@@ -2204,6 +2204,12 @@ fn untracked(
     while let Some(met) = met.as_mut().filter(|met| !met.walk_cut)
         && let Some((native, git)) = excluded.pop()
     {
+        // No visit left: the next folder isn't even read, and the list is
+        // cut short (it may hold names).
+        if met.room == 0 {
+            met.walk_cut = true;
+            break;
+        }
         let Some(names) = listing(disk, &mut lookups.listings, &native)? else {
             continue; // Gone, or swapped for a symlink.
         };

@@ -8067,6 +8067,32 @@ fn the_walk_for_ignored_names_stops_at_its_limit() {
     assert_eq!(both.ignored_cut_short().b, Some(CutShort::Walk));
 }
 
+/// With no visit left, the extra walk doesn't read the next folder it
+/// queued: the list is cut short even when that folder turns out empty
+/// (here a tracked file's folder, the file deleted on disk).
+#[test]
+fn the_walk_for_ignored_names_reads_no_folder_past_its_limit() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join(".gitignore"), "*.log\nbuild/\n");
+    write(&s.agent.join("build/sub/keep.txt"), "keep\n");
+    setup_git(&s.agent, &["add", "-f", "build/sub/keep.txt"]);
+    fs::remove_file(s.agent.join("build/sub/keep.txt")).unwrap();
+    let found = |found| IgnoredLimits {
+        found,
+        ..IgnoredLimits::default()
+    };
+    // 2 visits: `build/sub` (queued), then `build/sub` is read: empty.
+    let enough =
+        compare_naming_ignored_within(&s.repo, &rev("main"), &wt(&s.agent), found(2)).unwrap();
+    assert_eq!(enough.ignored_cut_short(), IgnoredCutShort::default());
+    // 1 visit: used on `build/sub`, so `build/sub` isn't read.
+    let cut =
+        compare_naming_ignored_within(&s.repo, &rev("main"), &wt(&s.agent), found(1)).unwrap();
+    assert_eq!(cut.ignored_cut_short().b, Some(CutShort::Walk));
+    assert_eq!(summary(cut.files()), summary(enough.files()));
+}
+
 /// The main walk has no limit of entries: an untracked folder of more
 /// ignored files than the extra walk's limit is still one name, and the
 /// list isn't cut short.
