@@ -11,7 +11,10 @@
     "tauri": "tauri",
     "test": "vitest run",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "dev:demo": "VITE_BACKEND=demo vite"
+    "dev:demo": "VITE_BACKEND=demo vite",
+    "site:dev": "vite site",
+    "site:build": "vite build site",
+    "site:preview": "vite preview site"
   },
   "dependencies": {
     "@codemirror/language": "6.13.1",

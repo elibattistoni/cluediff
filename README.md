@@ -225,6 +225,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/lib.rs          Tauri commands, including the folder picker
   build.rs            Allow-list of app commands
   capabilities/       What the window may call
+site/                 The product page (cluediff.com), see docs/site.md
 ```
 
 Decisions:
@@ -709,6 +710,9 @@ Decisions:
 
 The look of the app (colours, fonts, spacing, corners, icons, light and dark themes) is
 specified in [docs/design.md](docs/design.md). New UI follows it.
+
+The product page (cluediff.com) lives in `site/`. How to run, build and deploy it, and its
+design decisions, are in [docs/site.md](docs/site.md).
 
 ## Known limits
 

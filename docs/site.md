@@ -1,0 +1,145 @@
+# The product page (cluediff.com)
+
+A one-page site that explains ClueDiff and offers the download. Its code is in `site/`.
+It is built now and published on GitHub Pages as a preview. cluediff.com points to it from
+R1.0, when the signed build exists (T270). Notion task: T280.
+
+## Run, build, deploy
+
+| Command | What it does |
+| --- | --- |
+| `npm run site:dev` | The page at http://localhost:1430, reloading on every change. |
+| `npm run site:build` | The static page in `site/dist/` (ignored by git). |
+| `npm run site:preview` | Serves `site/dist/` at http://localhost:1431, with the build's CSP. |
+| `npx vitest run site` | The site's tests (also part of `npm test`). |
+
+**Deploy:** `.github/workflows/site.yml` builds the page on every pull request that
+touches what it is built from (`site/`, the app's tokens, fonts and icon, the npm files,
+the workflow). On `main` it also deploys it to GitHub Pages, at
+https://elibattistoni.github.io/cluediff/. The deploy job alone has the Pages rights.
+`ci.yml` (the app's tests) skips changes that touch only `site/`. That is safe while `main`
+requires no status checks: a required check that is skipped blocks the merge.
+
+GitHub Pages must be switched on once, with **Settings → Pages → Source: GitHub Actions**.
+
+## Stack
+
+- **Plain HTML and CSS, no JavaScript.** One `site/index.html`, one `site/site.css`.
+- **Vite** builds it, because the repo already has it (no new packages). It lets the page
+  use the app's files from one source: `src/styles/fonts.css` with the bundled Geist and
+  Geist Mono, and `src-tauri/icons/app-icon.svg` for the logo and the browser-tab icon. The
+  build gives the files hashed names. Config: `site/vite.config.ts`, run with `vite site`.
+- **Relative URLs** (`base: "./"`), so the same build works under `/cluediff/` on GitHub
+  Pages and at the root of cluediff.com.
+- **No third-party requests.** Fonts and icon are served by the site itself, so there are
+  no cookies and no cookie banner. The build adds a Content Security Policy meta tag that
+  allows only the page's own styles, fonts and images, and no scripts. It is added only to
+  the build, because the dev server injects its own script. Vite's inlining of small files
+  as `data:` URLs is off (`assetsInlineLimit: 0`), as the CSP needs.
+- **An `<img>` can't reach outside `site/` in dev.** Vite rewrites a `url()` in CSS to a
+  file outside `site/` in both dev and build, but an `<img src="../…">` only in the build.
+  So the logo is a CSS background. The favicon `<link>` works in the build only.
+
+## Colours
+
+The site is dark only. `src/styles/tokens.css` switches to dark only when the system is
+dark, so the site can't import it as it is. `site/tokens.css` holds the dark values the
+page uses. `site/tokens.test.ts` fails if any of them differs from the app's dark value. It
+also checks that every token `site/site.css` uses is defined, and that the page's text
+colours reach 4.5 : 1 on the backgrounds they sit on, buttons and badges included. The drawn
+app window is left out: it is one image for screen readers, replaced at R1.0. Values
+only the site uses start with `--site-`:
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--site-text-soft` | `#C9CEDA` | Body text under a heading in a diff row |
+| `--site-accent-hover` | `#A9C1FF` | A hovered link |
+
+## Design: direction A, "The page is a diff"
+
+Chosen by Elisa on 5 Dec 2026 from three directions (T280). The whole page is a
+side-by-side diff, like the app's comparison screen. Side A "without ClueDiff" (orange
+badge) is on the left, side B "with ClueDiff" (sky blue badge) on the right, and a 1 px line
+runs between them down the page. Top to bottom:
+
+1. **Navigation:** icon and name, GitHub, Licence (to the footer), Download (to the
+   download section).
+2. **Diff headers:** badge A and badge B, like the app's.
+3. **Hero, a changed line.** Removed: "Agents write the code. You trust it." Added, the
+   page's only `h1`: "…You read it." Only "trust" and "read" carry the stronger word tint.
+   Under B: the lead paragraph and the download button. Under A: filler, as in a real diff.
+4. **Section bars** look like the app's "unchanged lines" bar: `@@ what changes @@`.
+5. **What changes:** three rows, each a removed line on the left and an added line on the
+   right.
+6. **The comparison screen:** the app window, full width (a drawn mock, see "Before
+   launch").
+7. **The facts:** four added lines on the right side only, each with a key in monospace:
+   offline, source, requires, price ("The diff viewer is free, forever.", T255). Left: filler. Every row of the page keeps the two sides
+   (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
+8. **Coming next:** Ask why and Pull requests, also on the right side only. Pull requests
+   says "Part of Pro, a one-time purchase." Line 33 is the demand test for Pro: "Pro is
+   coming. Watch releases on GitHub to hear first.", linking to the repo's releases.
+9. **Download:** "Merge and hope." on the left; "Read, then merge." and the button on the
+   right.
+10. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
+    (Elisa's line).
+11. **Footer:** copyright, licence, source link.
+
+Line numbers jump between sections (1–3, 12–14, 21–24, 31–33, 40–41), like the hunks of
+a real diff.
+
+**Wording rules** (from the copy review): Ask why says "ask an agent why it changed", never
+"the agent that changed it", because the first version asks a fresh agent. Use "Coming
+next", never a version number. Pricing (T255): "free, forever" promises the diff viewer,
+not everything in 1.0. Until R2.0 the page shows no price for Pro; at most it says Pro is a
+one-time purchase, never a subscription. No email form for Pro: the GitHub releases link
+needs no third-party request and no privacy note.
+
+### Narrow screens
+
+- **Below 1024 px the sides stack**, A above B, row by row, so each removed line sits
+  directly above its added line. The last line shows once. A's filler disappears, and so
+  does the empty left side of "The facts" and "Coming next".
+- **Below 600 px (phones)**, the line-number gutter, the side margins and the large titles
+  get smaller, and each fact's key goes above its value.
+- **The app window** is drawn 1174 px wide (the page's width minus its border). Below that
+  width its code lines would get cut, so it keeps that width and is scaled down whole
+  (`zoom` steps from 0.88 to 0.24), as the R1.0 screenshot will be.
+- **Checked** in Chrome at 320, 360, 375, 414, 600, 768, 964, 1023, 1024, 1100, 1240 and 1440 px:
+  the page never scrolls sideways, and neither does the window. Not yet checked on a real
+  phone.
+
+### Accessibility
+
+- Line numbers and `−`/`+` markers are hidden from screen readers. Each side A text starts
+  with a visually hidden "Without ClueDiff:", so its meaning doesn't depend on colour or
+  position.
+- The drawn app window is one image (`role="img"`) with a description.
+- Until the signed build exists, the download button is a link without a target, marked
+  `role="link"` and `aria-disabled` (an `<a>` without `href` has no role of its own).
+
+## Download button
+
+No signed build exists until T270. Until then, both download buttons have the same look but
+are not links. The line under them says "Not released yet: the signed build comes with
+1.0", with a link to the source on GitHub (Elisa's choice, 5 Dec 2026). At launch, each
+button gets an `href` to the signed build, without `role` and `aria-disabled`. The line under it
+becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
+
+## Before launch (R1.0)
+
+- **Remove** `<meta name="robots" content="noindex, nofollow">` from `site/index.html`.
+  Add the custom domain cluediff.com (registered at Namecheap): a `CNAME` in the Pages
+  settings, and DNS at Namecheap. Not before R1.0.
+- **Download target and size line**, see "Download button".
+- **Facts to verify:**
+  - "Works offline. Your code stays on your Mac.": check that the R1.0 app makes no
+    network request at all, an update check included.
+  - The build's size (2.1 MB was measured on the R0.1 build).
+  - The lowest macOS version, and whether it belongs in "requires".
+  - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
+- **App window:** replace the drawn mock with a real screenshot, or the online demo.
+- **Features shipped after this page was written:** add the R0.4 and R0.5 features (refresh
+  while agents work, files tree, history, git graph).
+- **Not designed yet:** a link-preview image (`og:image`), a browser-tab icon drawn for
+  16 px (the app icon's lines blur at that size), any motion.

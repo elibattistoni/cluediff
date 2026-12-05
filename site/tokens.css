@@ -1,0 +1,62 @@
+/*
+ * The product page's tokens: the app's Night Lens dark values
+ * (src/styles/tokens.css), always on, because the site is dark only and
+ * the app switches to dark only when the system is dark.
+ *
+ * Every name that also exists in src/styles/tokens.css must keep its dark
+ * value there: site/tokens.test.ts checks it. Values only the site uses
+ * start with --site- (see docs/site.md, "Colours").
+ */
+:root {
+  /* Base */
+  --bg: #0b0d12;
+  --panel: #10131a;
+  --raised: #171b24;
+  --border: #232838;
+  --text: #e8eaf0;
+  --muted: #9aa1b3;
+  --accent: #7aa2ff;
+  --accent-text: #0b0d12;
+  --selected: #1c2540;
+
+  /* Sides A and B */
+  --side-a-bg: #3a2216;
+  --side-a-text: #ff8a2a;
+  --side-b-bg: #0f2f45;
+  --side-b-text: #85d8ff;
+
+  /* Change kinds */
+  --added: #3ddc97;
+  --deleted: #ff6b81;
+  --modified: #ffc857;
+
+  /* Diff */
+  --diff-added-line: #0e2620;
+  --diff-added-word: #134030;
+  --diff-deleted-line: #2a1220;
+  --diff-deleted-word: #4a1c2d;
+  --diff-filler: var(--panel);
+
+  /* Syntax */
+  --syntax-keyword: #c4a7ff;
+  --syntax-string: #7ee7c3;
+  --syntax-function: #8fb0ff;
+  --syntax-type: #ffb38a;
+  --syntax-comment: #9aa1b5;
+
+  /* Type */
+  --font: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+
+  /* Corners */
+  --radius: 10px;
+  --radius-small: 6px;
+  --radius-large: 12px;
+  --radius-mark: 3px;
+
+  /* Site only: body text under a heading, and a hovered link. */
+  --site-text-soft: #c9ceda;
+  --site-accent-hover: #a9c1ff;
+
+  color-scheme: dark;
+}
