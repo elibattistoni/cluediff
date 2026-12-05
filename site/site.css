@@ -1,0 +1,915 @@
+/*
+ * The product page, direction A "The page is a diff": side A ("without
+ * ClueDiff") on the left, side B ("with ClueDiff") on the right, like the
+ * app's comparison screen. Below 1024 px the sides stack, A above B, row by
+ * row. Design decisions: docs/site.md.
+ */
+@import "../src/styles/fonts.css";
+@import "./tokens.css";
+
+/* ---------- Base ---------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-size-adjust: 100%;
+}
+
+a {
+  color: var(--accent);
+}
+
+a:hover {
+  color: var(--site-accent-hover);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-small);
+}
+
+h1,
+h2,
+h3,
+p,
+figure {
+  margin: 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* Outline icons drawn with lines (24 × 24 grid). */
+.icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-muted {
+  stroke: var(--muted);
+}
+
+/* ---------- Page frame ---------- */
+
+.page {
+  /* Gutter of a diff line: line number and change marker. */
+  --ln-width: 52px;
+  --mk-width: 24px;
+  --edge: 32px;
+
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 var(--edge);
+}
+
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 16px 0;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.brand:hover {
+  color: var(--text);
+}
+
+/* The app icon's file has a margin around the tile (100 of 1024 px on each
+   side): show only the 824 px tile, at 28 px. A CSS background, because
+   Vite rewrites a url() outside site/ in dev too, but not an <img> src. */
+.brand-icon {
+  display: block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  background: url("../src-tauri/icons/app-icon.svg") center / calc(28px * 1024 / 824) no-repeat;
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+}
+
+.site-nav a:not(.button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 14px;
+}
+
+.site-nav a:not(.button):hover {
+  color: var(--text);
+}
+
+/* ---------- Buttons ---------- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: var(--radius);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.button-secondary {
+  height: 44px;
+  padding: 0 16px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.button-secondary:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.button-primary {
+  height: 48px;
+  padding: 0 22px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 15px;
+}
+
+.button-primary:hover {
+  color: var(--accent-text);
+}
+
+/* Until the signed build exists the button is not a link (docs/site.md). */
+.button[aria-disabled="true"] {
+  cursor: default;
+}
+
+.download {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.download-note {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.download-note a {
+  white-space: nowrap;
+}
+
+/* ---------- The diff ---------- */
+
+/* Two sides; one column, A above B, below 1024 px. */
+.diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1024px) {
+  .diff {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* The 1 px line between the sides, down the whole page. */
+  .diff > .side-a {
+    border-right: 1px solid var(--border);
+  }
+}
+
+.diff-headers {
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.diff-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 18px;
+  border-radius: var(--radius-small);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.badge-a {
+  background: var(--side-a-bg);
+  color: var(--side-a-text);
+}
+
+.badge-b {
+  background: var(--side-b-bg);
+  color: var(--side-b-text);
+}
+
+.filler {
+  background: var(--diff-filler);
+}
+
+.removed {
+  background: var(--diff-deleted-line);
+}
+
+.added {
+  background: var(--diff-added-line);
+}
+
+/* One diff line: line number, change marker, content. --lh is the height of
+   the content's first line, so the gutter lines up with it. */
+.line {
+  --lh: 28px;
+
+  display: flex;
+  align-items: flex-start;
+  padding: 14px var(--edge) 14px 0;
+}
+
+.ln,
+.mk {
+  flex: none;
+  font-family: var(--mono);
+  line-height: var(--lh);
+}
+
+.ln {
+  width: var(--ln-width);
+  padding-right: 12px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.mk {
+  width: var(--mk-width);
+  font-size: 15px;
+}
+
+.mk-removed {
+  color: var(--deleted);
+}
+
+.mk-added {
+  color: var(--added);
+}
+
+.content {
+  flex: 1;
+  min-width: 0;
+}
+
+.content h3 {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.content h3 + p {
+  margin-top: 6px;
+  font-size: 16px;
+  line-height: 26px;
+  color: var(--site-text-soft);
+}
+
+/* Changed words: the stronger tint, as in the app. */
+.word {
+  border-radius: 8px;
+  padding: 0 8px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.word-removed {
+  background: var(--diff-deleted-word);
+}
+
+.word-added {
+  background: var(--diff-added-word);
+}
+
+/* ---------- Hero ---------- */
+
+.line-hero {
+  --lh: clamp(40px, 4.8vw, 66px);
+
+  padding-top: 28px;
+  padding-bottom: 28px;
+}
+
+.hero-title {
+  font-size: clamp(36px, 4.4vw, 60px);
+  line-height: var(--lh);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.line-lead {
+  --lh: 30px;
+
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.lead {
+  max-width: 520px;
+  font-size: 20px;
+  line-height: 30px;
+}
+
+.line-action {
+  --lh: 48px;
+
+  padding-top: 20px;
+  padding-bottom: 20px;
+}
+
+.hero-b {
+  padding-bottom: 28px;
+}
+
+/* ---------- Section bars: the app's "unchanged lines" bar ---------- */
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  /* Anchor links land under the bar's top edge, not on it. */
+  scroll-margin-top: 16px;
+}
+
+/* ---------- What changes ---------- */
+
+.spacer {
+  height: 20px;
+}
+
+/* ---------- The comparison screen ---------- */
+
+.screen {
+  padding: 56px 0;
+}
+
+/* The window is drawn 1174 px wide: the page's full width minus its border (narrower, its
+   code lines get cut). Where the page is narrower the window is scaled down
+   whole, like the screenshot that replaces it at R1.0; the steps below keep
+   it inside the page's width (viewport minus 2 × --edge). The scroll is only
+   a fallback. */
+.window-scroll {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-large);
+  background: var(--bg);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 0.5);
+}
+
+.window {
+  width: 1174px;
+}
+
+@media (max-width: 1239px) {
+  .window {
+    zoom: 0.88;
+  }
+}
+
+@media (max-width: 1099px) {
+  .window {
+    zoom: 0.76;
+  }
+}
+
+@media (max-width: 963px) {
+  .window {
+    zoom: 0.59;
+  }
+}
+
+@media (max-width: 767px) {
+  .window {
+    zoom: 0.45;
+  }
+}
+
+@media (max-width: 599px) {
+  .window {
+    zoom: 0.27;
+  }
+}
+
+.window-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.window-dots {
+  display: flex;
+  gap: 8px;
+  margin-right: 8px;
+}
+
+.window-dots span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.window-repo {
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+.picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  white-space: nowrap;
+}
+
+.tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-small);
+  background: var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.window-spacer {
+  flex: 1;
+}
+
+.window-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.window-body {
+  display: flex;
+}
+
+.window-sidebar {
+  flex: none;
+  width: 272px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.sidebar-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.count {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--border);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.sidebar-list {
+  padding: 0 8px;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  white-space: nowrap;
+}
+
+.file.is-selected {
+  background: var(--selected);
+  font-weight: 600;
+}
+
+.file-dir {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* Change-kind badge: the letter on a 12 % tint of its colour. */
+.kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 18px;
+  border-radius: var(--radius-small);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--kind);
+  background: color-mix(in srgb, var(--kind) 12%, transparent);
+}
+
+.kind-added {
+  --kind: var(--added);
+}
+
+.kind-deleted {
+  --kind: var(--deleted);
+}
+
+.kind-modified {
+  --kind: var(--modified);
+}
+
+.code {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-height: 330px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.code-side {
+  overflow: hidden;
+}
+
+.code-side + .code-side {
+  border-left: 1px solid var(--border);
+}
+
+.code-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.code-path {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cl {
+  display: flex;
+  height: 22px;
+  line-height: 22px;
+}
+
+.cl-n {
+  flex: none;
+  width: 44px;
+  padding-right: 8px;
+  text-align: right;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.cl-m {
+  flex: none;
+  width: 16px;
+  text-align: center;
+}
+
+.cl-t {
+  white-space: pre;
+}
+
+.cl-removed {
+  background: var(--diff-deleted-line);
+}
+
+.cl-removed .cl-m {
+  color: var(--deleted);
+}
+
+.cl-added {
+  background: var(--diff-added-line);
+}
+
+.cl-added .cl-m {
+  color: var(--added);
+}
+
+.cl-filler {
+  background: var(--diff-filler);
+}
+
+.cl-word {
+  background: var(--diff-deleted-word);
+  border-radius: var(--radius-mark);
+}
+
+.k {
+  color: var(--syntax-keyword);
+}
+
+.s {
+  color: var(--syntax-string);
+}
+
+.f {
+  color: var(--syntax-function);
+}
+
+.t {
+  color: var(--syntax-type);
+}
+
+.screen figcaption {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+/* ---------- The facts ---------- */
+
+.facts {
+  margin: 0;
+  padding: 36px 0;
+}
+
+.fact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: 10px var(--edge) 10px 0;
+}
+
+.fact dt {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fact .ln,
+.fact .mk {
+  line-height: inherit;
+}
+
+.fact-key {
+  flex: none;
+  width: 132px;
+}
+
+.fact dd {
+  flex: 1 1 320px;
+  margin: 0;
+  font-size: 18px;
+  line-height: 28px;
+}
+
+/* ---------- Coming next ---------- */
+
+.coming-next {
+  padding: 14px 0;
+}
+
+/* ---------- Download ---------- */
+
+.line-closing {
+  --lh: 44px;
+
+  padding-top: 40px;
+  padding-bottom: 40px;
+}
+
+.closing-title {
+  font-size: 36px;
+  line-height: 44px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.closing-title-b {
+  margin-bottom: 20px;
+}
+
+/* ---------- The last line ---------- */
+
+.last-line {
+  padding-bottom: 16px;
+}
+
+.line-comment {
+  --lh: 22px;
+
+  padding-top: 24px;
+  padding-bottom: 24px;
+}
+
+.comment {
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--syntax-comment);
+}
+
+/* ---------- Footer ---------- */
+
+.site-footer {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  padding: 28px 0 44px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------- Narrow screens: the sides stack ---------- */
+
+@media (max-width: 1023px) {
+  /* The last line is unchanged: show it once. */
+  .only-wide {
+    display: none;
+  }
+
+  /* Between two pairs one gap is enough; A and B of a pair stay together. */
+  .spacer.side-b {
+    display: none;
+  }
+}
+
+@media (max-width: 599px) {
+  .page {
+    --ln-width: 32px;
+    --mk-width: 18px;
+    --edge: 16px;
+  }
+
+  .ln {
+    padding-right: 8px;
+    font-size: 11px;
+  }
+
+  .hero-title {
+    font-size: clamp(30px, 9vw, 36px);
+  }
+
+  .line-hero {
+    --lh: clamp(36px, 10vw, 42px);
+
+    padding-top: 20px;
+    padding-bottom: 20px;
+  }
+
+  .lead {
+    font-size: 18px;
+    line-height: 28px;
+  }
+
+  .line-lead {
+    --lh: 28px;
+  }
+
+  .closing-title {
+    font-size: 30px;
+    line-height: 38px;
+  }
+
+  .line-closing {
+    --lh: 38px;
+
+    padding-top: 28px;
+    padding-bottom: 28px;
+  }
+
+  .screen {
+    padding: 32px 0;
+  }
+
+  /* The key goes above its value. */
+  .fact-key {
+    width: auto;
+  }
+
+  .fact dd {
+    flex-basis: 100%;
+    padding-left: calc(var(--ln-width) + var(--mk-width));
+  }
+
+  .site-nav {
+    gap: 4px 20px;
+  }
+}
