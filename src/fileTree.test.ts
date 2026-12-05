@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeKind, ChangedFile, FileId } from "./backend";
-import { type TreeNode, buildTree, firstFile, visibleRows } from "./fileTree";
+import { type FolderNode, type TreeNode, buildTree, firstFile, toggleClosed, visibleRows } from "./fileTree";
 
 function file(path: string, kind: ChangeKind = "modified", oldPath: string | null = null): ChangedFile {
   return { kind, id: (oldPath ? `${oldPath}\0${path}` : path) as FileId, path, oldPath };
@@ -56,9 +56,10 @@ describe("buildTree", () => {
       "  limit.rs",
     ]);
     const merged = tree[1];
-    expect(merged.type === "folder" && [merged.key, merged.path]).toEqual([
+    expect(merged.type === "folder" && [merged.key, merged.path, merged.paths]).toEqual([
       "d:src-tauri/src/git",
       "src-tauri/src/git",
+      ["src-tauri", "src-tauri/src", "src-tauri/src/git"],
     ]);
   });
 
@@ -141,6 +142,39 @@ describe("visibleRows", () => {
       ["f:e.txt", null],
     ]);
     expect(visibleRows(tree, new Set(["a"])).map((r) => r.key)).toEqual(["d:a", "f:e.txt"]);
+  });
+});
+
+describe("closed folders across a Refresh that merges or splits rows", () => {
+  const folder = (tree: TreeNode[], key: string) =>
+    visibleRows(tree, new Set()).find((r) => r.key === key)?.node as FolderNode;
+
+  it("keeps a folder closed when a Refresh merges it into a chain", () => {
+    // `a` holds `b/` and `other`: two rows. The user closes `a`.
+    const before = buildTree([file("a/b/leaf.txt"), file("a/other.txt")]);
+    const closed = toggleClosed(new Set(), folder(before, "d:a"), false);
+    // `a/other.txt` is no longer changed: `a` and `b` merge into `a/b`.
+    const after = buildTree([file("a/b/leaf.txt")]);
+    expect(visibleRows(after, closed).map((r) => [r.key, r.open])).toEqual([["d:a/b", false]]);
+  });
+
+  it("opens a merged row even when an outer folder of it was closed", () => {
+    const after = buildTree([file("a/b/leaf.txt")]);
+    const closed = toggleClosed(new Set(["a"]), folder(after, "d:a/b"), true);
+    expect([...closed]).toEqual([]);
+    expect(visibleRows(after, closed).map((r) => r.key)).toEqual(["d:a/b", "f:a/b/leaf.txt"]);
+  });
+
+  it("keeps the files hidden when a closed merged row splits", () => {
+    const before = buildTree([file("a/b/leaf.txt")]);
+    const closed = toggleClosed(new Set(), folder(before, "d:a/b"), false);
+    // `a/other.txt` changes too: `a` and `b` become two rows; `b` stays closed.
+    const after = buildTree([file("a/b/leaf.txt"), file("a/other.txt")]);
+    expect(visibleRows(after, closed).map((r) => [r.key, r.open])).toEqual([
+      ["d:a", true],
+      ["d:a/b", false],
+      ["f:a/other.txt", null],
+    ]);
   });
 });
 

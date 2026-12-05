@@ -16,8 +16,15 @@ export interface FolderNode {
    * hold only the next one, joined by `/` (`src-tauri/src/git`).
    */
   name: string;
-  /** The last folder's path (`src-tauri/src/git`): what "closed" remembers. */
+  /** The last folder's path (`src-tauri/src/git`). */
   path: string;
+  /**
+   * The path of every folder the row stands for, outermost first
+   * (`src-tauri`, `src-tauri/src`, `src-tauri/src/git`): the row is closed
+   * when any of them is (see `visibleRows`), so a folder closed before a
+   * Refresh merged it with others stays closed.
+   */
+  paths: string[];
   children: TreeNode[];
   /** How many files are below it, at any depth. */
   fileCount: number;
@@ -66,12 +73,14 @@ export function buildTree(files: readonly ChangedFile[]): TreeNode[] {
     for (const [name, child] of draft.folders) {
       let label = name;
       let path = dir ? `${dir}/${name}` : name;
+      const paths = [path];
       let inner = child;
       // Merge a chain of folders that each hold only one folder.
       while (inner.files.length === 0 && inner.folders.size === 1) {
         const [nextName, next] = inner.folders.entries().next().value as [string, Draft];
         label = `${label}/${nextName}`;
         path = `${path}/${nextName}`;
+        paths.push(path);
         inner = next;
       }
       const children = toNodes(inner, path);
@@ -80,6 +89,7 @@ export function buildTree(files: readonly ChangedFile[]): TreeNode[] {
         key: `d:${path}`,
         name: label,
         path,
+        paths,
         children,
         fileCount: children.reduce((n, c) => n + (c.type === "file" ? 1 : c.fileCount), 0),
       });
@@ -129,13 +139,13 @@ export interface TreeRow {
 /**
  * The rows shown when the folders whose paths are in `closed` are closed:
  * every other folder is open, so a new folder (after a Refresh) shows its
- * files.
+ * files. A merged row is closed when any folder it stands for is.
  */
 export function visibleRows(tree: readonly TreeNode[], closed: ReadonlySet<string>): TreeRow[] {
   const rows: TreeRow[] = [];
   const walk = (nodes: readonly TreeNode[], depth: number, parent: string | null) => {
     nodes.forEach((node, i) => {
-      const open = node.type === "folder" ? !closed.has(node.path) : null;
+      const open = node.type === "folder" ? !node.paths.some((path) => closed.has(path)) : null;
       rows.push({
         key: node.key,
         node,
@@ -160,4 +170,21 @@ export function firstFile(tree: readonly TreeNode[]): ChangedFile | undefined {
     if (inner) return inner;
   }
   return undefined;
+}
+
+/**
+ * `closed` after opening or closing `folder`. Closing remembers its last
+ * path: if a Refresh later splits the row, the folder whose files were
+ * hidden stays closed. Opening forgets every path the row stands for, or a
+ * path closed before a merge would keep it closed.
+ */
+export function toggleClosed(
+  closed: ReadonlySet<string>,
+  folder: FolderNode,
+  open: boolean,
+): Set<string> {
+  const after = new Set(closed);
+  if (open) for (const path of folder.paths) after.delete(path);
+  else after.add(folder.path);
+  return after;
 }
