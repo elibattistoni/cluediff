@@ -82,6 +82,17 @@ pub(super) fn changed(path: &Path) -> String {
     format!("{} changed while being read; try again", path.display())
 }
 
+/// The message for the file or folder at `path` that couldn't be opened
+/// (`e`): the app has as many files open as it may, or else [`changed`].
+fn not_opened(path: &Path, e: &io::Error) -> String {
+    #[cfg(unix)]
+    if matches!(e.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) {
+        return format!("{}: too many files open; try again", path.display());
+    }
+    let _ = e;
+    changed(path)
+}
+
 /// One worktree, opened once (see the module comment). Each lookup, listing
 /// and open fails once the current request's deadline has passed (see
 /// [`super::request`]), so a long walk or hash stops in time; long reads
@@ -270,8 +281,12 @@ impl OpenWorktree {
         let (dir, name) = split(path).ok_or_else(changed)?;
         #[cfg(unix)]
         let file = {
-            let folder = self.folder(dir).ok().flatten().ok_or_else(changed)?;
-            sys::open_file_at(folder, name).map_err(|_| changed())?
+            let folder = match self.folder(dir) {
+                Ok(Some(folder)) => folder,
+                Ok(None) => return Err(changed()),
+                Err(e) => return Err(not_opened(&shown, &e)),
+            };
+            sys::open_file_at(folder, name).map_err(|e| not_opened(&shown, &e))?
         };
         #[cfg(not(unix))]
         let file = {
@@ -1234,5 +1249,21 @@ mod tests {
         );
         assert!(!reached);
         assert!(!steps.contains(&(Step::Look, repo.join("x"))), "{steps:?}");
+    }
+
+    /// A file or folder the app can't open because it holds as many files
+    /// as it may is said so, not reported as changed.
+    #[test]
+    fn too_many_open_files_is_not_a_change() {
+        let path = Path::new("/wt/a/b.txt");
+        for code in [libc::EMFILE, libc::ENFILE] {
+            let e = io::Error::from_raw_os_error(code);
+            assert_eq!(
+                not_opened(path, &e),
+                "/wt/a/b.txt: too many files open; try again"
+            );
+        }
+        let gone = io::Error::from_raw_os_error(libc::ENOENT);
+        assert_eq!(not_opened(path, &gone), changed(path));
     }
 }
