@@ -148,6 +148,39 @@ and a test failed once in CI; a plausible cause is one open recorded twice, the 
 after the wait. The reftable test also checks which git commands ran (`GIT_CALLS` in
 `src-tauri/src/git/runner.rs`, tests only), which doesn't depend on timing at all.
 
+### Speed on a large repository
+
+`large_repo_cost` (in `src-tauri/src/git/tests.rs`, ignored by default) times each step
+of a comparison (`step` marks in `git.rs`, recorded in tests only) and the drop that
+quitting does for each kept comparison, a second later. Run it on any worktree:
+
+```sh
+cd src-tauri
+CLUEDIFF_BENCH_REPO=<worktree> cargo test --release --lib -- --ignored --nocapture large_repo_cost
+```
+
+The numbers below are from `rust-lang/rust` (`git clone --depth 100`, 65,159 files,
+4,905 folders, about 400 MB of files) with one changed and one untracked file, on an
+Apple M3 (8 cores) with the files in the file cache, git 2.54, two alternating runs of
+each version (5 Dec 2026). The 60 s request limit is far off.
+
+| | Before (T060) | After |
+| --- | --- | --- |
+| HEAD vs worktree (a Refresh) | 5.5 to 5.6 s | 2.5 to 2.6 s |
+| First comparison of a run | 5.7 to 8.5 s | 2.6 to 2.9 s |
+| A worktree vs itself | 10.7 s | 2.3 s |
+| Dropping a comparison (at quit, each) | 610 to 650 ms | 16 to 29 ms |
+| HEAD~50 vs HEAD (no worktree side) | 0.37 s | 0.40 s |
+
+What changed: the snapshot's trees are written as one pack, not one file each (2.1 to
+2.7 s → 0.1 s, see "The file list never reads the repository's object store"); the
+ignore rules' copy is deleted in the background after the walk; a worktree compared
+with itself is snapshotted once; files are hashed on up to 8 threads (1.9 s → 0.65 s).
+A Refresh now spends about 0.73 s walking for untracked files, 0.65 s hashing, 0.36 s
+finding the tracked files on disk, 0.23 s in the diff, 0.14 s asking which objects the
+repository lacks, and about 0.1 s each reading the index, writing the private index and
+writing the trees.
+
 ## Architecture
 
 ```
@@ -209,7 +242,8 @@ Decisions:
   worktree side includes); listing branches, commits or worktrees has 30. Everything a
   request does shares that one deadline: every git call, finding and checking the
   repository and its worktrees, copying its metadata and the worktree's index, walking
-  and hashing the worktree. A preview's limit starts when the preview starts. Running out
+  and hashing the worktree (also on the threads that hash it, which are handed the
+  request's deadline). A preview's limit starts when the preview starts. Running out
   is an error that says so ("the comparison took longer than 60 s and was stopped"),
   never a partial list. ClueDiff also reads files in its own process, and one system call
   on a drive that stops answering never returns: so each request runs in a helper
@@ -419,7 +453,16 @@ Decisions:
   snapshots and copies of the revision sides' trees (`pack-objects --filter=blob:none`
   in the repository, `index-pack` in the private folder: a copy gets the id of the bytes
   it holds, so a tree the repository serves under another id is missing and the
-  comparison fails). The copy is small (5,050 trees: 0.75 MB, about 50 ms). Rename
+  comparison fails). The copy is small (5,050 trees: 0.75 MB, about 50 ms). A
+  snapshot's own trees all go into its private folder the same way: ClueDiff builds them
+  from the ids it computed and hands them to `git index-pack --fsck-objects` as one pack,
+  so git gives each the id of its bytes and checks its format (sorting, names, modes),
+  and the top tree must come out under the id ClueDiff expects. Git's checks of the
+  content of `.gitattributes` and `.gitmodules` are off, as `git write-tree` never made
+  them: that content is mostly not in the private folder, and a `.gitmodules` git
+  refuses still has to show in the review. (`write-tree` wrote one file per folder:
+  4,900 for `rust-lang/rust`, 2.1 to 2.7 s per comparison, and as many files to delete
+  at quit.) Rename
   detection needs file contents, which mostly only the repository has, so a second diff
   in the repository pairs renames, and only a deleted and an added file of the list with
   the same mode and content on each side.
@@ -505,8 +548,9 @@ Decisions:
   a folder left by a quit a moment ago waits for a later start. The OS doesn't
   reliably clean its temp folder (macOS and Windows' Storage Sense only sometimes do).
   If the start-up cleanup removes the folder of a comparison another window still shows,
-  its previews ask for a Refresh. Deleting large folders at quit is synchronous; how long
-  it takes on a large worktree isn't measured yet.
+  its previews ask for a Refresh. Deleting at quit is synchronous: 16 to 29 ms per kept
+  comparison of `rust-lang/rust` (see "Speed on a large repository"), as a snapshot
+  folder then holds a few files (the trees' pack, the private index, new files' objects).
 - **Untracked files are found by ClueDiff, not by git's scan.** While scanning, git
   checks every untracked folder for a nested repository: it follows a `.git` file there
   to any path and opens `HEAD` where it points (a FIFO there blocks git; on Windows a
@@ -542,7 +586,9 @@ Decisions:
   `.gitignore` (or excludes file) that is a FIFO, device or folder, has more than one
   name (a hard link can lead outside the worktree), or is over 5 MiB fails the
   comparison at once; so do more than 64 MiB of `.gitignore` files and excludes file
-  together, or more than 1,000,000 folders in the private copy.
+  together, or more than 1,000,000 folders in the private copy. The copy is needed only
+  during the walk, so a background thread deletes it then (about 360 ms of deleting for
+  `rust-lang/rust`, which quitting would otherwise do on the main thread).
 - **Ignored files: names only, and only on request.** `changed_files` takes
   `showIgnored` (off when left out); only with it does the walk collect them, and the
   reply's `ignored` names each worktree side's ignored files and folders, as `git status
@@ -650,7 +696,9 @@ specified in [docs/design.md](docs/design.md). New UI follows it.
 
 The git core is a prototype:
 
-- Each comparison hashes the whole worktree, so large worktrees are slow.
+- Each comparison reads and hashes every file of a worktree side, where `git status`
+  trusts the times its index records (which an agent can fake): about 2.5 s for
+  `rust-lang/rust` on an M3 (see "Speed on a large repository").
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,
