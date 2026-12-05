@@ -5244,9 +5244,10 @@ fn ignore_rule_copies_go_once_the_walk_is_done() {
 /// (`a-b`, `a.txt` and `a0` around `a/`), nested folders, an executable
 /// file, a symlink, two folders with the same content (one tree for both),
 /// a submodule, a folder whose tree is over 64 KiB (more than one block in
-/// the pack), a `.gitattributes` only the repository holds, and a
-/// `.gitmodules` git's rules refuse (an option as its url), which doesn't
-/// fail the snapshot, as with `write-tree`. Every tree is in the snapshot's
+/// the pack), a `.gitattributes` only the repository holds, and new
+/// `.gitattributes` and `.gitmodules` files git's rules refuse (a line over
+/// 2,048 bytes, an option as a url): git never reads them while checking
+/// the trees, as `write-tree` didn't. Every tree is in the snapshot's
 /// own store, also one the repository holds: the list's diff reads only
 /// that store.
 #[cfg(unix)]
@@ -5281,6 +5282,7 @@ fn builds_the_trees_git_writes() {
         std::os::unix::fs::symlink("a.txt", repo.join("link")).unwrap();
         let refused = "[submodule \"sub\"]\n\tpath = sub\n\turl = -bad\n";
         write(&repo.join(".gitmodules"), refused);
+        write(&repo.join("a/.gitattributes"), "x".repeat(3000) + " text\n");
         for i in 0..1200 {
             write(&repo.join(format!("many/{i:0>60}")), "many\n");
         }

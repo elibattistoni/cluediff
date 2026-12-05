@@ -3341,12 +3341,25 @@ fn write_trees(
     // Each tree once: folders with the same content share one.
     let mut seen = HashSet::new();
     trees.retain(|(oid, _)| seen.insert(oid.clone()));
+    // Checked in a git folder of its own, which holds no file content (see
+    // `TREE_FSCK`), then moved to the snapshot's.
+    let checked = private_git_dir(format, tmp, "trees")?;
     Git::new(tmp)
-        .env("GIT_DIR", git_dir)
+        .env("GIT_DIR", &checked)
         .args(["index-pack", "--stdin", TREE_FSCK])
         .stdin(tree_pack(format, &trees)?)
         .timeout(SNAPSHOT_TIMEOUT)
         .run()?;
+    let packs = checked.join("objects").join("pack");
+    let into = git_dir.join("objects").join("pack");
+    for file in fs::read_dir(&packs).map_err(|e| format!("{}: {e}", packs.display()))? {
+        let name = file
+            .map_err(|e| format!("{}: {e}", packs.display()))?
+            .file_name();
+        fs::rename(packs.join(&name), into.join(&name))
+            .map_err(|e| format!("{}: {e}", into.join(&name).display()))?;
+    }
+    let _ = fs::remove_dir_all(&checked);
     let kind = Git::new(tmp)
         .env("GIT_DIR", git_dir)
         .args(["cat-file", "-t", &root])
@@ -3358,19 +3371,16 @@ fn write_trees(
 }
 
 /// How `index-pack` checks the snapshot's trees: their format (sorting,
-/// duplicate names, modes) fails the snapshot, but not what git checks in
-/// `.gitattributes` and `.gitmodules`, as `write-tree` didn't. Those checks
-/// read the files' content, which is mostly in the repository, not in the
-/// private folder (then the check fails), and a worktree may hold such a
-/// file that git's rules refuse (e.g. a `.gitmodules` with an option as a
-/// url): the review still shows it. (A `.gitmodules` symlink never gets
-/// here: `write_index` refuses it.)
+/// duplicate names, modes) fails the snapshot. Git also checks the content
+/// of `.gitattributes` and `.gitmodules` files, reading each whole into
+/// memory, which `write-tree` never did: so the check runs in a git folder
+/// with no file content (see [`write_trees`]), and the only reports left,
+/// "missing" and "not a file" (e.g. a folder named `.gitmodules`), are
+/// ignored. (A `.gitmodules` symlink never gets here: `write_index` refuses
+/// it.)
 const TREE_FSCK: &str = "--fsck-objects=\
-    gitattributesBlob=ignore,gitattributesLarge=ignore,\
-    gitattributesLineLength=ignore,gitattributesMissing=ignore,\
-    gitmodulesBlob=ignore,gitmodulesLarge=ignore,gitmodulesMissing=ignore,\
-    gitmodulesName=ignore,gitmodulesPath=ignore,gitmodulesUpdate=ignore,\
-    gitmodulesUrl=ignore";
+    gitattributesBlob=ignore,gitattributesMissing=ignore,\
+    gitmodulesBlob=ignore,gitmodulesMissing=ignore";
 
 /// One entry of a tree being built (see [`write_trees`]).
 struct TreeItem {

@@ -457,10 +457,12 @@ Decisions:
   snapshot's own trees all go into its private folder the same way: ClueDiff builds them
   from the ids it computed and hands them to `git index-pack --fsck-objects` as one pack,
   so git gives each the id of its bytes and checks its format (sorting, names, modes),
-  and the top tree must come out under the id ClueDiff expects. Git's checks of the
-  content of `.gitattributes` and `.gitmodules` are off, as `git write-tree` never made
-  them: that content is mostly not in the private folder, and a `.gitmodules` git
-  refuses still has to show in the review. (`write-tree` wrote one file per folder:
+  and the top tree must come out under the id ClueDiff expects. Git runs that check in a
+  git folder of its own with no file content, then the pack moves to the snapshot's:
+  git's checks of `.gitattributes` and `.gitmodules` would otherwise read each such file
+  whole into memory (`git write-tree` never did), and a `.gitmodules` git refuses still
+  has to show in the review. Its only reports there, "missing" and "not a file", are
+  ignored. (`write-tree` wrote one file per folder:
   4,900 for `rust-lang/rust`, 2.1 to 2.7 s per comparison, and as many files to delete
   at quit.) Rename
   detection needs file contents, which mostly only the repository has, so a second diff
