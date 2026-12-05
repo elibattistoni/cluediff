@@ -1929,11 +1929,12 @@ fn untracked(
             }
             rules.ignored(view, &asked)?
         };
-        let (left_out, kept): (Vec<_>, Vec<_>) =
-            files.into_iter().partition(|f| ignored.contains(f));
-        found.files.extend(kept);
-        if ignored_names {
-            ignored_files.extend(left_out);
+        for file in files {
+            if !ignored.contains(&file) {
+                found.files.push(file);
+            } else if ignored_names {
+                ignored_files.push(file);
+            }
         }
         level = Vec::new();
         for (native, git, untracked) in dirs {
