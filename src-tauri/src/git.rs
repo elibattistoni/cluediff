@@ -68,12 +68,47 @@ const WORKTREE_CHECK_BUDGET: Duration = Duration::from_secs(30);
 /// Most threads hashing a worktree's files (see [`hash_files`]).
 const HASH_THREADS: usize = 8;
 /// Most folder handles the extra hashing threads of all requests hold
-/// together (see [`hash_threads`] and [`HandleShare`]): a macOS app may have
-/// 256 files open by default, and git's pipes and the requests' own handles
-/// need some.
+/// together (see [`hash_threads`] and [`HandleShare`]). The requests'
+/// own threads hold their handles apart from these; together they stay
+/// within the files the app may hold open once it raised its limit (see
+/// [`raise_open_files_limit`]).
 const HASH_HANDLES: usize = 128;
 /// The folder handles the extra hashing threads of all requests hold now.
 static HASH_HANDLES_HELD: AtomicUsize = AtomicUsize::new(0);
+
+/// How many files the app asks to hold open at start (see
+/// [`raise_open_files_limit`]): macOS's `OPEN_MAX`.
+#[cfg(unix)]
+const OPEN_FILES: libc::rlim_t = 10_240;
+
+/// Raises how many files the app may hold open to [`OPEN_FILES`], or the
+/// system's hard limit if that is lower, and never lowers it. A macOS app
+/// starts with 256, which overlapping comparisons of a deep worktree can
+/// pass: each request holds a handle for every folder of the path it reads,
+/// and its hashing threads more (see [`HASH_HANDLES`]). Called once at
+/// start; when the system refuses, the app goes on with the limit it has.
+/// (Windows has no such limit for the handles ClueDiff uses.)
+#[cfg(unix)]
+pub fn raise_open_files_limit() -> std::io::Result<()> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit only writes the limit it reads into `limit`.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let wanted = OPEN_FILES.min(limit.rlim_max);
+    if limit.rlim_cur >= wanted {
+        return Ok(());
+    }
+    limit.rlim_cur = wanted;
+    // SAFETY: setrlimit only reads `limit`.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 thread_local! {

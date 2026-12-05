@@ -5190,6 +5190,31 @@ fn hashing_goes_on_when_no_thread_can_start() {
     assert_eq!(alone.unwrap(), with_threads);
 }
 
+/// At start the app raises how many files it may hold open, up to
+/// `OPEN_FILES` or the system's hard limit, and never lowers it.
+#[cfg(unix)]
+#[test]
+fn the_open_files_limit_is_raised_never_lowered() {
+    let read = || {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+            0
+        );
+        limit
+    };
+    let before = read();
+    raise_open_files_limit().unwrap();
+    let after = read();
+    assert!(after.rlim_cur >= before.rlim_cur);
+    assert!(after.rlim_cur >= OPEN_FILES.min(after.rlim_max));
+    raise_open_files_limit().unwrap();
+    assert_eq!(read().rlim_cur, after.rlim_cur);
+}
+
 /// Comparisons that overlap share one budget of folder handles for their
 /// extra hashing threads: together they stay within [`HASH_HANDLES`], and
 /// each gives its handles back when it is done.
