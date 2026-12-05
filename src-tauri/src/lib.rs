@@ -4,7 +4,8 @@ mod repos;
 
 use comparisons::{ComparisonId, Comparisons};
 use git::{
-    Branch, ChangedFile, Commit, Comparison, FileContents, PerSide, Request, Side, Worktree,
+    Branch, ChangedFile, Commit, Comparison, FileContents, PerSide, Request, Side, SideFlags,
+    Worktree,
 };
 use repos::{PickedRepo, RepoId, Repos};
 use serde::Serialize;
@@ -91,6 +92,7 @@ async fn list_worktrees(
 /// What `changed_files` returns: the files that differ, the id of the
 /// comparison to read their contents from, and what was left out.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ChangedFiles {
     comparison: ComparisonId,
     files: Vec<ChangedFile>,
@@ -98,8 +100,10 @@ struct ChangedFiles {
     linked: PerSide,
     /// Ignored files and folders of each worktree side, names only (see
     /// [`Comparison::take_ignored_files`]); empty unless the page asked for
-    /// them.
+    /// them, and then at most [`git::IgnoredLimits`] per side.
     ignored: PerSide,
+    /// Whether a side's `ignored` was cut short at a limit.
+    ignored_cut_short: SideFlags,
 }
 
 /// What `changed_files` collects: ignored names only when the page asks
@@ -109,6 +113,7 @@ struct ChangedFiles {
 fn compare_options(show_ignored: Option<bool>) -> git::Options {
     git::Options {
         ignored_names: show_ignored == Some(true),
+        ..git::Options::default()
     }
 }
 
@@ -138,6 +143,7 @@ async fn changed_files(
     let linked = comparison.linked_files();
     // Taken out before the comparison is kept for its previews.
     let ignored = comparison.take_ignored_files();
+    let ignored_cut_short = comparison.ignored_cut_short();
     let (id, dropped) = comparisons.add(ticket, comparison);
     // Dropping a comparison deletes its snapshot folder: off the async workers.
     if let Some(dropped) = dropped {
@@ -151,6 +157,7 @@ async fn changed_files(
         nested,
         linked,
         ignored,
+        ignored_cut_short,
     })
 }
 
