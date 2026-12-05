@@ -14,7 +14,8 @@
     "dev:demo": "VITE_BACKEND=demo vite",
     "site:dev": "vite site",
     "site:build": "vite build site",
-    "site:preview": "vite preview site"
+    "site:preview": "vite preview site",
+    "site:favicon": "node site/make-favicon.mjs"
   },
   "dependencies": {
     "@codemirror/language": "6.13.1",
