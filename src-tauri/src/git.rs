@@ -2276,40 +2276,46 @@ fn collapse_ignored<'a>(
     kept: impl Iterator<Item = &'a Vec<u8>>,
 ) -> Vec<Vec<u8>> {
     use std::collections::BTreeSet;
-    let kept: BTreeSet<&[u8]> = kept.map(Vec::as_slice).collect();
-    let ignored: BTreeSet<&[u8]> = files.iter().chain(&dirs).map(Vec::as_slice).collect();
-    // Whether `set` holds a path below folder `dir`: such paths sort
-    // together, right after `dir/`.
-    let holds = |set: &BTreeSet<&[u8]>, dir: &[u8]| {
-        let mut prefix = dir.to_vec();
-        prefix.push(b'/');
-        set.range(prefix.as_slice()..)
-            .next()
-            .is_some_and(|path| path.starts_with(&prefix))
+    // The folders named as one line, found with sets that borrow `files`
+    // and `dirs`, so that those can then be moved into the list, not copied.
+    let collapsed: HashSet<Vec<u8>> = {
+        let kept: BTreeSet<&[u8]> = kept.map(Vec::as_slice).collect();
+        let ignored: BTreeSet<&[u8]> = files.iter().chain(&dirs).map(Vec::as_slice).collect();
+        // Whether `set` holds a path below folder `dir`: such paths sort
+        // together, right after `dir/`.
+        let holds = |set: &BTreeSet<&[u8]>, dir: &[u8]| {
+            let mut prefix = dir.to_vec();
+            prefix.push(b'/');
+            set.range(prefix.as_slice()..)
+                .next()
+                .is_some_and(|path| path.starts_with(&prefix))
+        };
+        let all_ignored: HashSet<&[u8]> = untracked_dirs
+            .iter()
+            .map(Vec::as_slice)
+            .filter(|dir| holds(&ignored, dir) && !holds(&kept, dir))
+            .collect();
+        // Only the outermost: one inside another is named by that one.
+        all_ignored
+            .iter()
+            .filter(|dir| !parents(dir).any(|parent| all_ignored.contains(parent)))
+            .map(|dir| dir.to_vec())
+            .collect()
     };
-    let all_ignored: HashSet<&[u8]> = untracked_dirs
-        .iter()
-        .map(Vec::as_slice)
-        .filter(|dir| holds(&ignored, dir) && !holds(&kept, dir))
-        .collect();
-    // Only the outermost: one inside another is named by that one.
-    let collapsed: HashSet<&[u8]> = all_ignored
-        .iter()
-        .copied()
-        .filter(|dir| !parents(dir).any(|parent| all_ignored.contains(parent)))
-        .collect();
     let below_collapsed = |path: &[u8]| parents(path).any(|parent| collapsed.contains(parent));
-    let as_folder = |dir: &[u8]| [dir, b"/"].concat();
+    let as_folder = |mut dir: Vec<u8>| {
+        dir.push(b'/');
+        dir
+    };
     let mut listed: Vec<Vec<u8>> = files
-        .iter()
+        .into_iter()
         .filter(|file| !below_collapsed(file))
-        .cloned()
         .chain(
-            dirs.iter()
+            dirs.into_iter()
                 .filter(|dir| !below_collapsed(dir))
-                .map(|dir| as_folder(dir)),
+                .map(as_folder),
         )
-        .chain(collapsed.iter().map(|dir| as_folder(dir)))
+        .chain(collapsed.iter().cloned().map(as_folder))
         .collect();
     listed.sort();
     listed
