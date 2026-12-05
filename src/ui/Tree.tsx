@@ -131,7 +131,7 @@ export function Tree<R extends TreeItem>({
             aria-setsize={row.siblings}
             aria-posinset={row.position}
             aria-expanded={isFolder ? row.open === true : undefined}
-            aria-selected={isFolder ? undefined : isSelected}
+            aria-selected={selectable(row) ? isSelected : undefined}
             aria-disabled={row.disabled || undefined}
             tabIndex={index === tabStop ? 0 : -1}
             title={rowTitle?.(row)}

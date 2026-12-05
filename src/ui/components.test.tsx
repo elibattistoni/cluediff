@@ -273,10 +273,13 @@ describe("Tree", () => {
     expect(tabIndexes(tree(undefined), "treeitem")).toEqual(["0", "-1", "-1", "-1"]);
   });
 
-  it("says a disabled leaf is disabled and not selected", () => {
+  it("says a disabled leaf is disabled, with no selected state (it can't be selected)", () => {
     const markup = tree("f:d.ts", [...rows, ignored]);
-    expect(markup.match(/aria-disabled="true"/g)).toHaveLength(1);
-    expect(markup).toMatch(/aria-selected="false" aria-disabled="true"/);
+    const disabled = markup.match(/<li[^>]*aria-disabled="true"[^>]*>/g) ?? [];
+    expect(disabled).toHaveLength(1);
+    expect(disabled[0]).not.toContain("aria-selected");
+    // The two files still say whether they are selected.
+    expect(markup.match(/aria-selected="(true|false)"/g)).toHaveLength(2);
     expect(tree("f:d.ts")).not.toContain("aria-disabled");
   });
 });
