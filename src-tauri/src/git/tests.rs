@@ -5190,6 +5190,24 @@ fn hashing_goes_on_when_no_thread_can_start() {
     assert_eq!(alone.unwrap(), with_threads);
 }
 
+/// Comparisons that overlap share one budget of folder handles for their
+/// extra hashing threads: together they stay within [`HASH_HANDLES`], and
+/// each gives its handles back when it is done.
+#[test]
+fn overlapping_comparisons_share_the_hashing_handles() {
+    let held = AtomicUsize::new(0);
+    let first = HandleShare::take(&held, 5, 20);
+    assert_eq!((first.threads, held.load(Ordering::Relaxed)), (5, 100));
+    let second = HandleShare::take(&held, 5, 20);
+    assert_eq!((second.threads, held.load(Ordering::Relaxed)), (1, 120));
+    let third = HandleShare::take(&held, 5, 20);
+    assert_eq!((third.threads, held.load(Ordering::Relaxed)), (0, 120));
+    drop((first, third));
+    assert_eq!(held.load(Ordering::Relaxed), 20);
+    drop(second);
+    assert_eq!(HandleShare::take(&held, 7, 16).threads, 7);
+}
+
 /// Each hashing thread holds a handle for every folder of the path it
 /// reads: a deep worktree gets fewer threads, so together they stay within
 /// what a macOS app may hold open (256 files). Run this test alone under

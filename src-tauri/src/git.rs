@@ -67,10 +67,13 @@ const MAX_COMMITS: u32 = 1000;
 const WORKTREE_CHECK_BUDGET: Duration = Duration::from_secs(30);
 /// Most threads hashing a worktree's files (see [`hash_files`]).
 const HASH_THREADS: usize = 8;
-/// Most folder handles the hashing threads hold together (see
-/// [`hash_threads`]): a macOS app may have 256 files open by default, and
-/// git's pipes and the request's own handles need some.
+/// Most folder handles the extra hashing threads of all requests hold
+/// together (see [`hash_threads`] and [`HandleShare`]): a macOS app may have
+/// 256 files open by default, and git's pipes and the requests' own handles
+/// need some.
 const HASH_HANDLES: usize = 128;
+/// The folder handles the extra hashing threads of all requests hold now.
+static HASH_HANDLES_HELD: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(test)]
 thread_local! {
@@ -3152,7 +3155,15 @@ fn hash_files(
         .max()
         .unwrap_or(0);
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let threads = hash_threads(deepest, files.len(), cores);
+    // The request's own thread hashes too; the others take their handles
+    // from the share of all requests, so overlapping comparisons stay
+    // within it together, down to no extra thread.
+    let share = HandleShare::take(
+        &HASH_HANDLES_HELD,
+        hash_threads(deepest, files.len(), cores) - 1,
+        deepest.max(1),
+    );
+    let threads = share.threads + 1;
     if threads <= 1 {
         return files
             .iter()
@@ -3164,7 +3175,7 @@ fn hash_files(
     let next = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);
     let carried = request::carry();
-    let copies = (1..threads)
+    let copies = (0..share.threads)
         .map(|_| disk.try_clone())
         .collect::<Result<Vec<_>, _>>()?;
     // Each thread: the ids of the runs it hashed, by run; or the first
@@ -3273,6 +3284,55 @@ fn threads_refused() -> bool {
     return NO_HASH_THREADS.get();
     #[cfg(not(test))]
     false
+}
+
+/// The folder handles some extra hashing threads hold, taken from the share
+/// of all requests (`held` of [`HASH_HANDLES`]) and given back when dropped.
+struct HandleShare<'a> {
+    held: &'a AtomicUsize,
+    /// How many extra threads the handles are for.
+    threads: usize,
+    handles: usize,
+}
+
+impl<'a> HandleShare<'a> {
+    /// Handles for up to `threads` extra threads of `each` handles: for as
+    /// many as are left in the share, maybe none.
+    fn take(held: &'a AtomicUsize, threads: usize, each: usize) -> Self {
+        let mut now = held.load(Ordering::Relaxed);
+        loop {
+            let threads = threads.min(HASH_HANDLES.saturating_sub(now) / each);
+            let handles = threads * each;
+            if handles == 0 {
+                return HandleShare {
+                    held,
+                    threads: 0,
+                    handles: 0,
+                };
+            }
+            match held.compare_exchange_weak(
+                now,
+                now + handles,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => {
+                    return HandleShare {
+                        held,
+                        threads,
+                        handles,
+                    };
+                }
+                Err(changed) => now = changed,
+            }
+        }
+    }
+}
+
+impl Drop for HandleShare<'_> {
+    fn drop(&mut self) {
+        self.held.fetch_sub(self.handles, Ordering::Relaxed);
+    }
 }
 
 /// How many threads hash `files` files whose deepest path has `deepest`
