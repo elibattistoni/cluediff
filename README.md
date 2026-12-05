@@ -202,7 +202,7 @@ none.
 src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
   DiffView.tsx        Side-by-side diff (CodeMirror merge view)
-  fileTree.ts         Files tab: changed files as a folder tree (no React; tested)
+  fileTree.ts         Files tab: changed files (and ignored names) as a folder tree (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, SelectList…), see docs/design.md
   styles/             Design tokens, fonts and page defaults
@@ -623,7 +623,13 @@ Decisions:
   and nothing ignored reaches an agent's prompt; the only ignored files ever read are
   `.gitignore` files and the user's excludes file, for their rules. The same path can still
   be a change when the other side tracks it (e.g. a deleted file), with that side's
-  content. The page has no switch for it yet.
+  content. **Size limit** (`IgnoredLimits` in `git.rs`): each worktree side keeps at most
+  10,000 names and 1 MiB of labels, the first ones in git's order, and the walk through
+  ignored folders that hold tracked files (done only for names) stops after 100,000
+  entries; the reply's `ignoredCutShort` says per side whether the list was cut. The limit
+  applies after grouping, so a folder of 100,000 ignored `*.log` files is still one name
+  (`logs/`), and the labels are made inside the comparison's request, under its deadline.
+  The Files tab's **Ignored** toggle asks for them (off on every repository opened).
 - **A worktree file is read only if it is tracked, or untracked and not ignored,**
   only under its own name, never through a symlink (at the end of the path or in a
   parent folder), and never from a FIFO or device. "Its own name": every part of the
