@@ -97,18 +97,18 @@ struct ChangedFiles {
     nested: PerSide,
     linked: PerSide,
     /// Ignored files and folders of each worktree side, names only (see
-    /// [`Comparison::ignored_files`]); empty unless the page asked for them.
+    /// [`Comparison::take_ignored_files`]); empty unless the page asked for
+    /// them.
     ignored: PerSide,
 }
 
-/// The ignored names `changed_files` returns: none unless the page asked
+/// What `changed_files` collects: ignored names only when the page asks
 /// with `show_ignored` set to true. The option is off when left out, so a
-/// page that doesn't know about it never gets them.
-fn ignored_names(show_ignored: Option<bool>, names: impl FnOnce() -> PerSide) -> PerSide {
-    if show_ignored == Some(true) {
-        names()
-    } else {
-        PerSide::default()
+/// page that doesn't know about it never gets them, and the comparison
+/// doesn't even collect them.
+fn compare_options(show_ignored: Option<bool>) -> git::Options {
+    git::Options {
+        ignored_names: show_ignored == Some(true),
     }
 }
 
@@ -128,11 +128,16 @@ async fn changed_files(
 ) -> Result<ChangedFiles, String> {
     let repo = repos.path(&repo)?;
     let ticket = comparisons.start();
-    let comparison = request(Request::Comparison, move || git::compare(&repo, &a, &b)).await?;
+    let options = compare_options(show_ignored);
+    let mut comparison = request(Request::Comparison, move || {
+        git::compare_with(&repo, &a, &b, options)
+    })
+    .await?;
     let files = comparison.files().to_vec();
     let nested = comparison.nested_folders();
     let linked = comparison.linked_files();
-    let ignored = ignored_names(show_ignored, || comparison.ignored_files());
+    // Taken out before the comparison is kept for its previews.
+    let ignored = comparison.take_ignored_files();
     let (id, dropped) = comparisons.add(ticket, comparison);
     // Dropping a comparison deletes its snapshot folder: off the async workers.
     if let Some(dropped) = dropped {
@@ -270,19 +275,14 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// Ignored names are returned only when the page turns the option on:
-    /// off when left out, and not even looked up then.
+    /// Ignored names are collected only when the page turns the option
+    /// on: off when left out.
     #[test]
     fn ignored_names_are_off_unless_asked_for() {
-        let names = || PerSide {
-            a: Vec::new(),
-            b: vec![".env".to_owned(), "node_modules/".to_owned()],
-        };
         for off in [None, Some(false)] {
-            let shown = ignored_names(off, || panic!("looked up while off"));
-            assert_eq!(shown, PerSide::default(), "{off:?}");
+            assert!(!compare_options(off).ignored_names, "{off:?}");
         }
-        assert_eq!(ignored_names(Some(true), names), names());
+        assert!(compare_options(Some(true)).ignored_names);
     }
 
     /// The window may call exactly these commands. Granting one more (e.g.

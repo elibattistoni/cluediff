@@ -218,7 +218,7 @@ impl Comparison {
 /// and the view it was built through.
 fn snapshot_of(worktree: &Path) -> Result<(View, Resolved), String> {
     let (repo, view) = open(worktree)?;
-    let snap = snapshot(&view, &repo)?;
+    let snap = snapshot(&view, &repo, false)?;
     Ok((view, snap))
 }
 
@@ -6247,7 +6247,7 @@ fn a_snapshot_past_its_deadline_runs_no_git() {
     let (err, expected) = with_limit(Duration::from_millis(20), || {
         let err = request::scoped(Request::Comparison, || {
             std::thread::sleep(Duration::from_millis(40));
-            snapshot(&view, &agent).map(|_| ())
+            snapshot(&view, &agent, false).map(|_| ())
         });
         (err, Request::Comparison.too_long())
     });
@@ -7295,12 +7295,25 @@ fn git_status_ignored(worktree: &Path) -> Vec<String> {
     ignored
 }
 
+/// [`compare`] with the worktree sides' ignored names.
+fn compare_naming_ignored(repo: &Path, a: &Side, b: &Side) -> Result<Comparison, String> {
+    compare_with(
+        repo,
+        a,
+        b,
+        Options {
+            ignored_names: true,
+        },
+    )
+}
+
 /// A worktree side names its ignored files and folders as `git status
 /// --ignored` does: an ignored folder in one line, and an untracked folder
 /// that holds only ignored entries (empty folders and FIFOs don't count)
 /// in one line too; one with a file that isn't ignored, or a nested
-/// repository, shows its ignored entries one by one. A revision side has
-/// none.
+/// repository, shows its ignored entries one by one, and so does a folder
+/// an ignore rule matches that holds tracked files (nothing for one that
+/// holds only tracked files). A revision side has none.
 #[cfg(unix)]
 #[test]
 fn ignored_names_match_git_status() {
@@ -7308,9 +7321,28 @@ fn ignored_names_match_git_status() {
     let _user = TestUser::without_rules(&s);
     write(
         &s.agent.join(".gitignore"),
-        "*.log\nnode_modules/\n.env\nbuild/\n",
+        "*.log\nnode_modules/\n.env\nbuild/\nruled/\nstaged/\n",
     );
     write(&s.agent.join(".env"), "SECRET=1\n");
+    // Folders a rule matches, holding tracked files: with ignored entries
+    // (a file, a folder holding tracked files, an untracked folder), and
+    // with none.
+    write(&s.agent.join("ruled/keep.txt"), "keep\n");
+    write(&s.agent.join("ruled/sub/keep.txt"), "keep\n");
+    write(&s.agent.join("staged/only.txt"), "only\n");
+    setup_git(
+        &s.agent,
+        &[
+            "add",
+            "-f",
+            "ruled/keep.txt",
+            "ruled/sub/keep.txt",
+            "staged/only.txt",
+        ],
+    );
+    write(&s.agent.join("ruled/cache.bin"), "c\n");
+    write(&s.agent.join("ruled/sub/cache.bin"), "c\n");
+    write(&s.agent.join("ruled/newdir/x"), "x\n");
     // An ignored folder, with an ignored folder in it.
     write(&s.agent.join("node_modules/a/build/x.js"), "x\n");
     // Untracked folders holding only ignored entries.
@@ -7334,8 +7366,9 @@ fn ignored_names_match_git_status() {
     std::os::unix::fs::symlink("nowhere", s.agent.join("link.log")).unwrap();
     fs::create_dir_all(s.agent.join("empty")).unwrap();
 
-    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
-    let ignored = c.ignored_files();
+    let mut c = compare_naming_ignored(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let listed = summary(c.files());
+    let ignored = c.take_ignored_files();
     assert_eq!(ignored.a, Vec::<String>::new());
     assert_eq!(ignored.b, git_status_ignored(&s.agent));
     for expected in [
@@ -7348,35 +7381,63 @@ fn ignored_names_match_git_status() {
         "node_modules/",
         "only/",
         "pipes/",
+        "ruled/cache.bin",
+        "ruled/newdir/",
+        "ruled/sub/cache.bin",
         "tracked/b.log",
     ] {
         assert!(ignored.b.contains(&expected.to_owned()), "{ignored:?}");
     }
+    assert!(
+        !ignored.b.iter().any(|n| n.starts_with("staged")),
+        "{ignored:?}"
+    );
+    // The tracked files below a ruled folder are compared; nothing ignored is.
+    for expected in [
+        "Added ruled/keep.txt",
+        "Added ruled/sub/keep.txt",
+        "Added staged/only.txt",
+    ] {
+        assert!(listed.contains(&expected.to_owned()), "{listed:?}");
+    }
+    for left_out in ["cache.bin", "newdir"] {
+        assert!(!listed.iter().any(|l| l.contains(left_out)), "{listed:?}");
+    }
     // Both sides worktrees: each has its own.
-    let c = compare(&s.repo, &wt(&s.repo), &wt(&s.agent)).unwrap();
-    let both = c.ignored_files();
+    let mut c = compare_naming_ignored(&s.repo, &wt(&s.repo), &wt(&s.agent)).unwrap();
+    let both = c.take_ignored_files();
     assert_eq!(both.a, git_status_ignored(&s.repo));
     assert_eq!(both.b, ignored.b);
 }
 
 /// Ignored files and folders are named, never read: here no one may read
 /// them, and the comparison still works. They are not in the list, so
-/// their content can't be asked for.
+/// their content can't be asked for. The same holds below a folder a rule
+/// matches that holds tracked files, which is listed for names.
 #[cfg(unix)]
 #[test]
 fn ignored_files_are_named_never_read() {
     use std::os::unix::fs::PermissionsExt;
     let s = sample();
     let _user = TestUser::without_rules(&s);
-    write(&s.agent.join(".gitignore"), "*.log\n.env\nsecrets/\n");
+    write(
+        &s.agent.join(".gitignore"),
+        "*.log\n.env\nsecrets/\nruled/\n",
+    );
     write(&s.agent.join(".env"), "SECRET=1\n");
     write(&s.agent.join("secrets/key.pem"), "key\n");
     write(&s.agent.join("logs/a.log"), "a\n");
     write(&s.agent.join("new.txt"), "new\n");
+    write(&s.agent.join("ruled/keep.txt"), "keep\n");
+    setup_git(&s.agent, &["add", "-f", "ruled/keep.txt"]);
+    write(&s.agent.join("ruled/token"), "token\n");
+    write(&s.agent.join("ruled/inner/x"), "x\n");
     let locked = [
         s.agent.join(".env"),
         s.agent.join("secrets"),
         s.agent.join("logs/a.log"),
+        s.agent.join("ruled/token"),
+        s.agent.join("ruled/inner"),
     ];
     for path in &locked {
         fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
@@ -7390,9 +7451,9 @@ fn ignored_files_are_named_never_read() {
         fs::Permissions::from_mode(0o000),
     )
     .unwrap();
-    let control = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    let control = compare_naming_ignored(&s.repo, &rev("main"), &wt(&s.agent));
     fs::remove_file(s.agent.join("control.txt")).unwrap();
-    let result = compare(&s.repo, &rev("main"), &wt(&s.agent));
+    let result = compare_naming_ignored(&s.repo, &rev("main"), &wt(&s.agent));
     for path in &locked {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
@@ -7401,18 +7462,33 @@ fn ignored_files_are_named_never_read() {
         return;
     }
     assert!(control.is_err(), "control: {:?}", control.map(|_| ()));
-    let c = result.unwrap();
+    let mut c = result.unwrap();
     // `secret.log` comes from the sample.
     assert_eq!(
-        c.ignored_files().b,
-        [".env", "logs/", "secret.log", "secrets/"]
+        c.take_ignored_files().b,
+        [
+            ".env",
+            "logs/",
+            "ruled/inner/",
+            "ruled/token",
+            "secret.log",
+            "secrets/"
+        ]
     );
     let listed = summary(c.files());
-    assert!(listed.contains(&"Added new.txt".to_owned()), "{listed:?}");
-    for name in [".env", "secrets", "a.log"] {
+    for expected in ["Added new.txt", "Added ruled/keep.txt"] {
+        assert!(listed.contains(&expected.to_owned()), "{listed:?}");
+    }
+    for name in [".env", "secrets", "a.log", "token", "inner"] {
         assert!(!listed.iter().any(|l| l.contains(name)), "{listed:?}");
     }
-    for name in [".env", "secrets/key.pem", "logs/a.log"] {
+    for name in [
+        ".env",
+        "secrets/key.pem",
+        "logs/a.log",
+        "ruled/token",
+        "ruled/inner/x",
+    ] {
         let err = c.file_contents_at(name, None).unwrap_err();
         assert!(err.contains("is not a changed file"), "{name}: {err}");
     }
@@ -7450,4 +7526,74 @@ fn ignored_folders_collapse_to_the_outermost() {
             "top.log"
         ]
     );
+}
+
+/// Off by default: a comparison collects no ignored names, and naming them
+/// changes nothing else.
+#[test]
+fn ignored_names_are_collected_only_when_asked() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join(".gitignore"), "*.log\nnode_modules/\n");
+    write(&s.agent.join("node_modules/m.js"), "m\n");
+    let mut off = compare(&s.repo, &wt(&s.repo), &wt(&s.agent)).unwrap();
+    let mut on = compare_naming_ignored(&s.repo, &wt(&s.repo), &wt(&s.agent)).unwrap();
+    assert_eq!(off.files(), on.files());
+    for side in [&off.a, &off.b] {
+        assert!(side.ignored.is_empty(), "{:?}", side.ignored);
+    }
+    assert_eq!(off.take_ignored_files(), PerSide::default());
+    assert_eq!(on.take_ignored_files().b, ["node_modules/", "secret.log"]);
+    // Taken out: the comparison kept for its previews no longer holds them.
+    assert!(on.b.ignored.is_empty());
+}
+
+/// Unlike git, a folder an ignore rule matches is named even when it holds
+/// nothing that counts (empty, or only a FIFO), and makes an untracked
+/// folder around it one name too: ClueDiff never looks inside it.
+#[cfg(unix)]
+#[test]
+fn ignored_folders_are_named_without_looking_inside() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join(".gitignore"), "*.log\ncache/\n");
+    fs::create_dir_all(s.agent.join("wrap/cache")).unwrap();
+    fs::create_dir_all(s.agent.join("cache")).unwrap();
+    mkfifo(&s.agent.join("cache/pipe"));
+    let mut c = compare_naming_ignored(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert_eq!(c.take_ignored_files().b, ["cache/", "secret.log", "wrap/"]);
+    assert_eq!(git_status_ignored(&s.agent), ["secret.log"]);
+}
+
+/// A path ignored on one side can still be a change when the other side
+/// tracks it: a deleted file, with the other side's content, and none from
+/// the side where it is ignored (never read there).
+#[test]
+fn an_ignored_name_can_be_a_change_from_the_other_side() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    setup_git(&s.repo, &["checkout", "-q", "-b", "logged", "main"]);
+    write(&s.repo.join("only.log"), "tracked here\n");
+    setup_git(&s.repo, &["add", "-f", "only.log"]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "track only.log"]);
+    setup_git(&s.repo, &["checkout", "-q", "main"]);
+    write(&s.agent.join("only.log"), "ignored here\n");
+    let mut c = compare_naming_ignored(&s.repo, &rev("logged"), &wt(&s.agent)).unwrap();
+    assert!(
+        c.take_ignored_files().b.contains(&"only.log".to_owned()),
+        "named as ignored"
+    );
+    assert!(
+        summary(c.files()).contains(&"Deleted only.log".to_owned()),
+        "{:?}",
+        summary(c.files())
+    );
+    let contents = c.file_contents_at("only.log", None).unwrap();
+    assert_eq!(
+        contents.old,
+        FileContent::Text {
+            text: "tracked here\n".into()
+        }
+    );
+    assert_eq!(contents.new, FileContent::Missing);
 }
