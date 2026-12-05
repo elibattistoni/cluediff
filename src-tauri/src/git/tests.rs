@@ -218,7 +218,7 @@ impl Comparison {
 /// and the view it was built through.
 fn snapshot_of(worktree: &Path) -> Result<(View, Resolved), String> {
     let (repo, view) = open(worktree)?;
-    let snap = snapshot(&view, &repo, false)?;
+    let snap = snapshot(&view, &repo, None)?;
     Ok((view, snap))
 }
 
@@ -1448,6 +1448,7 @@ fn never_fetches_missing_objects() {
         nested: Vec::new(),
         linked: Vec::new(),
         ignored: Vec::new(),
+        ignored_cut_short: None,
         unreadable: HashMap::new(),
         disk: None,
     };
@@ -5028,6 +5029,7 @@ fn large_repo_cost() {
     let plain = Options::default();
     let with_ignored = Options {
         ignored_names: true,
+        ..Options::default()
     };
     let runs = [
         ("HEAD vs worktree, first", rev("HEAD"), here.clone(), plain),
@@ -5097,6 +5099,7 @@ fn a_worktree_compared_with_itself_is_snapshotted_once() {
     STEPS.with(|steps| steps.borrow_mut().clear());
     let options = Options {
         ignored_names: true,
+        ..Options::default()
     };
     let mut compared = compare_with(&s.repo, &wt(&s.agent), &wt(&s.agent), options).unwrap();
     let snapshots = STEPS.with(|steps| {
@@ -6602,7 +6605,7 @@ fn a_snapshot_past_its_deadline_runs_no_git() {
     let (err, expected) = with_limit(Duration::from_millis(20), || {
         let err = request::scoped(Request::Comparison, || {
             std::thread::sleep(Duration::from_millis(40));
-            snapshot(&view, &agent, false).map(|_| ())
+            snapshot(&view, &agent, None).map(|_| ())
         });
         (err, Request::Comparison.too_long())
     });
@@ -7658,6 +7661,7 @@ fn compare_naming_ignored(repo: &Path, a: &Side, b: &Side) -> Result<Comparison,
         b,
         Options {
             ignored_names: true,
+            ..Options::default()
         },
     )
 }
@@ -7901,6 +7905,212 @@ fn ignored_names_are_collected_only_when_asked() {
     assert_eq!(on.take_ignored_files().b, ["node_modules/", "secret.log"]);
     // Taken out: the comparison kept for its previews no longer holds them.
     assert!(on.b.ignored.is_empty());
+    assert_eq!(off.ignored_cut_short(), IgnoredCutShort::default());
+    assert_eq!(on.ignored_cut_short(), IgnoredCutShort::default());
+}
+
+/// [`compare`] with the worktree sides' ignored names, within `limits`.
+fn compare_naming_ignored_within(
+    repo: &Path,
+    a: &Side,
+    b: &Side,
+    limits: IgnoredLimits,
+) -> Result<Comparison, String> {
+    compare_with(
+        repo,
+        a,
+        b,
+        Options {
+            ignored_names: true,
+            ignored_limits: limits,
+        },
+    )
+}
+
+/// The labels kept are the first ones, within both the name and the byte
+/// limit; a list that fits exactly isn't cut short.
+#[test]
+fn ignored_labels_keep_the_first_names_within_both_limits() {
+    let paths: Vec<Vec<u8>> = vec![b"ab".to_vec(), b"cd/".to_vec(), b"e\xff".to_vec()];
+    let within = |names, bytes| {
+        ignored_labels(
+            &paths,
+            IgnoredLimits {
+                found: 0,
+                names,
+                bytes,
+            },
+        )
+    };
+    let all: Vec<String> = vec!["ab".into(), "cd/".into(), "e\\xFF".into()];
+    // Exactly enough room: 3 names, 2 + 3 + 5 label bytes.
+    assert_eq!(within(3, 10), (all.clone(), false));
+    assert_eq!(within(10, 100), (all.clone(), false));
+    // The name limit.
+    assert_eq!(within(2, 100), (all[..2].to_vec(), true));
+    assert_eq!(within(0, 100), (Vec::new(), true));
+    // The byte limit counts the label (`\xFF` is 4 bytes), not the path.
+    assert_eq!(within(10, 9), (all[..2].to_vec(), true));
+    assert_eq!(within(10, 4), (all[..1].to_vec(), true));
+    // Nothing to cut.
+    assert_eq!(
+        ignored_labels(&[], IgnoredLimits::default()),
+        (Vec::new(), false)
+    );
+}
+
+/// Past the name limit, a side keeps its first names in git's order and
+/// says it was cut short; the files compared don't change.
+#[test]
+fn ignored_names_are_cut_short_at_the_name_limit() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join(".gitignore"), "*.log\nnode_modules/\n");
+    write(&s.agent.join("node_modules/m.js"), "m\n");
+    write(&s.agent.join("a.log"), "a\n");
+    let full = compare_naming_ignored(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let names = |names| IgnoredLimits {
+        names,
+        ..IgnoredLimits::default()
+    };
+    let mut cut =
+        compare_naming_ignored_within(&s.repo, &rev("main"), &wt(&s.agent), names(2)).unwrap();
+    assert_eq!(cut.files(), full.files());
+    assert_eq!(cut.take_ignored_files().b, ["a.log", "node_modules/"]);
+    assert_eq!(cut.ignored_cut_short().b, Some(CutShort::Limit));
+    assert_eq!(cut.ignored_cut_short().a, None);
+    // Exactly at the limit: not cut short.
+    let mut fits =
+        compare_naming_ignored_within(&s.repo, &rev("main"), &wt(&s.agent), names(3)).unwrap();
+    assert_eq!(
+        fits.take_ignored_files().b,
+        ["a.log", "node_modules/", "secret.log"]
+    );
+    assert_eq!(fits.ignored_cut_short(), IgnoredCutShort::default());
+}
+
+/// The byte limit cuts a side short too, and each worktree side has its
+/// own limits and its own flag.
+#[test]
+fn ignored_names_are_cut_short_at_the_byte_limit_per_side() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join(".gitignore"), "*.log\n");
+    write(&s.agent.join("a-long-name.log"), "a\n");
+    let limits = IgnoredLimits {
+        // "a-long-name.log" (15 bytes) fits, "secret.log" (10 more) doesn't.
+        bytes: 20,
+        ..IgnoredLimits::default()
+    };
+    let mut c =
+        compare_naming_ignored_within(&s.repo, &wt(&s.repo), &wt(&s.agent), limits).unwrap();
+    let names = c.take_ignored_files();
+    assert_eq!(names.b, ["a-long-name.log"]);
+    assert_eq!(c.ignored_cut_short().b, Some(CutShort::Limit));
+    // A's own names fit in its own 20 bytes.
+    assert!(
+        names.a.iter().map(String::len).sum::<usize>() <= 20,
+        "{:?}",
+        names.a
+    );
+}
+
+/// The walk through an ignored folder that holds tracked files (done only
+/// for names) stops at its limit of entries visited, tracked ones
+/// included, and says the list wasn't fully listed; the tracked files
+/// there are still compared.
+#[test]
+fn the_walk_for_ignored_names_stops_at_its_limit() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join(".gitignore"), "*.log\nbuild/\n");
+    write(&s.agent.join("build/keep.txt"), "keep\n");
+    setup_git(&s.agent, &["add", "-f", "build/keep.txt"]);
+    for n in 0..5 {
+        write(&s.agent.join(format!("build/out{n}.o")), "o\n");
+    }
+    write(&s.agent.join("build/sub/x.o"), "x\n");
+    let found = |found| IgnoredLimits {
+        found,
+        ..IgnoredLimits::default()
+    };
+    let mut all =
+        compare_naming_ignored_within(&s.repo, &rev("main"), &wt(&s.agent), found(100)).unwrap();
+    let every = all.take_ignored_files().b;
+    for name in ["build/out0.o", "build/out4.o", "build/sub/", "secret.log"] {
+        assert!(every.contains(&name.to_owned()), "{every:?}");
+    }
+    assert_eq!(all.ignored_cut_short(), IgnoredCutShort::default());
+
+    // `secret.log` (main walk: no limit), then build's entries in order:
+    // `keep.txt` (tracked) counts too, so 3 visits keep 2 names.
+    let mut cut =
+        compare_naming_ignored_within(&s.repo, &rev("main"), &wt(&s.agent), found(3)).unwrap();
+    assert_eq!(cut.files(), all.files());
+    assert!(
+        summary(cut.files()).contains(&"Added build/keep.txt".to_owned()),
+        "{:?}",
+        summary(cut.files())
+    );
+    assert_eq!(
+        cut.take_ignored_files().b,
+        ["build/out0.o", "build/out1.o", "secret.log"]
+    );
+    assert_eq!(cut.ignored_cut_short().b, Some(CutShort::Walk));
+    // A walk cut wins over the name limit: the names kept aren't the first.
+    let limits = IgnoredLimits {
+        found: 3,
+        names: 1,
+        ..IgnoredLimits::default()
+    };
+    let both = compare_naming_ignored_within(&s.repo, &rev("main"), &wt(&s.agent), limits).unwrap();
+    assert_eq!(both.ignored_cut_short().b, Some(CutShort::Walk));
+}
+
+/// With no visit left, the extra walk doesn't read the next folder it
+/// queued: the list is cut short even when that folder turns out empty
+/// (here a tracked file's folder, the file deleted on disk).
+#[test]
+fn the_walk_for_ignored_names_reads_no_folder_past_its_limit() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    write(&s.agent.join(".gitignore"), "*.log\nbuild/\n");
+    write(&s.agent.join("build/sub/keep.txt"), "keep\n");
+    setup_git(&s.agent, &["add", "-f", "build/sub/keep.txt"]);
+    fs::remove_file(s.agent.join("build/sub/keep.txt")).unwrap();
+    let found = |found| IgnoredLimits {
+        found,
+        ..IgnoredLimits::default()
+    };
+    // 2 visits: `build/sub` (queued), then `build/sub` is read: empty.
+    let enough =
+        compare_naming_ignored_within(&s.repo, &rev("main"), &wt(&s.agent), found(2)).unwrap();
+    assert_eq!(enough.ignored_cut_short(), IgnoredCutShort::default());
+    // 1 visit: used on `build/sub`, so `build/sub` isn't read.
+    let cut =
+        compare_naming_ignored_within(&s.repo, &rev("main"), &wt(&s.agent), found(1)).unwrap();
+    assert_eq!(cut.ignored_cut_short().b, Some(CutShort::Walk));
+    assert_eq!(summary(cut.files()), summary(enough.files()));
+}
+
+/// The main walk has no limit of entries: an untracked folder of more
+/// ignored files than the extra walk's limit is still one name, and the
+/// list isn't cut short.
+#[test]
+fn many_ignored_files_in_one_folder_stay_one_name() {
+    let s = sample();
+    let _user = TestUser::without_rules(&s);
+    for n in 0..5 {
+        write(&s.agent.join(format!("logs/{n}.log")), "l\n");
+    }
+    let limits = IgnoredLimits {
+        found: 2,
+        ..IgnoredLimits::default()
+    };
+    let mut c =
+        compare_naming_ignored_within(&s.repo, &rev("main"), &wt(&s.agent), limits).unwrap();
+    assert_eq!(c.take_ignored_files().b, ["logs/", "secret.log"]);
+    assert_eq!(c.ignored_cut_short(), IgnoredCutShort::default());
 }
 
 /// Unlike git, a folder an ignore rule matches is named even when it holds

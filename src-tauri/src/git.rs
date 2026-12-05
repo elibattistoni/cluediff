@@ -917,6 +917,37 @@ pub struct Options {
     /// [`Comparison::take_ignored_files`]). Off by default, and then they
     /// aren't even collected.
     pub ignored_names: bool,
+    /// How many ignored names a worktree side collects and keeps.
+    pub ignored_limits: IgnoredLimits,
+}
+
+/// How many ignored names a worktree side collects and keeps, so that a
+/// worktree with many ignored files next to tracked ones (e.g. thousands
+/// of `*.o` in a source folder) can't make a huge list or reply. Past a
+/// limit the list is cut short (see [`Comparison::ignored_cut_short`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IgnoredLimits {
+    /// Entries the extra walk through ignored folders that hold tracked
+    /// files visits, tracked or not: that walk is done only for names (see
+    /// [`untracked`]), so it stops here instead of using up the request's
+    /// deadline. The main walk has no such limit: it visits those entries
+    /// for the comparison anyway, and grouping (see [`collapse_ignored`])
+    /// needs all of them.
+    pub found: usize,
+    /// Names kept, the first ones in git's order.
+    pub names: usize,
+    /// Bytes of the kept names' labels (UTF-8, before JSON).
+    pub bytes: usize,
+}
+
+impl Default for IgnoredLimits {
+    fn default() -> Self {
+        Self {
+            found: 100_000,
+            names: 10_000,
+            bytes: 1024 * 1024,
+        }
+    }
 }
 
 /// [`compare_with`] with the default options (tests).
@@ -979,6 +1010,26 @@ pub struct PerSide {
     pub b: Vec<String>,
 }
 
+/// Why a side's ignored names were cut short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CutShort {
+    /// Past [`IgnoredLimits::names`] or [`IgnoredLimits::bytes`]: the names
+    /// kept are the first ones in git's order.
+    Limit,
+    /// The extra walk stopped at [`IgnoredLimits::found`]: some folders
+    /// that hold tracked files weren't fully listed, so the names kept
+    /// aren't the first ones.
+    Walk,
+}
+
+/// For each side, whether and why its ignored names were cut short.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct IgnoredCutShort {
+    pub a: Option<CutShort>,
+    pub b: Option<CutShort>,
+}
+
 impl Comparison {
     /// The files that differ between A and B.
     pub fn files(&self) -> &[ChangedFile] {
@@ -1009,7 +1060,10 @@ impl Comparison {
     /// Each worktree side's ignored files and folders (a folder's label
     /// ends in `/`), as `git status --ignored` lists them: names only, and
     /// only with [`Options::ignored_names`]. Taken out of the comparison, so
-    /// a comparison kept for its previews doesn't hold them.
+    /// a comparison kept for its previews doesn't hold them. At most
+    /// [`Options::ignored_limits`] of them (see [`Self::ignored_cut_short`]);
+    /// the labels were made inside the
+    /// comparison's request, so its deadline covers them.
     ///
     /// On its own side, an ignored file is never read (only the `.gitignore`
     /// files and the user's excludes file are, for their rules, see
@@ -1017,15 +1071,19 @@ impl Comparison {
     /// refuses it. The same path can still be a change when the other side
     /// tracks it (e.g. a deleted file), with that side's content.
     pub fn take_ignored_files(&mut self) -> PerSide {
-        let labels = |side: &mut Resolved| {
-            std::mem::take(&mut side.ignored)
-                .iter()
-                .map(|p| label(p))
-                .collect()
-        };
         PerSide {
-            a: labels(&mut self.a),
-            b: labels(&mut self.b),
+            a: std::mem::take(&mut self.a.ignored),
+            b: std::mem::take(&mut self.b.ignored),
+        }
+    }
+
+    /// Whether and why a side's ignored names (see
+    /// [`Self::take_ignored_files`]) were cut short at a limit of
+    /// [`Options::ignored_limits`].
+    pub fn ignored_cut_short(&self) -> IgnoredCutShort {
+        IgnoredCutShort {
+            a: self.a.ignored_cut_short,
+            b: self.b.ignored_cut_short,
         }
     }
 
@@ -1473,10 +1531,12 @@ struct Resolved {
     /// A worktree side's files with more than one name (hard links), by
     /// path as git stores it: never read (see [`Comparison::linked_files`]).
     linked: Vec<Vec<u8>>,
-    /// A worktree side's ignored files and folders, by path as git stores
-    /// it, a folder's with a final `/`: names only, never read (see
-    /// [`Comparison::ignored_files`]).
-    ignored: Vec<Vec<u8>>,
+    /// A worktree side's ignored files and folders, as labels, a folder's
+    /// with a final `/`: names only, never read, at most
+    /// [`Options::ignored_limits`] (see [`Comparison::take_ignored_files`]).
+    ignored: Vec<String>,
+    /// Whether and why `ignored` was cut short.
+    ignored_cut_short: Option<CutShort>,
     /// A worktree side's submodules whose checked-out commit couldn't be
     /// read safely, by path as git stores it, with why. Each is in the
     /// tree under a random id, never a real commit, so it always shows as
@@ -1509,6 +1569,7 @@ impl Resolved {
             nested: self.nested.clone(),
             linked: self.linked.clone(),
             ignored: self.ignored.clone(),
+            ignored_cut_short: self.ignored_cut_short,
             unreadable: self.unreadable.clone(),
             disk: None,
         }
@@ -1576,12 +1637,17 @@ fn resolve(
                 nested: Vec::new(),
                 linked: Vec::new(),
                 ignored: Vec::new(),
+                ignored_cut_short: None,
                 unreadable: HashMap::new(),
                 disk: None,
             })
         }
         Side::Worktree { path } => match worktree {
-            Some(worktree) => snapshot(view, worktree, options.ignored_names),
+            Some(worktree) => snapshot(
+                view,
+                worktree,
+                options.ignored_names.then_some(options.ignored_limits),
+            ),
             None => Err(format!("{path}: worktree not checked")),
         },
     }
@@ -1699,8 +1765,12 @@ fn parse_index_entry(record: &[u8]) -> Result<IndexEntry<'_>, String> {
 /// The repository's objects are read through `view`; `wt` is a checked
 /// worktree of it (see [`side_worktree`]).
 /// With `ignored_names`, the snapshot also names the worktree's ignored
-/// files (see [`untracked`]).
-fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, String> {
+/// files (see [`untracked`]), within those limits (see [`ignored_labels`]).
+fn snapshot(
+    view: &View,
+    wt: &Repo,
+    ignored_names: Option<IgnoredLimits>,
+) -> Result<Resolved, String> {
     let worktree = wt
         .location
         .worktree
@@ -1820,10 +1890,24 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         checkout,
         &mut lookups,
         &mut rules,
-        ignored_names,
+        ignored_names.map(|limits| limits.found),
     )?;
     // The rules' copies are no longer needed: deleted in the background.
     drop(rules);
+    let (ignored, ignored_cut_short) = match ignored_names {
+        Some(limits) => {
+            let (labels, limited) = ignored_labels(&found.ignored, limits);
+            let cut_short = if found.ignored_walk_cut {
+                Some(CutShort::Walk)
+            } else if limited {
+                Some(CutShort::Limit)
+            } else {
+                None
+            };
+            (labels, cut_short)
+        }
+        None => (Vec::new(), None),
+    };
     for path in &found.files {
         if entries.contains_key(path) {
             continue;
@@ -1867,7 +1951,8 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         snapshot: Some(std::sync::Arc::new(tmp)),
         nested: found.nested,
         linked,
-        ignored: found.ignored,
+        ignored,
+        ignored_cut_short,
         unreadable,
         disk: Some(Disk {
             worktree: worktree.to_path_buf(),
@@ -1890,11 +1975,68 @@ struct Untracked {
     /// [`collapse_ignored`]): names only, never read, and an untracked
     /// ignored folder is never walked.
     ignored: Vec<Vec<u8>>,
+    /// Whether the extra walk through ignored folders that hold tracked
+    /// files stopped at its limit (see [`IgnoredFound`]).
+    ignored_walk_cut: bool,
+}
+
+/// The ignored entries [`untracked`] met, before [`collapse_ignored`]
+/// groups them, and what is left of the extra walk's limit (see
+/// [`IgnoredLimits::found`]).
+struct IgnoredFound {
+    files: Vec<Vec<u8>>,
+    dirs: Vec<Vec<u8>>,
+    room: usize,
+    walk_cut: bool,
+}
+
+impl IgnoredFound {
+    fn new(room: usize) -> Self {
+        Self {
+            files: Vec::new(),
+            dirs: Vec::new(),
+            room,
+            walk_cut: false,
+        }
+    }
+
+    /// Counts one entry the extra walk visits, whatever it is; none left
+    /// stops that walk and marks the list cut short.
+    fn visit(&mut self) -> bool {
+        if self.room == 0 {
+            self.walk_cut = true;
+            return false;
+        }
+        self.room -= 1;
+        true
+    }
+}
+
+/// The names of `paths` (ignored entries, see [`Untracked::ignored`]) as
+/// labels for the page, cut short at `limits.names` names or `limits.bytes`
+/// bytes of labels: the first ones in git's order, and whether any was left
+/// out. Only the kept ones are converted.
+fn ignored_labels(paths: &[Vec<u8>], limits: IgnoredLimits) -> (Vec<String>, bool) {
+    let mut labels = Vec::new();
+    let mut bytes = 0;
+    for path in paths {
+        if labels.len() == limits.names {
+            return (labels, true);
+        }
+        let label = label(path);
+        bytes += label.len();
+        if bytes > limits.bytes {
+            return (labels, true);
+        }
+        labels.push(label);
+    }
+    (labels, false)
 }
 
 /// The worktree's untracked files that aren't ignored, as `git ls-files
 /// --others --exclude-standard` would list them, found by ClueDiff itself,
-/// and with `ignored_names` the names of the ignored ones (see
+/// and with `ignored_names` (the most ignored entries to collect, see
+/// [`IgnoredFound`]) the names of the ignored ones (see
 /// [`Untracked::ignored`]).
 ///
 /// Git's own scan checks every untracked folder for a nested repository:
@@ -1934,7 +2076,7 @@ fn untracked(
     checkout: Checkout,
     lookups: &mut Lookups,
     rules: &mut ignore::Rules,
-    ignored_names: bool,
+    ignored_names: Option<usize>,
 ) -> Result<Untracked, String> {
     let fold = |path: &[u8]| {
         if checkout.ignore_case {
@@ -1966,8 +2108,7 @@ fn untracked(
     // folders walked (paths as git stores them), for `collapse_ignored`,
     // and the ignored folders that hold tracked files (path on disk, git
     // path), listed for names only.
-    let mut ignored_files: Vec<Vec<u8>> = Vec::new();
-    let mut ignored_dirs: Vec<Vec<u8>> = Vec::new();
+    let mut met = ignored_names.map(IgnoredFound::new);
     let mut untracked_dirs: Vec<Vec<u8>> = Vec::new();
     let mut excluded: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     // The folders of one depth: (path on disk, path as git stores it).
@@ -2027,8 +2168,8 @@ fn untracked(
         for file in files {
             if !ignored.contains(&file) {
                 found.files.push(file);
-            } else if ignored_names {
-                ignored_files.push(file);
+            } else if let Some(met) = &mut met {
+                met.files.push(file);
             }
         }
         level = Vec::new();
@@ -2037,10 +2178,10 @@ fn untracked(
             // of them are ignored. One without tracked files is never
             // listed at all (it may not be readable).
             if ignored.contains(&git) {
-                if ignored_names && untracked {
-                    ignored_dirs.push(git);
-                } else if ignored_names {
-                    excluded.push((native, git));
+                match &mut met {
+                    Some(met) if untracked => met.dirs.push(git),
+                    Some(_) => excluded.push((native, git)),
+                    None => {}
                 }
                 continue;
             }
@@ -2050,7 +2191,7 @@ fn untracked(
             if holds_git {
                 found.nested.push(git);
             } else {
-                if untracked && ignored_names {
+                if untracked && met.is_some() {
                     untracked_dirs.push(git.clone());
                 }
                 level.push((native, git));
@@ -2058,13 +2199,26 @@ fn untracked(
         }
     }
     // Ignored folders that hold tracked files: their untracked entries,
-    // for names only (see above).
-    while let Some((native, git)) = excluded.pop() {
+    // for names only (see above). Every entry visited counts against the
+    // walk's limit, tracked or not; past it the walk stops.
+    while let Some(met) = met.as_mut().filter(|met| !met.walk_cut)
+        && let Some((native, git)) = excluded.pop()
+    {
+        // No visit left: the next folder isn't even read, and the list is
+        // cut short (it may hold names).
+        if met.room == 0 {
+            met.walk_cut = true;
+            break;
+        }
         let Some(names) = listing(disk, &mut lookups.listings, &native)? else {
             continue; // Gone, or swapped for a symlink.
         };
-        let names: Vec<OsString> = names.iter().cloned().collect();
+        let mut names: Vec<OsString> = names.iter().cloned().collect();
+        names.sort();
         for name in names {
+            if !met.visit() {
+                break;
+            }
             if is_dot_git(&name, checkout.ignore_case) {
                 continue;
             }
@@ -2080,9 +2234,9 @@ fn untracked(
             match stat.kind {
                 Kind::Folder if submodules.contains(&key) => {}
                 Kind::Folder if tracked_dirs.contains(&key) => excluded.push((child_native, child)),
-                Kind::Folder => ignored_dirs.push(child),
+                Kind::Folder => met.dirs.push(child),
                 Kind::File | Kind::Symlink if !tracked_files.contains(&key) => {
-                    ignored_files.push(child);
+                    met.files.push(child);
                 }
                 Kind::File | Kind::Symlink | Kind::Other => {}
             }
@@ -2090,13 +2244,14 @@ fn untracked(
     }
     found.files.sort();
     found.nested.sort();
-    if ignored_names {
+    if let Some(met) = met {
         found.ignored = collapse_ignored(
-            ignored_files,
-            ignored_dirs,
+            met.files,
+            met.dirs,
             &untracked_dirs,
             found.files.iter().chain(&found.nested),
         );
+        found.ignored_walk_cut = met.walk_cut;
     }
     Ok(found)
 }
@@ -2127,40 +2282,46 @@ fn collapse_ignored<'a>(
     kept: impl Iterator<Item = &'a Vec<u8>>,
 ) -> Vec<Vec<u8>> {
     use std::collections::BTreeSet;
-    let kept: BTreeSet<&[u8]> = kept.map(Vec::as_slice).collect();
-    let ignored: BTreeSet<&[u8]> = files.iter().chain(&dirs).map(Vec::as_slice).collect();
-    // Whether `set` holds a path below folder `dir`: such paths sort
-    // together, right after `dir/`.
-    let holds = |set: &BTreeSet<&[u8]>, dir: &[u8]| {
-        let mut prefix = dir.to_vec();
-        prefix.push(b'/');
-        set.range(prefix.as_slice()..)
-            .next()
-            .is_some_and(|path| path.starts_with(&prefix))
+    // The folders named as one line, found with sets that borrow `files`
+    // and `dirs`, so that those can then be moved into the list, not copied.
+    let collapsed: HashSet<Vec<u8>> = {
+        let kept: BTreeSet<&[u8]> = kept.map(Vec::as_slice).collect();
+        let ignored: BTreeSet<&[u8]> = files.iter().chain(&dirs).map(Vec::as_slice).collect();
+        // Whether `set` holds a path below folder `dir`: such paths sort
+        // together, right after `dir/`.
+        let holds = |set: &BTreeSet<&[u8]>, dir: &[u8]| {
+            let mut prefix = dir.to_vec();
+            prefix.push(b'/');
+            set.range(prefix.as_slice()..)
+                .next()
+                .is_some_and(|path| path.starts_with(&prefix))
+        };
+        let all_ignored: HashSet<&[u8]> = untracked_dirs
+            .iter()
+            .map(Vec::as_slice)
+            .filter(|dir| holds(&ignored, dir) && !holds(&kept, dir))
+            .collect();
+        // Only the outermost: one inside another is named by that one.
+        all_ignored
+            .iter()
+            .filter(|dir| !parents(dir).any(|parent| all_ignored.contains(parent)))
+            .map(|dir| dir.to_vec())
+            .collect()
     };
-    let all_ignored: HashSet<&[u8]> = untracked_dirs
-        .iter()
-        .map(Vec::as_slice)
-        .filter(|dir| holds(&ignored, dir) && !holds(&kept, dir))
-        .collect();
-    // Only the outermost: one inside another is named by that one.
-    let collapsed: HashSet<&[u8]> = all_ignored
-        .iter()
-        .copied()
-        .filter(|dir| !parents(dir).any(|parent| all_ignored.contains(parent)))
-        .collect();
     let below_collapsed = |path: &[u8]| parents(path).any(|parent| collapsed.contains(parent));
-    let as_folder = |dir: &[u8]| [dir, b"/"].concat();
+    let as_folder = |mut dir: Vec<u8>| {
+        dir.push(b'/');
+        dir
+    };
     let mut listed: Vec<Vec<u8>> = files
-        .iter()
+        .into_iter()
         .filter(|file| !below_collapsed(file))
-        .cloned()
         .chain(
-            dirs.iter()
+            dirs.into_iter()
                 .filter(|dir| !below_collapsed(dir))
-                .map(|dir| as_folder(dir)),
+                .map(as_folder),
         )
-        .chain(collapsed.iter().map(|dir| as_folder(dir)))
+        .chain(collapsed.iter().cloned().map(as_folder))
         .collect();
     listed.sort();
     listed

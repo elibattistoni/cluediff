@@ -15,6 +15,8 @@ import {
   type SideOption,
   defaultSides,
   errorMessage,
+  ignoredCutShortNote,
+  ignoredOnlyIn,
   sideOptions,
   splitPath,
   visibleText,
@@ -28,7 +30,9 @@ import {
   CountPill,
   Dropdown,
   type DropdownOption,
+  EyeIcon,
   IconButton,
+  IgnoredBadge,
   KindBadge,
   RefreshIcon,
   RepoIcon,
@@ -64,6 +68,11 @@ function App() {
   const [chosenFile, setChosenFile] = useState<string | null>(null);
   /** Folders of the Files tab the user closed, by path; every other one is open. */
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  /**
+   * The Files tab shows ignored names (the "Ignored" toggle). Elisa's choice:
+   * off by default, and off again each time a repository is opened.
+   */
+  const [showIgnored, setShowIgnored] = useState(false);
   const [wrap, setWrap] = useState(loadWrap);
   const toggleWrap = (on: boolean) => {
     setWrap(on);
@@ -84,6 +93,7 @@ function App() {
       setChosenB(null);
       setChosenFile(null);
       setClosed(new Set());
+      setShowIgnored(false);
     } catch (error) {
       setPickError(errorMessage(error));
     } finally {
@@ -107,12 +117,16 @@ function App() {
   const a = optionA?.side;
   const b = optionB?.side;
 
+  // Ignored names come only from a worktree side: without one, the toggle is off.
+  const hasWorktree = a?.kind === "worktree" || b?.kind === "worktree";
+  const askIgnored = showIgnored && hasWorktree;
   const files = useAsync(
-    repo && a && b ? () => backend.changedFiles(repo, a, b) : null,
-    [backend, repo, optionA?.key, optionB?.key, refresh],
+    repo && a && b ? () => backend.changedFiles(repo, a, b, { showIgnored: askIgnored }) : null,
+    [backend, repo, optionA?.key, optionB?.key, refresh, askIgnored],
   );
   const fileList = files.status === "ok" ? files.data.files : NO_FILES;
-  const tree = useMemo(() => buildTree(fileList), [fileList]);
+  const ignored = files.status === "ok" ? files.data.ignored : undefined;
+  const tree = useMemo(() => buildTree(fileList, ignored), [fileList, ignored]);
   // Previews read from this comparison, so they match the list.
   const comparison = files.status === "ok" ? files.data.comparison : null;
   // The chosen file, else the tree's first one (also after a refresh removed it).
@@ -212,11 +226,29 @@ function App() {
                 />
               )}
             </h2>
+            {a && b && (
+              <div className="files-controls">
+                <Button
+                  icon={<EyeIcon />}
+                  pressed={askIgnored}
+                  disabled={!hasWorktree}
+                  title={
+                    hasWorktree
+                      ? "Show ignored files"
+                      : "Show ignored files: only a worktree side has them"
+                  }
+                  onClick={() => setShowIgnored(!showIgnored)}
+                >
+                  Ignored
+                </Button>
+              </div>
+            )}
             <FileList
               state={files}
               rows={rows}
               selected={selected}
               hasSides={Boolean(a && b)}
+              bothWorktrees={a?.kind === "worktree" && b?.kind === "worktree"}
               repoStatus={repoInfo.status}
               onSelect={selectFile}
               onToggle={toggleFolder}
@@ -323,6 +355,7 @@ const FileList = memo(function FileList({
   rows,
   selected,
   hasSides,
+  bothWorktrees,
   repoStatus,
   onSelect,
   onToggle,
@@ -333,6 +366,8 @@ const FileList = memo(function FileList({
   selected: ChangedFile | undefined;
   /** A and B are both chosen. */
   hasSides: boolean;
+  /** A and B are both worktrees: an ignored name says which side ignores it. */
+  bothWorktrees: boolean;
   /** Loading the branches and worktrees; an error is shown above. */
   repoStatus: AsyncState<unknown>["status"];
   onSelect: (file: ChangedFile) => void;
@@ -358,19 +393,25 @@ const FileList = memo(function FileList({
         suffix="/"
       />
       <NotCompared paths={state.data.linked} what="files with more than one name (hard links)" />
+      <CutShort note={ignoredCutShortNote(state.data.ignored, state.data.ignoredCutShort)} />
     </>
   );
-  if (state.data.files.length === 0) {
+  const noDifferences = state.data.files.length === 0 && (
+    <p className="muted pad">No differences.</p>
+  );
+  // Without changes, the tree still shows the ignored names, if any.
+  if (rows.length === 0) {
     return (
       <>
         {nested}
-        <p className="muted pad">No differences.</p>
+        {noDifferences}
       </>
     );
   }
   return (
     <>
       {nested}
+      {noDifferences}
       <Tree
         label="Changed files"
         rows={rows}
@@ -380,7 +421,9 @@ const FileList = memo(function FileList({
         rowTitle={(row) =>
           row.node.type === "folder"
             ? visibleText(row.node.path)
-            : visibleText(
+            : row.node.type === "ignored"
+              ? `${visibleText(row.node.path)} (${ignoredLabel(row.node.sides, bothWorktrees)})`
+              : visibleText(
                 row.node.file.oldPath
                   ? `${row.node.file.oldPath} → ${row.node.file.path}`
                   : row.node.file.path,
@@ -390,10 +433,14 @@ const FileList = memo(function FileList({
           row.node.type === "folder" ? (
             <>
               <span className="file-name">{visibleText(row.node.name)}</span>
-              <span className="tree-count" aria-hidden="true">
-                {row.node.fileCount}
-              </span>
+              {row.node.fileCount > 0 && (
+                <span className="tree-count" aria-hidden="true">
+                  {row.node.fileCount}
+                </span>
+              )}
             </>
+          ) : row.node.type === "ignored" ? (
+            <IgnoredRow sides={row.node.sides} name={row.node.name} bothWorktrees={bothWorktrees} />
           ) : (
             <>
               <KindBadge kind={row.node.file.kind} />
@@ -405,6 +452,45 @@ const FileList = memo(function FileList({
     </>
   );
 });
+
+/**
+ * An ignored name in the tree: the dashed circle, the name in grey, and
+ * the side that ignores it when only one of two worktrees does. Shown,
+ * never opened: its content is never read.
+ */
+function IgnoredRow({
+  name,
+  sides,
+  bothWorktrees,
+}: {
+  name: string;
+  sides: ("a" | "b")[];
+  bothWorktrees: boolean;
+}) {
+  const only = ignoredOnlyIn(sides, bothWorktrees);
+  return (
+    <>
+      <IgnoredBadge label={ignoredLabel(sides, bothWorktrees)} />
+      <span className="file-name ignored-name">{visibleText(name)}</span>
+      {only && (
+        <span className="tree-side" aria-hidden="true">
+          <SideBadge side={only} />
+        </span>
+      )}
+    </>
+  );
+}
+
+/** What an ignored row says to screen readers and in its tooltip. */
+function ignoredLabel(sides: ("a" | "b")[], bothWorktrees: boolean): string {
+  const only = ignoredOnlyIn(sides, bothWorktrees);
+  return only ? `ignored in ${only} only` : "ignored";
+}
+
+/** The note that a side's ignored names were cut short at the size limit. */
+function CutShort({ note }: { note: string | null }) {
+  return note ? <p className="notice pad">{note}</p> : null;
+}
 
 /**
  * Paths left out of the comparison: untracked folders that hold a `.git`

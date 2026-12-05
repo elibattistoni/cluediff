@@ -220,11 +220,20 @@ describe("Tree", () => {
     { key: "f:a/c.ts", depth: 1, parent: "d:a", position: 2, siblings: 2, open: null },
     { key: "f:d.ts", depth: 0, parent: null, position: 2, siblings: 2, open: null },
   ];
-  const tree = (selectedKey: string | undefined) =>
+  const ignored: TreeItem = {
+    key: "i:x.log",
+    depth: 0,
+    parent: null,
+    position: 3,
+    siblings: 3,
+    open: null,
+    disabled: true,
+  };
+  const tree = (selectedKey: string | undefined, shown = rows) =>
     html(
       <Tree
         label="Changed files"
-        rows={rows}
+        rows={shown}
         selectedKey={selectedKey}
         onSelect={() => {}}
         onToggle={() => {}}
@@ -262,6 +271,16 @@ describe("Tree", () => {
   it("has one Tab stop: the selected file, else the first row", () => {
     expect(tabIndexes(tree("f:d.ts"), "treeitem")).toEqual(["-1", "-1", "-1", "0"]);
     expect(tabIndexes(tree(undefined), "treeitem")).toEqual(["0", "-1", "-1", "-1"]);
+  });
+
+  it("says a disabled leaf is disabled, with no selected state (it can't be selected)", () => {
+    const markup = tree("f:d.ts", [...rows, ignored]);
+    const disabled = markup.match(/<li[^>]*aria-disabled="true"[^>]*>/g) ?? [];
+    expect(disabled).toHaveLength(1);
+    expect(disabled[0]).not.toContain("aria-selected");
+    // The two files still say whether they are selected.
+    expect(markup.match(/aria-selected="(true|false)"/g)).toHaveLength(2);
+    expect(tree("f:d.ts")).not.toContain("aria-disabled");
   });
 });
 

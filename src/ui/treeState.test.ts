@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type TreeItem, treeKey, treeTabStop } from "./treeState";
+import { type TreeItem, selectable, treeKey, treeTabStop } from "./treeState";
 
 /**
  * a/          0  open
@@ -56,6 +56,26 @@ describe("treeKey", () => {
   it("ignores other keys", () => {
     expect(treeKey("a", rows, 0)).toBeNull();
     expect(treeKey("Tab", rows, 0)).toBeNull();
+  });
+
+  it("moves onto a disabled leaf, but Enter and Space do nothing there", () => {
+    const withIgnored: TreeItem[] = [
+      ...rows,
+      { key: "i:x.log", depth: 0, parent: null, position: 3, siblings: 3, open: null, disabled: true },
+    ];
+    expect(treeKey("ArrowDown", withIgnored, 3)).toEqual({ type: "focus", index: 4 });
+    expect(treeKey("End", withIgnored, 0)).toEqual({ type: "focus", index: 4 });
+    expect(treeKey("Enter", withIgnored, 4)).toBeNull();
+    expect(treeKey(" ", withIgnored, 4)).toBeNull();
+    expect(treeKey("ArrowLeft", withIgnored, 4)).toBeNull();
+  });
+});
+
+describe("selectable", () => {
+  it("is a leaf that isn't disabled", () => {
+    expect(rows.map(selectable)).toEqual([false, false, true, true]);
+    expect(selectable({ ...rows[3], disabled: true })).toBe(false);
+    expect(selectable({ ...rows[3], disabled: false })).toBe(true);
   });
 });
 

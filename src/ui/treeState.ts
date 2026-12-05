@@ -18,14 +18,21 @@ export interface TreeItem {
   siblings: number;
   /** A folder: whether it is open. `null` for a leaf (a file). */
   open: boolean | null;
+  /** A leaf that is shown but can't be chosen (e.g. an ignored name). */
+  disabled?: boolean;
+}
+
+/** Whether choosing the row (a click, Enter, or the keys reaching it) selects it: a leaf that isn't disabled. */
+export function selectable(row: TreeItem): boolean {
+  return row.open === null && !row.disabled;
 }
 
 export type TreeAction =
-  /** Move the focus to this row; on a leaf, select it too. */
+  /** Move the focus to this row; on a leaf that isn't disabled, select it too. */
   | { type: "focus"; index: number }
   /** Open or close this folder. */
   | { type: "toggle"; index: number; open: boolean }
-  /** Enter or Space: select a leaf, open or close a folder. */
+  /** Enter or Space: select a leaf, open or close a folder (never on a disabled leaf). */
   | { type: "activate"; index: number };
 
 /**
@@ -33,7 +40,8 @@ export type TreeAction =
  * - Up/Down, Home and End move between the shown rows, stopping at the ends.
  * - Right opens a closed folder; on an open one it goes to its first row.
  * - Left closes an open folder; elsewhere it goes to the folder the row is in.
- * - Enter and Space select a file, or open or close a folder.
+ * - Enter and Space select a file, or open or close a folder; nothing on a
+ *   disabled leaf.
  */
 export function treeKey(
   key: string,
@@ -55,7 +63,7 @@ export function treeKey(
     }
     case "Enter":
     case " ":
-      return row ? { type: "activate", index: focused } : null;
+      return row && !row.disabled ? { type: "activate", index: focused } : null;
     default: {
       const to = nextIndex(key, focused, rows.length, "vertical");
       return to === null ? null : { type: "focus", index: to };

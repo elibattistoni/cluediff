@@ -1,5 +1,5 @@
 import type { Chunk } from "@codemirror/merge";
-import type { Branch, FileContent, Side, Worktree } from "./backend";
+import type { Branch, ChangedFiles, FileContent, Side, Worktree } from "./backend";
 
 /**
  * Helpers for the comparison screen: the A/B choices, their defaults and
@@ -269,4 +269,46 @@ export function changedWordRanges(chunks: readonly Chunk[], isA: boolean): [numb
     }
   }
   return ranges;
+}
+
+/**
+ * The Files tab's note when a side's ignored names were cut short (Elisa's
+ * choice: a notice above the tree). At the size limit: "Ignored names cut
+ * short in B: showing the first 10,000." When an ignored folder with
+ * tracked files had too many entries to list: "Ignored names cut short in
+ * B: a folder with tracked files had too many entries to list them all."
+ * `null` when nothing was cut.
+ */
+export function ignoredCutShortNote(
+  ignored: ChangedFiles["ignored"],
+  cutShort: ChangedFiles["ignoredCutShort"],
+): string | null {
+  const count = (side: "a" | "b") => ignored[side].length.toLocaleString("en-US");
+  const tooMany = "a folder with tracked files had too many entries to list them all";
+  if (cutShort.a === "limit" && cutShort.b === "limit") {
+    return `Ignored names cut short in A and B: showing the first ${count("a")} in A and the first ${count("b")} in B.`;
+  }
+  if (cutShort.a === "walk" && cutShort.b === "walk") {
+    return `Ignored names cut short in A and B: ${tooMany}.`;
+  }
+  const notes = (["a", "b"] as const).flatMap((side) => {
+    const cut = cutShort[side];
+    if (cut === null) return [];
+    const why = cut === "walk" ? tooMany : `showing the first ${count(side)}`;
+    return [`Ignored names cut short in ${side.toUpperCase()}: ${why}.`];
+  });
+  return notes.length > 0 ? notes.join(" ") : null;
+}
+
+/**
+ * The side an ignored name is ignored on only, for its badge (Elisa's
+ * choice): only when both sides are worktrees, so both could ignore it.
+ * With one worktree side the name is always that side's: no badge.
+ */
+export function ignoredOnlyIn(
+  sides: readonly ("a" | "b")[],
+  bothWorktrees: boolean,
+): "A" | "B" | null {
+  if (!bothWorktrees || sides.length !== 1) return null;
+  return sides[0] === "a" ? "A" : "B";
 }

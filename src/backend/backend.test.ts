@@ -69,13 +69,22 @@ describe("demo backend", () => {
     ]);
   });
 
-  it("names no ignored files: the demo's worktrees have none", async () => {
+  it("names ignored files of worktree sides only when asked", async () => {
     const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
     const agent: Side = { kind: "worktree", path: worktrees[1].path };
-    const { ignored } = await backend.changedFiles(DEMO_REPO_ID, main, agent, {
-      showIgnored: true,
+    const asked = await backend.changedFiles(DEMO_REPO_ID, main, agent, { showIgnored: true });
+    expect(asked.ignored).toEqual({
+      a: [],
+      b: [".env.local", "dist/", "node_modules/", "src/debug.log"],
     });
-    expect(ignored).toEqual({ a: [], b: [] });
+    expect(asked.ignoredCutShort).toEqual({ a: null, b: null });
+    const both: Side = { kind: "worktree", path: worktrees[0].path };
+    const two = await backend.changedFiles(DEMO_REPO_ID, both, agent, { showIgnored: true });
+    expect(two.ignored.a).toEqual(["dist/", "node_modules/"]);
+    for (const options of [undefined, { showIgnored: false }]) {
+      const { ignored } = await backend.changedFiles(DEMO_REPO_ID, main, agent, options);
+      expect(ignored).toEqual({ a: [], b: [] });
+    }
   });
 
   it("shows every change kind between main and the agent's worktree", async () => {

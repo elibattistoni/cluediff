@@ -317,6 +317,16 @@
   --kind-text: var(--renamed-text);
 }
 
+/* An ignored name: the dashed circle in `muted`, no tint (not a change). */
+.ignored-badge {
+  color: var(--muted);
+  background: none;
+}
+
+.ignored-badge .icon {
+  stroke-width: 2.5px;
+}
+
 /* A short word next to a name, e.g. "opened": muted, in a hairline box. */
 .tag {
   display: inline-flex;
@@ -373,6 +383,15 @@
 .list-row.selected {
   background: var(--selected);
   font-weight: 600;
+}
+
+/* A row that is shown but can't be chosen (an ignored name): no hand, no hover. */
+.list-row.disabled {
+  cursor: default;
+}
+
+.list-row.disabled:hover {
+  background: none;
 }
 
 /*

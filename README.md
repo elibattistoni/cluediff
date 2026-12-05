@@ -202,7 +202,7 @@ none.
 src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
   DiffView.tsx        Side-by-side diff (CodeMirror merge view)
-  fileTree.ts         Files tab: changed files as a folder tree (no React; tested)
+  fileTree.ts         Files tab: changed files (and ignored names) as a folder tree (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, SelectList…), see docs/design.md
   styles/             Design tokens, fonts and page defaults
@@ -623,7 +623,18 @@ Decisions:
   and nothing ignored reaches an agent's prompt; the only ignored files ever read are
   `.gitignore` files and the user's excludes file, for their rules. The same path can still
   be a change when the other side tracks it (e.g. a deleted file), with that side's
-  content. The page has no switch for it yet.
+  content. **Size limit** (`IgnoredLimits` in `git.rs`): each worktree side keeps at most
+  10,000 names and 1 MiB of labels, the first ones in git's order. The limit applies after
+  grouping, so a folder of 100,000 ignored `*.log` files is still one name (`logs/`): the
+  main walk visits those entries for the comparison anyway, so it has no limit of its
+  own. The extra walk through ignored folders that hold tracked files (done only for
+  names) stops after visiting 100,000 entries, tracked ones included, and reads no further
+  folder once none is left, so its work is bounded; each folder it reads is still covered
+  by the request's deadline, like the main walk's. After such a cut the names kept aren't
+  the first ones. The reply's
+  `ignoredCutShort` says per side whether and why the list was cut (`limit` or `walk`,
+  else `null`). The labels are made inside the comparison's request, under its deadline.
+  The Files tab's **Ignored** toggle asks for them (off on every repository opened).
 - **A worktree file is read only if it is tracked, or untracked and not ignored,**
   only under its own name, never through a symlink (at the end of the path or in a
   parent folder), and never from a FIFO or device. "Its own name": every part of the
@@ -725,6 +736,8 @@ The git core is a prototype:
   show as one folder row: `a` followed by the byte FF (not UTF-8, shown as `\xFF`; a
   commit made on any system can hold such a name) and a folder really named `a\xFF`.
   The files stay apart (each opens its own diff); only their folder row is shared.
+  Ignored names are labels only, so two of them with matching labels share one row too,
+  and an ignored name whose label matches a changed file's isn't shown.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,

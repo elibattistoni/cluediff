@@ -7,6 +7,8 @@ import {
   defaultSides,
   errorMessage,
   formatSize,
+  ignoredCutShortNote,
+  ignoredOnlyIn,
   lineEndingNote,
   lineEndings,
   notShownReason,
@@ -244,5 +246,55 @@ describe("changedWordRanges, edge cases", () => {
     const c = chunks("a", "b");
     expect(changedWordRanges(c, true)).toEqual([[0, 1]]);
     expect(changedWordRanges(c, false)).toEqual([[0, 1]]);
+  });
+});
+
+describe("ignoredCutShortNote", () => {
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `f${i}.o`);
+  const tooMany = "a folder with tracked files had too many entries to list them all";
+
+  it("says nothing when no side was cut short", () => {
+    expect(ignoredCutShortNote({ a: [], b: names(3) }, { a: null, b: null })).toBeNull();
+  });
+
+  it("at the size limit, names the side and how many names it shows", () => {
+    expect(ignoredCutShortNote({ a: [], b: names(10_000) }, { a: null, b: "limit" })).toBe(
+      "Ignored names cut short in B: showing the first 10,000.",
+    );
+    expect(ignoredCutShortNote({ a: names(9_812), b: [] }, { a: "limit", b: null })).toBe(
+      "Ignored names cut short in A: showing the first 9,812.",
+    );
+    expect(
+      ignoredCutShortNote({ a: names(10_000), b: names(812) }, { a: "limit", b: "limit" }),
+    ).toBe(
+      "Ignored names cut short in A and B: showing the first 10,000 in A and the first 812 in B.",
+    );
+  });
+
+  it("when a folder wasn't fully listed, doesn't say \"the first\"", () => {
+    expect(ignoredCutShortNote({ a: [], b: names(5) }, { a: null, b: "walk" })).toBe(
+      `Ignored names cut short in B: ${tooMany}.`,
+    );
+    expect(ignoredCutShortNote({ a: names(5), b: names(5) }, { a: "walk", b: "walk" })).toBe(
+      `Ignored names cut short in A and B: ${tooMany}.`,
+    );
+  });
+
+  it("gives each side its own reason when they differ", () => {
+    expect(ignoredCutShortNote({ a: names(10), b: names(10_000) }, { a: "walk", b: "limit" })).toBe(
+      `Ignored names cut short in A: ${tooMany}. Ignored names cut short in B: showing the first 10,000.`,
+    );
+  });
+});
+
+describe("ignoredOnlyIn", () => {
+  it("is the one side ignoring a name, when both sides are worktrees", () => {
+    expect(ignoredOnlyIn(["b"], true)).toBe("B");
+    expect(ignoredOnlyIn(["a"], true)).toBe("A");
+    expect(ignoredOnlyIn(["a", "b"], true)).toBeNull();
+  });
+
+  it("is nothing with a single worktree side", () => {
+    expect(ignoredOnlyIn(["b"], false)).toBeNull();
   });
 });
