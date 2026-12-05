@@ -242,6 +242,12 @@ async fn start_folder_picker(window: tauri::WebviewWindow) -> Result<Option<Fold
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A macOS app may hold 256 files open by default, which overlapping
+    // comparisons of a deep worktree can pass; if the system refuses more,
+    // the app goes on with what it has.
+    #[cfg(unix)]
+    let _ = git::raise_open_files_limit();
+
     // Leftover snapshot folders from a crash; in the background so the
     // window doesn't wait for it.
     std::thread::spawn(git::remove_stale_snapshots);

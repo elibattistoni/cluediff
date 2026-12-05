@@ -5012,6 +5012,361 @@ fn view_cost_with_many_loose_objects() {
     }
 }
 
+/// Time of each step of a comparison on a large repository, and of
+/// dropping it a second later (what quit does for each kept comparison). The repository
+/// is a worktree named by `CLUEDIFF_BENCH_REPO` (the README says which).
+/// Run with `CLUEDIFF_BENCH_REPO=<path> cargo test --release -- --ignored
+/// --nocapture large_repo_cost`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn large_repo_cost() {
+    let repo = PathBuf::from(
+        std::env::var_os("CLUEDIFF_BENCH_REPO")
+            .expect("CLUEDIFF_BENCH_REPO names a large repository's worktree"),
+    );
+    let here = wt(&repo);
+    let plain = Options::default();
+    let with_ignored = Options {
+        ignored_names: true,
+    };
+    let runs = [
+        ("HEAD vs worktree, first", rev("HEAD"), here.clone(), plain),
+        (
+            "HEAD vs worktree, Refresh 1",
+            rev("HEAD"),
+            here.clone(),
+            plain,
+        ),
+        (
+            "HEAD vs worktree, Refresh 2",
+            rev("HEAD"),
+            here.clone(),
+            plain,
+        ),
+        (
+            "HEAD vs worktree, ignored names",
+            rev("HEAD"),
+            here.clone(),
+            with_ignored,
+        ),
+        ("worktree vs itself", here.clone(), here.clone(), plain),
+        ("HEAD~50 vs HEAD", rev("HEAD~50"), rev("HEAD"), plain),
+    ];
+    for (label, a, b, options) in runs {
+        STEPS.with(|steps| steps.borrow_mut().clear());
+        let start = Instant::now();
+        let compared = compare_with(&repo, &a, &b, options);
+        let total = start.elapsed();
+        println!("== {label}: {} ms", total.as_millis());
+        let steps = STEPS.with(|steps| steps.take());
+        for pair in steps.windows(2) {
+            let ((_, from), (name, to)) = (pair[0], pair[1]);
+            println!("   {:>6} ms  {name}", (to - from).as_millis());
+        }
+        match compared {
+            Ok(mut comparison) => {
+                let ignored = comparison.take_ignored_files();
+                println!(
+                    "   {} changed files, {} ignored names",
+                    comparison.files().len(),
+                    ignored.a.len() + ignored.b.len()
+                );
+                // As at a quit: a while after the comparison.
+                std::thread::sleep(Duration::from_secs(1));
+                let dropped = Instant::now();
+                drop(comparison);
+                println!(
+                    "   {:>6} ms  dropped 1 s later",
+                    dropped.elapsed().as_millis()
+                );
+            }
+            Err(e) => println!("   failed: {e}"),
+        }
+    }
+}
+
+/// A worktree compared with itself: one snapshot for both sides, nothing
+/// listed, and the same names on both sides (ignored files, nested
+/// repositories, files with more than one name).
+#[cfg(unix)]
+#[test]
+fn a_worktree_compared_with_itself_is_snapshotted_once() {
+    let s = sample();
+    write(&s.agent.join("nested/.git"), "gitdir: nowhere\n");
+    fs::hard_link(s.agent.join("a.txt"), s.agent.join("twin.txt")).unwrap();
+    STEPS.with(|steps| steps.borrow_mut().clear());
+    let options = Options {
+        ignored_names: true,
+    };
+    let mut compared = compare_with(&s.repo, &wt(&s.agent), &wt(&s.agent), options).unwrap();
+    let snapshots = STEPS.with(|steps| {
+        let steps = steps.borrow();
+        steps
+            .iter()
+            .filter(|(name, _)| *name == "snapshot: index read")
+            .count()
+    });
+    assert_eq!(snapshots, 1);
+    assert!(compared.files().is_empty());
+    for per_side in [
+        compared.take_ignored_files(),
+        compared.nested_folders(),
+        compared.linked_files(),
+    ] {
+        assert!(!per_side.a.is_empty());
+        assert_eq!(per_side.a, per_side.b);
+    }
+}
+
+/// The files of `dir` named `names`, as a snapshot finds them on disk.
+fn on_disk_files(disk: &mut OpenWorktree, names: &[String]) -> Vec<(Vec<u8>, OnDisk)> {
+    names
+        .iter()
+        .map(|name| {
+            let native = PathBuf::from(name);
+            let stat = disk.stat(&native).unwrap().unwrap();
+            (name.as_bytes().to_vec(), OnDisk { native, stat })
+        })
+        .collect()
+}
+
+/// Files hashed on several threads get git's ids, each with its own file,
+/// in order, across many runs of files and folders.
+#[test]
+fn files_hashed_on_threads_keep_their_order() {
+    let s = sample();
+    let names: Vec<String> = (0..300).map(|i| format!("d{}/f{i}.txt", i % 7)).collect();
+    for (i, name) in names.iter().enumerate() {
+        write(&s.agent.join(name), format!("file {i}\n").repeat(i));
+    }
+    let mut disk = OpenWorktree::open(&s.agent).unwrap();
+    let found = on_disk_files(&mut disk, &names);
+    let files: Vec<(&Vec<u8>, &OnDisk)> = found.iter().map(|(p, f)| (p, f)).collect();
+    let oids = hash_files(&mut disk, "sha1", &files).unwrap();
+    assert_eq!(oids.len(), names.len());
+    for (name, oid) in names.iter().zip(&oids) {
+        assert_eq!(*oid, setup_git(&s.agent, &["hash-object", name]), "{name}");
+    }
+}
+
+/// The threads hashing a worktree's files stop at the request's deadline,
+/// as the request's own thread does.
+#[test]
+fn hashing_threads_stop_at_the_requests_deadline() {
+    let s = sample();
+    let names: Vec<String> = (0..16).map(|i| format!("big{i}.bin")).collect();
+    for name in &names {
+        write(&s.agent.join(name), vec![b'x'; 16 << 20]);
+    }
+    let mut disk = OpenWorktree::open(&s.agent).unwrap();
+    let found = on_disk_files(&mut disk, &names);
+    let files: Vec<(&Vec<u8>, &OnDisk)> = found.iter().map(|(p, f)| (p, f)).collect();
+    let limit = Duration::from_millis(20);
+    let (hashed, expected) = with_limit(limit, || {
+        let hashed = request::scoped(Request::Comparison, || {
+            hash_files(&mut disk, "sha1", &files)
+        });
+        (hashed, Request::Comparison.too_long())
+    });
+    assert_eq!(hashed, Err(expected));
+}
+
+/// When the system can't start hashing threads, the request's own thread
+/// hashes every file: same ids, no error.
+#[test]
+fn hashing_goes_on_when_no_thread_can_start() {
+    let s = sample();
+    let names: Vec<String> = (0..50).map(|i| format!("d{}/f{i}.txt", i % 3)).collect();
+    for (i, name) in names.iter().enumerate() {
+        write(&s.agent.join(name), format!("file {i}\n"));
+    }
+    let mut disk = OpenWorktree::open(&s.agent).unwrap();
+    let found = on_disk_files(&mut disk, &names);
+    let files: Vec<(&Vec<u8>, &OnDisk)> = found.iter().map(|(p, f)| (p, f)).collect();
+    let with_threads = hash_files(&mut disk, "sha1", &files).unwrap();
+    NO_HASH_THREADS.set(true);
+    let alone = hash_files(&mut disk, "sha1", &files);
+    NO_HASH_THREADS.set(false);
+    assert_eq!(alone.unwrap(), with_threads);
+}
+
+/// At start the app raises how many files it may hold open, up to
+/// `OPEN_FILES` or the system's hard limit, and never lowers it.
+#[cfg(unix)]
+#[test]
+fn the_open_files_limit_is_raised_never_lowered() {
+    let read = || {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+            0
+        );
+        limit
+    };
+    let before = read();
+    raise_open_files_limit().unwrap();
+    let after = read();
+    assert!(after.rlim_cur >= before.rlim_cur);
+    assert!(after.rlim_cur >= OPEN_FILES.min(after.rlim_max));
+    raise_open_files_limit().unwrap();
+    assert_eq!(read().rlim_cur, after.rlim_cur);
+}
+
+/// Comparisons that overlap share one budget of folder handles for their
+/// extra hashing threads: together they stay within [`HASH_HANDLES`], and
+/// each gives its handles back when it is done.
+#[test]
+fn overlapping_comparisons_share_the_hashing_handles() {
+    let held = AtomicUsize::new(0);
+    let first = HandleShare::take(&held, 5, 20);
+    assert_eq!((first.threads, held.load(Ordering::Relaxed)), (5, 100));
+    let second = HandleShare::take(&held, 5, 20);
+    assert_eq!((second.threads, held.load(Ordering::Relaxed)), (1, 120));
+    let third = HandleShare::take(&held, 5, 20);
+    assert_eq!((third.threads, held.load(Ordering::Relaxed)), (0, 120));
+    drop((first, third));
+    assert_eq!(held.load(Ordering::Relaxed), 20);
+    drop(second);
+    assert_eq!(HandleShare::take(&held, 7, 16).threads, 7);
+}
+
+/// Each hashing thread holds a handle for every folder of the path it
+/// reads: a deep worktree gets fewer threads, so together they stay within
+/// what a macOS app may hold open (256 files). Run this test alone under
+/// `ulimit -n 256` to check that limit.
+#[test]
+fn a_deep_worktree_is_hashed_within_the_open_files_limit() {
+    assert_eq!(hash_threads(90, 32, 8), 1);
+    assert_eq!(hash_threads(20, 1000, 8), 6);
+    assert_eq!(hash_threads(10, 1000, 8), 8);
+    assert_eq!(hash_threads(3, 2, 8), 2);
+    assert_eq!(hash_threads(3, 1000, 1), 1);
+    let s = sample();
+    let deep: String = (0..89).map(|i| format!("d{i}/")).collect();
+    for i in 0..32 {
+        write(
+            &s.agent.join(&deep).join(format!("f{i}.txt")),
+            format!("{i}\n"),
+        );
+    }
+    let compared = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    assert!(
+        compared
+            .files()
+            .iter()
+            .any(|f| f.path.ends_with(b"f31.txt"))
+    );
+}
+
+/// The copies of the ignore rules (one folder per worktree folder) are
+/// deleted in the background once the walk is done, not with the
+/// comparison (at quit, on the main thread). The snapshot's objects stay,
+/// and previews still work.
+#[test]
+fn ignore_rule_copies_go_once_the_walk_is_done() {
+    let s = sample();
+    let compared = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let snapshot = compared.b.snapshot.as_ref().unwrap().path().to_path_buf();
+    let copies = snapshot.join("ignore");
+    let start = Instant::now();
+    while copies.exists() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!copies.exists(), "{} still there", copies.display());
+    assert!(snapshot.join("git").join("objects").is_dir());
+    for file in compared.files() {
+        compared.file_contents(&file.id()).unwrap();
+    }
+}
+
+/// A worktree side's tree is the one `git write-tree` writes for the same
+/// files, in both object formats: names that sort around a folder's
+/// (`a-b`, `a.txt` and `a0` around `a/`), nested folders, an executable
+/// file, a symlink, two folders with the same content (one tree for both),
+/// a submodule, a folder whose tree is over 64 KiB (more than one block in
+/// the pack), a `.gitattributes` only the repository holds, and new
+/// `.gitattributes` and `.gitmodules` files git's rules refuse (a line over
+/// 2,048 bytes, an option as a url): git never reads them while checking
+/// the trees, as `write-tree` didn't. Every tree is in the snapshot's
+/// own store, also one the repository holds: the list's diff reads only
+/// that store.
+#[cfg(unix)]
+#[test]
+fn builds_the_trees_git_writes() {
+    use std::os::unix::fs::PermissionsExt;
+    for format in ["sha1", "sha256"] {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let repo = root.join("repo");
+        let init = format!("--object-format={format}");
+        setup_git(&root, &["init", "-q", "-b", "main", &init, "repo"]);
+        write(&repo.join("a/x"), "x\n");
+        write(&repo.join("a.txt"), "a\n");
+        write(&repo.join("kept/k.txt"), "k\n");
+        write(&repo.join(".gitattributes"), "*.txt text\n");
+        setup_git(&repo, &["add", "."]);
+        setup_git(&repo, &["commit", "-q", "-m", "first"]);
+        let head = setup_git(&repo, &["rev-parse", "HEAD"]);
+        let submodule = "160000,".to_owned() + &head + ",sub";
+        setup_git(&repo, &["update-index", "--add", "--cacheinfo", &submodule]);
+        fs::create_dir(repo.join("sub")).unwrap(); // Not checked out.
+
+        // Uncommitted: trees the repository doesn't hold yet.
+        write(&repo.join("a-b"), "a-b\n");
+        write(&repo.join("a0"), "a0\n");
+        write(&repo.join("a/b/c/d.txt"), "d\n");
+        write(&repo.join("same/one/f.txt"), "same\n");
+        write(&repo.join("same/two/f.txt"), "same\n");
+        write(&repo.join("run.sh"), "#!/bin/sh\n");
+        fs::set_permissions(repo.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("a.txt", repo.join("link")).unwrap();
+        let refused = "[submodule \"sub\"]\n\tpath = sub\n\turl = -bad\n";
+        write(&repo.join(".gitmodules"), refused);
+        write(&repo.join("a/.gitattributes"), "x".repeat(3000) + " text\n");
+        for i in 0..1200 {
+            write(&repo.join(format!("many/{i:0>60}")), "many\n");
+        }
+
+        let compared = compare(&repo, &rev("HEAD"), &wt(&repo)).unwrap();
+        assert!(!compared.files().is_empty(), "{format}");
+        // Git's own tree of the same files, written after ClueDiff's.
+        setup_git(&repo, &["add", "-A"]);
+        let expected = setup_git(&repo, &["write-tree"]);
+        assert_eq!(compared.b.tree, expected, "{format}");
+        let private = compared.b.snapshot.as_ref().unwrap().path().join("git");
+        let private = [("GIT_DIR", private.to_str().unwrap())];
+        let listed = setup_git(
+            &repo,
+            &[
+                "ls-tree",
+                "-r",
+                "-d",
+                "--format=%(objecttype) %(objectname)",
+                &expected,
+            ],
+        );
+        let trees: Vec<&str> = listed
+            .lines()
+            .filter_map(|line| line.strip_prefix("tree "))
+            .chain([expected.as_str()])
+            .collect();
+        assert_eq!(trees.len(), 9, "{format}: {listed}");
+        for tree in trees {
+            setup_git_env(&root, &["cat-file", "-e", tree], &private);
+        }
+        let listed = setup_git(
+            &repo,
+            &["ls-tree", "-r", "--format=%(objectmode)", &expected],
+        );
+        for mode in ["100644", "100755", "120000", "160000"] {
+            assert!(listed.contains(mode), "{format}: no {mode} in\n{listed}");
+        }
+    }
+}
+
 /// No git call can run without a private git folder: git would look for the
 /// repository itself and read its config.
 #[test]

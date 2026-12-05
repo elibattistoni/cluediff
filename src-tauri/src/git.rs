@@ -45,6 +45,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use submodule::CheckedOut;
 use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
@@ -64,6 +65,67 @@ const MAX_COMMITS: u32 = 1000;
 /// git calls each), so a repository listing thousands of fake ones can't
 /// stall the app. Running out is an error, never a partial list.
 const WORKTREE_CHECK_BUDGET: Duration = Duration::from_secs(30);
+/// Most threads hashing a worktree's files (see [`hash_files`]).
+const HASH_THREADS: usize = 8;
+/// Most folder handles the extra hashing threads of all requests hold
+/// together (see [`hash_threads`] and [`HandleShare`]). The requests'
+/// own threads hold their handles apart from these; together they stay
+/// within the files the app may hold open once it raised its limit (see
+/// [`raise_open_files_limit`]).
+const HASH_HANDLES: usize = 128;
+/// The folder handles the extra hashing threads of all requests hold now.
+static HASH_HANDLES_HELD: AtomicUsize = AtomicUsize::new(0);
+
+/// How many files the app asks to hold open at start (see
+/// [`raise_open_files_limit`]): macOS's `OPEN_MAX`.
+#[cfg(unix)]
+const OPEN_FILES: libc::rlim_t = 10_240;
+
+/// Raises how many files the app may hold open to [`OPEN_FILES`], or the
+/// system's hard limit if that is lower, and never lowers it. A macOS app
+/// starts with 256, which overlapping comparisons of a deep worktree can
+/// pass: each request holds a handle for every folder of the path it reads,
+/// and its hashing threads more (see [`HASH_HANDLES`]). Called once at
+/// start; when the system refuses, the app goes on with the limit it has.
+/// (Windows has no such limit for the handles ClueDiff uses.)
+#[cfg(unix)]
+pub fn raise_open_files_limit() -> std::io::Result<()> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit only writes the limit it reads into `limit`.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let wanted = OPEN_FILES.min(limit.rlim_max);
+    if limit.rlim_cur >= wanted {
+        return Ok(());
+    }
+    limit.rlim_cur = wanted;
+    // SAFETY: setrlimit only reads `limit`.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The steps this thread's comparisons reached, with when: read by the
+    /// large-repository measurement (`large_repo_cost` in the tests).
+    static STEPS: std::cell::RefCell<Vec<(&'static str, Instant)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records that the current comparison reached step `name` (tests only;
+/// nothing in the app).
+fn step(name: &'static str) {
+    #[cfg(test)]
+    STEPS.with(|steps| steps.borrow_mut().push((name, Instant::now())));
+    #[cfg(not(test))]
+    let _ = name;
+}
 
 // ---------------------------------------------------------------------------
 // Types shared with the UI
@@ -877,16 +939,29 @@ pub fn compare_with(
 
 /// [`compare_with`], inside its request.
 fn compare_sides(repo: &Path, a: &Side, b: &Side, options: Options) -> Result<Comparison, String> {
+    step("start");
     ensure_supported_git()?;
     let (repo, deadline) = locate(repo)?;
     // Both worktree sides are checked before git runs in the view.
     let worktree_a = side_worktree(&repo, a)?;
     let worktree_b = side_worktree(&repo, b)?;
+    step("repository and worktrees checked");
     let view = View::of(&repo, Budget::new(deadline))?;
+    step("view built");
+    let same_worktree = a == b && matches!(a, Side::Worktree { .. });
     let a = resolve(&view, a, worktree_a.as_ref(), options)?;
-    let b = resolve(&view, b, worktree_b.as_ref(), options)?;
+    step("side A resolved");
+    // A worktree compared with itself: one snapshot for both sides. A
+    // second would take as long again on a large worktree, and could only
+    // differ by what changed in between.
+    let b = match same_worktree {
+        true => a.same_again(),
+        false => resolve(&view, b, worktree_b.as_ref(), options)?,
+    };
+    step("side B resolved");
     let alternates = alternates(&[&a, &b])?;
     let files = changes(&view, &a, &b, &alternates)?;
+    step("diffed");
     Ok(Comparison {
         view,
         a,
@@ -1386,10 +1461,12 @@ fn diff(view: &View, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec
 }
 
 /// A side turned into a git tree. `snapshot` holds the temporary object
-/// directory of a worktree side; it is deleted when this is dropped.
+/// directory of a worktree side; it is deleted when this is dropped (with
+/// the other side, if a worktree is compared with itself: see
+/// [`Resolved::same_again`]).
 struct Resolved {
     tree: String,
-    snapshot: Option<TempDir>,
+    snapshot: Option<std::sync::Arc<TempDir>>,
     /// A worktree side's untracked folders that hold a `.git` entry, by
     /// path as git stores it: left out of the snapshot (see [`untracked`]).
     nested: Vec<Vec<u8>>,
@@ -1421,6 +1498,22 @@ struct Disk {
 }
 
 impl Resolved {
+    /// This worktree side again, for the other side of a comparison of the
+    /// worktree with itself: the same tree, snapshot folder and lists. The
+    /// files found on disk stay with this side: nothing differs, so nothing
+    /// is previewed.
+    fn same_again(&self) -> Self {
+        Self {
+            tree: self.tree.clone(),
+            snapshot: self.snapshot.clone(),
+            nested: self.nested.clone(),
+            linked: self.linked.clone(),
+            ignored: self.ignored.clone(),
+            unreadable: self.unreadable.clone(),
+            disk: None,
+        }
+    }
+
     /// Marks the snapshot folder as in use, so that cleanup at the start of
     /// another ClueDiff window doesn't take it for a leftover; an error if it
     /// was already removed.
@@ -1646,6 +1739,7 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         }
     }
     tracked.extend(expand_sparse(view, &git_dir, &sparse_dirs)?);
+    step("snapshot: index read");
     for entry in &tracked {
         // A tree, or a crafted index, can hold names git never checks out
         // (e.g. `..` or `.git`), which git's index tool would leave out:
@@ -1716,6 +1810,7 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         }
     }
 
+    step("snapshot: tracked files found on disk");
     // Untracked files, without ignored ones (see `untracked`).
     let mut rules = ignore::Rules::new(view, &wt.settings, &mut disk, &tracked, tmp.path())?;
     let found = untracked(
@@ -1727,6 +1822,8 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         &mut rules,
         ignored_names,
     )?;
+    // The rules' copies are no longer needed: deleted in the background.
+    drop(rules);
     for path in &found.files {
         if entries.contains_key(path) {
             continue;
@@ -1738,11 +1835,14 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
     }
     linked.sort();
     drop_shadowed(&mut entries)?;
+    step("snapshot: untracked files found");
 
     let oids = hash_entries(view, &mut disk, &objects, &entries)?;
+    step("snapshot: files hashed");
 
-    // Build the tree in a temporary index and object directory. Paths go in
-    // as the exact bytes git listed.
+    // Git checks every path first, in a temporary index: one its rules
+    // reject fails the snapshot (see `write_index`). Paths go in as the
+    // exact bytes git listed.
     let mut info = Vec::new();
     for (path, entry) in &entries {
         let oid = &oids[path];
@@ -1751,14 +1851,9 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         info.push(0);
     }
     write_index(tmp.path(), &git_dir, &index, info)?;
-    // `--missing-ok`: blobs the repository already has aren't in the
-    // private folder, and git must not look for them in (and touch) the
-    // repository's object store while writing.
-    let tree = Git::new(tmp.path())
-        .args(["write-tree", "--missing-ok"])
-        .env("GIT_DIR", &git_dir)
-        .env("GIT_INDEX_FILE", &index)
-        .run()?;
+    step("snapshot: index written");
+    let tree = write_trees(tmp.path(), &git_dir, view.object_format(), &entries, &oids)?;
+    step("snapshot: tree written");
 
     let files = entries
         .into_iter()
@@ -1768,8 +1863,8 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         })
         .collect();
     Ok(Resolved {
-        tree: String::from_utf8_lossy(&tree).trim().to_string(),
-        snapshot: Some(tmp),
+        tree,
+        snapshot: Some(std::sync::Arc::new(tmp)),
         nested: found.nested,
         linked,
         ignored: found.ignored,
@@ -3008,13 +3103,20 @@ fn hash_entries(
     // symlink).
     let mut staged: Vec<(&Vec<u8>, Option<FileCheck>)> = Vec::new();
 
-    let mut hashed: Vec<(&Vec<u8>, &OnDisk, String)> = Vec::new();
-    for (path, entry) in entries {
-        if let Source::File(found) = &entry.source {
-            let oid = disk.blob_id(&found.native, &found.stat, view.object_format())?;
-            hashed.push((path, found, oid));
-        }
-    }
+    let files: Vec<(&Vec<u8>, &OnDisk)> = entries
+        .iter()
+        .filter_map(|(path, entry)| match &entry.source {
+            Source::File(found) => Some((path, found)),
+            _ => None,
+        })
+        .collect();
+    let file_oids = hash_files(disk, view.object_format(), &files)?;
+    let hashed: Vec<(&Vec<u8>, &OnDisk, String)> = files
+        .into_iter()
+        .zip(file_oids)
+        .map(|((path, found), oid)| (path, found, oid))
+        .collect();
+    step("hash: worktree files hashed by ClueDiff");
     if !hashed.is_empty() {
         let stdin = hashed
             .iter()
@@ -3030,6 +3132,7 @@ fn hash_entries(
             .lines()
             .filter_map(|l| l.strip_suffix(" missing"))
             .collect();
+        step("hash: objects the repository lacks found");
         for (path, found, oid) in &hashed {
             if missing.contains(oid.as_str()) {
                 let file = disk.open_file(&found.native, &found.stat)?;
@@ -3063,6 +3166,438 @@ fn hash_entries(
         oids.insert(path.clone(), oid);
     }
     Ok(oids)
+}
+
+/// The blob ids of the worktree files `files` (path as git stores it, and
+/// as found on disk), in order. Hashing is most of a snapshot's time on a
+/// large worktree (SHA-1 with collision detection: about 1.9 s for the
+/// 65,000 files of `rust-lang/rust` on one thread), so up to
+/// [`HASH_THREADS`] threads share it (fewer in a deep worktree, see
+/// [`hash_threads`]). Each reads through its own copy of
+/// the worktree's handle (see [`OpenWorktree::try_clone`]), under the
+/// request's deadline (see [`request::within`]). The files go in runs of
+/// neighbours in path order, which share their folders' handles, taken in
+/// turn by whichever thread is free. After an error the threads stop, and
+/// the error of the first file in path order that failed is returned.
+fn hash_files(
+    disk: &mut OpenWorktree,
+    format: &str,
+    files: &[(&Vec<u8>, &OnDisk)],
+) -> Result<Vec<String>, String> {
+    let deepest = files
+        .iter()
+        .map(|(_, found)| found.native.components().count())
+        .max()
+        .unwrap_or(0);
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // The request's own thread hashes too; the others take their handles
+    // from the share of all requests, so overlapping comparisons stay
+    // within it together, down to no extra thread.
+    let share = HandleShare::take(
+        &HASH_HANDLES_HELD,
+        hash_threads(deepest, files.len(), cores) - 1,
+        deepest.max(1),
+    );
+    let threads = share.threads + 1;
+    if threads <= 1 {
+        return files
+            .iter()
+            .map(|(_, found)| disk.blob_id(&found.native, &found.stat, format))
+            .collect();
+    }
+    let runs: Vec<&[(&Vec<u8>, &OnDisk)]> =
+        files.chunks(files.len().div_ceil(threads * 8)).collect();
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let carried = request::carry();
+    let copies = (0..share.threads)
+        .map(|_| disk.try_clone())
+        .collect::<Result<Vec<_>, _>>()?;
+    // Each thread: the ids of the runs it hashed, by run; or the first
+    // failure, with its run. The request's own thread hashes too, so a
+    // thread the system can't start (an error, never a panic, which would
+    // end the app) leaves its share to the others.
+    let done: Vec<Result<Vec<(usize, Vec<String>)>, (usize, String)>> =
+        std::thread::scope(|scope| {
+            let (runs, next, failed) = (&runs, &next, &failed);
+            let mut workers = Vec::new();
+            for mut copy in copies {
+                if threads_refused() {
+                    break;
+                }
+                let started = std::thread::Builder::new()
+                    .name("cluediff-hash".to_owned())
+                    .spawn_scoped(scope, move || {
+                        request::within(carried, || {
+                            hash_runs(&mut copy, format, runs, next, failed)
+                        })
+                    });
+                match started {
+                    Ok(worker) => workers.push(worker),
+                    Err(_) => break,
+                }
+            }
+            let mut done = vec![hash_runs(disk, format, runs, next, failed)];
+            for worker in workers {
+                // Only where a panic unwinds (tests): the app ends on one.
+                done.push(
+                    worker
+                        .join()
+                        .unwrap_or_else(|_| Err((0, "hashing stopped unexpectedly".to_owned()))),
+                );
+            }
+            done
+        });
+    let mut by_run: Vec<Option<Vec<String>>> = vec![None; runs.len()];
+    let mut first_error: Option<(usize, String)> = None;
+    for result in done {
+        match result {
+            Ok(hashed) => {
+                for (at, oids) in hashed {
+                    by_run[at] = Some(oids);
+                }
+            }
+            Err((at, e)) => {
+                if first_error.as_ref().is_none_or(|(first, _)| at < *first) {
+                    first_error = Some((at, e));
+                }
+            }
+        }
+    }
+    if let Some((_, e)) = first_error {
+        return Err(e);
+    }
+    // Without an error every run was hashed; a missing one would pair ids
+    // with the wrong files.
+    let runs = by_run
+        .into_iter()
+        .map(|oids| oids.ok_or_else(|| "hashing stopped unexpectedly".to_owned()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(runs.into_iter().flatten().collect())
+}
+
+/// One thread's share of [`hash_files`]: the runs of `runs` it takes in
+/// turn through `next`, until none is left or one failed (`failed`). The
+/// ids by run, or the first failure with its run.
+fn hash_runs(
+    disk: &mut OpenWorktree,
+    format: &str,
+    runs: &[&[(&Vec<u8>, &OnDisk)]],
+    next: &AtomicUsize,
+    failed: &AtomicBool,
+) -> Result<Vec<(usize, Vec<String>)>, (usize, String)> {
+    let mut hashed = Vec::new();
+    loop {
+        let at = next.fetch_add(1, Ordering::Relaxed);
+        if at >= runs.len() || failed.load(Ordering::Relaxed) {
+            return Ok(hashed);
+        }
+        let mut oids = Vec::with_capacity(runs[at].len());
+        for (_, found) in runs[at] {
+            match disk.blob_id(&found.native, &found.stat, format) {
+                Ok(oid) => oids.push(oid),
+                Err(e) => {
+                    failed.store(true, Ordering::Relaxed);
+                    return Err((at, e));
+                }
+            }
+        }
+        hashed.push((at, oids));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: hashing threads can't be started, as when the system has no
+    /// more (see [`hash_files`]).
+    static NO_HASH_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// True when the tests refuse hashing threads (see [`NO_HASH_THREADS`]).
+fn threads_refused() -> bool {
+    #[cfg(test)]
+    return NO_HASH_THREADS.get();
+    #[cfg(not(test))]
+    false
+}
+
+/// The folder handles some extra hashing threads hold, taken from the share
+/// of all requests (`held` of [`HASH_HANDLES`]) and given back when dropped.
+struct HandleShare<'a> {
+    held: &'a AtomicUsize,
+    /// How many extra threads the handles are for.
+    threads: usize,
+    handles: usize,
+}
+
+impl<'a> HandleShare<'a> {
+    /// Handles for up to `threads` extra threads of `each` handles: for as
+    /// many as are left in the share, maybe none.
+    fn take(held: &'a AtomicUsize, threads: usize, each: usize) -> Self {
+        let mut now = held.load(Ordering::Relaxed);
+        loop {
+            let threads = threads.min(HASH_HANDLES.saturating_sub(now) / each);
+            let handles = threads * each;
+            if handles == 0 {
+                return HandleShare {
+                    held,
+                    threads: 0,
+                    handles: 0,
+                };
+            }
+            match held.compare_exchange_weak(
+                now,
+                now + handles,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => {
+                    return HandleShare {
+                        held,
+                        threads,
+                        handles,
+                    };
+                }
+                Err(changed) => now = changed,
+            }
+        }
+    }
+}
+
+impl Drop for HandleShare<'_> {
+    fn drop(&mut self) {
+        self.held.fetch_sub(self.handles, Ordering::Relaxed);
+    }
+}
+
+/// How many threads hash `files` files whose deepest path has `deepest`
+/// parts, on `cores` cores: up to [`HASH_THREADS`]. Each thread holds a
+/// handle for every part of the path it reads (a copy of the worktree's,
+/// and one per folder: see [`OpenWorktree`]), so a deep worktree gets fewer
+/// threads, together within [`HASH_HANDLES`]; one thread uses the request's
+/// own handles.
+fn hash_threads(deepest: usize, files: usize, cores: usize) -> usize {
+    cores
+        .min(HASH_THREADS)
+        .min(files)
+        .min(HASH_HANDLES / deepest.max(1))
+        .max(1)
+}
+
+/// The id of the tree of `entries` (with their ids `oids`), written with
+/// every tree below it into the private git folder `git_dir` (in `tmp`):
+/// the tree `git write-tree` writes for the same index. Every tree, also
+/// one the repository holds: the list comes from a diff that never reads
+/// the repository's store (see [`changes`]).
+///
+/// ClueDiff builds the trees itself and hands them to git as one pack:
+/// `write-tree` writes a file per folder (about 4,900 for `rust-lang/rust`,
+/// over 2 s, and as many to delete with the snapshot). `git index-pack`
+/// computes each tree's id from its bytes and checks its format
+/// (`--fsck-objects`, see [`TREE_FSCK`]); the root must then be there, as a
+/// tree, under the id ClueDiff computed.
+///
+/// The folders are built in one pass over the paths, in order, without
+/// recursion: a worktree can be nested deeper than a thread's stack allows.
+fn write_trees(
+    tmp: &Path,
+    git_dir: &Path,
+    format: &str,
+    entries: &Entries,
+    oids: &Oids,
+) -> Result<String, String> {
+    let mut trees = Vec::new();
+    // The folders open in the pass, from the root down: name, and items.
+    // In path order, everything below a folder comes in one run.
+    let mut open: Vec<(&[u8], Vec<TreeItem>)> = vec![(&[], Vec::new())];
+    for (path, entry) in entries {
+        let mut parts: Vec<&[u8]> = path.split(|&b| b == b'/').collect();
+        let name = parts.pop().unwrap_or_default();
+        let kept = 1 + open[1..]
+            .iter()
+            .zip(&parts)
+            .take_while(|((name, _), part)| name == *part)
+            .count();
+        while open.len() > kept {
+            close_folder(&mut open, format, &mut trees)?;
+        }
+        for part in &parts[kept - 1..] {
+            open.push((*part, Vec::new()));
+        }
+        let (_, items) = open.last_mut().expect("the root stays open");
+        items.push(TreeItem::new(name, false, entry.mode, oids[path].clone()));
+    }
+    while open.len() > 1 {
+        close_folder(&mut open, format, &mut trees)?;
+    }
+    let (_, items) = open.pop().expect("the root stays open");
+    let root = tree_object(format, items, &mut trees)?;
+
+    // Each tree once: folders with the same content share one.
+    let mut seen = HashSet::new();
+    trees.retain(|(oid, _)| seen.insert(oid.clone()));
+    // Checked in a git folder of its own, which holds no file content (see
+    // `TREE_FSCK`), then moved to the snapshot's.
+    let checked = private_git_dir(format, tmp, "trees")?;
+    Git::new(tmp)
+        .env("GIT_DIR", &checked)
+        .args(["index-pack", "--stdin", TREE_FSCK])
+        .stdin(tree_pack(format, &trees)?)
+        .timeout(SNAPSHOT_TIMEOUT)
+        .run()?;
+    let packs = checked.join("objects").join("pack");
+    let into = git_dir.join("objects").join("pack");
+    for file in fs::read_dir(&packs).map_err(|e| format!("{}: {e}", packs.display()))? {
+        let name = file
+            .map_err(|e| format!("{}: {e}", packs.display()))?
+            .file_name();
+        fs::rename(packs.join(&name), into.join(&name))
+            .map_err(|e| format!("{}: {e}", into.join(&name).display()))?;
+    }
+    let _ = fs::remove_dir_all(&checked);
+    let kind = Git::new(tmp)
+        .env("GIT_DIR", git_dir)
+        .args(["cat-file", "-t", &root])
+        .run()?;
+    if output_line(&kind) != "tree" {
+        return Err(format!("the snapshot's tree {root} wasn't written"));
+    }
+    Ok(root)
+}
+
+/// How `index-pack` checks the snapshot's trees: their format (sorting,
+/// duplicate names, modes) fails the snapshot. Git also checks the content
+/// of `.gitattributes` and `.gitmodules` files, reading each whole into
+/// memory, which `write-tree` never did: so the check runs in a git folder
+/// with no file content (see [`write_trees`]), and the only reports left,
+/// "missing" and "not a file" (e.g. a folder named `.gitmodules`), are
+/// ignored. (A `.gitmodules` symlink never gets here: `write_index` refuses
+/// it.)
+const TREE_FSCK: &str = "--fsck-objects=\
+    gitattributesBlob=ignore,gitattributesMissing=ignore,\
+    gitmodulesBlob=ignore,gitmodulesMissing=ignore";
+
+/// One entry of a tree being built (see [`write_trees`]).
+struct TreeItem {
+    /// The name, with a final `/` for a folder: git sorts a tree's entries
+    /// by it.
+    key: Vec<u8>,
+    mode: &'static str,
+    oid: String,
+}
+
+impl TreeItem {
+    fn new(name: &[u8], folder: bool, mode: &'static str, oid: String) -> Self {
+        let mut key = name.to_vec();
+        if folder {
+            key.push(b'/');
+        }
+        Self { key, mode, oid }
+    }
+
+    fn name(&self) -> &[u8] {
+        self.key.strip_suffix(b"/").unwrap_or(&self.key)
+    }
+}
+
+/// Closes the innermost open folder of [`write_trees`]: its tree goes into
+/// `trees` and becomes an entry of the folder holding it.
+fn close_folder(
+    open: &mut Vec<(&[u8], Vec<TreeItem>)>,
+    format: &str,
+    trees: &mut Vec<(String, Vec<u8>)>,
+) -> Result<(), String> {
+    let (name, items) = open.pop().expect("a folder below the root");
+    let oid = tree_object(format, items, trees)?;
+    let (_, parent) = open.last_mut().expect("the root stays open");
+    parent.push(TreeItem::new(name, true, "40000", oid));
+    Ok(())
+}
+
+/// The id of the tree holding `items`, in object format `format`; the tree
+/// (id, content) is added to `trees`.
+fn tree_object(
+    format: &str,
+    mut items: Vec<TreeItem>,
+    trees: &mut Vec<(String, Vec<u8>)>,
+) -> Result<String, String> {
+    items.sort_by(|a, b| a.key.cmp(&b.key));
+    let oid_len = if format == "sha256" { 64 } else { 40 };
+    let mut content = Vec::new();
+    for item in &items {
+        if item.oid.len() != oid_len || !is_oid(&item.oid) {
+            return Err(format!("unexpected object id {:?}", item.oid));
+        }
+        content.extend_from_slice(item.mode.as_bytes());
+        content.push(b' ');
+        content.extend_from_slice(item.name());
+        content.push(0);
+        for at in (0..oid_len).step_by(2) {
+            let byte = u8::from_str_radix(&item.oid[at..at + 2], 16)
+                .map_err(|e| format!("object id {:?}: {e}", item.oid))?;
+            content.push(byte);
+        }
+    }
+    let oid = disk::object_id(
+        "tree",
+        format,
+        content.len() as u64,
+        &mut content.as_slice(),
+    )
+    .map_err(|e| format!("tree: {e}"))?;
+    trees.push((oid.clone(), content));
+    Ok(oid)
+}
+
+/// A pack (version 2) of the trees `trees` (id, content), stored without
+/// compression, for `git index-pack`.
+fn tree_pack(format: &str, trees: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    const TREE: u8 = 2;
+    let count = u32::try_from(trees.len()).map_err(|_| "too many folders".to_owned())?;
+    let mut pack = b"PACK".to_vec();
+    pack.extend_from_slice(&2u32.to_be_bytes());
+    pack.extend_from_slice(&count.to_be_bytes());
+    for (_, content) in trees {
+        // The type and the size: 4 bits of it, then 7 bits a byte, low
+        // bits first, each byte but the last with its top bit set.
+        let mut size = content.len();
+        let mut byte = (TREE << 4) | (size & 0x0f) as u8;
+        size >>= 4;
+        while size > 0 {
+            pack.push(byte | 0x80);
+            byte = (size & 0x7f) as u8;
+            size >>= 7;
+        }
+        pack.push(byte);
+        zlib_stored(&mut pack, content);
+    }
+    let checksum = disk::checksum(format, &pack);
+    pack.extend_from_slice(&checksum);
+    Ok(pack)
+}
+
+/// Appends `data` to `out` as a zlib stream of stored (uncompressed)
+/// deflate blocks (RFC 1950 and 1951).
+fn zlib_stored(out: &mut Vec<u8>, data: &[u8]) {
+    // Deflate, 32 KiB window, no dictionary; a multiple of 31 as required.
+    out.extend_from_slice(&[0x78, 0x01]);
+    let mut blocks = data.chunks(usize::from(u16::MAX)).peekable();
+    if data.is_empty() {
+        out.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+    }
+    while let Some(block) = blocks.next() {
+        out.push(u8::from(blocks.peek().is_none())); // Final block?
+        let len = block.len() as u16; // At most `u16::MAX`.
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
 }
 
 /// A staged file's own path and the id ClueDiff computed for it.

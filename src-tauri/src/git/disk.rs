@@ -82,6 +82,17 @@ pub(super) fn changed(path: &Path) -> String {
     format!("{} changed while being read; try again", path.display())
 }
 
+/// The message for the file or folder at `path` that couldn't be opened
+/// (`e`): the app has as many files open as it may, or else [`changed`].
+fn not_opened(path: &Path, e: &io::Error) -> String {
+    #[cfg(unix)]
+    if matches!(e.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) {
+        return format!("{}: too many files open; try again", path.display());
+    }
+    let _ = e;
+    changed(path)
+}
+
 /// One worktree, opened once (see the module comment). Each lookup, listing
 /// and open fails once the current request's deadline has passed (see
 /// [`super::request`]), so a long walk or hash stops in time; long reads
@@ -117,6 +128,31 @@ impl OpenWorktree {
             }
             Ok(Self {
                 root: root.to_path_buf(),
+            })
+        }
+    }
+
+    /// The same worktree, for another thread: a copy of the handle this one
+    /// opened (on Unix, `dup`), never a new open by path, which could now
+    /// lead elsewhere. Its folders below the root are opened again as
+    /// needed.
+    pub(super) fn try_clone(&self) -> Result<Self, String> {
+        #[cfg(unix)]
+        {
+            let fd = self
+                .fd
+                .try_clone()
+                .map_err(|e| format!("can't open worktree {}: {e}", self.root.display()))?;
+            Ok(Self {
+                root: self.root.clone(),
+                fd,
+                open: Vec::new(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(Self {
+                root: self.root.clone(),
             })
         }
     }
@@ -245,8 +281,12 @@ impl OpenWorktree {
         let (dir, name) = split(path).ok_or_else(changed)?;
         #[cfg(unix)]
         let file = {
-            let folder = self.folder(dir).ok().flatten().ok_or_else(changed)?;
-            sys::open_file_at(folder, name).map_err(|_| changed())?
+            let folder = match self.folder(dir) {
+                Ok(Some(folder)) => folder,
+                Ok(None) => return Err(changed()),
+                Err(e) => return Err(not_opened(&shown, &e)),
+            };
+            sys::open_file_at(folder, name).map_err(|e| not_opened(&shown, &e))?
         };
         #[cfg(not(unix))]
         let file = {
@@ -655,7 +695,18 @@ fn with_path(path: &Path, e: io::Error) -> io::Error {
 /// crafted to share its id with other content (which would then look
 /// unchanged) is an error, never an id.
 pub(super) fn blob_id(format: &str, len: u64, content: &mut impl Read) -> io::Result<String> {
-    let header = format!("blob {len}\0");
+    object_id("blob", format, len, content)
+}
+
+/// Git's id for an object of type `kind` (`blob` or `tree`), as
+/// [`blob_id`] computes it for a blob.
+pub(super) fn object_id(
+    kind: &str,
+    format: &str,
+    len: u64,
+    content: &mut impl Read,
+) -> io::Result<String> {
+    let header = format!("{kind} {len}\0");
     let hash = match format {
         "sha256" => {
             use sha2::Digest;
@@ -679,6 +730,21 @@ pub(super) fn blob_id(format: &str, len: u64, content: &mut impl Read) -> io::Re
         }
     };
     Ok(hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The hash of `bytes` in object format `format`, as git checks a pack's
+/// last bytes against it.
+pub(super) fn checksum(format: &str, bytes: &[u8]) -> Vec<u8> {
+    match format {
+        "sha256" => {
+            use sha2::Digest;
+            sha2::Sha256::digest(bytes).to_vec()
+        }
+        _ => {
+            use sha1_checked::Digest;
+            sha1_checked::Sha1::digest(bytes).to_vec()
+        }
+    }
 }
 
 /// Feeds exactly `len` bytes of `content` to `consume`; `InvalidData` when
@@ -1183,5 +1249,21 @@ mod tests {
         );
         assert!(!reached);
         assert!(!steps.contains(&(Step::Look, repo.join("x"))), "{steps:?}");
+    }
+
+    /// A file or folder the app can't open because it holds as many files
+    /// as it may is said so, not reported as changed.
+    #[test]
+    fn too_many_open_files_is_not_a_change() {
+        let path = Path::new("/wt/a/b.txt");
+        for code in [libc::EMFILE, libc::ENFILE] {
+            let e = io::Error::from_raw_os_error(code);
+            assert_eq!(
+                not_opened(path, &e),
+                "/wt/a/b.txt: too many files open; try again"
+            );
+        }
+        let gone = io::Error::from_raw_os_error(libc::ENOENT);
+        assert_eq!(not_opened(path, &gone), changed(path));
     }
 }

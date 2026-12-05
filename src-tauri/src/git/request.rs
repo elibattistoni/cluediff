@@ -146,6 +146,31 @@ pub(crate) fn scoped<T>(
     })
 }
 
+/// The request running on this thread, as a value, for worker threads it
+/// starts and waits for (see [`within`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Carried(Option<Current>);
+
+/// The request running on this thread (see [`Carried`]).
+pub(crate) fn carry() -> Carried {
+    Carried(CURRENT.get())
+}
+
+/// Runs `work` on this worker thread as part of the request `carried` from
+/// the thread that started it: with the same deadline, so its reads (see
+/// [`Timed`]) stop when the request's do.
+pub(crate) fn within<T>(carried: Carried, work: impl FnOnce() -> T) -> T {
+    let outer = CURRENT.replace(carried.0);
+    struct Restore(Option<Current>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CURRENT.set(self.0);
+        }
+    }
+    let _restore = Restore(outer);
+    work()
+}
+
 /// The deadline of the request running on this thread, if any.
 pub(crate) fn deadline() -> Option<Instant> {
     CURRENT.get().map(|c| c.deadline)

@@ -220,6 +220,15 @@ impl Drop for TempDir {
     }
 }
 
+/// Deletes the folder `path` on a thread of its own, so that nothing waits
+/// for it. Best effort: if the thread can't start or deleting fails, the
+/// folder stays until the temporary folder holding it is deleted.
+pub(crate) fn remove_in_background(path: PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("cluediff-cleanup".to_owned())
+        .spawn(move || fs::remove_dir_all(path));
+}
+
 /// Deletes snapshot folders left behind, e.g. by a crash or a force quit in
 /// the middle of a comparison (then `Drop` never runs). Called once at app
 /// start; returns how many folders were deleted. Not every OS cleans its

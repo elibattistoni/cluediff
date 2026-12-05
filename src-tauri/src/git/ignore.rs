@@ -65,12 +65,14 @@ const GITIGNORE: &str = ".gitignore";
 const MAX_RULES_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Most folders in one mirror, so an agent can't fill the private folder's
-/// disk with them. `rust-lang/rust` has about 50,000.
+/// disk with them. `rust-lang/rust` has about 4,900.
 const MAX_MIRROR_FOLDERS: usize = 1_000_000;
 
 /// The ignore rules of one worktree, as private copies (see the module
 /// comment).
 pub(super) struct Rules {
+    /// The folder holding every copy below.
+    base: PathBuf,
     /// The mirror: the worktree's folders asked about, each with its rules
     /// as `.gitignore`.
     mirror: PathBuf,
@@ -93,6 +95,18 @@ pub(super) struct Rules {
     copied: u64,
     /// Folders in the mirror so far.
     folders: usize,
+}
+
+/// The copies are only needed while the worktree is walked, and deleting
+/// the mirror takes a while on a large worktree (one folder per worktree
+/// folder: about 360 ms for `rust-lang/rust`). So they are deleted on a
+/// thread of their own once the rules are dropped, rather than with the
+/// snapshot folder, which quitting deletes on the main thread. What a quit
+/// cuts short goes with the snapshot folder.
+impl Drop for Rules {
+    fn drop(&mut self) {
+        super::temp::remove_in_background(std::mem::take(&mut self.base));
+    }
 }
 
 impl Rules {
@@ -126,6 +140,7 @@ impl Rules {
             })
             .collect();
         let mut rules = Self {
+            base: base.clone(),
             mirror,
             excludes: base.join("excludes"),
             no_index: base.join("no-index"),
