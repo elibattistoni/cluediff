@@ -12,6 +12,7 @@ R1.0, when the signed build exists (T270). Notion task: T280.
 | `npm run site:build` | The static page in `site/dist/` (ignored by git). |
 | `npm run site:preview` | Serves `site/dist/` at http://localhost:1431, with the build's CSP. |
 | `npx vitest run site` | The site's tests (also part of `npm test`). |
+| `npm run site:favicon` | Remakes `site/public/favicon.ico` from the icon's small drawings. |
 
 **Deploy:** `.github/workflows/site.yml` builds the page on every pull request that
 touches what it is built from (`site/`, the app's tokens, fonts and icon, the npm files,
@@ -27,8 +28,8 @@ GitHub Pages must be switched on once, with **Settings → Pages → Source: Git
 - **Plain HTML and CSS, no JavaScript.** One `site/index.html`, one `site/site.css`.
 - **Vite** builds it, because the repo already has it (no new packages). It lets the page
   use the app's files from one source: `src/styles/fonts.css` with the bundled Geist and
-  Geist Mono, and `src-tauri/icons/app-icon.svg` for the logo and the browser-tab icon. The
-  build gives the files hashed names. Config: `site/vite.config.ts`, run with `vite site`.
+  Geist Mono, and `src-tauri/icons/app-icon-32.svg` for the logo. The build gives these
+  files hashed names. Config: `site/vite.config.ts`, run with `vite site`.
 - **Relative URLs** (`base: "./"`), so the same build works under `/cluediff/` on GitHub
   Pages and at the root of cluediff.com.
 - **No third-party requests.** Fonts and icon are served by the site itself, so there are
@@ -38,7 +39,26 @@ GitHub Pages must be switched on once, with **Settings → Pages → Source: Git
   as `data:` URLs is off (`assetsInlineLimit: 0`), as the CSP needs.
 - **An `<img>` can't reach outside `site/` in dev.** Vite rewrites a `url()` in CSS to a
   file outside `site/` in both dev and build, but an `<img src="../…">` only in the build.
-  So the logo is a CSS background. The favicon `<link>` works in the build only.
+  So the logo is a CSS background.
+
+## Icons
+
+The page uses the app icon's drawings for small sizes (T131), not the full icon: scaled
+down to 16–32 px the full icon's lines blur. See `docs/design.md`, "App icon".
+
+- **Browser-tab icon:** `site/public/favicon.ico` holds a 16 px image from
+  `src-tauri/icons/app-icon-16.svg` and a 32 px image from `app-icon-32.svg`. The browser
+  picks the one that fits the screen (a 16 px tab has 32 pixels on a Retina screen). No SVG
+  favicon: a browser would use that one drawing at every screen density. Vite copies
+  `site/public/` to the site's root unchanged, so the file keeps its name and also answers
+  the `/favicon.ico` that browsers ask for on their own (at cluediff.com).
+- **After changing either drawing**, run `npm run site:favicon` and commit the new `.ico`.
+  The script renders each SVG with the Tauri CLI (already in the repo) and packs the two
+  PNGs into one file. `site/favicon.test.ts` checks that the file holds a 16 px and a 32 px
+  PNG; it can't tell whether the images are up to date with the SVGs.
+- **Header logo:** `app-icon-32.svg` at exactly 32 px, so its lines sit on whole pixels on
+  1× and 2× screens (Elisa's choice, 5 Dec 2026, from a side-by-side comparison with the
+  full icon at 28 px, which smudged on 1× screens, and the 32 px drawing shrunk to 28 px).
 
 ## Colours
 
@@ -141,5 +161,4 @@ becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
 - **App window:** replace the drawn mock with a real screenshot, or the online demo.
 - **Features shipped after this page was written:** add the R0.4 and R0.5 features (refresh
   while agents work, files tree, history, git graph).
-- **Not designed yet:** a link-preview image (`og:image`), a browser-tab icon drawn for
-  16 px (the app icon's lines blur at that size), any motion.
+- **Not designed yet:** a link-preview image (`og:image`), any motion.
