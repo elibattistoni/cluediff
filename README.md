@@ -657,6 +657,10 @@ specified in [docs/design.md](docs/design.md). New UI follows it.
 The git core is a prototype:
 
 - Each comparison hashes the whole worktree, so large worktrees are slow.
+- The Files tree groups files by their display label, so two folders whose labels match
+  show as one folder row: a name with a byte that isn't UTF-8 (shown as `\xFF`, possible
+  only in a commit made on Linux) and a folder really named `a\xFF`. The files stay
+  apart (each opens its own diff); only their folder row is shared.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,
