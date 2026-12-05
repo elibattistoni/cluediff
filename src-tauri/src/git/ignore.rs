@@ -65,7 +65,7 @@ const GITIGNORE: &str = ".gitignore";
 const MAX_RULES_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Most folders in one mirror, so an agent can't fill the private folder's
-/// disk with them. `rust-lang/rust` has about 50,000.
+/// disk with them. `rust-lang/rust` has about 4,900.
 const MAX_MIRROR_FOLDERS: usize = 1_000_000;
 
 /// The ignore rules of one worktree, as private copies (see the module
