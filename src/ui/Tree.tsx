@@ -104,9 +104,16 @@ export function Tree<R extends TreeItem>({
         const to = event.relatedTarget;
         if (to && event.currentTarget.contains(to)) return; // Row to row.
         setFocusedKey(null);
-        // A row removed while focused gives no other element: the focus is
-        // still "inside" for the effect above.
-        if (to) focusInside.current = false;
+        // A row removed while it had the focus (if the browser sends a blur
+        // for that at all) is no longer in the page: keep it for the effect
+        // above, which restores the focus. A row still in the page lost the
+        // focus to another control, or to the page itself (a click on plain
+        // text, `relatedTarget` null): a real exit, so nothing is restored
+        // later, even if that row goes away then.
+        if (event.target.isConnected) {
+          focusInside.current = false;
+          lastFocused.current = null;
+        }
       }}
     >
       {rows.map((row, index) => {
