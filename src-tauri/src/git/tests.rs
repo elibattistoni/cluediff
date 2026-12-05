@@ -5085,6 +5085,39 @@ fn large_repo_cost() {
     }
 }
 
+/// A worktree compared with itself: one snapshot for both sides, nothing
+/// listed, and the same names on both sides (ignored files, nested
+/// repositories, files with more than one name).
+#[cfg(unix)]
+#[test]
+fn a_worktree_compared_with_itself_is_snapshotted_once() {
+    let s = sample();
+    write(&s.agent.join("nested/.git"), "gitdir: nowhere\n");
+    fs::hard_link(s.agent.join("a.txt"), s.agent.join("twin.txt")).unwrap();
+    STEPS.with(|steps| steps.borrow_mut().clear());
+    let options = Options {
+        ignored_names: true,
+    };
+    let mut compared = compare_with(&s.repo, &wt(&s.agent), &wt(&s.agent), options).unwrap();
+    let snapshots = STEPS.with(|steps| {
+        let steps = steps.borrow();
+        steps
+            .iter()
+            .filter(|(name, _)| *name == "snapshot: index read")
+            .count()
+    });
+    assert_eq!(snapshots, 1);
+    assert!(compared.files().is_empty());
+    for per_side in [
+        compared.take_ignored_files(),
+        compared.nested_folders(),
+        compared.linked_files(),
+    ] {
+        assert!(!per_side.a.is_empty());
+        assert_eq!(per_side.a, per_side.b);
+    }
+}
+
 /// The copies of the ignore rules (one folder per worktree folder) are
 /// deleted in the background once the walk is done, not with the
 /// comparison (at quit, on the main thread). The snapshot's objects stay,

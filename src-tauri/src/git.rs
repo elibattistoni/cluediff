@@ -903,9 +903,16 @@ fn compare_sides(repo: &Path, a: &Side, b: &Side, options: Options) -> Result<Co
     step("repository and worktrees checked");
     let view = View::of(&repo, Budget::new(deadline))?;
     step("view built");
+    let same_worktree = a == b && matches!(a, Side::Worktree { .. });
     let a = resolve(&view, a, worktree_a.as_ref(), options)?;
     step("side A resolved");
-    let b = resolve(&view, b, worktree_b.as_ref(), options)?;
+    // A worktree compared with itself: one snapshot for both sides. A
+    // second would take as long again on a large worktree, and could only
+    // differ by what changed in between.
+    let b = match same_worktree {
+        true => a.same_again(),
+        false => resolve(&view, b, worktree_b.as_ref(), options)?,
+    };
     step("side B resolved");
     let alternates = alternates(&[&a, &b])?;
     let files = changes(&view, &a, &b, &alternates)?;
@@ -1409,10 +1416,12 @@ fn diff(view: &View, alternates: &Option<OsString>, args: &[&str]) -> Result<Vec
 }
 
 /// A side turned into a git tree. `snapshot` holds the temporary object
-/// directory of a worktree side; it is deleted when this is dropped.
+/// directory of a worktree side; it is deleted when this is dropped (with
+/// the other side, if a worktree is compared with itself: see
+/// [`Resolved::same_again`]).
 struct Resolved {
     tree: String,
-    snapshot: Option<TempDir>,
+    snapshot: Option<std::sync::Arc<TempDir>>,
     /// A worktree side's untracked folders that hold a `.git` entry, by
     /// path as git stores it: left out of the snapshot (see [`untracked`]).
     nested: Vec<Vec<u8>>,
@@ -1444,6 +1453,22 @@ struct Disk {
 }
 
 impl Resolved {
+    /// This worktree side again, for the other side of a comparison of the
+    /// worktree with itself: the same tree, snapshot folder and lists. The
+    /// files found on disk stay with this side: nothing differs, so nothing
+    /// is previewed.
+    fn same_again(&self) -> Self {
+        Self {
+            tree: self.tree.clone(),
+            snapshot: self.snapshot.clone(),
+            nested: self.nested.clone(),
+            linked: self.linked.clone(),
+            ignored: self.ignored.clone(),
+            unreadable: self.unreadable.clone(),
+            disk: None,
+        }
+    }
+
     /// Marks the snapshot folder as in use, so that cleanup at the start of
     /// another ClueDiff window doesn't take it for a leftover; an error if it
     /// was already removed.
@@ -1794,7 +1819,7 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         .collect();
     Ok(Resolved {
         tree,
-        snapshot: Some(tmp),
+        snapshot: Some(std::sync::Arc::new(tmp)),
         nested: found.nested,
         linked,
         ignored: found.ignored,
