@@ -2,9 +2,9 @@
  * Outline icons: 24 px grid, 2 px stroke, round caps and joins, drawn in
  * `currentColor` (docs/design.md, "Icons"). Shapes copied unchanged from
  * Lucide 1.86.0 (https://lucide.dev): ISC licence, and MIT for the icons
- * Lucide took from Feather (here arrow-right, check, chevron-down, copy, minus
- * and plus). Full text,
- * which must stay with these icons: icons-LICENSE.txt.
+ * Lucide took from Feather (here arrow-right, check, chevron-down, minus and
+ * plus, as listed in that licence). Full text, which must stay with these
+ * icons: icons-LICENSE.txt.
  *
  * To add one: copy the shapes inside <svg> from icons/<name>.svg in the
  * lucide-icons/lucide repository, at a release tag, and check that
