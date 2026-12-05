@@ -8,7 +8,7 @@ import {
 } from "react";
 import { classes } from "./Button";
 import { ChevronIcon } from "./icons";
-import { type TreeItem, treeKey, treeTabStop } from "./treeState";
+import { type TreeItem, selectable, treeKey, treeTabStop } from "./treeState";
 
 interface TreeProps<R extends TreeItem> {
   /** The tree's name for screen readers (e.g. "Changed files"). */
@@ -17,7 +17,7 @@ interface TreeProps<R extends TreeItem> {
   rows: readonly R[];
   /** The selected leaf's key. */
   selectedKey: string | undefined;
-  /** A leaf is chosen: clicked, or reached with the keys. */
+  /** A leaf is chosen: clicked, or reached with the keys. Never a disabled one. */
   onSelect: (row: R) => void;
   /** A folder is opened or closed. */
   onToggle: (row: R, open: boolean) => void;
@@ -32,7 +32,8 @@ interface TreeProps<R extends TreeItem> {
  * `SelectList`, one Tab stop. Up/Down, Home and End move the focus, and on a
  * file the selection with it, like the list it replaces; Right and Left
  * open, close and move between a folder and its rows (see `treeKey`). A
- * click on a folder opens or closes it.
+ * click on a folder opens or closes it. A disabled leaf (an ignored name)
+ * gets the focus, so screen readers read it, but is never selected.
  */
 export function Tree<R extends TreeItem>({
   label,
@@ -69,13 +70,13 @@ export function Tree<R extends TreeItem>({
   const focusRow = (index: number) => {
     const row = rows[index];
     if (!row) return;
-    if (row.open === null) onSelect(row);
+    if (selectable(row)) onSelect(row);
     elements.current[index]?.focus();
   };
 
   const activate = (row: R) => {
-    if (row.open === null) onSelect(row);
-    else onToggle(row, !row.open);
+    if (row.open !== null) onToggle(row, !row.open);
+    else if (selectable(row)) onSelect(row);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
@@ -131,12 +132,14 @@ export function Tree<R extends TreeItem>({
             aria-posinset={row.position}
             aria-expanded={isFolder ? row.open === true : undefined}
             aria-selected={isFolder ? undefined : isSelected}
+            aria-disabled={row.disabled || undefined}
             tabIndex={index === tabStop ? 0 : -1}
             title={rowTitle?.(row)}
             className={classes(
               "list-row",
               "tree-row",
               isFolder && "tree-folder",
+              row.disabled && "disabled",
               isSelected && "selected",
             )}
             style={{ "--tree-depth": row.depth } as CSSProperties}

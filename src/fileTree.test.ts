@@ -11,7 +11,9 @@ function outline(nodes: readonly TreeNode[], indent = ""): string[] {
   return nodes.flatMap((node) =>
     node.type === "folder"
       ? [`${indent}${node.name}/ (${node.fileCount})`, ...outline(node.children, `${indent}  `)]
-      : [`${indent}${node.file.path.split("/").pop()}`],
+      : node.type === "file"
+        ? [`${indent}${node.file.path.split("/").pop()}`]
+        : [`${indent}~ ${node.name} [${node.sides.join("")}]`],
   );
 }
 
@@ -115,6 +117,78 @@ describe("buildTree", () => {
     console.log(`buildTree + visibleRows, 50,000 files: ${ms.toFixed(0)} ms`);
     expect(rows.length).toBe(50_000 + 1 + 50 + 50 * 7);
     // Generous, so a slow CI machine doesn't fail it; the log has the number.
+    expect(ms).toBeLessThan(2000);
+  });
+});
+
+describe("buildTree with ignored names", () => {
+  it("puts ignored names in their folders, after the changed files", () => {
+    const tree = buildTree([file("src/app.ts"), file("src/lib/x.ts"), file("README.md")], {
+      a: [],
+      b: ["dist/", "src/app.log", "src/cache/", "a.env", "logs/z/"],
+    });
+    expect(outline(tree)).toEqual([
+      "logs/ (0)",
+      "  ~ z/ [b]",
+      "src/ (2)",
+      "  lib/ (1)",
+      "    x.ts",
+      "  app.ts",
+      "  ~ cache/ [b]",
+      "  ~ app.log [b]",
+      "README.md",
+      "~ dist/ [b]",
+      "~ a.env [b]",
+    ]);
+  });
+
+  it("says which sides ignore a name", () => {
+    const tree = buildTree([], { a: ["dist/", "x.log"], b: ["dist/", "y.log"] });
+    expect(outline(tree)).toEqual(["~ dist/ [ab]", "~ x.log [a]", "~ y.log [b]"]);
+  });
+
+  it("doesn't show a name again that is a changed file or a folder of changed files", () => {
+    // The other side tracks `only.log` (deleted) and files below `build/`.
+    const tree = buildTree([file("only.log", "deleted"), file("build/keep.txt")], {
+      a: [],
+      b: ["build/", "only.log", "other.log"],
+    });
+    expect(outline(tree)).toEqual(["build/ (1)", "  keep.txt", "only.log", "~ other.log [b]"]);
+  });
+
+  it("doesn't merge a folder that also holds ignored names", () => {
+    const tree = buildTree([file("a/b/c.ts")], { a: [], b: ["a/out.o"] });
+    expect(outline(tree)).toEqual(["a/ (1)", "  b/ (1)", "    c.ts", "  ~ out.o [b]"]);
+  });
+
+  it("is the same tree without ignored names", () => {
+    const files = [file("a/b/c.ts"), file("d.ts")];
+    expect(buildTree(files, { a: [], b: [] })).toEqual(buildTree(files));
+  });
+
+  it("shows ignored rows as disabled leaves, never the first file", () => {
+    const tree = buildTree([file("z.ts")], { a: [], b: ["a.log", "dist/"] });
+    expect(visibleRows(tree, new Set()).map((r) => [r.key, r.open, r.disabled])).toEqual([
+      ["f:z.ts", null, false],
+      ["i:dist/", null, true],
+      ["i:a.log", null, true],
+    ]);
+    expect(firstFile(tree)?.path).toBe("z.ts");
+    expect(firstFile(buildTree([], { a: [], b: ["a.log"] }))).toBeUndefined();
+  });
+
+  it("builds 50,000 paths with 10,000 ignored names fast", () => {
+    const files: ChangedFile[] = [];
+    for (let i = 0; i < 50_000; i++) {
+      files.push(file(`src/module${i % 50}/sub${i % 7}/file${i}.ts`));
+    }
+    const b: string[] = [];
+    for (let i = 0; i < 10_000; i++) b.push(`src/module${i % 50}/build${i}.o`);
+    const start = performance.now();
+    const rows = visibleRows(buildTree(files, { a: [], b }), new Set());
+    const ms = performance.now() - start;
+    console.log(`buildTree + visibleRows, 50,000 files + 10,000 ignored: ${ms.toFixed(0)} ms`);
+    expect(rows.length).toBe(60_000 + 1 + 50 + 50 * 7);
     expect(ms).toBeLessThan(2000);
   });
 });

@@ -1,11 +1,12 @@
 /**
  * The Files tab's folder tree (T180): the changed files grouped by folder,
- * and the rows it shows with some folders closed. Plain functions, tested
- * without a DOM; `Tree` (src/ui/Tree.tsx) draws the rows.
+ * with the ignored names when they are shown, and the rows it shows with
+ * some folders closed. Plain functions, tested without a DOM; `Tree`
+ * (src/ui/Tree.tsx) draws the rows.
  */
-import type { ChangedFile } from "./backend";
+import type { ChangedFile, ChangedFiles } from "./backend";
 
-export type TreeNode = FolderNode | FileNode;
+export type TreeNode = FolderNode | FileNode | IgnoredNode;
 
 export interface FolderNode {
   type: "folder";
@@ -26,7 +27,7 @@ export interface FolderNode {
    */
   paths: string[];
   children: TreeNode[];
-  /** How many files are below it, at any depth. */
+  /** How many changed files are below it, at any depth (ignored names don't count). */
   fileCount: number;
 }
 
@@ -38,34 +39,81 @@ export interface FileNode {
 }
 
 /**
- * The tree of `files`, by their `path` (the path in B, in A for a deleted
- * file). Paths are git paths, so only `/` separates folders; a `\` is part of
- * a name. In each folder, folders come first, then files, by name (case and
- * accents ignored, numbers in order: `file2` before `file10`). A folder that
- * holds only one folder shows as one row with it, as VS Code's compact
- * folders do (Elisa's choice).
+ * An ignored file or folder of a worktree side: a name only, never opened.
+ * An ignored folder is one row, never walked (the backend doesn't look
+ * inside it).
  */
-export function buildTree(files: readonly ChangedFile[]): TreeNode[] {
+export interface IgnoredNode {
+  type: "ignored";
+  /** Unique among the rows: `i:` and the label (a folder's ends in `/`). */
+  key: string;
+  /** The last part of the path; a folder's ends in `/`. */
+  name: string;
+  /** The label as the backend gives it (a folder's ends in `/`). */
+  path: string;
+  folder: boolean;
+  /** The worktree sides that ignore it. */
+  sides: ("a" | "b")[];
+}
+
+/**
+ * The tree of `files`, by their `path` (the path in B, in A for a deleted
+ * file), with the `ignored` names of each side when given. Paths are git
+ * paths, so only `/` separates folders; a `\` is part of a name. In each
+ * folder, folders come first, then files, then ignored folders and files,
+ * each by name (case and accents ignored, numbers in order: `file2` before
+ * `file10`). A folder that holds only one folder shows as one row with it,
+ * as VS Code's compact folders do (Elisa's choice). An ignored name shown
+ * already, as a changed file or as a folder of changed files (the other
+ * side tracks it), isn't shown again.
+ */
+export function buildTree(
+  files: readonly ChangedFile[],
+  ignored?: ChangedFiles["ignored"],
+): TreeNode[] {
   interface Draft {
     folders: Map<string, Draft>;
     files: ChangedFile[];
+    /** Ignored entries, by name (a folder's with its final `/`). */
+    ignored: Map<string, IgnoredNode>;
   }
-  const root: Draft = { folders: new Map(), files: [] };
-  for (const file of files) {
-    const parts = file.path.split("/");
+  const draft = (): Draft => ({ folders: new Map(), files: [], ignored: new Map() });
+  const root = draft();
+  /** The folder draft for the folders of `parts`, made as needed. */
+  const folderOf = (parts: readonly string[]): Draft => {
     let at = root;
-    // An empty part (a path with `//` or a final `/`) can't come from git;
-    // it would only make an unnamed folder, so it is skipped.
-    for (const part of parts.slice(0, -1)) {
+    // An empty part (a path with `//`) can't come from git; it would only
+    // make an unnamed folder, so it is skipped.
+    for (const part of parts) {
       if (part === "") continue;
       let next = at.folders.get(part);
       if (!next) {
-        next = { folders: new Map(), files: [] };
+        next = draft();
         at.folders.set(part, next);
       }
       at = next;
     }
-    at.files.push(file);
+    return at;
+  };
+  for (const file of files) folderOf(file.path.split("/").slice(0, -1)).files.push(file);
+
+  const changed = new Set(files.map((file) => file.path));
+  for (const side of ["a", "b"] as const) {
+    for (const label of ignored?.[side] ?? []) {
+      const folder = label.endsWith("/");
+      const path = folder ? label.slice(0, -1) : label;
+      const parts = path.split("/");
+      const last = parts[parts.length - 1];
+      if (last === "" || (!folder && changed.has(path))) continue;
+      const name = folder ? `${last}/` : last;
+      const at = folderOf(parts.slice(0, -1));
+      const found = at.ignored.get(name);
+      if (found) {
+        if (!found.sides.includes(side)) found.sides.push(side);
+      } else {
+        at.ignored.set(name, { type: "ignored", key: `i:${label}`, name, path: label, folder, sides: [side] });
+      }
+    }
   }
 
   const toNodes = (draft: Draft, dir: string): TreeNode[] => {
@@ -76,7 +124,7 @@ export function buildTree(files: readonly ChangedFile[]): TreeNode[] {
       const paths = [path];
       let inner = child;
       // Merge a chain of folders that each hold only one folder.
-      while (inner.files.length === 0 && inner.folders.size === 1) {
+      while (inner.files.length === 0 && inner.ignored.size === 0 && inner.folders.size === 1) {
         const [nextName, next] = inner.folders.entries().next().value as [string, Draft];
         label = `${label}/${nextName}`;
         path = `${path}/${nextName}`;
@@ -91,14 +139,21 @@ export function buildTree(files: readonly ChangedFile[]): TreeNode[] {
         path,
         paths,
         children,
-        fileCount: children.reduce((n, c) => n + (c.type === "file" ? 1 : c.fileCount), 0),
+        fileCount: children.reduce(
+          (n, c) => n + (c.type === "file" ? 1 : c.type === "folder" ? c.fileCount : 0),
+          0,
+        ),
       });
     }
     folders.sort((x, y) => compareNames(x.name, y.name));
     const fileNodes: FileNode[] = draft.files
       .map((file): FileNode => ({ type: "file", key: `f:${file.id}`, file }))
       .sort((x, y) => compareNames(fileName(x.file), fileName(y.file)) || compareIds(x, y));
-    return [...folders, ...fileNodes];
+    const ignoredNodes = [...draft.ignored.values()]
+      // An ignored folder that also holds changed files has its folder row already.
+      .filter((node) => !(node.folder && draft.folders.has(node.name.slice(0, -1))))
+      .sort((x, y) => Number(y.folder) - Number(x.folder) || compareNames(x.name, y.name));
+    return [...folders, ...fileNodes, ...ignoredNodes];
   };
   return toNodes(root, "");
 }
@@ -132,8 +187,10 @@ export interface TreeRow {
   /** Its place among the rows of its folder (1-based) and how many there are. */
   position: number;
   siblings: number;
-  /** For a folder: whether it is open. `null` for a file. */
+  /** For a folder: whether it is open. `null` for a file or an ignored name. */
   open: boolean | null;
+  /** An ignored name: shown, never chosen. */
+  disabled: boolean;
 }
 
 /**
@@ -154,6 +211,7 @@ export function visibleRows(tree: readonly TreeNode[], closed: ReadonlySet<strin
         position: i + 1,
         siblings: nodes.length,
         open,
+        disabled: node.type === "ignored",
       });
       if (node.type === "folder" && open) walk(node.children, depth + 1, node.key);
     });
@@ -166,6 +224,7 @@ export function visibleRows(tree: readonly TreeNode[], closed: ReadonlySet<strin
 export function firstFile(tree: readonly TreeNode[]): ChangedFile | undefined {
   for (const node of tree) {
     if (node.type === "file") return node.file;
+    if (node.type !== "folder") continue;
     const inner = firstFile(node.children);
     if (inner) return inner;
   }

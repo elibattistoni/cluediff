@@ -220,11 +220,20 @@ describe("Tree", () => {
     { key: "f:a/c.ts", depth: 1, parent: "d:a", position: 2, siblings: 2, open: null },
     { key: "f:d.ts", depth: 0, parent: null, position: 2, siblings: 2, open: null },
   ];
-  const tree = (selectedKey: string | undefined) =>
+  const ignored: TreeItem = {
+    key: "i:x.log",
+    depth: 0,
+    parent: null,
+    position: 3,
+    siblings: 3,
+    open: null,
+    disabled: true,
+  };
+  const tree = (selectedKey: string | undefined, shown = rows) =>
     html(
       <Tree
         label="Changed files"
-        rows={rows}
+        rows={shown}
         selectedKey={selectedKey}
         onSelect={() => {}}
         onToggle={() => {}}
@@ -262,6 +271,13 @@ describe("Tree", () => {
   it("has one Tab stop: the selected file, else the first row", () => {
     expect(tabIndexes(tree("f:d.ts"), "treeitem")).toEqual(["-1", "-1", "-1", "0"]);
     expect(tabIndexes(tree(undefined), "treeitem")).toEqual(["0", "-1", "-1", "-1"]);
+  });
+
+  it("says a disabled leaf is disabled and not selected", () => {
+    const markup = tree("f:d.ts", [...rows, ignored]);
+    expect(markup.match(/aria-disabled="true"/g)).toHaveLength(1);
+    expect(markup).toMatch(/aria-selected="false" aria-disabled="true"/);
+    expect(tree("f:d.ts")).not.toContain("aria-disabled");
   });
 });
 
