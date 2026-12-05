@@ -95,9 +95,10 @@ colour have different shapes, so every kind stays readable without colour; scree
 readers and the tooltip give the word ("added", "type changed"). Checked in light, dark
 and grayscale.
 
-In light, the letter uses a darker shade (`added-text` `#0A6C49`, `deleted-text`
+In light, the symbol uses a darker shade (`added-text` `#0A6C49`, `deleted-text`
 `#B22540`, `modified-text` `#6E4B00`, `renamed-text` `#2E50D9`): on its tint inside a grey
-or selected row the colours above reach only 3.9–4.4 : 1, and the light M yellow far less.
+or selected row the colours above reach only 3.9–4.4 : 1, and the light modified yellow
+far less.
 The darker shades reach at least 4.65 : 1 on every row (the deleted badge on a selected row). In dark, `*-text` is the kind
 colour itself. A test checks this on the token values (`src/styles/tokens.test.ts`).
 
