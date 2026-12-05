@@ -3,18 +3,28 @@
  * roles, selected states and the single Tab stop. Rendered to HTML, without a
  * browser; the arrow-key movement itself is tested in keyboard.test.ts.
  */
+import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { ChangeKind } from "../backend";
 import {
+  ArrowIcon,
   Button,
+  CopyIcon,
+  DotIcon,
   Dropdown,
   IconButton,
   KindBadge,
+  MinusIcon,
+  PlusIcon,
   RefreshIcon,
+  SwapIcon,
   SelectList,
   SideBadge,
   Splitter,
   Tabs,
+  Tree,
+  type TreeItem,
 } from ".";
 
 const html = (node: React.ReactNode) => renderToStaticMarkup(node);
@@ -47,13 +57,46 @@ describe("IconButton", () => {
 });
 
 describe("KindBadge", () => {
-  it("shows the letter and says the full word to screen readers", () => {
-    const markup = html(<KindBadge kind="typeChanged" />);
-    expect(markup).toContain('<span aria-hidden="true">T</span>');
-    expect(markup).toContain('<span class="visually-hidden">type changed</span>');
+  // The last column is written out here, not taken from the icons: it fails if
+  // an icon's shape changes (Lucide 1.86.0; the dot is filled).
+  const symbols: [ChangeKind, ReactElement, string, string][] = [
+    ["added", <PlusIcon size={12} />, "added", '<path d="M12 5v14">'],
+    ["deleted", <MinusIcon size={12} />, "deleted", 'focusable="false"><path d="M5 12h14"></path></svg>'],
+    ["modified", <DotIcon size={12} />, "modified", '<circle cx="12" cy="12" r="6" fill="currentColor">'],
+    ["typeChanged", <SwapIcon size={12} />, "type changed", '<path d="M8 3 4 7l4 4">'],
+    ["renamed", <ArrowIcon size={12} />, "renamed", '<path d="m12 5 7 7-7 7">'],
+    ["copied", <CopyIcon size={12} />, "copied", '<rect width="14" height="14" x="8" y="8" rx="2" ry="2">'],
+  ];
+
+  it.each(symbols)(
+    "shows %s as its symbol and says the word to screen readers",
+    (kind, icon, name, shape) => {
+      const markup = html(<KindBadge kind={kind} />);
+      expect(markup).toContain(html(icon));
+      expect(markup).toContain(shape);
+      expect(markup).toContain(`<span class="visually-hidden">${name}</span>`);
+      expect(markup).toContain(`title="${name}"`);
+    },
+  );
+
+  it("gives every kind a different shape", () => {
+    const shapes = symbols.map(([, icon]) => html(icon));
+    expect(new Set(shapes).size).toBe(symbols.length);
   });
 
-  it("uses one colour for M and T, one for R and C", () => {
+  // "A" already means side A (T137): the only visible content is the symbol.
+  it("shows no letters, only the symbol, hidden from screen readers", () => {
+    for (const [kind, , name] of symbols) {
+      const visible = html(<KindBadge kind={kind} />).replace(
+        `<span class="visually-hidden">${name}</span>`,
+        "",
+      );
+      expect(visible.replace(/<[^>]*>/g, "")).toBe("");
+      expect(visible).toMatch(/<svg[^>]*aria-hidden="true"/);
+    }
+  });
+
+  it("uses one colour for modified and type changed, one for renamed and copied", () => {
     expect(html(<KindBadge kind="typeChanged" />)).toContain("kind-modified");
     expect(html(<KindBadge kind="copied" />)).toContain("kind-renamed");
   });
@@ -167,6 +210,58 @@ describe("SelectList", () => {
 
   it("puts the Tab stop on the first row when nothing is selected", () => {
     expect(tabIndexes(list(undefined), "option")).toEqual(["0", "-1", "-1"]);
+  });
+});
+
+describe("Tree", () => {
+  const rows: TreeItem[] = [
+    { key: "d:a", depth: 0, parent: null, position: 1, siblings: 2, open: true },
+    { key: "d:a/b", depth: 1, parent: "d:a", position: 1, siblings: 2, open: false },
+    { key: "f:a/c.ts", depth: 1, parent: "d:a", position: 2, siblings: 2, open: null },
+    { key: "f:d.ts", depth: 0, parent: null, position: 2, siblings: 2, open: null },
+  ];
+  const tree = (selectedKey: string | undefined) =>
+    html(
+      <Tree
+        label="Changed files"
+        rows={rows}
+        selectedKey={selectedKey}
+        onSelect={() => {}}
+        onToggle={() => {}}
+        renderRow={(row) => row.key}
+      />,
+    );
+
+  it("is a named tree whose folders say whether they are open", () => {
+    const markup = tree("f:a/c.ts");
+    expect(markup).toContain('role="tree"');
+    expect(markup).toContain('aria-label="Changed files"');
+    expect([...markup.matchAll(/aria-expanded="(\w+)"/g)].map((m) => m[1])).toEqual([
+      "true",
+      "false",
+    ]);
+  });
+
+  it("selects one file; folders have no selected state", () => {
+    const markup = tree("f:a/c.ts");
+    expect(markup.match(/aria-selected="true"/g)).toHaveLength(1);
+    expect(markup.match(/aria-selected="false"/g)).toHaveLength(1);
+  });
+
+  it("says each row's level and place among its folder's rows", () => {
+    const markup = tree(undefined);
+    expect([...markup.matchAll(/aria-level="(\d)"/g)].map((m) => m[1])).toEqual([
+      "1",
+      "2",
+      "2",
+      "1",
+    ]);
+    expect(markup).toContain('aria-setsize="2" aria-posinset="2"');
+  });
+
+  it("has one Tab stop: the selected file, else the first row", () => {
+    expect(tabIndexes(tree("f:d.ts"), "treeitem")).toEqual(["-1", "-1", "-1", "0"]);
+    expect(tabIndexes(tree(undefined), "treeitem")).toEqual(["0", "-1", "-1", "-1"]);
   });
 });
 

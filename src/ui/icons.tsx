@@ -2,8 +2,9 @@
  * Outline icons: 24 px grid, 2 px stroke, round caps and joins, drawn in
  * `currentColor` (docs/design.md, "Icons"). Shapes copied unchanged from
  * Lucide 1.86.0 (https://lucide.dev): ISC licence, and MIT for the icons
- * Lucide took from Feather (here arrow-right, check and chevron-down). Full text,
- * which must stay with these icons: icons-LICENSE.txt.
+ * Lucide took from Feather (here arrow-right, check, chevron-down, minus and
+ * plus, as listed in that licence). Full text, which must stay with these
+ * icons: icons-LICENSE.txt.
  *
  * To add one: copy the shapes inside <svg> from icons/<name>.svg in the
  * lucide-icons/lucide repository, at a release tag, and check that
@@ -118,5 +119,50 @@ export const CollapseIcon = ({ size }: IconProps) => (
   <Icon size={size}>
     <path d="m7 20 5-5 5 5" />
     <path d="m7 4 5 5 5-5" />
+  </Icon>
+);
+
+/*
+ * Change kinds in the file list (KindBadge, docs/design.md "Change kinds").
+ * The badge draws them at 12 px with a thicker stroke (ui.css).
+ */
+
+/** Added (Lucide "plus"). */
+export const PlusIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M5 12h14" />
+    <path d="M12 5v14" />
+  </Icon>
+);
+
+/** Deleted (Lucide "minus"). */
+export const MinusIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M5 12h14" />
+  </Icon>
+);
+
+/** Modified: a filled dot (Lucide "circle-small", filled). */
+export const DotIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="6" fill="currentColor" />
+  </Icon>
+);
+
+/** Type changed, e.g. a file became a symlink (Lucide "arrow-left-right"). */
+export const SwapIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M8 3 4 7l4 4" />
+    <path d="M4 7h16" />
+    <path d="m16 21 4-4-4-4" />
+    <path d="M20 17H4" />
+  </Icon>
+);
+
+/** Copied (Lucide "copy"). */
+export const CopyIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
   </Icon>
 );

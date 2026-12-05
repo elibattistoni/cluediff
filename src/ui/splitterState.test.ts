@@ -26,6 +26,13 @@ describe("shareRange", () => {
     expect(shareRange({ width: 0, minPane: 100 })).toEqual([0.5, 0.5]);
     expect(shareRange({ width: Number.NaN, minPane: 100 })).toEqual([0.5, 0.5]);
   });
+
+  it("keeps the first pane within maxShare (the left panel: half the window)", () => {
+    expect(shareRange({ width: 1000, minPane: 200, maxShare: 0.5 })).toEqual([0.2, 0.5]);
+    expect(clampShare(0.7, { width: 1000, minPane: 200, maxShare: 0.5 })).toBe(0.5);
+    // Too narrow for the minimum within the maximum: half each.
+    expect(shareRange({ width: 500, minPane: 200, maxShare: 0.3 })).toEqual([0.5, 0.5]);
+  });
 });
 
 describe("clampShare", () => {

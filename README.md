@@ -49,13 +49,18 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | Command | What it does |
 | --- | --- |
 | `npm run tauri dev` | Desktop app with hot reload, real git. |
-| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (A, M, D, R, C, T); C only in the demo, since the desktop app lists an exact copy as added. |
+| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. |
 | `npm run tauri build` | Builds the macOS app and disk image (see "Build the macOS app"). |
 
 In the app: **Open repository…** picks a folder (any worktree of the repository). A
 defaults to the `main` branch (else `master`) and B to the worktree you opened, with its
 uncommitted and untracked files; both dropdowns also list the other worktrees and the
-local and remote branches. Pick a file on the left to see A and B side by side.
+local and remote branches. Pick a file in the **Files** tree on the left to see A and B
+side by side: changed files grouped by folder (a folder holding only one folder shares its
+row, e.g. `src-tauri/src`), each folder with its file count. Click a folder, or use
+Left/Right, to close and open it; Up/Down move through the rows and open each file. Drag
+the panel's right edge to widen it (200 px to half the window; remembered); double-click
+it or press Enter on it for the default 272 px.
 **Refresh** reloads the branches, the file list and the open diff. **Wrap lines** wraps
 long lines instead of scrolling each side sideways; the app remembers the choice. Drag
 the line between A and B to give one side more room (or focus it with Tab and use the
@@ -197,6 +202,7 @@ none.
 src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
   DiffView.tsx        Side-by-side diff (CodeMirror merge view)
+  fileTree.ts         Files tab: changed files as a folder tree (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, SelectList…), see docs/design.md
   styles/             Design tokens, fonts and page defaults
@@ -711,6 +717,10 @@ The git core is a prototype:
 - Each comparison reads and hashes every file of a worktree side, where `git status`
   trusts the times its index records (which an agent can fake): about 2.7 s for
   `rust-lang/rust` on an M3 (see "Speed on a large repository").
+- The Files tree groups files by their display label, so two folders whose labels match
+  show as one folder row: `a` followed by the byte FF (not UTF-8, shown as `\xFF`; a
+  commit made on any system can hold such a name) and a folder really named `a\xFF`.
+  The files stay apart (each opens its own diff); only their folder row is shared.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,

@@ -1,6 +1,16 @@
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createBackend } from "./backend";
-import type { ChangedFile, ChangedFiles, PickedRepo, Side } from "./backend";
+import type { ChangedFile, ChangedFiles, PickedRepo } from "./backend";
 import {
   type SideOption,
   defaultSides,
@@ -10,6 +20,7 @@ import {
   visibleText,
 } from "./compare";
 import { DiffView } from "./DiffView";
+import { type FolderNode, type TreeRow, buildTree, firstFile, toggleClosed, visibleRows } from "./fileTree";
 import {
   ArrowIcon,
   BranchIcon,
@@ -21,14 +32,16 @@ import {
   KindBadge,
   RefreshIcon,
   RepoIcon,
-  SelectList,
   SideBadge,
+  Splitter,
   Tag,
   Toolbar,
   ToolbarSpacer,
+  Tree,
   WorktreeIcon,
   WrapIcon,
 } from "./ui";
+import { clampShare } from "./ui/splitterState";
 import { type AsyncState, useAsync } from "./useAsync";
 import "./App.css";
 
@@ -49,6 +62,8 @@ function App() {
   const [chosenA, setChosenA] = useState<string | null>(null);
   const [chosenB, setChosenB] = useState<string | null>(null);
   const [chosenFile, setChosenFile] = useState<string | null>(null);
+  /** Folders of the Files tab the user closed, by path; every other one is open. */
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   const [wrap, setWrap] = useState(loadWrap);
   const toggleWrap = (on: boolean) => {
     setWrap(on);
@@ -68,6 +83,7 @@ function App() {
       setChosenA(null);
       setChosenB(null);
       setChosenFile(null);
+      setClosed(new Set());
     } catch (error) {
       setPickError(errorMessage(error));
     } finally {
@@ -95,11 +111,22 @@ function App() {
     repo && a && b ? () => backend.changedFiles(repo, a, b) : null,
     [backend, repo, optionA?.key, optionB?.key, refresh],
   );
-  const fileList = files.status === "ok" ? files.data.files : [];
+  const fileList = files.status === "ok" ? files.data.files : NO_FILES;
+  const tree = useMemo(() => buildTree(fileList), [fileList]);
   // Previews read from this comparison, so they match the list.
   const comparison = files.status === "ok" ? files.data.comparison : null;
-  // The chosen file, else the first one (also after a refresh removed it).
-  const selected = fileList.find((f) => f.id === chosenFile) ?? fileList[0];
+  // The chosen file, else the tree's first one (also after a refresh removed it).
+  const selected = fileList.find((f) => f.id === chosenFile) ?? firstFile(tree);
+  const rows = useMemo(() => visibleRows(tree, closed), [tree, closed]);
+  // Stable handlers, so the memoized file list doesn't draw again while the
+  // panel is dragged wider (only the width changes then).
+  const toggleFolder = useCallback(
+    (folder: FolderNode, open: boolean) => setClosed((before) => toggleClosed(before, folder, open)),
+    [],
+  );
+  const selectFile = useCallback((file: ChangedFile) => setChosenFile(file.id), []);
+
+  const sidebar = useSidebarWidth();
 
   const contents = useAsync(
     comparison && selected ? () => backend.fileContents(comparison, selected.id) : null,
@@ -169,20 +196,33 @@ function App() {
           {gitVersion.status === "error" && <p className="error">{gitVersion.error}</p>}
         </div>
       ) : (
-        <div className="body">
-          <aside className="files" aria-labelledby="files-heading">
+        <div className="body" ref={sidebar.body}>
+          <aside
+            className="files"
+            id={sidebar.id}
+            aria-labelledby="files-heading"
+            style={{ width: sidebar.width }}
+          >
             <h2 className="files-header" id="files-heading">
-              Changed files
-              {files.status === "ok" && <CountPill count={fileList.length} />}
+              Files
+              {files.status === "ok" && (
+                <CountPill
+                  count={fileList.length}
+                  label={`${fileList.length} changed ${fileList.length === 1 ? "file" : "files"}`}
+                />
+              )}
             </h2>
             <FileList
               state={files}
+              rows={rows}
               selected={selected}
-              sides={a && b ? [a, b] : null}
+              hasSides={Boolean(a && b)}
               repoStatus={repoInfo.status}
-              onSelect={(f) => setChosenFile(f.id)}
+              onSelect={selectFile}
+              onToggle={toggleFolder}
             />
           </aside>
+          {sidebar.splitter}
           <section className="viewer" aria-label="Diff">
             {!selected ? null : contents.status === "loading" ? (
               <p className="muted pad">Loading {visibleText(selected.path)}…</p>
@@ -277,23 +317,31 @@ function SidePicker({
   );
 }
 
-function FileList({
+/** Memoized: its props stay the same while the panel is resized. */
+const FileList = memo(function FileList({
   state,
+  rows,
   selected,
-  sides,
+  hasSides,
   repoStatus,
   onSelect,
+  onToggle,
 }: {
   state: AsyncState<ChangedFiles>;
+  /** The folder tree's shown rows (see `visibleRows`). */
+  rows: TreeRow[];
   selected: ChangedFile | undefined;
-  sides: [Side, Side] | null;
+  /** A and B are both chosen. */
+  hasSides: boolean;
   /** Loading the branches and worktrees; an error is shown above. */
   repoStatus: AsyncState<unknown>["status"];
   onSelect: (file: ChangedFile) => void;
+  /** A folder is opened or closed. */
+  onToggle: (folder: FolderNode, open: boolean) => void;
 }) {
   if (repoStatus === "loading") return <p className="muted pad">Loading branches and worktrees…</p>;
   if (repoStatus === "error") return null;
-  if (!sides) return <p className="muted pad">Choose A and B.</p>;
+  if (!hasSides) return <p className="muted pad">Choose A and B.</p>;
   if (state.status === "loading" || state.status === "idle") {
     return <p className="muted pad">Comparing…</p>;
   }
@@ -323,25 +371,40 @@ function FileList({
   return (
     <>
       {nested}
-      <SelectList
+      <Tree
         label="Changed files"
-        items={state.data.files}
-        itemKey={(file) => file.id}
-        selectedKey={selected?.id}
-        onSelect={onSelect}
-        itemTitle={(file) =>
-          visibleText(file.oldPath ? `${file.oldPath} → ${file.path}` : file.path)
+        rows={rows}
+        selectedKey={selected && `f:${selected.id}`}
+        onSelect={(row) => row.node.type === "file" && onSelect(row.node.file)}
+        onToggle={(row, open) => row.node.type === "folder" && onToggle(row.node, open)}
+        rowTitle={(row) =>
+          row.node.type === "folder"
+            ? visibleText(row.node.path)
+            : visibleText(
+                row.node.file.oldPath
+                  ? `${row.node.file.oldPath} → ${row.node.file.path}`
+                  : row.node.file.path,
+              )
         }
-        renderItem={(file) => (
-          <>
-            <KindBadge kind={file.kind} />
-            <FileName file={file} />
-          </>
-        )}
+        renderRow={(row) =>
+          row.node.type === "folder" ? (
+            <>
+              <span className="file-name">{visibleText(row.node.name)}</span>
+              <span className="tree-count" aria-hidden="true">
+                {row.node.fileCount}
+              </span>
+            </>
+          ) : (
+            <>
+              <KindBadge kind={row.node.file.kind} />
+              <FileName file={row.node.file} />
+            </>
+          )
+        }
       />
     </>
   );
-}
+});
 
 /**
  * Paths left out of the comparison: untracked folders that hold a `.git`
@@ -374,20 +437,103 @@ function NotCompared({
 }
 
 /**
- * The file's name first, then its folder in grey, so the name stays visible
- * when the row is cut. A rename also shows the old name.
+ * The file's name (the tree shows its folder). A rename also shows the old
+ * name in grey: only the name when it stayed in the same folder, else the
+ * old path.
  */
 function FileName({ file }: { file: ChangedFile }) {
-  const { name, dir } = splitPath(file.path);
-  const old = file.oldPath ? splitPath(file.oldPath) : null;
+  const { name, dir } = gitSplit(file.path);
+  const old = file.oldPath ? gitSplit(file.oldPath) : null;
   const oldLabel = old && (old.dir === dir ? old.name : file.oldPath);
   return (
     <span className="file-name">
       {visibleText(name)}
-      {dir && <span className="muted"> {visibleText(dir)}</span>}
       {oldLabel && <span className="muted"> ← {visibleText(oldLabel)}</span>}
     </span>
   );
+}
+
+/** A git path's folder and name: only `/` separates them (a `\` is part of a name). */
+function gitSplit(path: string): { name: string; dir: string } {
+  const cut = path.lastIndexOf("/");
+  return cut < 0 ? { name: path, dir: "" } : { name: path.slice(cut + 1), dir: path.slice(0, cut) };
+}
+
+/** An empty list that keeps its identity, so the tree isn't built again for nothing. */
+const NO_FILES: ChangedFile[] = [];
+
+/** The left panel's width when nothing is remembered, in px (`--sidebar-width`). */
+const SIDEBAR_WIDTH = 272;
+/** The narrowest the left panel can be dragged to, in px. */
+const MIN_SIDEBAR = 200;
+/** The widest it can be: this share of the window. */
+const MAX_SIDEBAR_SHARE = 0.5;
+const SIDEBAR_KEY = "cluediff.sidebarWidth";
+
+function loadSidebarWidth(): number | null {
+  try {
+    const value = Number(localStorage.getItem(SIDEBAR_KEY));
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSidebarWidth(width: number | null) {
+  try {
+    if (width === null) localStorage.removeItem(SIDEBAR_KEY);
+    else localStorage.setItem(SIDEBAR_KEY, String(Math.round(width)));
+  } catch {
+    // Not remembered; the width still holds for this session.
+  }
+}
+
+/**
+ * The left panel's width (Elisa's choice: resizable, remembered across
+ * restarts): dragged or moved with the keys on the splitter at its right
+ * edge, from 200 px to half the window. Enter or a double-click puts it back
+ * to 272 px. `body` goes on the element holding the panel and the diff: the
+ * splitter is placed over it.
+ */
+function useSidebarWidth() {
+  /** The width set by hand, in px; `null` for the default. */
+  const [chosen, setChosen] = useState<number | null>(loadSidebarWidth);
+  const [bodyWidth, setBodyWidth] = useState(0);
+  // A callback ref: the element comes and goes with the open repository.
+  const [element, body] = useState<HTMLDivElement | null>(null);
+  const id = useId();
+
+  useLayoutEffect(() => {
+    if (!element) {
+      setBodyWidth(0);
+      return;
+    }
+    setBodyWidth(element.clientWidth);
+    const observer = new ResizeObserver(() => setBodyWidth(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+
+  useEffect(() => saveSidebarWidth(chosen), [chosen]);
+
+  const limits = { width: bodyWidth, minPane: MIN_SIDEBAR, maxShare: MAX_SIDEBAR_SHARE };
+  const wanted = chosen ?? SIDEBAR_WIDTH;
+  const share = bodyWidth > 0 ? clampShare(wanted / bodyWidth, limits) : 0;
+  const width = bodyWidth > 0 ? Math.round(share * bodyWidth) : wanted;
+
+  const splitter =
+    bodyWidth > 0 ? (
+      <Splitter
+        share={share}
+        limits={limits}
+        onChange={(next) => setChosen(Math.round(next * bodyWidth))}
+        onReset={() => setChosen(null)}
+        label="Width of the files panel"
+        controls={id}
+        valueText={() => `${width} pixels`}
+      />
+    ) : null;
+  return { body, id, width, splitter };
 }
 
 export default App;

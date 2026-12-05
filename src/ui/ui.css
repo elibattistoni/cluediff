@@ -280,16 +280,21 @@
   background: var(--side-b-bg);
 }
 
-/* The letter in the kind's colour on a 12 % tint of it. */
+/* The symbol in the kind's colour on a 12 % tint of it. */
 .kind-badge {
   --kind: var(--modified);
   --kind-text: var(--modified-text);
   width: 20px;
-  font-family: var(--mono);
+  padding: 0;
   color: var(--kind-text);
   /* WebKit before Safari 16.2 has no color-mix(): a plain control background. */
   background: var(--raised);
   background: color-mix(in srgb, var(--kind) 12%, transparent);
+}
+
+/* 3 units on the 24-unit grid: 1.5 px at 12 px, close to the old bold letters. */
+.kind-badge .icon {
+  stroke-width: 3px;
 }
 
 .kind-added {
@@ -368,6 +373,42 @@
 .list-row.selected {
   background: var(--selected);
   font-weight: 600;
+}
+
+/*
+ * Tree (the Files tab): the list's rows, indented 16 px per folder level. A
+ * folder's chevron points down when open and right when closed; a file
+ * inside sits under its folder's name.
+ */
+.tree {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--space-8) var(--space-8);
+}
+
+.tree-row {
+  padding-left: calc(var(--space-8) + var(--tree-depth, 0) * var(--space-16));
+}
+
+.tree-folder {
+  gap: var(--space-4);
+}
+
+.tree-chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 120ms ease;
+}
+
+.tree-chevron.closed {
+  transform: rotate(-90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-chevron {
+    transition: none;
+  }
 }
 
 /* Focus ring inside the row, so the panel's edge doesn't cut it. */

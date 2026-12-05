@@ -72,32 +72,41 @@ back), so the app and its icon use the same pair. Until then A was violet and B 
 - **Known limit:** in light, an orange dark enough for 4.5 : 1 turns brown, so with
   deuteranopia the A badge is near `syntax-type` (distance 5). The letter on the badge
   tells them apart. Violet and teal had the same kind of overlap inside the code: B was
-  almost `syntax-string` (distance 1 in light, normal vision). The light M badge turned
-  yellow for the same reason (see "Change kinds").
+  almost `syntax-string` (distance 1 in light, normal vision). The light modified badge
+  turned yellow for the same reason (see "Change kinds").
 
 ### Change kinds (file list badges)
 
 | Token | Badge | Dark | Light |
 |---|---|---|---|
-| `added` | A | `#3DDC97` | `#0B7A52` |
-| `deleted` | D | `#FF6B81` | `#C92A48` |
-| `modified` | M, T (type changed) | `#FFC857` | `#F0B400` |
-| `renamed` | R, C (copied) | `#7AA2FF` | `#3B5BDB` |
+| `added` | + added | `#3DDC97` | `#0B7A52` |
+| `deleted` | − deleted | `#FF6B81` | `#C92A48` |
+| `modified` | • modified, ⇄ type changed | `#FFC857` | `#F0B400` |
+| `renamed` | → renamed, two squares copied | `#7AA2FF` | `#3B5BDB` |
 
-The badge is the letter in that colour on a 12 % tint of the same colour (hex + `1F`),
-in a pill 20 × 18 px with 6 px corners.
+The badge is the kind's symbol in that colour on a 12 % tint of the same colour (hex +
+`1F`), in a pill 20 × 18 px with 6 px corners. The symbols are icons (see "Icons"), drawn
+at 12 px with a 3-unit stroke (1.5 px, close to the weight of the bold letters they
+replace); the dot is filled.
 
-In light, the letter uses a darker shade (`added-text` `#0A6C49`, `deleted-text`
+**Symbols, not letters (T137):** the badges used to show `git status` letters (A, D, M,
+R, C, T), but **A** meant *added* here and *side A* everywhere else. Kinds that share a
+colour have different shapes, so every kind stays readable without colour; screen
+readers and the tooltip give the word ("added", "type changed"). Checked in light, dark
+and grayscale.
+
+In light, the symbol uses a darker shade (`added-text` `#0A6C49`, `deleted-text`
 `#B22540`, `modified-text` `#6E4B00`, `renamed-text` `#2E50D9`): on its tint inside a grey
-or selected row the colours above reach only 3.9–4.4 : 1, and the light M yellow far less.
-The darker shades reach at least 4.65 : 1 on every row (the D letter on a selected row). In dark, `*-text` is the kind
+or selected row the colours above reach only 3.9–4.4 : 1, and the light modified yellow
+far less.
+The darker shades reach at least 4.65 : 1 on every row (the deleted badge on a selected row). In dark, `*-text` is the kind
 colour itself. A test checks this on the token values (`src/styles/tokens.test.ts`).
 
-The light M is a bright yellow tint under a dark brown letter since T136. Before, it was
+The light modified badge is a bright yellow tint under a dark brown mark since T136. Before, it was
 `#8F6200` with a `#805800` letter: a grey-beige tint and an olive letter that looked
 muddy, and with deuteranopia the letter was close to the orange A side badge (distance
-3.7; now 8.9). It was picked from four shades on the T136 canvas. T keeps sharing M's
-colour: it is rare, and the letter tells them apart.
+3.7; now 8.9). It was picked from four shades on the T136 canvas. Type changed keeps
+sharing modified's colour: it is rare, and the shape (⇄, not •) tells them apart.
 
 ### Diff
 
@@ -145,7 +154,7 @@ comments; emphasis is italic, strong text 600; the text of code blocks stays `te
 | Section heading | Geist | 15 / 20 px | 600 |
 | Body, controls, file names (base) | Geist | 13 / 18 px | 400; 600 for the selected file |
 | Labels, counts, secondary text | Geist | 12 / 16 px | 400–600 |
-| Badges | Geist (A/B), Geist Mono (kind letters) | 11 px | 700 |
+| A/B badges | Geist | 11 px | 700 |
 | Code | Geist Mono | 12.5 / 22 px | 400 |
 | Line numbers | Geist Mono | 11.5 / 22 px | 400, `muted` |
 
@@ -182,9 +191,11 @@ Spacing follows a 4 px grid: **2, 4, 6, 8, 12, 16, 20, 24, 32, 48**.
 
 Outline icons on a 24 px grid, **2 px stroke**, round caps and joins, drawn in
 `currentColor`. Shown at 14–16 px in controls (`muted` next to text, `text` on
-icon-only buttons). The style matches the open-source Lucide set (ISC licence), a good
-candidate for T100. Icons in use so far: repository (folder), branch, worktree, commit,
-refresh, wrap lines, "compare to" arrow, chevron, collapse.
+icon-only buttons), and at 12 px with a 3-unit stroke in kind badges. The style matches
+the open-source Lucide set (ISC licence), a good candidate for T100. Icons in use so
+far: repository (folder), branch, worktree, commit, refresh, wrap lines, "compare to"
+arrow, chevron, collapse; for change kinds: plus, minus, filled dot, arrow, left-right
+arrows, copy.
 
 ## App icon
 
@@ -240,7 +251,8 @@ desktop-only and `tauri.conf.json` doesn't list them. Change the SVG, never the 
 - **Never colour alone.** Green and red look almost the same to people with red–green
   colour blindness: simulated deuteranopia (the most common form) brings the line tints
   down to a 1.01 : 1 (light) and 1.06 : 1 (dark) difference, about none. So:
-  - kind badges carry a letter (A, D, M, R, C, T);
+  - kind badges carry a symbol (+ − • ⇄ → and two squares), a different shape for kinds
+    that share a colour;
   - changed lines carry a `−` or `+` change marker (see "Diff");
   - in the side-by-side diff, removed lines are always on the left and added lines on
     the right.
@@ -375,6 +387,40 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   4.5 : 1.
 - **Stacking:** CodeMirror's gutters use `z-index: 200`, so the diff area is
   `isolation: isolate` and menus sit at `z-index: 300`.
+
+## In code (T180, Files tab)
+
+Elisa's choices of 5 Dec 2026 (Notion T180):
+
+- **No icon column yet:** the Files, History and PRs column comes with T190 (History);
+  one icon alone looks like a stray button. The panel's header says "Files" with the
+  count of changed files.
+- **Folder tree** (`src/fileTree.ts`, drawn by `Tree` in `src/ui/Tree.tsx`): folders
+  first, then files, by name (case ignored, numbers by value). A folder that holds only
+  one folder shares its row (`src-tauri/src/git`), like VS Code's compact folders. Rows
+  are the list's 32 px rows, indented 16 px per level; a folder has a 12 px chevron
+  (down when open, right when closed) and its file count in `muted` at the end. A file
+  inside sits under its folder's name. Every folder starts open; closed ones are
+  remembered by path until another repository is opened. A merged row is closed when
+  any folder it stands for is (closed before a Refresh merged it), and opening it opens
+  them all; closing it remembers its last folder, so its files stay hidden if a Refresh
+  splits the row. The first file in tree order is selected by default.
+- **Keyboard:** a WAI-ARIA tree, one Tab stop (`src/ui/treeState.ts`, tested). Up/Down,
+  Home and End move, and select a file as they reach it, like the list did; Right opens
+  a folder or goes into it, Left closes it or goes to the folder above; Enter and Space
+  select a file or open and close a folder. Tab into the tree lands on the selected
+  file when it is shown, else on the first row; the row last focused is forgotten when
+  the focus leaves. Rows are flat with `aria-level`, `aria-setsize` and `aria-posinset`
+  (as VS Code's tree), not nested in `group`s (Codex review of PR #37: declined, one
+  list keeps the keyboard simple; to check with VoiceOver).
+- **No redraw while resizing:** the file list is memoized with stable handlers, so a
+  drag of the panel's edge redraws no row (measured: 34 row draws before, 0 after, for
+  a 2-step drag of 17 rows in the demo).
+- **Resizable panel:** the T135 `Splitter` on the panel's right edge, from 200 px to
+  half the window, remembered across restarts; Enter or a double-click puts it back to
+  272 px. The panel's border is the splitter's line (border-box), so the edge stays 1 px.
+- **Next (PR 2 and 3 of T180):** a second header row with a two-part switch
+  **Changed | All** and a toggle **Ignored** (eye icon, tooltip "Show ignored files").
 
 ## Not decided here
 

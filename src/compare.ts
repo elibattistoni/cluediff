@@ -1,5 +1,5 @@
 import type { Chunk } from "@codemirror/merge";
-import type { Branch, ChangeKind, FileContent, Side, Worktree } from "./backend";
+import type { Branch, FileContent, Side, Worktree } from "./backend";
 
 /**
  * Helpers for the comparison screen: the A/B choices, their defaults and
@@ -110,16 +110,6 @@ export function splitPath(path: string): { name: string; dir: string } {
   if (cut < 0) return { name: trimmed || path, dir: "" };
   return { name: trimmed.slice(cut + 1), dir: trimmed.slice(0, cut) };
 }
-
-/** One-letter badge, as in `git status --short`. */
-export const KIND_BADGE: Record<ChangeKind, string> = {
-  added: "A",
-  modified: "M",
-  deleted: "D",
-  renamed: "R",
-  copied: "C",
-  typeChanged: "T",
-};
 
 /** "2.0 KiB", "5.3 MiB". */
 export function formatSize(bytes: number): string {
