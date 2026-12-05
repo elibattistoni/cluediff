@@ -1,10 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- ClueDiff app icon (T130). Source of every file in this folder: see docs/design.md, "App icon". -->
+  <!-- ClueDiff app icon (T130, clue row added in T131). Source of every file in this folder except
+       app-icon-16.svg and app-icon-32.svg: see docs/design.md, "App icon". -->
   <!-- Tile: macOS grid, 824 px on a 1024 px canvas, Night Lens panel colour and border. -->
   <rect x="100" y="100" width="824" height="824" rx="185" fill="#10131A" stroke="#232838" stroke-width="8"/>
-  <!-- Old side (left, orange) and new side (right, blue). -->
-  <rect x="200" y="240" width="296" height="544" rx="44" fill="#FFB38A"/>
-  <rect x="528" y="240" width="296" height="544" rx="44" fill="#7AA2FF"/>
+  <!-- Old side (left, side A orange) and new side (right, side B blue). -->
+  <rect x="200" y="240" width="296" height="544" rx="44" fill="#FF8A2A"/>
+  <rect x="528" y="240" width="296" height="544" rx="44" fill="#85D8FF"/>
   <!-- Code lines, mirrored: the old side's end at the middle gap, the new side's start there, so the
        empty ends sit on the outside of both panes (looks centred). The second and third differ. -->
   <g fill="#10131A">
@@ -13,8 +14,11 @@
     <rect x="244" y="530" width="208" height="40" rx="20"/>
     <rect x="332" y="630" width="120" height="40" rx="20"/>
     <rect x="572" y="330" width="200" height="40" rx="20"/>
-    <rect x="572" y="430" width="208" height="40" rx="20"/>
     <rect x="572" y="530" width="160" height="40" rx="20"/>
     <rect x="572" y="630" width="120" height="40" rx="20"/>
   </g>
+  <!-- The clue: the changed new line as a dark row across the whole pane (side B badge
+       background), the line in side B blue. -->
+  <rect x="528" y="400" width="296" height="100" fill="#0F2F45"/>
+  <rect x="572" y="430" width="208" height="40" rx="20" fill="#85D8FF"/>
 </svg>

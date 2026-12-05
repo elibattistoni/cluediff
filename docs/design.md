@@ -65,10 +65,12 @@ back), so the app and its icon use the same pair. Until then A was violet and B 
   vision unless deuteranopia is named (simulated with the Machado 2009 matrix, severity
   1). As a rough guide, about 2 is the smallest difference people notice and above 10
   is clearly different.
-- **Not the icon's exact colours:** `#FFB38A` is `syntax-type` and `#7AA2FF` is `accent`
-  and `renamed`, so the B badge would look like the focus ring. With normal vision, A is
-  a stronger orange than `syntax-type` (distance 11 in dark) and B is lighter and greener
-  than `accent` (distance 14 in both themes).
+- **Not the icon's first colours:** until T131 the icon's panes were `#FFB38A`
+  (`syntax-type`) and `#7AA2FF` (`accent` and `renamed`), so a B badge in the icon's blue
+  would look like the focus ring. The badges got shades of their own: with normal vision,
+  A is a stronger orange than `syntax-type` (distance 11 in dark) and B is lighter and
+  greener than `accent` (distance 14 in both themes). Since T131 the icon uses the dark
+  badge letter colours, `#FF8A2A` and `#85D8FF` (see "App icon").
 - **Known limit:** in light, an orange dark enough for 4.5 : 1 turns brown, so with
   deuteranopia the A badge is near `syntax-type` (distance 5). The letter on the badge
   tells them apart. Violet and teal had the same kind of overlap inside the code: B was
@@ -206,12 +208,18 @@ The lines are mirrored: the old side's end at the middle gap and the new side's 
 there. With both sides left-aligned the icon looked shifted left, though it measured
 centred (the empty ends of the lines sat on the right, next to the tile's edge).
 
+Since T131 the second line of the new side is **the clue**: a dark row across the whole
+pane with the line in the pane's blue, like a highlighted line in the diff. It gives the
+icon a point the eye goes to first, and says what ClueDiff does: it shows which line
+matters.
+
 | Part | Colour |
 |---|---|
 | Tile (rounded square) | `panel` dark `#10131A`, 8 px `border` `#232838` at 1024 px |
-| Old side (left pane) | `#FFB38A` (dark `syntax-type`) |
-| New side (right pane) | `#7AA2FF` (dark `accent`) |
+| Old side (left pane) | `#FF8A2A` (dark `side-a-text`) |
+| New side (right pane) | `#85D8FF` (dark `side-b-text`) |
 | Code lines | `#10131A` |
+| Clue row / its line | `#0F2F45` (dark `side-b-bg`) / `#85D8FF` |
 
 - **Why not violet and teal** (the A/B colours until T136): violet with teal or cyan is
   the common scheme of diff and git tools (in Dec 2026: the Sublime Merge, Perforce and
@@ -219,17 +227,44 @@ centred (the empty ends of the lines sat on the right, next to the tile's edge).
   follows a diff's usual order (removed on the left, added on the right) with the
   colour-blind-friendly pair from "Accessibility rules". None of the 10 diff and git
   tools looked at uses two panes as its logo. Since T136 the A/B badges use the same
-  pair, in shades of their own (see "Sides A and B").
+  pair; until T131 they were shades of their own, then the icon took their dark-theme
+  colours (see "Sides A and B").
+- **Second round (T131)**, after a design critique: the icon showed "diff" but nothing
+  of "clue", had no focal point, and its colours weren't the app's. Four variants were
+  compared on a canvas (the app's colours only; the clue row on the mirrored lines;
+  three left-aligned lines with the clue row; dark panes with coloured lines), then
+  three shapes of the clue row (a stronger tint, a dark row, a mark around the line
+  only), each also in a mock Dock between real macOS icons. Chosen: the mirrored lines,
+  the app's colours and the **dark row**, the only clue still visible at 64 and 32 px.
+  Not chosen: left-aligned lines, which would bring back the shift T130 fixed; dark
+  panes, which almost merge with the dark tile in the Dock and at 32 px; the tint and
+  the mark, which fade below 128 and 64 px.
+- **Why the app's colours:** the product page shows the A and B badges next to the icon,
+  where `#7AA2FF` (periwinkle) against `#85D8FF` (sky blue) showed. The saturated orange
+  also holds up better next to other Dock icons than the old pastel `#FFB38A`.
 - **One light-and-dark icon:** the tile is dark on any desktop; it was checked on a dark
   and a light background.
-- **Grid:** the macOS layout, a 824 px tile on a 1024 px canvas with 100 px of
-  transparent margin; corner radius 185 px. Tauri doesn't add the tile or the margin, so
-  the source has both.
-- **Small sizes:** at 16 px the two panes read as one orange-and-blue block and the
-  lines blur; at 32 px both panes and their lines are clear. No separate small source.
+- **Grid:** the macOS layout, a 824 px tile inset 100 px on a 1024 px canvas; corner
+  radius 185 px. The 8 px border is centred on the tile's edge, so the transparent
+  margin to its outer edge is 96 px. Tauri doesn't add the tile or the margin, so the
+  source has both.
+- **Small sizes:** scaled down, the icon blurs at 16 px (the two panes read as one
+  orange-and-blue block); at 32 px both panes, the lines and the clue row are clear. So
+  16 and 32 px have **separate drawings** (T131), for the website's browser-tab icon and
+  anywhere else that small: the tile fills the whole square (no transparent margin, which
+  would cost a fifth of the pixels), panes and lines sit on whole pixels, three lines per
+  side at 32 px and the 16 px lines 1 px thick. The macOS app doesn't use them: the
+  `.icns` file holds the scaled-down main icon.
 
-**Source and generated files:** `src-tauri/icons/app-icon.svg` is the only source. Every
-other file in `src-tauri/icons/` is generated from it with
+**Source and generated files:** `src-tauri/icons/app-icon.svg` is the source of the app's
+icon files; `app-icon-32.svg` and `app-icon-16.svg` next to it are the small drawings,
+written by hand (change all three together). For the website: one `favicon.ico` holding
+a 16 px image rendered from `app-icon-16.svg` and a 32 px image from `app-icon-32.svg`
+(a 16 px browser tab has 32 pixels on a Retina screen), so the browser picks the drawing
+that fits the screen. No SVG favicon: browsers that support one use it at every pixel
+density, so standard screens would get the 32 px drawing shrunk to 16 px, its lines on
+half pixels. Every other file in `src-tauri/icons/` is generated from `app-icon.svg`
+with
 
 ```sh
 npx tauri icon src-tauri/icons/app-icon.svg
