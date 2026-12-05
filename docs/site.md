@@ -71,8 +71,10 @@ runs between them down the page. Top to bottom:
    right.
 6. **The comparison screen:** the app window, full width (a drawn mock, see "Before
    launch").
-7. **The facts:** four lines, with a key in monospace: offline, source, requires, price.
-8. **Coming next:** Ask why and Pull requests, on the right side only.
+7. **The facts:** four added lines on the right side only, each with a key in monospace:
+   offline, source, requires, price. Left: filler. Every row of the page keeps the two sides
+   (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
+8. **Coming next:** Ask why and Pull requests, also on the right side only.
 9. **Download:** "Merge and hope." on the left; "Read, then merge." and the button on the
    right.
 10. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
@@ -90,7 +92,7 @@ next", never a version number.
 
 - **Below 1024 px the sides stack**, A above B, row by row, so each removed line sits
   directly above its added line. The last line shows once. A's filler disappears, and so
-  does the empty left side of "Coming next".
+  does the empty left side of "The facts" and "Coming next".
 - **Below 600 px (phones)**, the line-number gutter, the side margins and the large titles
   get smaller, and each fact's key goes above its value.
 - **The app window** is drawn 1174 px wide (the page's width minus its border). Below that

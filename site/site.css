@@ -738,11 +738,11 @@ figure {
   color: var(--muted);
 }
 
-/* ---------- The facts ---------- */
+/* ---------- The facts: added lines on side B, like Coming next ---------- */
 
 .facts {
   margin: 0;
-  padding: 36px 0;
+  padding: 18px 0;
 }
 
 .fact {
@@ -768,11 +768,13 @@ figure {
 
 .fact-key {
   flex: none;
-  width: 132px;
+  width: 96px;
 }
 
+/* Beside its key on every screen but a phone's (see the phone rules). */
 .fact dd {
-  flex: 1 1 320px;
+  flex: 1 1 0;
+  min-width: 0;
   margin: 0;
   font-size: 18px;
   line-height: 28px;
