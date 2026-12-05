@@ -301,6 +301,29 @@
   text-overflow: ellipsis;
 }
 
+/* An ignored name in the Files tab: grey, never opened. */
+.ignored-name {
+  color: var(--muted);
+}
+
+/* The side that ignores a name, when only one of two worktrees does: at the row's end. */
+.tree-side {
+  display: inline-flex;
+  margin-left: auto;
+  padding-left: var(--space-8);
+}
+
+/*
+ * The Files tab's second header row: its controls (the "Ignored" toggle),
+ * lined up with the title above.
+ */
+.files-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-16) var(--space-8);
+}
+
 /* How many files a folder of the Files tab holds, at the row's end. */
 .tree-count {
   margin-left: auto;

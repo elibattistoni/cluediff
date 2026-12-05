@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import type { ChangeKind } from "../backend";
-import { ArrowIcon, CopyIcon, DotIcon, MinusIcon, PlusIcon, SwapIcon } from "./icons";
+import { ArrowIcon, CopyIcon, DashedCircleIcon, DotIcon, MinusIcon, PlusIcon, SwapIcon } from "./icons";
 
 /** What each change kind is called, for screen readers and tooltips. */
 export const KIND_NAME: Record<ChangeKind, string> = {
@@ -53,6 +53,20 @@ export function KindBadge({ kind }: { kind: ChangeKind }) {
     <span className={`badge kind-badge kind-${KIND_COLOR[kind]}`} title={KIND_NAME[kind]}>
       <Shape size={KIND_SYMBOL_SIZE} />
       <span className="visually-hidden">{KIND_NAME[kind]}</span>
+    </span>
+  );
+}
+
+/**
+ * An ignored name in the Files tab, in the kind badge's place: a dashed
+ * circle in `muted`, never a change colour. `label` is what screen readers
+ * hear and the tooltip says (e.g. "ignored in B").
+ */
+export function IgnoredBadge({ label }: { label: string }) {
+  return (
+    <span className="badge kind-badge ignored-badge" title={label}>
+      <DashedCircleIcon size={KIND_SYMBOL_SIZE} />
+      <span className="visually-hidden">{label}</span>
     </span>
   );
 }

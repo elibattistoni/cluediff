@@ -152,6 +152,20 @@ const WORKTREES: Omit<Worktree, "opened">[] = [
   { path: AGENT_WORKTREE, head: COMMITS.agent.id, branch: "agent/fix-login", main: false },
 ];
 
+/**
+ * Ignored names of each demo worktree, as the backend lists them (a folder
+ * ends in `/`): some shared, some only in the agent's worktree, one next to
+ * changed files.
+ */
+const IGNORED: Record<string, readonly string[]> = {
+  [DEMO_REPO]: ["dist/", "node_modules/"],
+  [AGENT_WORKTREE]: [".env.local", "dist/", "node_modules/", "src/debug.log"],
+};
+
+function ignoredOf(side: Side): string[] {
+  return side.kind === "worktree" ? [...(IGNORED[side.path] ?? [])] : [];
+}
+
 function withoutKeys(snapshot: Snapshot, keys: string[]): Snapshot {
   return Object.fromEntries(Object.entries(snapshot).filter(([k]) => !keys.includes(k)));
 }
@@ -286,7 +300,7 @@ export function createDemoBackend(): Backend {
       const opened = pickedPath(repo);
       return WORKTREES.map((w) => ({ ...w, opened: w.path === opened }));
     },
-    changedFiles: async (repo, a, b) => {
+    changedFiles: async (repo, a, b, options) => {
       pickedPath(repo);
       const [before, after] = [snapshotOf(a), snapshotOf(b)];
       const files = diffSnapshots(before, after);
@@ -296,13 +310,15 @@ export function createDemoBackend(): Backend {
       // so changing them can't unlock another file.
       kept.push({ id, a: before, b: after, files: files.map((f) => ({ ...f })) });
       if (kept.length > KEPT) kept.shift();
-      // The demo's worktrees have no ignored files.
+      const showIgnored = options?.showIgnored === true;
       return {
         comparison: id,
         files,
         nested: { a: [], b: [] },
         linked: { a: [], b: [] },
-        ignored: { a: [], b: [] },
+        ignored: showIgnored ? { a: ignoredOf(a), b: ignoredOf(b) } : { a: [], b: [] },
+        // The demo's lists are short.
+        ignoredCutShort: { a: false, b: false },
       };
     },
     fileContents: async (comparison, file) => {

@@ -156,8 +156,12 @@ export interface ChangedFiles {
    * user's excludes file, which are read for their rules. The same path can
    * still be in `files` when the other side tracks it (e.g. deleted), with
    * that side's content. Empty unless `showIgnored` was set. Display labels.
+   * At most 10,000 names and 1 MiB of labels per side, the first ones in
+   * git's order (see `ignoredCutShort`).
    */
   ignored: { a: string[]; b: string[] };
+  /** Whether a side's `ignored` list was cut short at its size limit. */
+  ignoredCutShort: { a: boolean; b: boolean };
 }
 
 export type FileContent =

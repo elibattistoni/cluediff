@@ -5,7 +5,7 @@
  */
 import "./ui.css";
 
-export { CountPill, KIND_NAME, KindBadge, SideBadge, Tag } from "./Badge";
+export { CountPill, IgnoredBadge, KIND_NAME, KindBadge, SideBadge, Tag } from "./Badge";
 export { Button, IconButton, classes } from "./Button";
 export { type DropdownOption, Dropdown } from "./Dropdown";
 export * from "./icons";

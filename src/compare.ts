@@ -1,5 +1,5 @@
 import type { Chunk } from "@codemirror/merge";
-import type { Branch, FileContent, Side, Worktree } from "./backend";
+import type { Branch, ChangedFiles, FileContent, Side, Worktree } from "./backend";
 
 /**
  * Helpers for the comparison screen: the A/B choices, their defaults and
@@ -269,4 +269,36 @@ export function changedWordRanges(chunks: readonly Chunk[], isA: boolean): [numb
     }
   }
   return ranges;
+}
+
+/**
+ * The Files tab's note when a side's ignored names were cut short at the
+ * backend's size limit (Elisa's choice: a notice above the tree), e.g.
+ * "Ignored names cut short in B: showing the first 10,000." `null` when
+ * nothing was cut.
+ */
+export function ignoredCutShortNote(
+  ignored: ChangedFiles["ignored"],
+  cutShort: ChangedFiles["ignoredCutShort"],
+): string | null {
+  const count = (side: "a" | "b") => ignored[side].length.toLocaleString("en-US");
+  if (cutShort.a && cutShort.b) {
+    return `Ignored names cut short in A and B: showing the first ${count("a")} in A and the first ${count("b")} in B.`;
+  }
+  const side = cutShort.a ? "a" : cutShort.b ? "b" : null;
+  if (side === null) return null;
+  return `Ignored names cut short in ${side.toUpperCase()}: showing the first ${count(side)}.`;
+}
+
+/**
+ * The side an ignored name is ignored on only, for its badge (Elisa's
+ * choice): only when both sides are worktrees, so both could ignore it.
+ * With one worktree side the name is always that side's: no badge.
+ */
+export function ignoredOnlyIn(
+  sides: readonly ("a" | "b")[],
+  bothWorktrees: boolean,
+): "A" | "B" | null {
+  if (!bothWorktrees || sides.length !== 1) return null;
+  return sides[0] === "a" ? "A" : "B";
 }
