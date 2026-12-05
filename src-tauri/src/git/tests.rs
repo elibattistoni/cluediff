@@ -5012,6 +5012,79 @@ fn view_cost_with_many_loose_objects() {
     }
 }
 
+/// Time of each step of a comparison on a large repository, and of
+/// dropping it a second later (what quit does for each kept comparison). The repository
+/// is a worktree named by `CLUEDIFF_BENCH_REPO` (the README says which).
+/// Run with `CLUEDIFF_BENCH_REPO=<path> cargo test --release -- --ignored
+/// --nocapture large_repo_cost`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn large_repo_cost() {
+    let repo = PathBuf::from(
+        std::env::var_os("CLUEDIFF_BENCH_REPO")
+            .expect("CLUEDIFF_BENCH_REPO names a large repository's worktree"),
+    );
+    let here = wt(&repo);
+    let plain = Options::default();
+    let with_ignored = Options {
+        ignored_names: true,
+    };
+    let runs = [
+        ("HEAD vs worktree, first", rev("HEAD"), here.clone(), plain),
+        (
+            "HEAD vs worktree, Refresh 1",
+            rev("HEAD"),
+            here.clone(),
+            plain,
+        ),
+        (
+            "HEAD vs worktree, Refresh 2",
+            rev("HEAD"),
+            here.clone(),
+            plain,
+        ),
+        (
+            "HEAD vs worktree, ignored names",
+            rev("HEAD"),
+            here.clone(),
+            with_ignored,
+        ),
+        ("worktree vs itself", here.clone(), here.clone(), plain),
+        ("HEAD~50 vs HEAD", rev("HEAD~50"), rev("HEAD"), plain),
+    ];
+    for (label, a, b, options) in runs {
+        STEPS.with(|steps| steps.borrow_mut().clear());
+        let start = Instant::now();
+        let compared = compare_with(&repo, &a, &b, options);
+        let total = start.elapsed();
+        println!("== {label}: {} ms", total.as_millis());
+        let steps = STEPS.with(|steps| steps.take());
+        for pair in steps.windows(2) {
+            let ((_, from), (name, to)) = (pair[0], pair[1]);
+            println!("   {:>6} ms  {name}", (to - from).as_millis());
+        }
+        match compared {
+            Ok(mut comparison) => {
+                let ignored = comparison.take_ignored_files();
+                println!(
+                    "   {} changed files, {} ignored names",
+                    comparison.files().len(),
+                    ignored.a.len() + ignored.b.len()
+                );
+                // As at a quit: a while after the comparison.
+                std::thread::sleep(Duration::from_secs(1));
+                let dropped = Instant::now();
+                drop(comparison);
+                println!(
+                    "   {:>6} ms  dropped 1 s later",
+                    dropped.elapsed().as_millis()
+                );
+            }
+            Err(e) => println!("   failed: {e}"),
+        }
+    }
+}
+
 /// No git call can run without a private git folder: git would look for the
 /// repository itself and read its config.
 #[test]

@@ -65,6 +65,23 @@ const MAX_COMMITS: u32 = 1000;
 /// stall the app. Running out is an error, never a partial list.
 const WORKTREE_CHECK_BUDGET: Duration = Duration::from_secs(30);
 
+#[cfg(test)]
+thread_local! {
+    /// The steps this thread's comparisons reached, with when: read by the
+    /// large-repository measurement (`large_repo_cost` in the tests).
+    static STEPS: std::cell::RefCell<Vec<(&'static str, Instant)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records that the current comparison reached step `name` (tests only;
+/// nothing in the app).
+fn step(name: &'static str) {
+    #[cfg(test)]
+    STEPS.with(|steps| steps.borrow_mut().push((name, Instant::now())));
+    #[cfg(not(test))]
+    let _ = name;
+}
+
 // ---------------------------------------------------------------------------
 // Types shared with the UI
 // ---------------------------------------------------------------------------
@@ -877,16 +894,22 @@ pub fn compare_with(
 
 /// [`compare_with`], inside its request.
 fn compare_sides(repo: &Path, a: &Side, b: &Side, options: Options) -> Result<Comparison, String> {
+    step("start");
     ensure_supported_git()?;
     let (repo, deadline) = locate(repo)?;
     // Both worktree sides are checked before git runs in the view.
     let worktree_a = side_worktree(&repo, a)?;
     let worktree_b = side_worktree(&repo, b)?;
+    step("repository and worktrees checked");
     let view = View::of(&repo, Budget::new(deadline))?;
+    step("view built");
     let a = resolve(&view, a, worktree_a.as_ref(), options)?;
+    step("side A resolved");
     let b = resolve(&view, b, worktree_b.as_ref(), options)?;
+    step("side B resolved");
     let alternates = alternates(&[&a, &b])?;
     let files = changes(&view, &a, &b, &alternates)?;
+    step("diffed");
     Ok(Comparison {
         view,
         a,
@@ -1646,6 +1669,7 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         }
     }
     tracked.extend(expand_sparse(view, &git_dir, &sparse_dirs)?);
+    step("snapshot: index read");
     for entry in &tracked {
         // A tree, or a crafted index, can hold names git never checks out
         // (e.g. `..` or `.git`), which git's index tool would leave out:
@@ -1716,6 +1740,7 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         }
     }
 
+    step("snapshot: tracked files found on disk");
     // Untracked files, without ignored ones (see `untracked`).
     let mut rules = ignore::Rules::new(view, &wt.settings, &mut disk, &tracked, tmp.path())?;
     let found = untracked(
@@ -1738,8 +1763,10 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
     }
     linked.sort();
     drop_shadowed(&mut entries)?;
+    step("snapshot: untracked files found");
 
     let oids = hash_entries(view, &mut disk, &objects, &entries)?;
+    step("snapshot: files hashed");
 
     // Build the tree in a temporary index and object directory. Paths go in
     // as the exact bytes git listed.
@@ -1751,6 +1778,7 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         info.push(0);
     }
     write_index(tmp.path(), &git_dir, &index, info)?;
+    step("snapshot: index written");
     // `--missing-ok`: blobs the repository already has aren't in the
     // private folder, and git must not look for them in (and touch) the
     // repository's object store while writing.
@@ -1759,6 +1787,7 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         .env("GIT_DIR", &git_dir)
         .env("GIT_INDEX_FILE", &index)
         .run()?;
+    step("snapshot: tree written");
 
     let files = entries
         .into_iter()
@@ -3015,6 +3044,7 @@ fn hash_entries(
             hashed.push((path, found, oid));
         }
     }
+    step("hash: worktree files hashed by ClueDiff");
     if !hashed.is_empty() {
         let stdin = hashed
             .iter()
@@ -3030,6 +3060,7 @@ fn hash_entries(
             .lines()
             .filter_map(|l| l.strip_suffix(" missing"))
             .collect();
+        step("hash: objects the repository lacks found");
         for (path, found, oid) in &hashed {
             if missing.contains(oid.as_str()) {
                 let file = disk.open_file(&found.native, &found.stat)?;
