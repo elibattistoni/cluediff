@@ -1,5 +1,6 @@
+import type { ReactElement } from "react";
 import type { ChangeKind } from "../backend";
-import { KIND_BADGE } from "../compare";
+import { ArrowIcon, CopyIcon, DotIcon, MinusIcon, PlusIcon, SwapIcon } from "./icons";
 
 /** What each change kind is called, for screen readers and tooltips. */
 export const KIND_NAME: Record<ChangeKind, string> = {
@@ -27,13 +28,30 @@ export function SideBadge({ side }: { side: "A" | "B" }) {
 }
 
 /**
- * The change kind of a file: its letter on a tint of its colour. The letter
+ * The symbol of each kind. Symbols, not letters: "A" already means side A
+ * (T137). Kinds that share a colour have different shapes.
+ */
+export const KIND_SYMBOL: Record<ChangeKind, (props: { size?: number }) => ReactElement> = {
+  added: PlusIcon,
+  deleted: MinusIcon,
+  modified: DotIcon,
+  typeChanged: SwapIcon,
+  renamed: ArrowIcon,
+  copied: CopyIcon,
+};
+
+/** Size of the symbol inside the 20 × 18 px badge. */
+export const KIND_SYMBOL_SIZE = 12;
+
+/**
+ * The change kind of a file: its symbol on a tint of its colour. The shape
  * keeps it readable without colour; screen readers hear the full word.
  */
 export function KindBadge({ kind }: { kind: ChangeKind }) {
+  const Shape = KIND_SYMBOL[kind];
   return (
     <span className={`badge kind-badge kind-${KIND_COLOR[kind]}`} title={KIND_NAME[kind]}>
-      <span aria-hidden="true">{KIND_BADGE[kind]}</span>
+      <Shape size={KIND_SYMBOL_SIZE} />
       <span className="visually-hidden">{KIND_NAME[kind]}</span>
     </span>
   );

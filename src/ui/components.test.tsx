@@ -3,14 +3,22 @@
  * roles, selected states and the single Tab stop. Rendered to HTML, without a
  * browser; the arrow-key movement itself is tested in keyboard.test.ts.
  */
+import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { ChangeKind } from "../backend";
 import {
+  ArrowIcon,
   Button,
+  CopyIcon,
+  DotIcon,
   Dropdown,
   IconButton,
   KindBadge,
+  MinusIcon,
+  PlusIcon,
   RefreshIcon,
+  SwapIcon,
   SelectList,
   SideBadge,
   Splitter,
@@ -47,13 +55,40 @@ describe("IconButton", () => {
 });
 
 describe("KindBadge", () => {
-  it("shows the letter and says the full word to screen readers", () => {
-    const markup = html(<KindBadge kind="typeChanged" />);
-    expect(markup).toContain('<span aria-hidden="true">T</span>');
-    expect(markup).toContain('<span class="visually-hidden">type changed</span>');
+  const symbols: [ChangeKind, ReactElement, string][] = [
+    ["added", <PlusIcon size={12} />, "added"],
+    ["deleted", <MinusIcon size={12} />, "deleted"],
+    ["modified", <DotIcon size={12} />, "modified"],
+    ["typeChanged", <SwapIcon size={12} />, "type changed"],
+    ["renamed", <ArrowIcon size={12} />, "renamed"],
+    ["copied", <CopyIcon size={12} />, "copied"],
+  ];
+
+  it.each(symbols)("shows %s as its symbol and says the word to screen readers", (kind, icon, name) => {
+    const markup = html(<KindBadge kind={kind} />);
+    expect(markup).toContain(html(icon));
+    expect(markup).toContain(`<span class="visually-hidden">${name}</span>`);
+    expect(markup).toContain(`title="${name}"`);
   });
 
-  it("uses one colour for M and T, one for R and C", () => {
+  it("gives every kind a different shape", () => {
+    const shapes = symbols.map(([, icon]) => html(icon));
+    expect(new Set(shapes).size).toBe(symbols.length);
+  });
+
+  // "A" already means side A (T137): the only visible content is the symbol.
+  it("shows no letters, only the symbol, hidden from screen readers", () => {
+    for (const [kind, , name] of symbols) {
+      const visible = html(<KindBadge kind={kind} />).replace(
+        `<span class="visually-hidden">${name}</span>`,
+        "",
+      );
+      expect(visible.replace(/<[^>]*>/g, "")).toBe("");
+      expect(visible).toMatch(/<svg[^>]*aria-hidden="true"/);
+    }
+  });
+
+  it("uses one colour for modified and type changed, one for renamed and copied", () => {
     expect(html(<KindBadge kind="typeChanged" />)).toContain("kind-modified");
     expect(html(<KindBadge kind="copied" />)).toContain("kind-renamed");
   });
