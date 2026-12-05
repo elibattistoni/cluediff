@@ -28,6 +28,10 @@ export default defineConfig({
   // Relative URLs: the page works under elibattistoni.github.io/cluediff/
   // now and at the root of cluediff.com later.
   base: "./",
+  // Its own dependency cache, relative to `site/`. The app's dev server
+  // uses node_modules/.vite: sharing it, the server started second
+  // overwrote the other's files, and the app loaded as a blank page.
+  cacheDir: "../node_modules/.vite-site",
   plugins: [contentSecurityPolicy],
   build: {
     outDir: "dist",

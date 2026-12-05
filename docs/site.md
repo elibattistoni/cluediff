@@ -14,6 +14,11 @@ R1.0, when the signed build exists (T270). Notion task: T280.
 | `npx vitest run site` | The site's tests (also part of `npm test`). |
 | `npm run site:favicon` | Remakes `site/public/favicon.ico` from the icon's small drawings. |
 
+The page's dev server can run next to the app's (`npm run dev`, `npm run dev:demo` or
+`npm run tauri dev`): it keeps its own Vite cache in `node_modules/.vite-site`. With one
+shared cache, the server started second rewrote the other's files and the app opened as a
+blank page.
+
 **Deploy:** `.github/workflows/site.yml` builds the page on every pull request that
 touches what it is built from (`site/`, the app's tokens, fonts and icon, the npm files,
 the workflow). On `main` it also deploys it to GitHub Pages, at
