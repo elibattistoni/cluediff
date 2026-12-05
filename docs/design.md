@@ -227,7 +227,8 @@ matters.
   follows a diff's usual order (removed on the left, added on the right) with the
   colour-blind-friendly pair from "Accessibility rules". None of the 10 diff and git
   tools looked at uses two panes as its logo. Since T136 the A/B badges use the same
-  pair, in shades of their own (see "Sides A and B").
+  pair; until T131 they were shades of their own, then the icon took their dark-theme
+  colours (see "Sides A and B").
 - **Second round (T131)**, after a design critique: the icon showed "diff" but nothing
   of "clue", had no focal point, and its colours weren't the app's. Four variants were
   compared on a canvas (the app's colours only; the clue row on the mirrored lines;
@@ -243,9 +244,10 @@ matters.
   also holds up better next to other Dock icons than the old pastel `#FFB38A`.
 - **One light-and-dark icon:** the tile is dark on any desktop; it was checked on a dark
   and a light background.
-- **Grid:** the macOS layout, a 824 px tile on a 1024 px canvas with 100 px of
-  transparent margin; corner radius 185 px. Tauri doesn't add the tile or the margin, so
-  the source has both.
+- **Grid:** the macOS layout, a 824 px tile inset 100 px on a 1024 px canvas; corner
+  radius 185 px. The 8 px border is centred on the tile's edge, so the transparent
+  margin to its outer edge is 96 px. Tauri doesn't add the tile or the margin, so the
+  source has both.
 - **Small sizes:** scaled down, the icon blurs at 16 px (the two panes read as one
   orange-and-blue block); at 32 px both panes, the lines and the clue row are clear. So
   16 and 32 px have **separate drawings** (T131), for the website's browser-tab icon and
@@ -256,10 +258,13 @@ matters.
 
 **Source and generated files:** `src-tauri/icons/app-icon.svg` is the source of the app's
 icon files; `app-icon-32.svg` and `app-icon-16.svg` next to it are the small drawings,
-written by hand (change all three together). For the website: an SVG favicon from the
-32 px drawing (a 16 px browser tab on a Retina screen has 32 pixels), the 16 px drawing
-for a `favicon.ico` or standard screens. Every other file in `src-tauri/icons/` is
-generated from `app-icon.svg` with
+written by hand (change all three together). For the website: one `favicon.ico` holding
+a 16 px image rendered from `app-icon-16.svg` and a 32 px image from `app-icon-32.svg`
+(a 16 px browser tab has 32 pixels on a Retina screen), so the browser picks the drawing
+that fits the screen. No SVG favicon: browsers that support one use it at every pixel
+density, so standard screens would get the 32 px drawing shrunk to 16 px, its lines on
+half pixels. Every other file in `src-tauri/icons/` is generated from `app-icon.svg`
+with
 
 ```sh
 npx tauri icon src-tauri/icons/app-icon.svg
