@@ -133,15 +133,16 @@ figure {
   color: var(--text);
 }
 
-/* The app icon's file has a margin around the tile (100 of 1024 px on each
-   side): show only the 824 px tile, at 28 px. A CSS background, because
-   Vite rewrites a url() outside site/ in dev too, but not an <img> src. */
+/* The app icon's drawing for 32 px, at exactly 32 px: its lines sit on whole
+   pixels, so it stays sharp on 1x and 2x screens (the full icon blurs at this
+   size). A CSS background, because Vite rewrites a url() outside site/ in dev
+   too, but not an <img> src. */
 .brand-icon {
   display: block;
   flex: none;
-  width: 28px;
-  height: 28px;
-  background: url("../src-tauri/icons/app-icon.svg") center / calc(28px * 1024 / 824) no-repeat;
+  width: 32px;
+  height: 32px;
+  background: url("../src-tauri/icons/app-icon-32.svg") center / 32px no-repeat;
 }
 
 .site-nav {
