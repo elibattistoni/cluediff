@@ -1752,6 +1752,8 @@ fn snapshot(view: &View, wt: &Repo, ignored_names: bool) -> Result<Resolved, Str
         &mut rules,
         ignored_names,
     )?;
+    // The rules' copies are no longer needed: deleted in the background.
+    drop(rules);
     for path in &found.files {
         if entries.contains_key(path) {
             continue;

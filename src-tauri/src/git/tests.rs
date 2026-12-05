@@ -5085,6 +5085,27 @@ fn large_repo_cost() {
     }
 }
 
+/// The copies of the ignore rules (one folder per worktree folder) are
+/// deleted in the background once the walk is done, not with the
+/// comparison (at quit, on the main thread). The snapshot's objects stay,
+/// and previews still work.
+#[test]
+fn ignore_rule_copies_go_once_the_walk_is_done() {
+    let s = sample();
+    let compared = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let snapshot = compared.b.snapshot.as_ref().unwrap().path().to_path_buf();
+    let copies = snapshot.join("ignore");
+    let start = Instant::now();
+    while copies.exists() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!copies.exists(), "{} still there", copies.display());
+    assert!(snapshot.join("git").join("objects").is_dir());
+    for file in compared.files() {
+        compared.file_contents(&file.id()).unwrap();
+    }
+}
+
 /// A worktree side's tree is the one `git write-tree` writes for the same
 /// files, in both object formats: names that sort around a folder's
 /// (`a-b`, `a.txt` and `a0` around `a/`), nested folders, an executable
