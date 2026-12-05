@@ -17,6 +17,7 @@ import {
   errorMessage,
   ignoredCutShortNote,
   ignoredOnlyIn,
+  ignoredTooltip,
   sideOptions,
   splitPath,
   visibleText,
@@ -468,13 +469,16 @@ function IgnoredRow({
   bothWorktrees: boolean;
 }) {
   const only = ignoredOnlyIn(sides, bothWorktrees);
+  const tooltip = ignoredTooltip(sides, bothWorktrees);
   return (
     <>
-      <IgnoredBadge label={ignoredLabel(sides, bothWorktrees)} />
-      <span className="file-name ignored-name">{visibleText(name)}</span>
+      <IgnoredBadge label={ignoredLabel(sides, bothWorktrees)} title={tooltip} />
+      <span className="file-name ignored-name" title={tooltip}>
+        {visibleText(name)}
+      </span>
       {only && (
         <span className="tree-side" aria-hidden="true">
-          <SideBadge side={only} />
+          <SideBadge side={only} title={tooltip} />
         </span>
       )}
     </>

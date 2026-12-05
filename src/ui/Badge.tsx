@@ -23,8 +23,12 @@ export const KIND_COLOR: Record<ChangeKind, "added" | "deleted" | "modified" | "
 };
 
 /** The "A" or "B" badge, in the side's own colour (orange A, sky-blue B, as in the app icon). */
-export function SideBadge({ side }: { side: "A" | "B" }) {
-  return <span className={`badge side-badge side-${side.toLowerCase()}`}>{side}</span>;
+export function SideBadge({ side, title }: { side: "A" | "B"; title?: string }) {
+  return (
+    <span className={`badge side-badge side-${side.toLowerCase()}`} title={title}>
+      {side}
+    </span>
+  );
 }
 
 /**
@@ -62,9 +66,9 @@ export function KindBadge({ kind }: { kind: ChangeKind }) {
  * circle in `muted`, never a change colour. `label` is what screen readers
  * hear and the tooltip says (e.g. "ignored in B").
  */
-export function IgnoredBadge({ label }: { label: string }) {
+export function IgnoredBadge({ label, title = label }: { label: string; title?: string }) {
   return (
-    <span className="badge kind-badge ignored-badge" title={label}>
+    <span className="badge kind-badge ignored-badge" title={title}>
       <DashedCircleIcon size={KIND_SYMBOL_SIZE} />
       <span className="visually-hidden">{label}</span>
     </span>

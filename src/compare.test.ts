@@ -9,6 +9,7 @@ import {
   formatSize,
   ignoredCutShortNote,
   ignoredOnlyIn,
+  ignoredTooltip,
   lineEndingNote,
   lineEndings,
   notShownReason,
@@ -296,5 +297,22 @@ describe("ignoredOnlyIn", () => {
 
   it("is nothing with a single worktree side", () => {
     expect(ignoredOnlyIn(["b"], false)).toBeNull();
+  });
+});
+
+describe("ignoredTooltip", () => {
+  const why = "Listed by name only: never opened or compared.";
+
+  it("names the one side ignoring a name, and the other that doesn't", () => {
+    expect(ignoredTooltip(["a"], true)).toBe(`Ignored in A only, not in B. ${why}`);
+    expect(ignoredTooltip(["b"], true)).toBe(`Ignored in B only, not in A. ${why}`);
+  });
+
+  it("names both sides when both ignore it", () => {
+    expect(ignoredTooltip(["a", "b"], true)).toBe(`Ignored in A and B. ${why}`);
+  });
+
+  it("names the worktree side when it is the only one", () => {
+    expect(ignoredTooltip(["b"], false)).toBe(`Ignored in B. ${why}`);
   });
 });

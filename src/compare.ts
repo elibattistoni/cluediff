@@ -312,3 +312,16 @@ export function ignoredOnlyIn(
   if (!bothWorktrees || sides.length !== 1) return null;
   return sides[0] === "a" ? "A" : "B";
 }
+
+/**
+ * The tooltip of an ignored row, on its circle, name and side badge: which
+ * side ignores the name, and why the row doesn't open (Elisa found the
+ * badge alone unclear, 5 Dec 2026).
+ */
+export function ignoredTooltip(sides: readonly ("a" | "b")[], bothWorktrees: boolean): string {
+  const only = ignoredOnlyIn(sides, bothWorktrees);
+  const which = only
+    ? `Ignored in ${only} only, not in ${only === "A" ? "B" : "A"}`
+    : `Ignored in ${sides.map((side) => side.toUpperCase()).join(" and ")}`;
+  return `${which}. Listed by name only: never opened or compared.`;
+}
