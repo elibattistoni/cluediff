@@ -45,7 +45,9 @@ GitHub Pages must be switched on once, with **Settings → Pages → Source: Git
 The site is dark only. `src/styles/tokens.css` switches to dark only when the system is
 dark, so the site can't import it as it is. `site/tokens.css` holds the dark values the
 page uses. `site/tokens.test.ts` fails if any of them differs from the app's dark value. It
-also checks that every text colour reaches 4.5 : 1 on every background it sits on. Values
+also checks that every token `site/site.css` uses is defined, and that the page's text
+colours reach 4.5 : 1 on the backgrounds they sit on, buttons and badges included. The drawn
+app window is left out: it is one image for screen readers, replaced at R1.0. Values
 only the site uses start with `--site-`:
 
 | Token | Value | Use |
@@ -102,8 +104,8 @@ needs no third-party request and no privacy note.
   get smaller, and each fact's key goes above its value.
 - **The app window** is drawn 1174 px wide (the page's width minus its border). Below that
   width its code lines would get cut, so it keeps that width and is scaled down whole
-  (`zoom` steps from 0.88 to 0.27), as the R1.0 screenshot will be.
-- **Checked** in Chrome at 360, 375, 414, 600, 768, 964, 1023, 1024, 1100, 1240 and 1440 px:
+  (`zoom` steps from 0.88 to 0.24), as the R1.0 screenshot will be.
+- **Checked** in Chrome at 320, 360, 375, 414, 600, 768, 964, 1023, 1024, 1100, 1240 and 1440 px:
   the page never scrolls sideways, and neither does the window. Not yet checked on a real
   phone.
 
@@ -114,14 +116,14 @@ needs no third-party request and no privacy note.
   position.
 - The drawn app window is one image (`role="img"`) with a description.
 - Until the signed build exists, the download button is a link without a target, marked
-  `aria-disabled`.
+  `role="link"` and `aria-disabled` (an `<a>` without `href` has no role of its own).
 
 ## Download button
 
 No signed build exists until T270. Until then, both download buttons have the same look but
 are not links. The line under them says "Not released yet: the signed build comes with
 1.0", with a link to the source on GitHub (Elisa's choice, 5 Dec 2026). At launch, each
-button gets an `href` to the signed build, without `aria-disabled`. The line under it
+button gets an `href` to the signed build, without `role` and `aria-disabled`. The line under it
 becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
 
 ## Before launch (R1.0)

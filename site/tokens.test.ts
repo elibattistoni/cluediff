@@ -21,6 +21,7 @@ const app = read("../src/styles/tokens.css");
 const darkStart = app.indexOf("@media (prefers-color-scheme: dark)");
 const appDark = { ...parse(app.slice(0, darkStart)), ...parse(app.slice(darkStart)) };
 const site = parse(read("./tokens.css"));
+const siteCss = read("./site.css");
 
 /** A token's colour as RGB 0–1, following `var(--other)` references. */
 function color(name: string): number[] {
@@ -45,6 +46,13 @@ describe("site tokens", () => {
   it("found the app's dark tokens", () => {
     expect(darkStart).toBeGreaterThan(0);
     expect(Object.keys(site).length).toBeGreaterThan(20);
+  });
+
+  // Otherwise deleting a token from tokens.css would also delete its check.
+  it("every token site.css uses is defined", () => {
+    const defined = new Set([...Object.keys(site), ...Object.keys(parse(siteCss))]);
+    const used = new Set([...siteCss.matchAll(/var\(--([\w-]+)/g)].map(([, name]) => name));
+    expect([...used].filter((name) => !defined.has(name))).toEqual([]);
   });
 
   it.each(Object.keys(site).filter((name) => !name.startsWith("site-")))(
@@ -79,7 +87,14 @@ describe("site tokens", () => {
     }
   });
 
-  it("the download button's label reaches 4.5 : 1", () => {
-    expect(contrast(color("accent-text"), color("accent"))).toBeGreaterThanOrEqual(4.5);
+  // Labels on their own backgrounds: the download button, the navigation's
+  // Download button and the A and B badges.
+  it.each([
+    ["accent-text", "accent"],
+    ["text", "raised"],
+    ["side-a-text", "side-a-bg"],
+    ["side-b-text", "side-b-bg"],
+  ])("--%s on --%s reaches 4.5 : 1", (fg, bg) => {
+    expect(contrast(color(fg), color(bg))).toBeGreaterThanOrEqual(4.5);
   });
 });

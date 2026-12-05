@@ -494,6 +494,13 @@ figure {
   }
 }
 
+/* 320 px phones: 0.27 would leave the window 31 px wider than its frame. */
+@media (max-width: 359px) {
+  .window {
+    zoom: 0.24;
+  }
+}
+
 .window-toolbar {
   display: flex;
   align-items: center;
