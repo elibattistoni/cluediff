@@ -465,7 +465,10 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   (`aria-disabled`, so screen readers read them) but are never selected or opened; no
   hover tint, no hand cursor. Folder counts stay changed files only, and a folder holding
   only ignored names shows no count. When both sides are worktrees, a name only one side
-  ignores has that side's `SideBadge` at the row's end; with one worktree side, none. An
+  ignores has that side's `SideBadge` at the row's end; with one worktree side, none. The
+  circle, the name and the badge share one tooltip (`ignoredTooltip`), e.g. "Ignored in B
+  only, not in A. Listed by name only: never opened or compared.": the badge alone wasn't
+  clear (Elisa, 5 Dec 2026). An
   ignored folder is hidden only behind a folder row that holds changed files; a folder
   row made only of the other side's ignored names leaves it its own row. Ignored rows
   have `aria-disabled` and no `aria-selected` (only selectable rows say it).

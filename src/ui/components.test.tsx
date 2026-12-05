@@ -106,6 +106,11 @@ describe("SideBadge", () => {
   it("has the side's colour class", () => {
     expect(html(<SideBadge side="B" />)).toContain("side-b");
   });
+
+  it("has a tooltip only when given one", () => {
+    expect(html(<SideBadge side="A" title="Ignored in A only" />)).toContain('title="Ignored in A only"');
+    expect(html(<SideBadge side="A" />)).not.toContain("title=");
+  });
 });
 
 describe("Dropdown", () => {
