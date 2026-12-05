@@ -64,8 +64,9 @@ export interface IgnoredNode {
  * each by name (case and accents ignored, numbers in order: `file2` before
  * `file10`). A folder that holds only one folder shows as one row with it,
  * as VS Code's compact folders do (Elisa's choice). An ignored name shown
- * already, as a changed file or as a folder of changed files (the other
- * side tracks it), isn't shown again.
+ * already, as a changed file or as a folder holding changed files (the
+ * other side tracks it), isn't shown again. An ignored folder whose path
+ * holds only ignored names of the other side keeps its own row.
  */
 export function buildTree(
   files: readonly ChangedFile[],
@@ -149,9 +150,10 @@ export function buildTree(
     const fileNodes: FileNode[] = draft.files
       .map((file): FileNode => ({ type: "file", key: `f:${file.id}`, file }))
       .sort((x, y) => compareNames(fileName(x.file), fileName(y.file)) || compareIds(x, y));
+    // An ignored folder that also holds changed files has its folder row already.
+    const shown = new Set(folders.filter((f) => f.fileCount > 0).map((f) => f.paths[0]));
     const ignoredNodes = [...draft.ignored.values()]
-      // An ignored folder that also holds changed files has its folder row already.
-      .filter((node) => !(node.folder && draft.folders.has(node.name.slice(0, -1))))
+      .filter((node) => !(node.folder && shown.has(node.path.slice(0, -1))))
       .sort((x, y) => Number(y.folder) - Number(x.folder) || compareNames(x.name, y.name));
     return [...folders, ...fileNodes, ...ignoredNodes];
   };

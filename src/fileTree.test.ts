@@ -156,6 +156,15 @@ describe("buildTree with ignored names", () => {
     expect(outline(tree)).toEqual(["build/ (1)", "  keep.txt", "only.log", "~ other.log [b]"]);
   });
 
+  it("keeps an ignored folder's row when its path holds only the other side's ignored names", () => {
+    // A ignores `build/`; B ignores only `build/debug.log` in it.
+    const tree = buildTree([], { a: ["build/"], b: ["build/debug.log"] });
+    expect(outline(tree)).toEqual(["build/ (0)", "  ~ debug.log [b]", "~ build/ [a]"]);
+    // Below a merged chain too: `x/y` holds a changed file, `x/` is ignored on A.
+    const merged = buildTree([file("x/y/z.ts")], { a: ["x/"], b: [] });
+    expect(outline(merged)).toEqual(["x/y/ (1)", "  z.ts"]);
+  });
+
   it("doesn't merge a folder that also holds ignored names", () => {
     const tree = buildTree([file("a/b/c.ts")], { a: [], b: ["a/out.o"] });
     expect(outline(tree)).toEqual(["a/ (1)", "  b/ (1)", "    c.ts", "  ~ out.o [b]"]);
