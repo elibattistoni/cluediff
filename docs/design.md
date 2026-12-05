@@ -465,10 +465,16 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   (`aria-disabled`, so screen readers read them) but are never selected or opened; no
   hover tint, no hand cursor. Folder counts stay changed files only, and a folder holding
   only ignored names shows no count. When both sides are worktrees, a name only one side
-  ignores has that side's `SideBadge` at the row's end; with one worktree side, none.
-- **Cut short** (Elisa's choice): past the backend's limit (10,000 names or 1 MiB per
-  side), a notice above the tree, like "Not compared": "Ignored names cut short in B:
-  showing the first 10,000."
+  ignores has that side's `SideBadge` at the row's end; with one worktree side, none. An
+  ignored folder is hidden only behind a folder row that holds changed files; a folder
+  row made only of the other side's ignored names leaves it its own row. Ignored rows
+  have `aria-disabled` and no `aria-selected` (only selectable rows say it).
+- **Cut short** (Elisa's choice): a notice above the tree, like "Not compared". Past the
+  backend's size limit (10,000 names or 1 MiB per side): "Ignored names cut short in B:
+  showing the first 10,000." When an ignored folder that holds tracked files had too many
+  entries to list (the names kept aren't the first ones; Codex review of PR #40): "Ignored
+  names cut short in B: a folder with tracked files had too many entries to list them
+  all."
 - **Next (PR 3 of T180):** the two-part switch **Changed | All** in the same row.
 
 ## Not decided here

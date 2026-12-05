@@ -624,11 +624,14 @@ Decisions:
   `.gitignore` files and the user's excludes file, for their rules. The same path can still
   be a change when the other side tracks it (e.g. a deleted file), with that side's
   content. **Size limit** (`IgnoredLimits` in `git.rs`): each worktree side keeps at most
-  10,000 names and 1 MiB of labels, the first ones in git's order, and the walk through
-  ignored folders that hold tracked files (done only for names) stops after 100,000
-  entries; the reply's `ignoredCutShort` says per side whether the list was cut. The limit
-  applies after grouping, so a folder of 100,000 ignored `*.log` files is still one name
-  (`logs/`), and the labels are made inside the comparison's request, under its deadline.
+  10,000 names and 1 MiB of labels, the first ones in git's order. The limit applies after
+  grouping, so a folder of 100,000 ignored `*.log` files is still one name (`logs/`): the
+  main walk visits those entries for the comparison anyway, so it has no limit of its
+  own. The extra walk through ignored folders that hold tracked files (done only for
+  names) stops after visiting 100,000 entries, tracked ones included, so it can't use up
+  the request's deadline; then the names kept aren't the first ones. The reply's
+  `ignoredCutShort` says per side whether and why the list was cut (`limit` or `walk`,
+  else `null`). The labels are made inside the comparison's request, under its deadline.
   The Files tab's **Ignored** toggle asks for them (off on every repository opened).
 - **A worktree file is read only if it is tracked, or untracked and not ignored,**
   only under its own name, never through a symlink (at the end of the path or in a
@@ -731,6 +734,8 @@ The git core is a prototype:
   show as one folder row: `a` followed by the byte FF (not UTF-8, shown as `\xFF`; a
   commit made on any system can hold such a name) and a folder really named `a\xFF`.
   The files stay apart (each opens its own diff); only their folder row is shared.
+  Ignored names are labels only, so two of them with matching labels share one row too,
+  and an ignored name whose label matches a changed file's isn't shown.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,
