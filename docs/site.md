@@ -44,6 +44,11 @@ cluediff.com is registered at Namecheap and points to GitHub Pages since 5 Dec 2
   in the repo: a site deployed by GitHub Actions takes the domain from the settings.
 - `www.cluediff.com` and the old https://elibattistoni.github.io/cluediff/ redirect to
   https://cluediff.com.
+- **No email** on the domain: Mail Settings on "No Email Service" (Namecheap's email
+  forwarding was on, unused). Two TXT records stop others sending mail in its name:
+  `v=spf1 -all` on `@` (no server may send as cluediff.com) and
+  `v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s` on `_dmarc` (receivers reject what
+  fails). Remove both if the domain ever gets email.
 
 ## Stack
 
