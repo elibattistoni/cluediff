@@ -14,7 +14,8 @@ on:
       - src/styles/tokens.css
       - src/styles/fonts.css
       - src/assets/fonts/**
-      - src-tauri/icons/app-icon.svg
+      - src-tauri/icons/app-icon-16.svg
+      - src-tauri/icons/app-icon-32.svg
       - package.json
       - package-lock.json
       - .github/workflows/site.yml
@@ -25,7 +26,8 @@ on:
       - src/styles/tokens.css
       - src/styles/fonts.css
       - src/assets/fonts/**
-      - src-tauri/icons/app-icon.svg
+      - src-tauri/icons/app-icon-16.svg
+      - src-tauri/icons/app-icon-32.svg
       - package.json
       - package-lock.json
       - .github/workflows/site.yml
