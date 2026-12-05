@@ -1,7 +1,8 @@
 # The product page (cluediff.com)
 
 A one-page site that explains ClueDiff and offers the download. Its code is in `site/`.
-It is built now and published on GitHub Pages as a preview. cluediff.com points to it from
+It is published on GitHub Pages at https://cluediff.com since 5 Dec 2026 (T282), still as a
+preview: it says the app isn't released yet and asks search engines not to index it until
 R1.0, when the signed build exists (T270). Notion task: T280.
 
 ## Run, build, deploy
@@ -21,12 +22,33 @@ blank page.
 
 **Deploy:** `.github/workflows/site.yml` builds the page on every pull request that
 touches what it is built from (`site/`, the app's tokens, fonts and icon, the npm files,
-the workflow). On `main` it also deploys it to GitHub Pages, at
-https://elibattistoni.github.io/cluediff/. The deploy job alone has the Pages rights.
+the workflow). On `main` it also deploys it to GitHub Pages, at https://cluediff.com
+(see "Domain"). The deploy job alone has the Pages rights.
 `ci.yml` (the app's tests) skips changes that touch only `site/`. That is safe while `main`
 requires no status checks: a required check that is skipped blocks the merge.
 
 GitHub Pages must be switched on once, with **Settings → Pages → Source: GitHub Actions**.
+
+## Domain
+
+cluediff.com is registered at Namecheap and points to GitHub Pages since 5 Dec 2026 (T282):
+
+- **Verified** for GitHub Pages in Elisa's account settings (github.com/settings/pages),
+  with a `_github-pages-challenge-elibattistoni` TXT record. Only this account can then
+  use the domain on GitHub Pages, so nobody else can take it over. Keep that record.
+- **DNS at Namecheap** (Advanced DNS → Host Records): four `A` records for `@` with GitHub
+  Pages' addresses `185.199.108.153` to `185.199.111.153`, and a `CNAME` for `www` to
+  `elibattistoni.github.io.`. Namecheap's parking records were removed.
+- **Repo settings → Pages:** custom domain `cluediff.com`, **Enforce HTTPS** on (GitHub's
+  certificate covers cluediff.com and www.cluediff.com and renews itself). No `CNAME` file
+  in the repo: a site deployed by GitHub Actions takes the domain from the settings.
+- `www.cluediff.com` and the old https://elibattistoni.github.io/cluediff/ redirect to
+  https://cluediff.com.
+- **No email** on the domain: Mail Settings on "No Email Service" (Namecheap's email
+  forwarding was on, unused). Two TXT records stop others sending mail in its name:
+  `v=spf1 -all` on `@` (no server may send as cluediff.com) and
+  `v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s` on `_dmarc` (receivers reject what
+  fails). Remove both if the domain ever gets email.
 
 ## Stack
 
@@ -35,8 +57,8 @@ GitHub Pages must be switched on once, with **Settings → Pages → Source: Git
   use the app's files from one source: `src/styles/fonts.css` with the bundled Geist and
   Geist Mono, and `src-tauri/icons/app-icon-32.svg` for the logo. The build gives these
   files hashed names. Config: `site/vite.config.ts`, run with `vite site`.
-- **Relative URLs** (`base: "./"`), so the same build works under `/cluediff/` on GitHub
-  Pages and at the root of cluediff.com.
+- **Relative URLs** (`base: "./"`), so the same build works at the root of cluediff.com
+  and under any sub-path (e.g. `site:preview`, or `/cluediff/` before the domain).
 - **No third-party requests.** Fonts and icon are served by the site itself, so there are
   no cookies and no cookie banner. The build adds a Content Security Policy meta tag that
   allows only the page's own styles, fonts and images, and no scripts. It is added only to
@@ -154,8 +176,7 @@ becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
 ## Before launch (R1.0)
 
 - **Remove** `<meta name="robots" content="noindex, nofollow">` from `site/index.html`.
-  Add the custom domain cluediff.com (registered at Namecheap): a `CNAME` in the Pages
-  settings, and DNS at Namecheap. Not before R1.0.
+  The domain is already set up (see "Domain").
 - **Download target and size line**, see "Download button".
 - **Facts to verify:**
   - "Works offline. Your code stays on your Mac.": check that the R1.0 app makes no

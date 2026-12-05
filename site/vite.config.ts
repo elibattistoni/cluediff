@@ -25,8 +25,8 @@ const contentSecurityPolicy: Plugin = {
 };
 
 export default defineConfig({
-  // Relative URLs: the page works under elibattistoni.github.io/cluediff/
-  // now and at the root of cluediff.com later.
+  // Relative URLs: the page works at the root of cluediff.com and under a
+  // sub-path too (site:preview, or elibattistoni.github.io/cluediff/ before).
   base: "./",
   // Its own dependency cache, relative to `site/`. The app's dev server
   // uses node_modules/.vite: sharing it, the server started second
