@@ -25,7 +25,10 @@ let pngs;
 try {
   pngs = sizes.map((size) => {
     const svg = join(root, "src-tauri", "icons", `app-icon-${size}.svg`);
-    execFileSync(tauri, ["icon", svg, "--output", tmp, "--png", String(size)], { stdio: "ignore" });
+    execFileSync(tauri, ["icon", svg, "--output", tmp, "--png", String(size)], {
+      // Quiet on success, but show Tauri's own error (e.g. where an SVG fails to parse).
+      stdio: ["ignore", "ignore", "inherit"],
+    });
     return readFileSync(join(tmp, `${size}x${size}.png`));
   });
 } finally {
