@@ -55,7 +55,12 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 In the app: **Open repository…** picks a folder (any worktree of the repository). A
 defaults to the `main` branch (else `master`) and B to the worktree you opened, with its
 uncommitted and untracked files; both dropdowns also list the other worktrees and the
-local and remote branches. Pick a file on the left to see A and B side by side.
+local and remote branches. Pick a file in the **Files** tree on the left to see A and B
+side by side: changed files grouped by folder (a folder holding only one folder shares its
+row, e.g. `src-tauri/src`), each folder with its file count. Click a folder, or use
+Left/Right, to close and open it; Up/Down move through the rows and open each file. Drag
+the panel's right edge to widen it (200 px to half the window; remembered); double-click
+it or press Enter on it for the default 272 px.
 **Refresh** reloads the branches, the file list and the open diff. **Wrap lines** wraps
 long lines instead of scrolling each side sideways; the app remembers the choice. Drag
 the line between A and B to give one side more room (or focus it with Tab and use the
@@ -154,6 +159,7 @@ after the wait. The reftable test also checks which git commands ran (`GIT_CALLS
 src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
   DiffView.tsx        Side-by-side diff (CodeMirror merge view)
+  fileTree.ts         Files tab: changed files as a folder tree (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, SelectList…), see docs/design.md
   styles/             Design tokens, fonts and page defaults
@@ -651,6 +657,10 @@ specified in [docs/design.md](docs/design.md). New UI follows it.
 The git core is a prototype:
 
 - Each comparison hashes the whole worktree, so large worktrees are slow.
+- The Files tree groups files by their display label, so two folders whose labels match
+  show as one folder row: `a` followed by the byte FF (not UTF-8, shown as `\xFF`; a
+  commit made on any system can hold such a name) and a folder really named `a\xFF`.
+  The files stay apart (each opens its own diff); only their folder row is shared.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,

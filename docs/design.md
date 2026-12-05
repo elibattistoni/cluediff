@@ -388,6 +388,40 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
 - **Stacking:** CodeMirror's gutters use `z-index: 200`, so the diff area is
   `isolation: isolate` and menus sit at `z-index: 300`.
 
+## In code (T180, Files tab)
+
+Elisa's choices of 5 Dec 2026 (Notion T180):
+
+- **No icon column yet:** the Files, History and PRs column comes with T190 (History);
+  one icon alone looks like a stray button. The panel's header says "Files" with the
+  count of changed files.
+- **Folder tree** (`src/fileTree.ts`, drawn by `Tree` in `src/ui/Tree.tsx`): folders
+  first, then files, by name (case ignored, numbers by value). A folder that holds only
+  one folder shares its row (`src-tauri/src/git`), like VS Code's compact folders. Rows
+  are the list's 32 px rows, indented 16 px per level; a folder has a 12 px chevron
+  (down when open, right when closed) and its file count in `muted` at the end. A file
+  inside sits under its folder's name. Every folder starts open; closed ones are
+  remembered by path until another repository is opened. A merged row is closed when
+  any folder it stands for is (closed before a Refresh merged it), and opening it opens
+  them all; closing it remembers its last folder, so its files stay hidden if a Refresh
+  splits the row. The first file in tree order is selected by default.
+- **Keyboard:** a WAI-ARIA tree, one Tab stop (`src/ui/treeState.ts`, tested). Up/Down,
+  Home and End move, and select a file as they reach it, like the list did; Right opens
+  a folder or goes into it, Left closes it or goes to the folder above; Enter and Space
+  select a file or open and close a folder. Tab into the tree lands on the selected
+  file when it is shown, else on the first row; the row last focused is forgotten when
+  the focus leaves. Rows are flat with `aria-level`, `aria-setsize` and `aria-posinset`
+  (as VS Code's tree), not nested in `group`s (Codex review of PR #37: declined, one
+  list keeps the keyboard simple; to check with VoiceOver).
+- **No redraw while resizing:** the file list is memoized with stable handlers, so a
+  drag of the panel's edge redraws no row (measured: 34 row draws before, 0 after, for
+  a 2-step drag of 17 rows in the demo).
+- **Resizable panel:** the T135 `Splitter` on the panel's right edge, from 200 px to
+  half the window, remembered across restarts; Enter or a double-click puts it back to
+  272 px. The panel's border is the splitter's line (border-box), so the edge stays 1 px.
+- **Next (PR 2 and 3 of T180):** a second header row with a two-part switch
+  **Changed | All** and a toggle **Ignored** (eye icon, tooltip "Show ignored files").
+
 ## Not decided here
 
 - Navigation beyond the comparison screen: R0.4.
