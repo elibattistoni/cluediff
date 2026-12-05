@@ -76,6 +76,11 @@ figure {
   color: var(--muted);
 }
 
+/* A name that must not break at its hyphens. */
+.nowrap {
+  white-space: nowrap;
+}
+
 /* Outline icons drawn with lines (24 × 24 grid). */
 .icon {
   flex: none;
@@ -339,11 +344,16 @@ figure {
   letter-spacing: -0.01em;
 }
 
-.content h3 + p {
-  margin-top: 6px;
+.content h3 + p,
+.note {
   font-size: 16px;
   line-height: 26px;
   color: var(--site-text-soft);
+  text-wrap: pretty;
+}
+
+.content h3 + p {
+  margin-top: 6px;
 }
 
 /* Changed words: the stronger tint, as in the app. */
@@ -776,6 +786,7 @@ figure {
   flex: 1 1 0;
   min-width: 0;
   margin: 0;
+  text-wrap: pretty;
   font-size: 18px;
   line-height: 28px;
 }
@@ -784,6 +795,10 @@ figure {
 
 .coming-next {
   padding: 14px 0;
+}
+
+.line-note {
+  --lh: 26px;
 }
 
 /* ---------- Download ---------- */

@@ -72,21 +72,26 @@ runs between them down the page. Top to bottom:
 6. **The comparison screen:** the app window, full width (a drawn mock, see "Before
    launch").
 7. **The facts:** four added lines on the right side only, each with a key in monospace:
-   offline, source, requires, price. Left: filler. Every row of the page keeps the two sides
+   offline, source, requires, price ("The diff viewer is free, forever.", T255). Left: filler. Every row of the page keeps the two sides
    (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
-8. **Coming next:** Ask why and Pull requests, also on the right side only.
+8. **Coming next:** Ask why and Pull requests, also on the right side only. Pull requests
+   says "Part of Pro, a one-time purchase." Line 33 is the demand test for Pro: "Pro is
+   coming. Watch releases on GitHub to hear first.", linking to the repo's releases.
 9. **Download:** "Merge and hope." on the left; "Read, then merge." and the button on the
    right.
 10. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
     (Elisa's line).
 11. **Footer:** copyright, licence, source link.
 
-Line numbers jump between sections (1–3, 12–14, 21–24, 31–32, 40–41), like the hunks of
+Line numbers jump between sections (1–3, 12–14, 21–24, 31–33, 40–41), like the hunks of
 a real diff.
 
 **Wording rules** (from the copy review): Ask why says "ask an agent why it changed", never
 "the agent that changed it", because the first version asks a fresh agent. Use "Coming
-next", never a version number.
+next", never a version number. Pricing (T255): "free, forever" promises the diff viewer,
+not everything in 1.0. Until R2.0 the page shows no price for Pro; at most it says Pro is a
+one-time purchase, never a subscription. No email form for Pro: the GitHub releases link
+needs no third-party request and no privacy note.
 
 ### Narrow screens
 
@@ -125,7 +130,6 @@ becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
   Add the custom domain cluediff.com (registered at Namecheap): a `CNAME` in the Pages
   settings, and DNS at Namecheap. Not before R1.0.
 - **Download target and size line**, see "Download button".
-- **Price line** in "The facts" is a visible placeholder until the pricing decision (T255).
 - **Facts to verify:**
   - "Works offline. Your code stays on your Mac.": check that the R1.0 app makes no
     network request at all, an update check included.
