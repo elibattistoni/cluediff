@@ -1,6 +1,16 @@
-import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createBackend } from "./backend";
-import type { ChangedFile, ChangedFiles, PickedRepo, Side } from "./backend";
+import type { ChangedFile, ChangedFiles, PickedRepo } from "./backend";
 import {
   type SideOption,
   defaultSides,
@@ -10,7 +20,7 @@ import {
   visibleText,
 } from "./compare";
 import { DiffView } from "./DiffView";
-import { type TreeRow, buildTree, firstFile, visibleRows } from "./fileTree";
+import { type FolderNode, type TreeRow, buildTree, firstFile, toggleClosed, visibleRows } from "./fileTree";
 import {
   ArrowIcon,
   BranchIcon,
@@ -107,13 +117,14 @@ function App() {
   const comparison = files.status === "ok" ? files.data.comparison : null;
   // The chosen file, else the tree's first one (also after a refresh removed it).
   const selected = fileList.find((f) => f.id === chosenFile) ?? firstFile(tree);
-  const toggleFolder = (path: string, open: boolean) =>
-    setClosed((before) => {
-      const after = new Set(before);
-      if (open) after.delete(path);
-      else after.add(path);
-      return after;
-    });
+  const rows = useMemo(() => visibleRows(tree, closed), [tree, closed]);
+  // Stable handlers, so the memoized file list doesn't draw again while the
+  // panel is dragged wider (only the width changes then).
+  const toggleFolder = useCallback(
+    (folder: FolderNode, open: boolean) => setClosed((before) => toggleClosed(before, folder, open)),
+    [],
+  );
+  const selectFile = useCallback((file: ChangedFile) => setChosenFile(file.id), []);
 
   const sidebar = useSidebarWidth();
 
@@ -203,11 +214,11 @@ function App() {
             </h2>
             <FileList
               state={files}
-              rows={visibleRows(tree, closed)}
+              rows={rows}
               selected={selected}
-              sides={a && b ? [a, b] : null}
+              hasSides={Boolean(a && b)}
               repoStatus={repoInfo.status}
-              onSelect={(f) => setChosenFile(f.id)}
+              onSelect={selectFile}
               onToggle={toggleFolder}
             />
           </aside>
@@ -306,11 +317,12 @@ function SidePicker({
   );
 }
 
-function FileList({
+/** Memoized: its props stay the same while the panel is resized. */
+const FileList = memo(function FileList({
   state,
   rows,
   selected,
-  sides,
+  hasSides,
   repoStatus,
   onSelect,
   onToggle,
@@ -319,16 +331,17 @@ function FileList({
   /** The folder tree's shown rows (see `visibleRows`). */
   rows: TreeRow[];
   selected: ChangedFile | undefined;
-  sides: [Side, Side] | null;
+  /** A and B are both chosen. */
+  hasSides: boolean;
   /** Loading the branches and worktrees; an error is shown above. */
   repoStatus: AsyncState<unknown>["status"];
   onSelect: (file: ChangedFile) => void;
-  /** A folder is opened or closed, by path. */
-  onToggle: (path: string, open: boolean) => void;
+  /** A folder is opened or closed. */
+  onToggle: (folder: FolderNode, open: boolean) => void;
 }) {
   if (repoStatus === "loading") return <p className="muted pad">Loading branches and worktrees…</p>;
   if (repoStatus === "error") return null;
-  if (!sides) return <p className="muted pad">Choose A and B.</p>;
+  if (!hasSides) return <p className="muted pad">Choose A and B.</p>;
   if (state.status === "loading" || state.status === "idle") {
     return <p className="muted pad">Comparing…</p>;
   }
@@ -363,7 +376,7 @@ function FileList({
         rows={rows}
         selectedKey={selected && `f:${selected.id}`}
         onSelect={(row) => row.node.type === "file" && onSelect(row.node.file)}
-        onToggle={(row, open) => row.node.type === "folder" && onToggle(row.node.path, open)}
+        onToggle={(row, open) => row.node.type === "folder" && onToggle(row.node, open)}
         rowTitle={(row) =>
           row.node.type === "folder"
             ? visibleText(row.node.path)
@@ -391,7 +404,7 @@ function FileList({
       />
     </>
   );
-}
+});
 
 /**
  * Paths left out of the comparison: untracked folders that hold a `.git`
