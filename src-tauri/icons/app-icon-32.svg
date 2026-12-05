@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- ClueDiff small icon for 32 px (T131), e.g. a browser tab on a Retina screen. A separate drawing
+       of app-icon.svg: no transparent margin, lines on whole pixels. See docs/design.md, "App icon". -->
+  <rect width="32" height="32" rx="7" fill="#10131A"/>
+  <rect x="3" y="5" width="12" height="22" rx="2.5" fill="#FF8A2A"/>
+  <rect x="17" y="5" width="12" height="22" rx="2.5" fill="#85D8FF"/>
+  <g fill="#10131A">
+    <rect x="5" y="9" width="8" height="2" rx="1"/>
+    <rect x="5" y="15" width="6" height="2" rx="1"/>
+    <rect x="5" y="21" width="7" height="2" rx="1"/>
+    <rect x="19" y="9" width="8" height="2" rx="1"/>
+    <rect x="19" y="21" width="6" height="2" rx="1"/>
+  </g>
+  <!-- The clue row, as in app-icon.svg. -->
+  <rect x="17" y="13" width="12" height="6" fill="#0F2F45"/>
+  <rect x="19" y="15" width="7" height="2" rx="1" fill="#85D8FF"/>
+</svg>
