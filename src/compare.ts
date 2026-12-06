@@ -11,7 +11,8 @@ export interface SideOption {
   /** Unique key, used as the `<option>` value. */
   key: string;
   label: string;
-  group: "Worktrees" | "Local branches" | "Remote branches";
+  /** "Commits": a commit clicked in the History tab, or its parent. */
+  group: "Commits" | "Worktrees" | "Local branches" | "Remote branches";
   side: Side;
   /**
    * Short words shown next to the label in the menu: "opened" (the worktree
