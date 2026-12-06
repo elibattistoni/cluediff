@@ -657,8 +657,15 @@ Decisions:
   entries per folder (then `cutShort`); 50,000 entries and 16 MiB of JSON per call,
   counted as JSON writes it (each listing's echoed id, then each entry's id and label: a
   deep folder's paths are long), past which the remaining folders come back `later`,
-  unlisted, and the page asks for them again (a call always lists its first folder, cut
-  short if it alone passes 16 MiB); 500,000 folders in B. B's folders are listed once per
+  unlisted, and the page asks for them again (a call always lists its first folder, with
+  the bytes it would have alone, so the other folders' ids never cut it short: the
+  answer can then pass 16 MiB by those ids); 500,000 folders in B. The page builds each
+  call within both limits on ids (in UTF-8 bytes); a folder whose id alone passes 1 MiB
+  is never asked for. Each entry's least cost (two bytes per byte of its path) is checked
+  before its path is built, so a huge name or a deep folder never costs more memory than
+  the budget, and changed files are matched by folder and name. Once a call has no
+  entries left, the folders after it wait unread. A preview's id may be at most 16 MiB,
+  and a refusal repeats only its first 200 characters. B's folders are listed once per
   comparison (`git ls-tree -r -d`). Each call then asks git for the sizes of the trees it
   needs (`git cat-file --batch-check`) and reads them in groups of at most 32 MiB (`git
   cat-file --batch`, whose answer is limited to that much), only while it can still
@@ -667,8 +674,10 @@ Decisions:
   kept trees asks for a Refresh. The page makes one call at a time per comparison, so
   open folders never fill the backend's request workers. Measured on a generated repository of
   65,000 files in 5,000 folders plus a folder of 10,000 files (release build, M3,
-  `browse_cost`): first call 39 ms, then about 10 ms; the 10,000-file folder 11 ms
-  (603 KiB of JSON); 200 folders in one call 20 ms; one unchanged file 67 ms.
+  `browse_cost`): first call 59 ms, then about 38 ms; the 10,000-file folder 39 ms
+  (603 KiB of JSON); 200 folders in one call 39 ms; one unchanged file 77 ms. About
+  28 ms of each call is the extra `git cat-file --batch-check` that reads the trees'
+  sizes first (about 10 ms per call without it).
 - **A worktree file is read only if it is tracked, or untracked and not ignored,**
   only under its own name, never through a symlink (at the end of the path or in a
   parent folder), and never from a FIFO or device. "Its own name": every part of the
