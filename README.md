@@ -698,8 +698,9 @@ Decisions:
   `..` (an index file can hold `a/`, `a//b` or `a/./b`, which a path would turn into
   another file). Every disk access (metadata, listings, reads) then uses the spelling the
   folder lists, never git's, so the file system never resolves a name to another file.
-  ClueDiff opens the worktree folder once and every folder and file below it relative
-  to a folder it already holds open, without following a link
+  ClueDiff opens the worktree folder once, one part at a time from the top of its disk
+  (a folder above it swapped for a link since fails too), and every folder and file
+  below it relative to a folder it already holds open, without following a link
   (`src-tauri/src/git/disk.rs`): a part that is a link at that moment fails instead of
   being followed, even if it was a real folder a moment before. On Unix that is `openat`
   with `O_NOFOLLOW` and `O_NONBLOCK`, so nothing that opens can block. On Windows (no
@@ -711,7 +712,10 @@ Decisions:
   deleting, so the agent is never blocked. A folder that can't be listed is an error,
   not a folder of deleted files. On Windows a name ending in a dot or space, or naming a
   device (`CON`, `nul.txt`, `COM1`), is never opened: Windows would open another file or
-  the device; nor is a name with `:`, which names a hidden stream of a file. Every file
+  the device; nor is a name with `:`, which names a hidden stream of a file. A name
+  shaped like an 8.3 short name (`ABCDEF~1.TXT`) counts as not there when the entry it
+  opens has another long name: an agent can make it another file's short name after the
+  listing. A network or drive error is an error, not a missing file. Every file
   read is checked, on its open handle, to be the one listed before (same disk and file
   id; on Windows the volume serial number and file id), since an agent may be changing
   files while ClueDiff reads. A hard link is no symlink: a worktree file can be another
@@ -719,7 +723,8 @@ Decisions:
   symlink with more than one name is never read, even if it gains the second name after it was listed: a
   tracked one keeps the content the index has, an untracked one is left out, and the
   page names both under "Not compared". A symlink is checked again after its target is
-  read: still the one listed, with one name. Git metadata ClueDiff reads (index, `HEAD`,
+  read: still the one listed, with one name; on Windows the target is read from a
+  handle checked first to be that link. Git metadata ClueDiff reads (index, `HEAD`,
   refs, config, `info/exclude`, `.git` and `commondir` pointers, worktree records) with
   more than one name fails the comparison (on Unix; on Windows, see "Still open" in the
   view's point): git never leaves one so, and an agent can write in a main worktree's
@@ -836,8 +841,8 @@ The git core is a prototype:
   than one name (hard links), e.g. one a tool shares between folders to save space.
 - The hard-link check is a check, not isolation: an agent that removes and adds a link
   at exactly the right moments, in a race it may win now and then, can still get a file
-  outside the worktree read, or (swapping a symlink out and back between the two checks)
-  the target of a symlink outside it. On Linux the default `fs.protected_hardlinks` already stops
+  outside the worktree read, or (on Unix, swapping a symlink out and back between the two
+  checks) the target of a symlink outside it. On Linux the default `fs.protected_hardlinks` already stops
   hard links to files the agent can't read or write itself; macOS has no such guard.
   Strict isolation needs a sandbox that stops the agent from hard-linking files from
   outside its worktree.
