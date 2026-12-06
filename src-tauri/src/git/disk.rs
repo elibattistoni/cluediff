@@ -73,12 +73,15 @@ struct FileId {
 }
 
 /// Which file an entry is on Windows: the volume's serial number and the
-/// file's id on it (128 bits: ReFS ids don't fit in 64).
+/// file's id on it (128 bits: ReFS ids don't fit in 64). `legacy` marks
+/// the 64-bit ids of a file system without the 128-bit query (FAT), so the
+/// two kinds never compare equal.
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileId {
     volume: u64,
     file: [u8; 16],
+    legacy: bool,
 }
 
 /// An open folder: a descriptor on Unix, a handle on Windows.
@@ -121,12 +124,16 @@ pub(super) struct OpenWorktree {
 }
 
 impl OpenWorktree {
-    /// Opens the worktree folder `root` (canonical).
+    /// Opens the worktree folder `root` (canonical, so free of links when it
+    /// was checked) one part at a time from the top of its disk, each part
+    /// relative to the one above and without following a link: a folder
+    /// above the worktree that an agent swaps for a link since fails instead
+    /// of leading elsewhere (`sys::open_worktree`).
     pub(super) fn open(root: &Path) -> Result<Self, String> {
         let fail = |e: io::Error| format!("can't open worktree {}: {e}", root.display());
         Ok(Self {
             root: root.to_path_buf(),
-            fd: sys::open_root(root).map_err(fail)?,
+            fd: sys::open_worktree(root).map_err(fail)?,
             open: Vec::new(),
         })
     }
@@ -189,12 +196,13 @@ impl OpenWorktree {
 
     /// The target of the symlink at `path`, only if it is still the
     /// symlink `checked` describes (with one name) after it was read; else a
-    /// "changed" error. The name is resolved twice, so an agent that swaps
-    /// it for another symlink and back in between can still win (see the
-    /// README's known limits); one swap is caught.
+    /// "changed" error. On Unix the name is resolved twice, so an agent that
+    /// swaps it for another symlink and back in between can still win (see
+    /// the README's known limits); one swap is caught. On Windows the target
+    /// is read from a handle that is checked to be that very link first.
     pub(super) fn read_link(&mut self, path: &Path, checked: &Stat) -> Result<PathBuf, String> {
         super::request::check()?;
-        let target = self.read_link_once(path)?;
+        let target = self.read_link_once(path, checked)?;
         let again = self.stat(path)?;
         let same = again.is_some_and(|now| {
             now.kind == Kind::Symlink && now.links == 1 && now.same_file(checked)
@@ -205,7 +213,7 @@ impl OpenWorktree {
         Ok(target)
     }
 
-    fn read_link_once(&mut self, path: &Path) -> Result<PathBuf, String> {
+    fn read_link_once(&mut self, path: &Path, checked: &Stat) -> Result<PathBuf, String> {
         let shown = self.root.join(path);
         let fail = |e: io::Error| format!("{}: {e}", shown.display());
         let (dir, name) = split(path).ok_or_else(|| fail(io::ErrorKind::NotFound.into()))?;
@@ -213,9 +221,11 @@ impl OpenWorktree {
             .folder(dir)
             .map_err(fail)?
             .ok_or_else(|| fail(io::ErrorKind::NotFound.into()))?;
-        sys::read_link_at(folder, name)
-            .map(PathBuf::from)
-            .map_err(fail)
+        match sys::read_link_at(folder, name, checked) {
+            Ok(Some(target)) => Ok(PathBuf::from(target)),
+            Ok(None) => Err(changed(&shown)),
+            Err(e) => Err(fail(e)),
+        }
     }
 
     /// The regular file at `path`, opened, only if it is still the file
@@ -697,24 +707,36 @@ fn split(path: &Path) -> Option<(&Path, &std::ffi::OsStr)> {
 /// Nothing there, or a part of the path isn't a folder (or, opened without
 /// following a link, is a symlink or junction): as if the path didn't exist.
 fn is_gone(e: &io::Error) -> bool {
-    if matches!(
-        e.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    ) {
-        return true;
-    }
     #[cfg(unix)]
     {
-        // A symlink opened with `O_NOFOLLOW` (FreeBSD: `EMLINK`).
         matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ) || matches!(
+            // A symlink opened with `O_NOFOLLOW` (FreeBSD: `EMLINK`).
             e.raw_os_error(),
             Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK)
         )
     }
+    // Only the codes for these cases: a drive or network share that stops
+    // answering (`ERROR_BAD_NETPATH`, which std also calls `NotFound`) is an
+    // error, not a folder of deleted files.
     #[cfg(windows)]
     {
-        // A link opened as itself and refused (see `sys::folder_only`).
-        e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_STOPPED_ON_SYMLINK as i32)
+        use windows_sys::Win32::Foundation::{
+            ERROR_DIRECTORY, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_STOPPED_ON_SYMLINK,
+        };
+        e.raw_os_error().is_some_and(|code| {
+            [
+                ERROR_FILE_NOT_FOUND,
+                ERROR_PATH_NOT_FOUND,
+                // Not a folder (`STATUS_NOT_A_DIRECTORY`, `sys::folder_only`).
+                ERROR_DIRECTORY,
+                // A link opened as itself and refused (`sys::folder_only`).
+                ERROR_STOPPED_ON_SYMLINK,
+            ]
+            .contains(&(code as u32))
+        })
     }
 }
 
@@ -763,6 +785,31 @@ mod sys {
         // itself, which an agent can swap for a symlink since: refused.
         // SAFETY: a valid C string; the result is checked.
         owned(unsafe { libc::open(path.as_ptr(), FOLDER) })
+    }
+
+    /// The folder at the absolute path `path`, opened one part at a time
+    /// from `/` without following a symlink: the folders above it for
+    /// lookups only ([`search_folder_at`]), itself for listing.
+    pub(super) fn open_worktree(path: &Path) -> io::Result<OwnedFd> {
+        use std::path::Component;
+        let mut parts = path.components();
+        if parts.next() != Some(Component::RootDir) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let names = parts
+            .map(|part| match part {
+                Component::Normal(name) => Ok(name),
+                _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let mut folder = open_root(Path::new("/"))?;
+        let Some((last, above)) = names.split_last() else {
+            return Ok(folder);
+        };
+        for name in above {
+            folder = search_folder_at(&folder, name)?;
+        }
+        open_folder_at(&folder, last)
     }
 
     pub(super) fn open_folder_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
@@ -962,7 +1009,15 @@ mod sys {
         }
     }
 
-    pub(super) fn read_link_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OsString> {
+    /// The target of the symlink `name` in `parent`; always `Some`: a
+    /// symlink can't be opened here, so [`OpenWorktree::read_link`] checks
+    /// it is `expected` by name, after reading.
+    pub(super) fn read_link_at(
+        parent: &OwnedFd,
+        name: &OsStr,
+        expected: &Stat,
+    ) -> io::Result<Option<OsString>> {
+        let _ = expected;
         let name = c_name(name)?;
         let mut buf: Vec<u8> = Vec::with_capacity(256);
         loop {
@@ -983,7 +1038,7 @@ mod sys {
             if n < buf.capacity() {
                 // SAFETY: `readlinkat` wrote `n` bytes.
                 unsafe { buf.set_len(n) };
-                return Ok(OsString::from_vec(buf));
+                return Ok(Some(OsString::from_vec(buf)));
             }
             // Possibly cut: try again with more room.
             buf.reserve(buf.capacity() * 2);
@@ -1071,7 +1126,7 @@ mod sys {
     use std::os::windows::io::{
         AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle, RawHandle,
     };
-    use std::path::Path;
+    use std::path::{Component, Path, PathBuf};
     use std::ptr;
     use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
     use windows_sys::Wdk::Storage::FileSystem::{
@@ -1079,7 +1134,8 @@ mod sys {
         FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile, SYMLINK_FLAG_RELATIVE,
     };
     use windows_sys::Win32::Foundation::{
-        ERROR_DIRECTORY, ERROR_NO_MORE_FILES, ERROR_STOPPED_ON_SYMLINK, INVALID_HANDLE_VALUE,
+        ERROR_DIRECTORY, ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER,
+        ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, ERROR_STOPPED_ON_SYMLINK, INVALID_HANDLE_VALUE,
         NTSTATUS, OBJ_DONT_REPARSE, RtlNtStatusToDosError, STATUS_DELETE_PENDING,
         STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
     };
@@ -1090,8 +1146,9 @@ mod sys {
         FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
         FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE, FileAttributeTagInfo,
         FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileIdInfo, FileStandardInfo,
-        GetFileInformationByHandle, GetFileInformationByHandleEx, MAXIMUM_REPARSE_DATA_BUFFER_SIZE,
-        OPEN_EXISTING, SYNCHRONIZE,
+        GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+        GetFullPathNameW, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, OPEN_EXISTING, SYNCHRONIZE,
+        VOLUME_NAME_NONE,
     };
     use windows_sys::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
     use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
@@ -1108,6 +1165,10 @@ mod sys {
     const FOLDER_ACCESS: u32 =
         FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 
+    /// Rights on a folder above the worktree: look up names in it, read what
+    /// it is (no listing: its owner may not allow that).
+    const ABOVE_ACCESS: u32 = FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+
     /// The bit of a reparse tag that marks a link to another name (symlink,
     /// junction, mount point): `IsReparseTagNameSurrogate`, as std's
     /// `is_symlink` reads it.
@@ -1115,6 +1176,10 @@ mod sys {
 
     fn last_error() -> io::Error {
         io::Error::last_os_error()
+    }
+
+    fn not_found() -> io::Error {
+        io::Error::from_raw_os_error(ERROR_FILE_NOT_FOUND as i32)
     }
 
     fn refused_link() -> io::Error {
@@ -1127,7 +1192,7 @@ mod sys {
     fn nt_error(status: NTSTATUS) -> io::Error {
         match status {
             STATUS_REPARSE_POINT_ENCOUNTERED => refused_link(),
-            STATUS_DELETE_PENDING => io::ErrorKind::NotFound.into(),
+            STATUS_DELETE_PENDING => not_found(),
             // SAFETY: a plain conversion of a status code.
             _ => io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32),
         }
@@ -1200,7 +1265,54 @@ mod sys {
             return Err(nt_error(status));
         }
         // SAFETY: a new handle that nothing else owns.
-        Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        if short_name_shaped(&wide) && !long_name_is(handle.as_handle(), &wide)? {
+            // Opened through another entry's 8.3 short name: the entry
+            // named so is gone.
+            return Err(not_found());
+        }
+        Ok(handle)
+    }
+
+    /// True when `name` has the shape of an 8.3 short name (at most 8
+    /// characters, then at most a dot and 3): only such a name can also be
+    /// another entry's short name (`ABCDEF~1.TXT` for `abcdefgh.txt`), which
+    /// a lookup by name also finds.
+    fn short_name_shaped(name: &[u16]) -> bool {
+        let dot = u16::from(b'.');
+        let (base, ext) = match name.iter().position(|&c| c == dot) {
+            Some(at) => (&name[..at], &name[at + 1..]),
+            None => (name, &[][..]),
+        };
+        (1..=8).contains(&base.len()) && ext.len() <= 3 && !ext.contains(&dot)
+    }
+
+    /// True when the long name of the entry `handle` opened is exactly
+    /// `name` (as normalized by the system, `FILE_NAME_NORMALIZED`).
+    fn long_name_is(handle: BorrowedHandle<'_>, name: &[u16]) -> io::Result<bool> {
+        let mut buffer = vec![0u16; 1024];
+        loop {
+            // SAFETY: an open handle and a buffer of that many UTF-16 units.
+            let len = unsafe {
+                GetFinalPathNameByHandleW(
+                    handle.as_raw_handle(),
+                    buffer.as_mut_ptr(),
+                    buffer.len() as u32,
+                    VOLUME_NAME_NONE,
+                )
+            } as usize;
+            if len == 0 {
+                return Err(last_error());
+            }
+            if len < buffer.len() {
+                let path = &buffer[..len];
+                let sep = u16::from(b'\\');
+                let last = path.rsplit(|&c| c == sep).next().unwrap_or(path);
+                return Ok(last == name);
+            }
+            // Too small: `len` is the room needed.
+            buffer.resize(len + 1, 0);
+        }
     }
 
     /// `handle`, only if it is a folder, not a link (a link opened as itself
@@ -1219,9 +1331,8 @@ mod sys {
         if wide[..wide.len() - 1].contains(&0) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        // The worktree path is canonical, so none of its parts was a link
-        // when it was checked. Its last part is the worktree itself, which
-        // an agent can swap for a link since: opened as itself, and refused.
+        // The parts above the last are followed: see `open_worktree`. The
+        // last is opened as itself, and refused if it is a link.
         // SAFETY: a NUL-terminated UTF-16 path; the result is checked.
         let handle = unsafe {
             CreateFileW(
@@ -1239,6 +1350,39 @@ mod sys {
         }
         // SAFETY: a new handle that nothing else owns.
         folder_only(unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+
+    /// The folder at the absolute path `path`, opened one part at a time
+    /// from the root folder of its volume (`\\?\C:\`,
+    /// `\\?\UNC\server\share\`), each relative to the one above and
+    /// never following a link: the folders above it for lookups only, itself
+    /// for listing.
+    pub(super) fn open_worktree(path: &Path) -> io::Result<OwnedHandle> {
+        let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+        let mut parts = path.components();
+        let Some(Component::Prefix(prefix)) = parts.next() else {
+            return Err(invalid());
+        };
+        if parts.next() != Some(Component::RootDir) {
+            return Err(invalid());
+        }
+        let mut volume = PathBuf::from(prefix.as_os_str());
+        volume.push(Component::RootDir);
+        let names = parts
+            .map(|part| match part {
+                Component::Normal(name) => Ok(name),
+                _ => Err(invalid()),
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let mut folder = open_root(&volume)?;
+        let Some((last, above)) = names.split_last() else {
+            return Ok(folder);
+        };
+        for name in above {
+            folder =
+                open_at(&folder, name, ABOVE_ACCESS, FILE_DIRECTORY_FILE).and_then(folder_only)?;
+        }
+        open_folder_at(&folder, last)
     }
 
     pub(super) fn open_folder_at(parent: &OwnedHandle, name: &OsStr) -> io::Result<OwnedHandle> {
@@ -1322,15 +1466,29 @@ mod sys {
         })
     }
 
-    /// The volume serial number and file id; where the file system has no
-    /// 128-bit ids (FAT), the 64-bit ones.
+    /// The volume serial number and file id; only where the file system
+    /// doesn't answer the 128-bit query (FAT), the 64-bit ones, marked as such.
+    /// Any other failure is an error.
     fn file_id(handle: BorrowedHandle<'_>) -> io::Result<FileId> {
         // SAFETY: the struct with the class that fills it.
-        if let Ok(id) = unsafe { info::<FILE_ID_INFO>(handle, FileIdInfo) } {
-            return Ok(FileId {
-                volume: id.VolumeSerialNumber,
-                file: id.FileId.Identifier,
-            });
+        match unsafe { info::<FILE_ID_INFO>(handle, FileIdInfo) } {
+            Ok(id) => {
+                return Ok(FileId {
+                    volume: id.VolumeSerialNumber,
+                    file: id.FileId.Identifier,
+                    legacy: false,
+                });
+            }
+            Err(e)
+                if e.raw_os_error().is_some_and(|code| {
+                    [
+                        ERROR_INVALID_PARAMETER,
+                        ERROR_INVALID_FUNCTION,
+                        ERROR_NOT_SUPPORTED,
+                    ]
+                    .contains(&(code as u32))
+                }) => {}
+            Err(e) => return Err(e),
         }
         let mut out = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
         // SAFETY: an open handle and room for the result, read only on
@@ -1347,6 +1505,7 @@ mod sys {
         Ok(FileId {
             volume: u64::from(out.dwVolumeSerialNumber),
             file,
+            legacy: true,
         })
     }
 
@@ -1358,24 +1517,30 @@ mod sys {
         unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len() * 8) }
     }
 
+    fn bad_record() -> io::Error {
+        io::ErrorKind::InvalidData.into()
+    }
+
+    /// `bytes[at..at + len]`, if it is there.
+    fn range(bytes: &[u8], at: usize, len: usize) -> io::Result<&[u8]> {
+        at.checked_add(len)
+            .and_then(|end| bytes.get(at..end))
+            .ok_or_else(bad_record)
+    }
+
     fn u16_at(bytes: &[u8], at: usize) -> io::Result<u16> {
-        bytes
-            .get(at..at + 2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
-            .ok_or_else(|| io::ErrorKind::InvalidData.into())
+        range(bytes, at, 2).map(|b| u16::from_le_bytes([b[0], b[1]]))
     }
 
     fn u32_at(bytes: &[u8], at: usize) -> io::Result<u32> {
-        bytes
-            .get(at..at + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .ok_or_else(|| io::ErrorKind::InvalidData.into())
+        range(bytes, at, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
 
+    /// UTF-16 text of `len` bytes at `at`, both even.
     fn wide_at(bytes: &[u8], at: usize, len: usize) -> io::Result<Vec<u16>> {
-        bytes
-            .get(at..at + len)
-            .filter(|b| b.len() % 2 == 0)
+        range(bytes, at, len)
+            .ok()
+            .filter(|_| at.is_multiple_of(2) && len.is_multiple_of(2))
             .map(|b| {
                 b.as_chunks::<2>()
                     .0
@@ -1414,12 +1579,21 @@ mod sys {
                 };
             }
             class = FileFullDirectoryInfo;
-            let records = bytes(&buffer);
+            let all = bytes(&buffer);
             let mut at = 0;
             loop {
-                let next = u32_at(records, at)? as usize;
-                let len = u32_at(records, at + length_at)? as usize;
-                let name = wide_at(records, at + name_at, len)?;
+                // Each record must hold its own name; the next one starts
+                // after it (`next`, 0 for the last).
+                let next = u32_at(all, at)? as usize;
+                if next != 0 && next < name_at {
+                    return Err(bad_record());
+                }
+                let record = match next {
+                    0 => all.get(at..).ok_or_else(bad_record)?,
+                    _ => range(all, at, next)?,
+                };
+                let len = u32_at(record, length_at)? as usize;
+                let name = wide_at(record, name_at, len)?;
                 let dot = u16::from(b'.');
                 if name != [dot] && name != [dot, dot] {
                     if names.len() == at_most {
@@ -1430,16 +1604,25 @@ mod sys {
                 if next == 0 {
                     break;
                 }
-                at += next;
+                at = at.checked_add(next).ok_or_else(bad_record)?;
             }
         }
     }
 
     /// The target of the symlink or junction `name` in `parent`, read from
     /// the link itself (`FSCTL_GET_REPARSE_POINT`), as std's `read_link`
-    /// gives it: an absolute target without the system's `\??\` prefix.
-    pub(super) fn read_link_at(parent: &OwnedHandle, name: &OsStr) -> io::Result<OsString> {
+    /// gives it; `None` when what that name opens is not the link `expected`
+    /// (with one name), checked on the very handle the target is read from.
+    pub(super) fn read_link_at(
+        parent: &OwnedHandle,
+        name: &OsStr,
+        expected: &Stat,
+    ) -> io::Result<Option<OsString>> {
         let link = open_at(parent, name, FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0)?;
+        let found = stat_handle(link.as_handle())?;
+        if found.kind != Kind::Symlink || found.links != 1 || !found.same_file(expected) {
+            return Ok(None);
+        }
         let mut buffer = vec![0u64; MAXIMUM_REPARSE_DATA_BUFFER_SIZE as usize / 8];
         let mut returned = 0u32;
         // SAFETY: an open handle and an output buffer of that many bytes;
@@ -1461,9 +1644,13 @@ mod sys {
         }
         let data = bytes(&buffer)
             .get(..returned as usize)
-            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
-        // `REPARSE_DATA_BUFFER`: an 8-byte header, then the names' offsets
-        // and lengths, (for a symlink) its flags, and the names.
+            .ok_or_else(bad_record)?;
+        // `REPARSE_DATA_BUFFER`: the tag, the length of the data after this
+        // 8-byte header, then the names' offsets and lengths, (for a
+        // symlink) its flags, and the names. An agent can write a junction's
+        // data itself, so every offset is checked to stay in it.
+        let declared = usize::from(u16_at(data, 4)?);
+        let data = range(data, 0, 8 + declared)?;
         let (names_at, relative) = match u32_at(data, 0)? {
             IO_REPARSE_TAG_SYMLINK => (20, u32_at(data, 16)? & SYMLINK_FLAG_RELATIVE != 0),
             IO_REPARSE_TAG_MOUNT_POINT => (16, false),
@@ -1471,19 +1658,65 @@ mod sys {
         };
         let offset = usize::from(u16_at(data, 8)?);
         let len = usize::from(u16_at(data, 10)?);
-        let target = wide_at(data, names_at + offset, len)?;
+        let names = data.get(names_at..).ok_or_else(bad_record)?;
+        let target = wide_at(names, offset, len)?;
+        Ok(Some(OsString::from_wide(&user_path(target, relative)?)))
+    }
+
+    /// A link's target as std's `read_link` gives it: an absolute target's
+    /// `\??\` becomes `\\?\`, which is then dropped from `\\?\C:\…` and
+    /// `\\?\UNC\…` (as `\\…`) only when the path is at most 260 characters
+    /// (with its NUL) and `GetFullPathNameW` leaves it as it is. A volume
+    /// path (`\\?\Volume{…}\`) or a long one keeps its prefix.
+    fn user_path(mut target: Vec<u16>, relative: bool) -> io::Result<Vec<u16>> {
         let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
-        if !relative {
-            if let Some(rest) = target.strip_prefix(wide(r"\??\UNC\").as_slice()) {
-                return Ok(OsString::from_wide(
-                    &[wide(r"\\").as_slice(), rest].concat(),
-                ));
-            }
-            if let Some(rest) = target.strip_prefix(wide(r"\??\").as_slice()) {
-                return Ok(OsString::from_wide(rest));
-            }
+        if relative || !target.starts_with(&wide(r"\??\")) {
+            return Ok(target);
         }
-        Ok(OsString::from_wide(&target))
+        target[1] = u16::from(b'\\');
+        if target.len() + 1 > 260 {
+            return Ok(target);
+        }
+        let shorter = if target.starts_with(&wide(r"\\?\UNC\")) {
+            [wide(r"\\").as_slice(), &target[8..]].concat()
+        } else if target.len() >= 7 && target[5] == u16::from(b':') && target[6] == u16::from(b'\\')
+        {
+            target[4..].to_vec()
+        } else {
+            return Ok(target);
+        };
+        Ok(if full_path(&shorter)? == shorter {
+            shorter
+        } else {
+            target
+        })
+    }
+
+    /// `path` made absolute and normalized by `GetFullPathNameW`.
+    fn full_path(path: &[u16]) -> io::Result<Vec<u16>> {
+        let mut input = path.to_vec();
+        input.push(0);
+        let mut buffer = vec![0u16; 300];
+        loop {
+            // SAFETY: a NUL-terminated input and a buffer of that many
+            // UTF-16 units; no file part is asked for.
+            let len = unsafe {
+                GetFullPathNameW(
+                    input.as_ptr(),
+                    buffer.len() as u32,
+                    buffer.as_mut_ptr(),
+                    ptr::null_mut(),
+                )
+            } as usize;
+            if len == 0 {
+                return Err(last_error());
+            }
+            if len < buffer.len() {
+                buffer.truncate(len);
+                return Ok(buffer);
+            }
+            buffer.resize(len, 0);
+        }
     }
 }
 
