@@ -484,6 +484,24 @@ describe("Splitter", () => {
     expect(tabIndexes(markup, "separator")).toEqual(["0"]);
   });
 
+  it("can split panes one above the other", () => {
+    const markup = html(
+      <Splitter
+        share={0.25}
+        limits={{ width: 400, minPane: 100 }}
+        onReset={() => {}}
+        onChange={() => {}}
+        label="Height of the commit list"
+        controls="history"
+        orientation="horizontal"
+      />,
+    );
+    expect(markup).toContain('aria-orientation="horizontal"');
+    expect(markup).toContain('class="splitter splitter-horizontal"');
+    // Centred on the line at 100 px: 8 px tall, from 96 px.
+    expect(markup).toContain("top:96px;height:8px");
+  });
+
   it("gives its value as the first pane's percent, within the minimum widths", () => {
     const markup = render(0.3);
     expect(markup).toContain('aria-valuenow="30"');

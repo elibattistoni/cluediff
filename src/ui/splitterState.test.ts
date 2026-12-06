@@ -75,6 +75,13 @@ describe("splitKey", () => {
     expect(splitKey(key("ArrowRight", true), 0.5, limits)).toBeCloseTo(0.6);
   });
 
+  it("moves a horizontal splitter with Up and Down, not Left and Right", () => {
+    expect(splitKey(key("ArrowUp"), 0.5, limits, "horizontal")).toBeCloseTo(0.48);
+    expect(splitKey(key("ArrowDown", true), 0.5, limits, "horizontal")).toBeCloseTo(0.6);
+    expect(splitKey(key("ArrowLeft"), 0.5, limits, "horizontal")).toBeNull();
+    expect(splitKey(key("ArrowDown"), 0.5, limits)).toBeNull();
+  });
+
   it("goes to the narrowest first or second pane with Home and End", () => {
     expect(splitKey(key("Home"), 0.5, limits)).toBe(0.1);
     expect(splitKey(key("End"), 0.5, limits)).toBe(0.9);

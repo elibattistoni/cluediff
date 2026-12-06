@@ -1,7 +1,9 @@
 /**
- * A splitter between two panes side by side (the diff's A and B; later the
- * left panel): where it sits, as the first pane's share of the width (0–1),
- * and what the pointer and the keys do to it. Kept apart from the component
+ * A splitter between two panes side by side (the left panel and the diff),
+ * or one above the other (`horizontal`: History's commits and files): where
+ * it sits, as the first pane's share of the width or height (0–1), and what
+ * the pointer and the keys do to it. "Width" below is the height for a
+ * horizontal splitter. Kept apart from the component
  * (Splitter.tsx), so it is tested without a DOM.
  */
 
@@ -36,6 +38,13 @@ export function shareAt(x: number, limits: SplitLimits): number {
   return limits.width > 0 ? clampShare(x / limits.width, limits) : 0.5;
 }
 
+/**
+ * Which way the splitter's line runs, as `aria-orientation` says it:
+ * `vertical` between panes side by side, `horizontal` between panes one
+ * above the other.
+ */
+export type SplitOrientation = "vertical" | "horizontal";
+
 /** How far an arrow key moves the splitter: a share of the width. */
 export const STEP = 0.02;
 /** How far Shift + an arrow key moves it. */
@@ -57,15 +66,18 @@ export function splitKey(
   event: { key: string; shiftKey: boolean },
   share: number,
   limits: SplitLimits,
+  orientation: SplitOrientation = "vertical",
 ): number | "reset" | null {
   const step = event.shiftKey ? BIG_STEP : STEP;
   const [lo, hi] = shareRange(limits);
+  // A horizontal splitter moves with Up and Down instead.
+  const [less, more] = orientation === "vertical" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
   let next: number;
   switch (event.key) {
-    case "ArrowLeft":
+    case less:
       next = Math.min(share, clampShare(share - step, limits));
       break;
-    case "ArrowRight":
+    case more:
       next = Math.max(share, clampShare(share + step, limits));
       break;
     case "Home":

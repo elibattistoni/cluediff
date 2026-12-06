@@ -513,6 +513,30 @@
   background: var(--accent);
 }
 
+/* Between panes one above the other: History's commits and files. */
+.splitter-horizontal {
+  bottom: auto;
+  left: 0;
+  right: 0;
+  cursor: row-resize;
+}
+
+.splitter-horizontal::before {
+  top: var(--splitter-line);
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 1px;
+}
+
+.splitter-horizontal:hover::before,
+.splitter-horizontal:focus-visible::before,
+.splitter-horizontal.splitter-dragging::before {
+  width: auto;
+  height: 2px;
+}
+
 .splitter:focus-visible {
   outline-offset: -2px;
 }
