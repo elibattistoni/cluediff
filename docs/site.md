@@ -83,6 +83,11 @@ down to 16–32 px the full icon's lines blur. See `docs/design.md`, "App icon".
   The script renders each SVG with the Tauri CLI (already in the repo) and packs the two
   PNGs into one file. `site/favicon.test.ts` checks that the file holds a 16 px and a 32 px
   PNG; it can't tell whether the images are up to date with the SVGs.
+- **Icon licences:** the drawn app window uses the app's icons, from Lucide (some derived
+  from Feather). Their licences ask that the notice go with every copy, so the site ships
+  `site/public/icons-LICENSE.txt` (served as `/icons-LICENSE.txt`), a copy of
+  `src/ui/icons-LICENSE.txt`. `site/icons-license.test.ts` fails if the two differ: after
+  updating Lucide in the app, copy the file again.
 - **Header logo:** `app-icon-32.svg` at exactly 32 px, so its lines sit on whole pixels on
   1× and 2× screens (Elisa's choice, 5 Dec 2026, from a side-by-side comparison with the
   full icon at 28 px, which smudged on 1× screens, and the 32 px drawing shrunk to 28 px).
@@ -94,7 +99,7 @@ dark, so the site can't import it as it is. `site/tokens.css` holds the dark val
 page uses. `site/tokens.test.ts` fails if any of them differs from the app's dark value. It
 also checks that every token `site/site.css` uses is defined, and that the page's text
 colours reach 4.5 : 1 on the backgrounds they sit on, buttons and badges included. The drawn
-app window is left out: it is one image for screen readers, replaced at R1.0. Values
+app window is left out: it is one image for screen readers. Values
 only the site uses start with `--site-`:
 
 | Token | Value | Use |
@@ -118,8 +123,8 @@ runs between them down the page. Top to bottom:
 4. **Section bars** look like the app's "unchanged lines" bar: `@@ what changes @@`.
 5. **What changes:** three rows, each a removed line on the left and an added line on the
    right.
-6. **The comparison screen:** the app window, full width (a drawn mock, see "Before
-   launch").
+6. **The comparison screen:** the app window, full width (drawn, see "The drawn app
+   window").
 7. **The facts:** four added lines on the right side only, each with a key in monospace:
    offline, source, requires, price ("The diff viewer is free, forever.", T255). Left: filler. Every row of the page keeps the two sides
    (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
@@ -142,6 +147,24 @@ not everything in 1.0. Until R2.0 the page shows no price for Pro; at most it sa
 one-time purchase, never a subscription. No email form for Pro: the GitHub releases link
 needs no third-party request and no privacy note.
 
+### The drawn app window
+
+The comparison screen is drawn in HTML and CSS, not a screenshot (Elisa's choice, 6 Dec
+2026, T281): it stays sharp at every width, uses the tested tokens, and a screenshot would
+go stale with every change to the app's screen. Updated on 6 Dec 2026 to the app as it was
+then, copying its sizes from `src/ui/ui.css` and `src/App.css`:
+
+- **Toolbar:** Open repository…, the repo name, the A and B pickers (branch icon; B a
+  worktree, shown as `branch · folder`), Wrap lines (on) and Refresh.
+- **Files panel:** "Files" with the count, the **Ignored** toggle (off) on a second row,
+  then the folder tree: 32 px rows, a 12 px chevron and the file count on a folder, files
+  indented 16 px per level.
+- **Kind badges:** the app's symbols (T137), inline SVG with its 3-unit stroke:
+  • modified, + added, − deleted.
+
+When the app's screen changes, update the drawing in the same way: for example, T180's
+**Changed | All** switch goes in the Ignored row once it ships.
+
 ### Narrow screens
 
 - **Below 1024 px the sides stack**, A above B, row by row, so each removed line sits
@@ -151,7 +174,7 @@ needs no third-party request and no privacy note.
   get smaller, and each fact's key goes above its value.
 - **The app window** is drawn 1174 px wide (the page's width minus its border). Below that
   width its code lines would get cut, so it keeps that width and is scaled down whole
-  (`zoom` steps from 0.88 to 0.24), as the R1.0 screenshot will be.
+  (`zoom` steps from 0.88 to 0.24), like an image.
 - **Checked** in Chrome at 320, 360, 375, 414, 600, 768, 964, 1023, 1024, 1100, 1240 and 1440 px:
   the page never scrolls sideways, and neither does the window. Not yet checked on a real
   phone.
@@ -184,7 +207,8 @@ becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
   - The build's size (2.1 MB was measured on the R0.1 build).
   - The lowest macOS version, and whether it belongs in "requires".
   - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
-- **App window:** replace the drawn mock with a real screenshot, or the online demo.
+- **App window:** check that the drawing still matches the app (see "The drawn app window"),
+  or replace it with the online demo.
 - **Features shipped after this page was written:** add the R0.4 and R0.5 features (refresh
   while agents work, files tree, history, git graph).
 - **Not designed yet:** a link-preview image (`og:image`), any motion.

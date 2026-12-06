@@ -447,7 +447,7 @@ figure {
 
 /* The window is drawn 1174 px wide: the page's full width minus its border (narrower, its
    code lines get cut). Where the page is narrower the window is scaled down
-   whole, like the screenshot that replaces it at R1.0; the steps below keep
+   whole, like an image; the steps below keep
    it inside the page's width (viewport minus 2 × --edge). The scroll is only
    a fallback. */
 .window-scroll {
@@ -555,9 +555,31 @@ figure {
   flex: 1;
 }
 
-.window-count {
-  color: var(--muted);
-  font-size: 12px;
+/* The app's buttons (Open repository…, Wrap lines, Ignored), drawn. */
+.window-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  white-space: nowrap;
+}
+
+/* A toggle that is on: accent text and icon on the selected tint. */
+.window-button.is-pressed {
+  color: var(--accent);
+  background: var(--selected);
+  border-color: var(--accent);
+}
+
+.window-icon-button {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
 }
 
 .window-body {
@@ -592,8 +614,14 @@ figure {
   line-height: 18px;
 }
 
+/* The Files panel's second header row: the "Ignored" toggle. */
+.sidebar-controls {
+  display: flex;
+  padding: 0 16px 8px;
+}
+
 .sidebar-list {
-  padding: 0 8px;
+  padding: 0 8px 8px;
 }
 
 .file {
@@ -611,13 +639,30 @@ figure {
   font-weight: 600;
 }
 
-.file-dir {
+/*
+ * The folder tree, as in the app: a folder has a 12 px chevron and its file
+ * count at the end; a file inside sits under its folder's name (8 px + 16 px
+ * per level).
+ */
+.folder {
+  gap: 4px;
+}
+
+.in-folder {
+  padding-left: 24px;
+}
+
+.folder-count {
+  margin-left: auto;
+  padding-left: 8px;
   font-size: 12px;
-  font-weight: 400;
   color: var(--muted);
 }
 
-/* Change-kind badge: the letter on a 12 % tint of its colour. */
+/*
+ * Change-kind badge: the kind's symbol (• modified, + added, − deleted) on a
+ * 12 % tint of its colour, with the app's 3-unit stroke.
+ */
 .kind {
   display: inline-flex;
   align-items: center;
@@ -626,11 +671,12 @@ figure {
   width: 20px;
   height: 18px;
   border-radius: var(--radius-small);
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 700;
   color: var(--kind);
   background: color-mix(in srgb, var(--kind) 12%, transparent);
+}
+
+.kind .icon {
+  stroke-width: 3;
 }
 
 .kind-added {
