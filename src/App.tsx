@@ -295,6 +295,7 @@ function App() {
   }, [backend, comparison, listings, listed, rows, sides]);
 
   const sidebar = useSidebarWidth();
+  const split = useHistorySplit();
   const viewIds = useId();
 
   // A commit of the History tab: A = its first parent, B = the commit
@@ -452,6 +453,7 @@ function App() {
           <div className="body" ref={sidebar.body}>
             <aside
               className="files"
+              ref={split.panel}
               id={sidebar.id}
               role="tabpanel"
               aria-labelledby={iconTabId(viewIds, view)}
@@ -459,7 +461,13 @@ function App() {
               style={{ width: sidebar.width }}
             >
               {historyShown && (
-                <section className="history" aria-label="History" hidden={view !== "history"}>
+                <section
+                  className="history"
+                  id={split.id}
+                  aria-label="History"
+                  hidden={view !== "history"}
+                  style={split.height === null ? undefined : { flex: `0 0 ${split.height}px` }}
+                >
                   <HistoryPanel
                     backend={backend}
                     repo={repo}
@@ -473,6 +481,7 @@ function App() {
                   />
                 </section>
               )}
+              {view === "history" && split.splitter}
               <section className="files-section" aria-labelledby="files-heading">
                 <h2 className="files-header" id="files-heading">
                   Files
@@ -1012,6 +1021,79 @@ function useSidebarWidth() {
       />
     ) : null;
   return { body, id, width, splitter };
+}
+
+/** The History half's share of the panel when nothing is remembered. */
+const HISTORY_SHARE = 0.5;
+/** The lowest either half can be dragged to, in px: a header and about two rows. */
+const MIN_HISTORY_HALF = 120;
+const HISTORY_SPLIT_KEY = "cluediff.historyShare";
+
+function loadHistoryShare(): number | null {
+  try {
+    const value = Number(localStorage.getItem(HISTORY_SPLIT_KEY));
+    return Number.isFinite(value) && value > 0 && value < 1 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveHistoryShare(share: number | null) {
+  try {
+    if (share === null) localStorage.removeItem(HISTORY_SPLIT_KEY);
+    else localStorage.setItem(HISTORY_SPLIT_KEY, share.toFixed(4));
+  } catch {
+    // Not remembered; the split still holds for this session.
+  }
+}
+
+/**
+ * The History view's split between the commits and the Files part (Elisa's
+ * choice, after trying half and half: draggable, like the panel's width).
+ * Dragged or moved with Up and Down on the line between them, each half at
+ * least 120 px; Enter or a double-click puts it back to half each. A share
+ * of the panel's height, remembered across restarts. `panel` goes on the
+ * left panel: the splitter is placed over it.
+ */
+function useHistorySplit() {
+  /** The share set by hand; `null` for the default. */
+  const [chosen, setChosen] = useState<number | null>(loadHistoryShare);
+  const [panelHeight, setPanelHeight] = useState(0);
+  // A callback ref: the panel comes and goes with the open repository.
+  const [element, panel] = useState<HTMLElement | null>(null);
+  const id = useId();
+
+  useLayoutEffect(() => {
+    if (!element) {
+      setPanelHeight(0);
+      return;
+    }
+    setPanelHeight(element.clientHeight);
+    const observer = new ResizeObserver(() => setPanelHeight(element.clientHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+
+  useEffect(() => saveHistoryShare(chosen), [chosen]);
+
+  const limits = { width: panelHeight, minPane: MIN_HISTORY_HALF };
+  const share = clampShare(chosen ?? HISTORY_SHARE, limits);
+  const height = panelHeight > 0 ? Math.round(share * panelHeight) : null;
+
+  const splitter =
+    height !== null ? (
+      <Splitter
+        share={share}
+        limits={limits}
+        onChange={setChosen}
+        onReset={() => setChosen(null)}
+        label="Height of the commit list"
+        controls={id}
+        valueText={() => `${height} pixels`}
+        orientation="horizontal"
+      />
+    ) : null;
+  return { panel, id, height, splitter };
 }
 
 export default App;

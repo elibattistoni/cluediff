@@ -118,6 +118,8 @@
  */
 .files {
   box-sizing: border-box;
+  /* History's splitter is placed over it. */
+  position: relative;
   display: flex;
   flex-direction: column;
   width: var(--sidebar-width);
@@ -415,8 +417,9 @@
 
 /*
  * The History view (T190): the commits on top and the clicked commit's
- * files below, half the panel each (Elisa's choice, for now). Only the two
- * halves scroll, each on its own.
+ * files below, half the panel each until the splitter between them is
+ * dragged (`useHistorySplit` in App.tsx sets the commits' height). Only the
+ * two halves scroll, each on its own.
  */
 .history {
   display: flex;

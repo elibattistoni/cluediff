@@ -590,7 +590,11 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   #50 suggested a panel each: declined for that reason).
 - **History view:** the panel splits in two halves, each scrolling on its own: the
   commits on top, the Files part (header, Changed | All, Ignored, tree) below. Half and
-  half for now; Elisa decides on a top-to-bottom splitter after trying it. The Files part
+  half to start; a splitter between them (Elisa's choice, 6 Dec 2026, after trying half
+  and half) is dragged, or moved with Up and Down (Shift: 10 %), Home and End, each half
+  at least 120 px. Enter or a double-click puts it back to half. Remembered across
+  restarts as a share of the panel's height (`cluediff.historyShare`), like the panel's
+  width. It is the same `Splitter`, `orientation="horizontal"`. The Files part
   is the same element in both views, and the one that scrolls in both (the panel never
   does), so switching keeps the tree's focus, folders and scroll; the History half is drawn the first time it is shown, then only hidden, so its
   list and scroll stay too.
