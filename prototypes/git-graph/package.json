@@ -1,0 +1,13 @@
+{
+  "name": "cluediff-git-graph-prototype",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "The two graph libraries measured for T200, kept out of the app's package.json. Install with `npm ci --ignore-scripts` in this folder. React is pinned to the app's version: the page takes it from here (vite.config.ts, resolve.dedupe).",
+  "dependencies": {
+    "@tomplum/react-git-log": "3.5.1",
+    "commit-graph": "2.4.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}
