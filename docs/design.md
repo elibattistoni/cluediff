@@ -489,7 +489,7 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   names cut short in B: a folder with tracked files had too many entries to list them
   all."
 - **Changed | All** (PR 3 of T180, Elisa's choices of 6 Dec 2026): a two-part switch
-  (`Segmented`, a radio group with one Tab stop; Left/Right move and turn an option on)
+  (`Segmented`, a radio group with one Tab stop; Left/Right or Up/Down move and turn an option on)
   before **Ignored** in the same row; the option that is on looks like a pressed toggle.
   Like Ignored, it is kept across a Refresh and a change of sides, and back to "Changed"
   each time a repository is opened. Ignored works the same under both: its names show in
@@ -502,7 +502,8 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   one folder only once its listing is complete. While a folder loads, or when its listing
   was cut short or failed, a muted note row closes it ("Loading…", "Some entries aren't
   shown: this folder has too many to list.", or the error); notes get the focus but are
-  never selected. Folder counts stay changed files only.
+  never selected. A folder the call's limits left for later stays "Loading…" and is asked
+  for again in the next call. Folder counts stay changed files only.
 - **An unchanged file** opens in one read-only pane (Elisa's choice), full width: a
   header with its path and "Unchanged: same in A and B" at the end, then B's content
   with syntax colours and no diff colours (`FileView` in `DiffView.tsx`). Binary or too

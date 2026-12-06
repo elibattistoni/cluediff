@@ -645,18 +645,25 @@ Decisions:
   the revision sides' trees, now kept with the comparison instead of deleted after the
   diff) and from a worktree side's snapshot. A tree the repository plants under a
   folder's id later changes nothing (tested). An ignored file, an untracked folder holding
-  a `.git` and a hard-linked file are never in a worktree side's tree, so they can't be
-  listed or read. An id must be exactly what `file_id` makes for one path (so no `..`,
+  a `.git` and an untracked hard-linked file are never in a worktree side's tree, so they
+  can't be listed or read; a tracked hard-linked file shows with the content the index
+  has, never the linked file's (tested). An id must be exactly what `file_id` makes for one path (so no `..`,
   `//`, a rename's NUL, or a byte written another way); a changed file, a folder, a path
   through a symlink, or a path B doesn't have is refused. The content is read like a
   changed file's: from the object store, hashed again, or again from disk through folder
-  handles if the snapshot found it there. Limits: 500 folders per call, 10,000 entries
-  per folder and 50,000 per call (the listing says `cutShort`), 500,000 folders in B. B's
-  folders are listed once per comparison (`git ls-tree -r -d`), then each call reads the
-  trees it needs in one `git cat-file --batch`. Measured on a generated repository of
+  handles if the snapshot found it there (also in a worktree compared with itself). An
+  unchanged submodule whose checked-out commit couldn't be read safely shows the reason.
+  Limits: 500 folders per call; 10,000 entries per folder (then `cutShort`); 50,000
+  entries and 16 MiB of ids and labels per call (a deep folder's paths are long), past
+  which the remaining folders come back `later`, unlisted, and the page asks for them
+  again (a call always lists its first folder, cut short if it alone passes 16 MiB);
+  500,000 folders in B. B's folders are listed once per comparison (`git ls-tree -r -d`),
+  then each call reads the trees it needs in one `git cat-file --batch`, record by record,
+  checking the request's deadline as it goes. An error reading the kept trees asks for a
+  Refresh. Measured on a generated repository of
   65,000 files in 5,000 folders plus a folder of 10,000 files (release build, M3,
-  `browse_cost`): first call 39 ms, then about 20 ms; the 10,000-file folder 26 ms
-  (603 KiB of JSON); 200 folders in one call 21 ms; one unchanged file 84 ms.
+  `browse_cost`): first call 39 ms, then about 10 ms; the 10,000-file folder 11 ms
+  (603 KiB of JSON); 200 folders in one call 20 ms; one unchanged file 67 ms.
 - **A worktree file is read only if it is tracked, or untracked and not ignored,**
   only under its own name, never through a symlink (at the end of the path or in a
   parent folder), and never from a FIFO or device. "Its own name": every part of the
@@ -759,7 +766,8 @@ The git core is a prototype:
   commit made on any system can hold such a name) and a folder really named `a\xFF`.
   The files stay apart (each opens its own diff); only their folder row is shared.
   Ignored names are labels only, so two of them with matching labels share one row too,
-  and an ignored name whose label matches a changed file's isn't shown.
+  and an ignored name whose label matches a changed file's isn't shown. Under "All" such
+  a shared folder row lists only the first folder's contents.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,
