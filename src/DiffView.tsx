@@ -465,6 +465,17 @@ function TextDiff({
 
   useEffect(() => {
     if (!parent.current) return;
+    const scroller = parent.current;
+    // The line at the top, as the user sees it (see `readTop`). Read again
+    // after every scroll of the view (browsers send at most one a frame), and
+    // after the layout changed without one (Wrap lines, the divider, the
+    // window's size), in CodeMirror's measure step, where layout may be read.
+    let top: ViewAnchor["top"] = null;
+    let read: () => void = () => {};
+    const measureKey = {};
+    const relaid = EditorView.updateListener.of((update) => {
+      if (update.geometryChanged) update.view.requestMeasure({ key: measureKey, read: () => read() });
+    });
     // A parser loaded earlier colours the text from the start; otherwise the
     // effect below adds it once loaded.
     const extensions = (description: LanguageDescription | null) => [
@@ -472,6 +483,7 @@ function TextDiff({
       colorScheme(),
       wrapping.of(wrapExtension(wrapNow.current)),
       initialLanguage(description),
+      relaid,
     ];
     const merge = new MergeView({
       a: { doc: oldText, extensions: extensions(languagesNow.current.a) },
@@ -490,21 +502,18 @@ function TextDiff({
     anchor.current = null;
     const cancel =
       kept?.paths === paths ? restoreAnchor(merge, kept, texts) : () => {};
-    // The line at the top, kept up to date as the view scrolls (at most once
-    // a frame); scroll events are caught on the way down to the scroller.
-    const scroller = parent.current;
-    let top: ViewAnchor["top"] = null;
-    let frame = 0;
-    const onScroll = () => {
-      frame ||= requestAnimationFrame(() => {
-        frame = 0;
-        top = readTop(merge);
-      });
+    read = () => {
+      top = readTop(merge);
+    };
+    // Scroll events are caught on the way down to the element that scrolls:
+    // only its own, not the editors' sideways scrolling.
+    const onScroll = (event: Event) => {
+      if (event.target === scroller || event.target === merge.dom) read();
     };
     scroller.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       cancel();
-      cancelAnimationFrame(frame);
+      read = () => {};
       scroller.removeEventListener("scroll", onScroll, { capture: true });
       anchor.current = { paths, texts, top, focus: readFocus(merge) };
       view.current = null;

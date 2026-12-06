@@ -448,21 +448,27 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
 - **Unchanged file:** `TextDiff` rebuilds only when a text differs, so the view, its
   scroll (both ways), its unfolded lines and the focus stay as they are.
 - **Changed file (`src/scrollAnchor.ts`):** the first line at the top of each side, the
-  px scrolled into it and its drawn height are read **as the view scrolls** (at most once
-  a frame). Not when the old view is destroyed: by then React has applied the new layout
-  (e.g. A wider once B lost the file) and the lines have wrapped again. After the
+  px scrolled into it and its drawn height are read **as the view scrolls** (only the
+  vertical scroller's events, not the editors' sideways ones), and again after the layout
+  changed without a scroll (Wrap lines, the divider, the window size: CodeMirror's
+  `geometryChanged`, read in its measure step). Not when the old view is destroyed: by
+  then React has applied the new layout (e.g. A wider once B lost the file) and the
+  lines have wrapped again. After the
   rebuild, that line is found in the new text by content (Elisa's choice, over the line
   number or the px offset), **without a full diff**: a diff can take seconds on a large
   repetitive file, or give up past its scan limit and call a whole range changed (both
   found in the Codex reviews of PR #47). Lines both texts share at the start and the end
   map exactly; in between, a line goes to the same line of text whose ±3 neighbours
-  match best, the nearest to its expected place on a tie. A changed line goes after its
+  match best, the nearest to its expected place on a tie. The expected place follows the
+  nearest line (within 500) that appears once in each version, so a duplicated block
+  isn't confused with its copy when lines are added elsewhere. A changed line goes after its
   nearest unchanged line above (or before the one below), at its top. B's line is used,
   unless B shows a spacer at the top (A's lines deleted there) or has no text any more
   (the file was deleted): then A's. The scroll waits one frame, for the merge view to line
   the sides up, then uses `scrollIntoView` with `y: "start"` and a negative margin, as
-  CodeMirror's own `scrollSnapshot` does; if the line now wraps into another height, a
-  second frame scales the offset to it. A focused editor gets the focus back, its cursor
+  CodeMirror's own `scrollSnapshot` does. The first step goes at most as far into the
+  line as CodeMirror thinks it is tall, so the line stays drawn; a second frame measures
+  it and applies the offset, scaled if it now wraps into another height. A focused editor gets the focus back, its cursor
   on the same line and column, but only if nothing else took the focus. Lines the user
   unfolded fold up again (Elisa's choice: acceptable for now). The view scrolls in
   `.merge`, not in `.cm-mergeView`.

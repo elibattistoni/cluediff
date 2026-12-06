@@ -274,14 +274,20 @@ export function restoreAnchor(
       effects: EditorView.scrollIntoView(line.from, { y: "start", x: "nearest", yMargin: -into }),
     });
   let frame = requestAnimationFrame(() => {
-    scrollTo(offset);
-    if (offset === 0 || top.height <= 0) return;
-    // The line may wrap into fewer or more rows now (e.g. A got wider when B
-    // lost the file): once it is drawn, scale the offset to its new height.
+    // First at most as far into the line as CodeMirror thinks it is tall, so
+    // the line stays drawn; exact for a line that doesn't wrap.
+    const first = Math.min(offset, Math.max(0, view.lineBlockAt(line.from).height - 1));
+    scrollTo(first);
+    if (offset === 0) return;
+    // Once it is drawn, the offset it should have: scaled to its new height
+    // if it wraps into fewer or more rows now (e.g. A got wider when B lost
+    // the file). Not drawn after all: it stays where the first step put it.
     frame = requestAnimationFrame(() => {
       const height = textHeight(view, line);
-      if (height === null || Math.abs(height - top.height) < 1) return;
-      scrollTo(Math.min(Math.round((offset * height) / top.height), Math.max(0, height - 1)));
+      if (height === null) return;
+      const scaled = top.height > 0 ? Math.round((offset * height) / top.height) : offset;
+      const wanted = Math.min(scaled, Math.max(0, height - 1));
+      if (Math.abs(wanted - first) >= 1) scrollTo(wanted);
     });
   });
   return () => cancelAnimationFrame(frame);
