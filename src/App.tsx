@@ -358,7 +358,13 @@ function App() {
             />
           </aside>
           {sidebar.splitter}
-          <section className="viewer" aria-label="Diff" aria-busy={reloading}>
+          <section
+            className="viewer"
+            aria-label="Diff"
+            aria-busy={
+              reloading || contents.status === "loading" || unchangedContent.status === "loading"
+            }
+          >
             {unchanged ? (
               <UnchangedViewer node={unchanged} state={unchangedContent} wrap={wrap} />
             ) : !selected ? null : contents.status === "loading" ? (
