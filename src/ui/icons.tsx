@@ -188,3 +188,34 @@ export const DashedCircleIcon = ({ size }: IconProps) => (
     <path d="M6.391 20.279a10 10 0 0 1-2.69-2.7" />
   </Icon>
 );
+
+/** The Files view of the left panel (Lucide "files"). */
+export const FilesIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8" />
+    <path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z" />
+    <path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1" />
+  </Icon>
+);
+
+/**
+ * The History view of the left panel (Lucide "rotate-ccw-clock", which
+ * Lucide 1.86.0 also names "history", deprecated).
+ */
+export const HistoryIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M12 7v5l4 2" />
+  </Icon>
+);
+
+/** The pull requests view of the left panel (Lucide "git-pull-request"). */
+export const PullRequestIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <circle cx="18" cy="18" r="3" />
+    <circle cx="6" cy="6" r="3" />
+    <path d="M13 6h3a2 2 0 0 1 2 2v7" />
+    <line x1="6" x2="6" y1="9" y2="21" />
+  </Icon>
+);
