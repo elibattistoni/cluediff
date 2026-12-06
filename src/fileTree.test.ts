@@ -19,6 +19,7 @@ import {
   MAX_ID_BYTES_PER_CALL,
   nextBatch,
   retryListing,
+  shownListings,
   startListing,
   toggleClosed,
   toggleOpened,
@@ -504,6 +505,59 @@ describe("startListing and finishListing", () => {
       listings: [listing("big"), listing("small", true)],
     });
     expect(statuses(listed)).toEqual([one, "big:ok"]);
+  });
+});
+
+describe("shownListings across a Refresh (T150)", () => {
+  const one = "comparison-1" as ComparisonId;
+  const two = "comparison-2" as ComparisonId;
+  const id = (path: string) => path as FolderId;
+  const listing = (folder: string): FolderListing => ({
+    folder: id(folder),
+    entries: [],
+    cutShort: false,
+    missing: false,
+    later: false,
+  });
+  const none: Listed = { comparison: null, folders: new Map() };
+  const shown = (listings: ReturnType<typeof shownListings>) =>
+    [...listings].map(([folder, state]) => `${folder}:${state.status}`).sort();
+  // Comparison one of sides "x", with the top and src listed.
+  const listedOne = finishListing(startListing(none, one, [id(""), id("src")], "x"), one, {
+    ids: [id(""), id("src")],
+    listings: [listing(""), listing("src")],
+  });
+
+  it("shows the last listings for a new comparison of the same sides, before and while it lists", () => {
+    expect(shown(shownListings(listedOne, two, "x"))).toEqual([":ok", "src:ok"]);
+    const relisting = startListing(listedOne, two, [id(""), id("src")], "x");
+    expect(shown(shownListings(relisting, two, "x"))).toEqual([":ok", "src:ok"]);
+    // The requests follow only the new comparison's own state.
+    expect([...relisting.folders.values()].map((state) => state.status)).toEqual(["loading", "loading"]);
+  });
+
+  it("replaces a kept listing once the folder is listed again, and shows a new failure", () => {
+    let listed = startListing(listedOne, two, [id(""), id("src")], "x");
+    // The answer covers both, but leaves src out: src failed this time.
+    listed = finishListing(listed, two, { ids: [id(""), id("src")], listings: [listing("")] });
+    expect(listed.folders.get(id(""))?.status).toBe("ok");
+    expect(shown(shownListings(listed, two, "x"))).toEqual([":ok", "src:error"]);
+  });
+
+  it("starts from none for other sides", () => {
+    expect(shown(shownListings(listedOne, two, "y"))).toEqual([]);
+    expect(shownListings(startListing(listedOne, two, [id("")], "y"), two, "y").get(id("src"))).toBeUndefined();
+  });
+
+  it("keeps only listings that loaded", () => {
+    const failed = finishListing(startListing(none, one, [id("docs")], "x"), one, { error: "boom", ids: [id("docs")] });
+    expect(shown(shownListings(failed, two, "x"))).toEqual([]);
+  });
+
+  it("keeps the kept listings through a second Refresh before they were listed again", () => {
+    const relisting = startListing(listedOne, two, [id("")], "x");
+    const three = "comparison-3" as ComparisonId;
+    expect(shown(shownListings(relisting, three, "x"))).toEqual([":ok", "src:ok"]);
   });
 });
 

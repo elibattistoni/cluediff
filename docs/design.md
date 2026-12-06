@@ -442,6 +442,13 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   result, and an older result never comes back after one. The file tree stays mounted,
   so its focused row keeps the focus (or the tree's Tab stop takes it if the row went
   away, as `Tree` already does).
+- **Under "All" (T180):** folder listings belong to one comparison, and a Refresh makes a
+  new one. `Listed` remembers what was compared (`sides`: A, B, the Ignored toggle); for
+  a new comparison of the same sides, `shownListings` shows the last comparison's
+  listings for each folder until it is listed again, while the requests follow only the
+  new comparison's own state. So the rows, the selection, the focus and an open
+  unchanged file stay; its contents are kept like the diff's (`reload` = the
+  comparison). Other sides start from none.
 - **Busy state:** the list and the diff get `aria-busy`, and the Refresh icon turns
   (`.refreshing`; dimmed instead with reduced motion). The button stays enabled: a
   disabled one would drop the focus.

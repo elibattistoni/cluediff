@@ -45,6 +45,7 @@ import {
   listingPending,
   nextBatch,
   retryListing,
+  shownListings,
   startListing,
   toggleClosed,
   toggleOpened,
@@ -174,21 +175,29 @@ function App() {
   const ignored = files.status === "ok" ? files.data.ignored : undefined;
   // Previews read from this comparison, so they match the list.
   const comparison = files.status === "ok" ? files.data.comparison : null;
-  // Under "All", the folders listed so far for this comparison.
+  // What is compared: a Refresh compares the same again, so under "All" the
+  // last comparison's folder listings show until they are listed again.
+  const sides = [optionA?.key, optionB?.key, askIgnored].join("\0");
+  // Under "All", the folders listed so far for this comparison (what to ask
+  // for next), and what the tree shows meanwhile.
   const listings =
     allFiles && comparison !== null
       ? listed.comparison === comparison
         ? listed.folders
         : NO_LISTINGS
       : undefined;
-  const tree = useMemo(() => buildTree(fileList, ignored, listings), [fileList, ignored, listings]);
+  const shown = useMemo(
+    () => (allFiles && comparison !== null ? shownListings(listed, comparison, sides) : undefined),
+    [allFiles, comparison, listed, sides],
+  );
+  const tree = useMemo(() => buildTree(fileList, ignored, shown), [fileList, ignored, shown]);
   // The chosen file: a changed one, or under "All" an unchanged one once its
   // folder is listed; else the tree's first changed file (also after a
   // refresh removed it).
   const chosenChanged = fileList.find((f) => f.id === chosenFile);
   const unchanged = useMemo(
-    () => (!chosenChanged && listings && chosenFile !== null ? findUnchanged(tree, chosenFile) : undefined),
-    [chosenChanged, listings, chosenFile, tree],
+    () => (!chosenChanged && shown && chosenFile !== null ? findUnchanged(tree, chosenFile) : undefined),
+    [chosenChanged, shown, chosenFile, tree],
   );
   const selected = unchanged ? undefined : (chosenChanged ?? firstFile(tree));
   const rows = useMemo(
@@ -215,16 +224,19 @@ function App() {
     const finish = (answer: ListingAnswer) => setListed((before) => finishListing(before, comparison, answer));
     if (tooLong.length > 0) {
       setListed((before) =>
-        finishListing(startListing(before, comparison, tooLong), comparison, { ids: tooLong, error: ID_TOO_LONG }),
+        finishListing(startListing(before, comparison, tooLong, sides), comparison, {
+          ids: tooLong,
+          error: ID_TOO_LONG,
+        }),
       );
     }
     if (wanted.length === 0) return;
-    setListed((before) => startListing(before, comparison, wanted));
+    setListed((before) => startListing(before, comparison, wanted, sides));
     backend.folderEntries(comparison, wanted).then(
       (listings) => finish({ ids: wanted, listings }),
       (error: unknown) => finish({ error: errorMessage(error), ids: wanted }),
     );
-  }, [backend, comparison, listings, rows]);
+  }, [backend, comparison, listings, rows, sides]);
 
   const sidebar = useSidebarWidth();
 
@@ -235,11 +247,16 @@ function App() {
     [backend, optionA?.key, optionB?.key, selected?.id],
     comparison,
   );
+  // Like the diff: a Refresh keeps the unchanged file on screen until it is
+  // read again, and an unchanged text isn't drawn again.
   const unchangedContent = useAsync(
     comparison && unchanged ? () => backend.unchangedFile(comparison, unchanged.id) : null,
-    [backend, comparison, unchanged?.id],
+    [backend, optionA?.key, optionB?.key, unchanged?.id],
+    comparison,
   );
-  const reloading = [repoInfo, files, contents].some((s) => s.status === "ok" && s.reloading);
+  const reloading = [repoInfo, files, contents, unchangedContent].some(
+    (s) => s.status === "ok" && s.reloading,
+  );
 
   return (
     <div className="app">

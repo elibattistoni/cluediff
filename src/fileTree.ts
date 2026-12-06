@@ -91,14 +91,62 @@ export type Listings = ReadonlyMap<FolderId, FolderState>;
 /** B's folders asked for under "All", for one comparison. */
 export interface Listed {
   comparison: ComparisonId | null;
+  /** What was compared (the sides, the Ignored toggle): a Refresh compares the same again. */
+  sides?: string;
   folders: Listings;
+  /**
+   * After a Refresh (same `sides`, new comparison), the last comparison's
+   * listings: shown until the folder is listed again (T150), so the tree and
+   * an open unchanged file don't flicker away meanwhile.
+   */
+  kept?: Listings;
 }
 
-/** `listed` with the folders `ids` loading for `comparison`: another comparison starts from none. */
-export function startListing(listed: Listed, comparison: ComparisonId, ids: readonly FolderId[]): Listed {
-  const folders = new Map(listed.comparison === comparison ? listed.folders : []);
+/** The listings `listed` can show for a later comparison of the same `sides`: its own, over the ones it kept. */
+function lastListings(listed: Listed): Listings {
+  const shown = new Map(listed.kept ?? []);
+  for (const [id, state] of listed.folders) {
+    if (state.status === "ok" || !shown.has(id)) shown.set(id, state);
+  }
+  for (const [id, state] of shown) if (state.status !== "ok") shown.delete(id);
+  return shown;
+}
+
+/**
+ * `listed` with the folders `ids` loading for `comparison` of `sides`:
+ * another comparison starts from none, keeping the last one's listings to
+ * show meanwhile when it compares the same `sides` (a Refresh).
+ */
+export function startListing(
+  listed: Listed,
+  comparison: ComparisonId,
+  ids: readonly FolderId[],
+  sides?: string,
+): Listed {
+  const same = listed.comparison === comparison;
+  const folders = new Map(same ? listed.folders : []);
   for (const id of ids) folders.set(id, { status: "loading" });
-  return { comparison, folders };
+  const kept = same ? listed.kept : listed.comparison !== null && listed.sides === sides ? lastListings(listed) : undefined;
+  return { comparison, sides: same ? listed.sides : sides, folders, kept };
+}
+
+/**
+ * The listings to show for `comparison` of `sides`: its own, and while a
+ * folder is listed again after a Refresh, the last comparison's (only
+ * listings that loaded: a folder still loading or failed shows its own state).
+ * Also before the first call for a new comparison goes out.
+ */
+export function shownListings(listed: Listed, comparison: ComparisonId, sides?: string): Listings {
+  if (listed.comparison !== comparison) {
+    return listed.comparison !== null && listed.sides === sides ? lastListings(listed) : new Map();
+  }
+  if (!listed.kept || listed.kept.size === 0) return listed.folders;
+  const shown = new Map(listed.folders);
+  for (const [id, state] of listed.kept) {
+    const own = shown.get(id);
+    if (own === undefined || own.status === "loading") shown.set(id, state);
+  }
+  return shown;
 }
 
 /**
@@ -116,7 +164,7 @@ export function retryListing(listed: Listed, id: FolderId): Listed {
   if (listed.folders.get(id)?.status !== "error") return listed;
   const folders = new Map(listed.folders);
   folders.delete(id);
-  return { comparison: listed.comparison, folders };
+  return { ...listed, folders };
 }
 
 /** Most folders one call of `folderEntries` may ask for (the backend's limit). */
@@ -173,7 +221,7 @@ export function finishListing(listed: Listed, comparison: ComparisonId, answer: 
       else folders.set(listing.folder, { status: "ok", listing });
     }
   }
-  return { comparison, folders };
+  return { ...listed, folders };
 }
 
 /** The notes a folder's listing adds at its end. */
