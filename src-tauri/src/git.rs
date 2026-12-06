@@ -529,14 +529,12 @@ fn parse_commit_parents<'a>(
             break;
         };
         let parent = std::str::from_utf8(parent).ok()?;
-        if parent.len() != hex_len
-            || !parent
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        {
+        // Git accepts either case in a commit it reads; `%H` and `%P` print
+        // lowercase.
+        if parent.len() != hex_len || !parent.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        parents.push(parent.to_string());
+        parents.push(parent.to_ascii_lowercase());
     }
     Some((parents, rest))
 }

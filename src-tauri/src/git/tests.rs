@@ -413,8 +413,19 @@ fn parses_the_parents_a_commit_names() {
             "{bad:?}"
         );
     }
-    // A parent line that isn't a lowercase id of the right length.
-    for parent in ["B".repeat(40), "b".repeat(39), "b".repeat(64)] {
+    // Git accepts an id in either case: it comes back lowercase, like `%P`.
+    let content = format!(
+        "tree {}\nparent {}\n\nmsg\n",
+        "d".repeat(40),
+        "B".repeat(40)
+    );
+    let upper = format!("{id} commit {}\n{content}\n", content.len());
+    assert_eq!(
+        parse_commit_parents(upper.as_bytes(), &id, 40),
+        Some((vec!["b".repeat(40)], &b""[..]))
+    );
+    // A parent line that isn't an id of the right length.
+    for parent in ["g".repeat(40), "b".repeat(39), "b".repeat(64)] {
         let content = format!("tree {}\nparent {parent}\n\nmsg\n", "d".repeat(40));
         let bad = format!("{id} commit {}\n{content}\n", content.len());
         assert_eq!(
