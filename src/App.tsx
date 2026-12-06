@@ -39,12 +39,14 @@ import {
   buildTree,
   findUnchanged,
   finishListing,
-  keptAncestors,
+  keptToRelist,
   firstFile,
   foldersToList,
   ID_TOO_LONG,
   listingPending,
   nextBatch,
+  openedFor,
+  outermostFirst,
   retryListing,
   shownListings,
   startListing,
@@ -204,8 +206,8 @@ function App() {
   );
   const selected = unchanged ? undefined : (chosenChanged ?? firstFile(tree));
   const rows = useMemo(
-    () => visibleRows(tree, closed, allFiles ? opened : undefined),
-    [tree, closed, allFiles, opened],
+    () => visibleRows(tree, closed, allFiles ? openedFor(opened, unchanged?.path) : undefined),
+    [tree, closed, allFiles, opened, unchanged?.path],
   );
   // Stable handlers, so the memoized file list doesn't draw again while the
   // panel is dragged wider (only the width changes then).
@@ -223,10 +225,15 @@ function App() {
   // time: the next goes when the answer comes.
   useEffect(() => {
     if (!listings || comparison === null || listingPending(listings)) return;
-    const unlisted = foldersToList(rows).filter((id) => !listings.has(id));
-    // After a Refresh, also the kept folders holding them (a compact row's
-    // outer folders decide its shape).
-    const { batch: wanted, tooLong } = nextBatch([...keptAncestors(listed, unlisted), ...unlisted]);
+    // After a Refresh, every folder shown from the last comparison is listed
+    // again too (closed ones and a compact row's outer ones included),
+    // outermost first; then the open ones not asked for yet.
+    const { batch: wanted, tooLong } = nextBatch(
+      outermostFirst([
+        ...keptToRelist(listed, comparison, sides),
+        ...foldersToList(rows).filter((id) => !listings.has(id)),
+      ]),
+    );
     const finish = (answer: ListingAnswer) => setListed((before) => finishListing(before, comparison, answer));
     if (tooLong.length > 0) {
       setListed((before) =>

@@ -453,10 +453,13 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   A kept listing is dropped as soon as its folder is answered again, even with an
   error, so it never comes back on a retry or a later Refresh; a folder deferred
   (`later`) keeps it. It leaves out files the new comparison lists as changed (B's
-  side of a rename or copy), so none shows twice. With a folder, `keptAncestors`
-  also lists again the kept folders holding it: a compact row (`docs/api`) asks
-  only for its innermost folder, but its outer ones decide its shape. The list is
-  `aria-busy` while any folder listing loads.
+  side of a rename or copy), so none shows twice. A Refresh lists again every kept
+  folder, open or closed, outermost first (`keptToRelist`): a compact row
+  (`docs/api`) asks only for its innermost folder, but its outer ones decide its
+  shape, and a closed folder may hold the selected file. A folder answered as
+  missing drops what is kept inside it. The folders of the unchanged file shown
+  stay open (`openedFor`) even when they no longer hold changed files, unless the
+  user closed one. The list is `aria-busy` while any folder listing loads.
 - **Busy state:** the list and the diff get `aria-busy`, and the Refresh icon turns
   (`.refreshing`; dimmed instead with reduced motion). The button stays enabled: a
   disabled one would drop the focus.

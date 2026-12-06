@@ -176,23 +176,38 @@ function withoutChanged(state: FolderState, changed: ReadonlySet<string>): Folde
 }
 
 /**
- * The kept folders to list again for `ids` (folders about to be asked for):
- * the ones holding them, so a compact row (`docs/api`) also gets its outer
- * folders (`docs`, the top) checked, which decide its shape. Only folders
- * kept from the last comparison and not asked for in this one.
+ * The folders a Refresh lists again before showing them as current: every
+ * folder kept from the last comparison (`comparison` of `sides`) that this
+ * one hasn't asked for yet, open or closed, outermost first. So a compact
+ * row's outer folders (which decide its shape) and a closed folder holding
+ * the selection are checked too, and the top folder comes first.
  */
-export function keptAncestors(listed: Listed, ids: readonly FolderId[]): FolderId[] {
-  const kept = listed.kept;
-  if (!kept || kept.size === 0) return [];
-  const out = new Set<FolderId>();
-  for (const id of ids) {
-    const parts = id === "" ? [] : id.split("/");
-    for (let n = 0; n < parts.length; n++) {
-      const outer = parts.slice(0, n).join("/") as FolderId;
-      if (kept.has(outer) && !listed.folders.has(outer) && !ids.includes(outer)) out.add(outer);
-    }
-  }
-  return [...out];
+export function keptToRelist(listed: Listed, comparison: ComparisonId, sides?: string): FolderId[] {
+  const same = listed.comparison === comparison;
+  const kept = same ? listed.kept : listed.comparison !== null && listed.sides === sides ? lastListings(listed) : undefined;
+  if (!kept) return [];
+  const own: Listings = same ? listed.folders : new Map();
+  return outermostFirst([...kept.keys()].filter((id) => !own.has(id)));
+}
+
+/** `ids` without repeats, outermost first (the top folder, then by depth), else in order. */
+export function outermostFirst(ids: readonly FolderId[]): FolderId[] {
+  const depth = (id: FolderId) => (id === "" ? 0 : id.split("/").length);
+  return [...new Set(ids)].sort((a, b) => depth(a) - depth(b));
+}
+
+/**
+ * `opened` with the folders of the file at `path` (its label): a folder that
+ * opened only because it held changed files stays open for the file shown
+ * from it after those changes are gone. A folder the user closed stays closed
+ * (see `visibleRows`).
+ */
+export function openedFor(opened: ReadonlySet<string>, path: string | undefined): ReadonlySet<string> {
+  if (path === undefined) return opened;
+  const parts = path.split("/").slice(0, -1);
+  const folders = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+  if (folders.every((folder) => opened.has(folder))) return opened;
+  return new Set([...opened, ...folders]);
 }
 
 /**
@@ -274,6 +289,14 @@ export function finishListing(listed: Listed, comparison: ComparisonId, answer: 
   if (kept) {
     const left = new Map(kept);
     for (const id of answer.ids) if (folders.has(id)) left.delete(id);
+    // A folder B no longer has: nothing kept inside it shows either.
+    if (!("error" in answer)) {
+      for (const listing of answer.listings) {
+        if (!listing.missing) continue;
+        const inside = listing.folder === "" ? "" : `${listing.folder}/`;
+        for (const id of [...left.keys()]) if (id !== listing.folder && id.startsWith(inside)) left.delete(id);
+      }
+    }
     kept = left;
   }
   return { ...listed, folders, kept };
