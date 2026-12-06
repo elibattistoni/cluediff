@@ -4,9 +4,10 @@ How ClueDiff will draw the git graph next to the History list (T210, R0.5). This
 compares two existing libraries with a lane layout of our own, with measurements from a
 prototype (`prototypes/git-graph/`).
 
-**Status:** recommendation of 6 Dec 2026, waiting for Elisa's decision.
+**Decided on 6 Dec 2026 (Elisa): our own lane layout.** T210 builds the graph from
+`prototypes/git-graph/src/lanes.ts` and `GraphCell.tsx`.
 
-**Recommendation:** our own lane layout. Both libraries are whole components that draw
+**Why:** both libraries are whole components that draw
 every commit they are given, so neither fits the History list (only the rows in view, 200
 commits a page), neither can keep the graph narrow on a busy history, and one is blocked
 by the app's content security policy. Our own layout is 1.9 kB (gzip), lays out 83,187
@@ -44,6 +45,12 @@ Registry facts of 6 Dec 2026 (`npm view`, the download counts API, the GitHub AP
 
 Both libraries together install 23 packages, all from `registry.npmjs.org`, MIT or
 Apache-2.0, none with an install script; `npm audit` finds nothing.
+
+They were installed only in the prototype's folder, for these measurements, and removed
+again once the decision was made (Elisa, 6 Dec 2026: no third-party package on `main` for
+a comparison that is over). To repeat the library measurements, take the prototype as it
+was in T200's pull request, commits `0bd787d` (the prototype's own `package.json`),
+`dc424b8` (`src/LibraryViews.tsx`) and `a5710b7` (the size builds).
 
 **Neither library offers its lane layout as a function.** Each exports only React
 components, so the graph can't be drawn as a column of the app's own list: the library
@@ -128,7 +135,8 @@ Neither library has a setting to limit the lanes or to cut long lines.
 
 ### Size added to the app
 
-Minified, without React (`vite.size.config.ts`):
+Minified, without React (`vite.size.config.ts`; the libraries with the size builds of
+commit `a5710b7`):
 
 | | Minified | gzip |
 | --- | --- | --- |
@@ -266,8 +274,7 @@ Not decided here; the numbers above are there to decide them.
 See `prototypes/git-graph/README.md`. In short:
 
 ```sh
-cd prototypes/git-graph && npm ci --ignore-scripts   # the two libraries, only here
-node scripts/make-repo.mjs /tmp/gen-12k 12000 1      # a test repository
-node scripts/dump-log.mjs /tmp/gen-12k public/data/gen-12k-date.json --order=date main
-cd ../.. && npx vite prototypes/git-graph            # http://localhost:1422
+node prototypes/git-graph/scripts/make-repo.mjs /tmp/gen-12k 12000 1      # a test repository
+node prototypes/git-graph/scripts/dump-log.mjs /tmp/gen-12k prototypes/git-graph/public/data/gen-12k-date.json --order=date main
+npx vite prototypes/git-graph                                             # http://localhost:1422
 ```

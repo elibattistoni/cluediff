@@ -233,6 +233,7 @@ src-tauri/            Tauri 2 app (Rust)
   build.rs            Allow-list of app commands
   capabilities/       What the window may call
 site/                 The product page (cluediff.com), see docs/site.md
+prototypes/git-graph/ The git graph prototype (T200), not part of the app, see docs/git-graph.md
 ```
 
 Decisions:
@@ -792,6 +793,10 @@ specified in [docs/design.md](docs/design.md). New UI follows it.
 
 The product page (cluediff.com) lives in `site/`. How to run, build and deploy it, and its
 design decisions, are in [docs/site.md](docs/site.md).
+
+The git graph of the History tab (R0.5) will be drawn by a lane layout of our own, not a
+library: the comparison, its measurements and the open points for building it are in
+[docs/git-graph.md](docs/git-graph.md); the prototype is in `prototypes/git-graph/`.
 
 ## Known limits
 
