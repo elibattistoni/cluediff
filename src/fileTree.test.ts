@@ -1,16 +1,19 @@
 import { describe, expect, it } from "vitest";
-import type { ChangeKind, ChangedFile, FileId, FolderEntry, FolderId } from "./backend";
+import type { ChangeKind, ChangedFile, ComparisonId, FileId, FolderEntry, FolderId, FolderListing } from "./backend";
 import {
   CUT_SHORT_NOTE,
   type FolderNode,
   type FolderState,
   LOADING_NOTE,
+  type Listed,
   type TreeNode,
   buildTree,
   findUnchanged,
+  finishListing,
   firstFile,
   folderIdsOf,
   foldersToList,
+  startListing,
   toggleClosed,
   toggleOpened,
   visibleRows,
@@ -300,7 +303,10 @@ function listed(folder: string, names: string[], cutShort = false): [FolderId, F
   };
   return [
     folder as FolderId,
-    { status: "ok", listing: { folder: folder as FolderId, entries: names.map(entry), cutShort, missing: false } },
+    {
+      status: "ok",
+      listing: { folder: folder as FolderId, entries: names.map(entry), cutShort, missing: false, later: false },
+    },
   ];
 }
 
@@ -416,5 +422,54 @@ describe("visibleRows under All", () => {
   it("never selects a note", () => {
     const loading = buildTree([], undefined, new Map<FolderId, FolderState>([["" as FolderId, { status: "loading" }]]));
     expect(visibleRows(loading, new Set(), new Set())).toMatchObject([{ key: "n:", disabled: true, open: null }]);
+  });
+});
+
+describe("startListing and finishListing", () => {
+  const one = "comparison-1" as ComparisonId;
+  const two = "comparison-2" as ComparisonId;
+  const id = (path: string) => path as FolderId;
+  const listing = (folder: string, later = false): FolderListing => ({
+    folder: id(folder),
+    entries: [],
+    cutShort: false,
+    missing: false,
+    later,
+  });
+  const none: Listed = { comparison: null, folders: new Map() };
+  const statuses = (listed: Listed) =>
+    [listed.comparison, ...[...listed.folders].map(([folder, state]) => `${folder}:${state.status}`)];
+
+  it("marks the folders asked for as loading, then fills them in", () => {
+    let listed = startListing(none, one, [id(""), id("src")]);
+    expect(statuses(listed)).toEqual([one, ":loading", "src:loading"]);
+    listed = finishListing(listed, one, { listings: [listing(""), listing("src")] });
+    expect(statuses(listed)).toEqual([one, ":ok", "src:ok"]);
+    listed = startListing(listed, one, [id("docs")]);
+    listed = finishListing(listed, one, { error: "boom", ids: [id("docs")] });
+    expect(statuses(listed)).toEqual([one, ":ok", "src:ok", "docs:error"]);
+  });
+
+  it("starts from none for another comparison", () => {
+    const listed = finishListing(startListing(none, one, [id("")]), one, { listings: [listing("")] });
+    expect(statuses(startListing(listed, two, [id("")]))).toEqual([two, ":loading"]);
+  });
+
+  it("drops a late answer for an older comparison, whatever the order", () => {
+    // Both asked for; the newer comparison's answer comes first, or last.
+    let listed = startListing(startListing(none, one, [id("old")]), two, [id("")]);
+    const newerFirst = finishListing(finishListing(listed, two, { listings: [listing("")] }), one, {
+      listings: [listing("old")],
+    });
+    expect(statuses(newerFirst)).toEqual([two, ":ok"]);
+    listed = finishListing(listed, one, { error: "late", ids: [id("old")] });
+    expect(statuses(listed)).toEqual([two, ":loading"]);
+    expect(statuses(finishListing(listed, two, { listings: [listing("")] }))).toEqual([two, ":ok"]);
+  });
+
+  it("forgets a folder to ask for later, so it is asked for again", () => {
+    let listed = startListing(none, one, [id("big"), id("small")]);
+    listed = finishListing(listed, one, { listings: [listing("big"), listing("small", true)] });
+    expect(statuses(listed)).toEqual([one, "big:ok"]);
   });
 });

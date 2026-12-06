@@ -215,10 +215,15 @@ export interface FolderListing {
   folder: FolderId;
   /** Its folders and unchanged files, in git's order; changed files are left out. */
   entries: FolderEntry[];
-  /** Only the first entries are here (past 10,000 in a folder, or 50,000 in the call). */
+  /** Only the first entries are here: past 10,000, or past the call's 16 MiB of ids and labels on its own. */
   cutShort: boolean;
   /** B has no such folder (e.g. one asked for after a Refresh). */
   missing: boolean;
+  /**
+   * Not listed: the folders before it in the call used up the call's limits
+   * (50,000 entries, 16 MiB). Ask again; a call always lists its first folder.
+   */
+  later: boolean;
 }
 
 export type FileContent =

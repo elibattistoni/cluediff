@@ -316,6 +316,7 @@ function listFolder(b: Snapshot, changedPaths: Set<string>, folder: FolderId): F
     ],
     cutShort: false,
     missing,
+    later: false,
   };
 }
 

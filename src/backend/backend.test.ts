@@ -208,7 +208,7 @@ describe("demo backend", () => {
       if (entry.kind !== "folder") expect(changed.has(entry.path), entry.path).toBe(false);
       expect(entry.id).toBe(entry.path);
     }
-    expect(nope).toEqual({ folder: "nope", entries: [], cutShort: false, missing: true });
+    expect(nope).toEqual({ folder: "nope", entries: [], cutShort: false, missing: true, later: false });
     const unchangedFile = src.entries.find((e) => e.kind === "file");
     expect(unchangedFile).toBeDefined();
     const content = await backend.unchangedFile(comparison, unchangedFile!.id as FileId);

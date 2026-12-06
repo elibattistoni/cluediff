@@ -13,7 +13,6 @@ import { createBackend } from "./backend";
 import type {
   ChangedFile,
   ChangedFiles,
-  ComparisonId,
   FileContent,
   FolderId,
   PickedRepo,
@@ -33,12 +32,16 @@ import { DiffView, FileView } from "./DiffView";
 import {
   type FolderNode,
   type FolderState,
+  type Listed,
+  type ListingAnswer,
   type TreeRow,
   type UnchangedNode,
   buildTree,
   findUnchanged,
+  finishListing,
   firstFile,
   foldersToList,
+  startListing,
   toggleClosed,
   toggleOpened,
   visibleRows,
@@ -103,10 +106,7 @@ function App() {
   /** Under "All": folders without changed files the user opened, by path (see `visibleRows`). */
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   /** Under "All": B's folders asked for, for one comparison. */
-  const [listed, setListed] = useState<{
-    comparison: ComparisonId | null;
-    folders: ReadonlyMap<FolderId, FolderState>;
-  }>({ comparison: null, folders: new Map() });
+  const [listed, setListed] = useState<Listed>({ comparison: null, folders: new Map() });
   const [wrap, setWrap] = useState(loadWrap);
   const toggleWrap = (on: boolean) => {
     setWrap(on);
@@ -201,17 +201,11 @@ function App() {
       .filter((id) => !listings.has(id))
       .slice(0, MAX_FOLDERS_PER_CALL);
     if (wanted.length === 0) return;
-    const update = (states: [FolderId, FolderState][]) =>
-      setListed((before) => {
-        // A result for an older comparison is dropped.
-        const base = before.comparison === comparison ? before.folders : new Map();
-        return { comparison, folders: new Map([...base, ...states]) };
-      });
-    update(wanted.map((id) => [id, { status: "loading" }]));
+    const finish = (answer: ListingAnswer) => setListed((before) => finishListing(before, comparison, answer));
+    setListed((before) => startListing(before, comparison, wanted));
     backend.folderEntries(comparison, wanted).then(
-      (found) => update(found.map((listing) => [listing.folder, { status: "ok", listing }])),
-      (error: unknown) =>
-        update(wanted.map((id) => [id, { status: "error", error: errorMessage(error) }])),
+      (listings) => finish({ listings }),
+      (error: unknown) => finish({ error: errorMessage(error), ids: wanted }),
     );
   }, [backend, comparison, listings, rows]);
 

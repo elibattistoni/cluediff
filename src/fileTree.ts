@@ -4,7 +4,15 @@
  * some folders closed. Plain functions, tested without a DOM; `Tree`
  * (src/ui/Tree.tsx) draws the rows.
  */
-import type { ChangedFile, ChangedFiles, FileId, FolderEntry, FolderId, FolderListing } from "./backend";
+import type {
+  ChangedFile,
+  ChangedFiles,
+  ComparisonId,
+  FileId,
+  FolderEntry,
+  FolderId,
+  FolderListing,
+} from "./backend";
 
 export type TreeNode = FolderNode | FileNode | UnchangedNode | IgnoredNode | NoteNode;
 
@@ -79,6 +87,42 @@ export type FolderState =
 
 /** The folders of B asked for under "All", by id. */
 export type Listings = ReadonlyMap<FolderId, FolderState>;
+
+/** B's folders asked for under "All", for one comparison. */
+export interface Listed {
+  comparison: ComparisonId | null;
+  folders: Listings;
+}
+
+/** `listed` with the folders `ids` loading for `comparison`: another comparison starts from none. */
+export function startListing(listed: Listed, comparison: ComparisonId, ids: readonly FolderId[]): Listed {
+  const folders = new Map(listed.comparison === comparison ? listed.folders : []);
+  for (const id of ids) folders.set(id, { status: "loading" });
+  return { comparison, folders };
+}
+
+/** What a call of `folderEntries` answered: its listings, or an error for all the folders asked for. */
+export type ListingAnswer = { listings: readonly FolderListing[] } | { error: string; ids: readonly FolderId[] };
+
+/**
+ * `listed` with the answer for `comparison`'s folders. Dropped when another
+ * comparison is listed meanwhile, so a late answer never replaces the
+ * current one. A folder to ask for `later` (the call's limits ran out
+ * before it) is forgotten, so it is asked for again.
+ */
+export function finishListing(listed: Listed, comparison: ComparisonId, answer: ListingAnswer): Listed {
+  if (listed.comparison !== comparison) return listed;
+  const folders = new Map(listed.folders);
+  if ("error" in answer) {
+    for (const id of answer.ids) folders.set(id, { status: "error", error: answer.error });
+  } else {
+    for (const listing of answer.listings) {
+      if (listing.later) folders.delete(listing.folder);
+      else folders.set(listing.folder, { status: "ok", listing });
+    }
+  }
+  return { comparison, folders };
+}
 
 /** The notes a folder's listing adds at its end. */
 export const LOADING_NOTE = "Loading…";
