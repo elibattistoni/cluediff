@@ -7,6 +7,7 @@ import { wantsMore } from "../../../src/ui/virtualListState";
 import "../../../src/App.css";
 import { GraphCell, LANE_WIDTH } from "./GraphCell";
 import { type LaneLayout, layoutOf } from "./lanes";
+import { CommitGraphView, LIBRARY_BOX, ReactGitLogView } from "./LibraryViews";
 import "./proto.css";
 
 /** The dumped histories (scripts/dump-log.mjs writes them to public/data). */
@@ -21,7 +22,10 @@ const DATASETS: [string, string][] = [
   ["git-default", "git/git, 83,187 commits, plain git log"],
 ];
 
-/** What the page starts with, from the address: `?data=git-topo&cut=40&lanes=8&graph=own&paged=1&width=360`. */
+/** The graphs that are a library's whole component, in the panel's place. */
+const LIBRARIES = ["commit-graph", "react-git-log-grid", "react-git-log-canvas"];
+
+/** What the page starts with, from the address: `?data=git-topo&cut=40&lanes=8&graph=own&paged=1&limit=2000&width=360`. */
 const START = new URLSearchParams(location.search);
 const startNumber = (name: string, fallback: number) => (START.has(name) ? Number(START.get(name)) : fallback);
 
@@ -123,11 +127,16 @@ export function Prototype() {
   const [cut, setCut] = useState(startNumber("cut", 0));
   const [maxLanes, setMaxLanes] = useState(startNumber("lanes", 0));
   const [paged, setPaged] = useState(START.get("paged") !== "0");
+  const [limit, setLimit] = useState(startNumber("limit", 0));
   const [width, setWidth] = useState(startNumber("width", 360));
   const [all, setAll] = useState<Commit[] | null>(null);
   const [shown, setShown] = useState(HISTORY_PAGE);
   const [selected, setSelected] = useState<string | undefined>();
   const [result, setResult] = useState("");
+  /** How long the first draw took, and what the panel then held. */
+  const [drawn, setDrawn] = useState<{ ms: number; nodes: number; styleTags: number } | null>(null);
+  /** When the thing to draw changed: the first draw is timed from here. */
+  const changedAt = useRef(0);
 
   useEffect(() => {
     let current = true;
@@ -135,29 +144,37 @@ export function Prototype() {
     setShown(HISTORY_PAGE);
     fetch(`data/${data}.json`)
       .then((response) => response.json())
-      .then((commits: Commit[]) => current && setAll(commits));
+      .then((commits: Commit[]) => {
+        if (!current) return;
+        changedAt.current = performance.now();
+        setAll(commits);
+      });
     return () => {
       current = false;
     };
   }, [data]);
 
-  // The commits "loaded so far": 200 more each time the list nears its end, as in the app.
-  const commits = useMemo(() => (all ? (paged ? all.slice(0, shown) : all) : []), [all, paged, shown]);
+  // The commits "loaded so far": 200 more each time the list nears its end, as
+  // in the app; or all at once, up to `limit`.
+  const commits = useMemo(
+    () => (all ? all.slice(0, paged ? shown : limit > 0 ? limit : all.length) : []),
+    [all, paged, shown, limit],
+  );
 
   // The layout goes on from the rows it has when the list only grew.
   const kept = useRef<{ key: string; layout: LaneLayout; ms: number } | null>(null);
   const laid = useMemo(() => {
-    const key = `${data}|${cut}|${maxLanes}|${paged}`;
+    const key = `${data}|${cut}|${maxLanes}|${paged}|${limit}|${graph === "own"}`;
     const before = kept.current?.key === key ? kept.current : null;
     const started = performance.now();
-    const layout = layoutOf(before?.layout ?? null, commits, {
+    const layout = layoutOf(before?.layout ?? null, graph === "own" ? commits : [], {
       cutAfter: cut > 0 ? cut : undefined,
       maxLanes: maxLanes > 0 ? maxLanes : undefined,
     });
     const took = performance.now() - started;
     kept.current = { key, layout, ms: (before && layout === before.layout ? before.ms : 0) + took };
     return kept.current;
-  }, [commits, data, cut, maxLanes, paged]);
+  }, [commits, data, cut, maxLanes, paged, limit, graph]);
   const { layout } = laid;
   const lanes = maxLanes > 0 ? maxLanes : layout.maxWidth;
 
@@ -169,6 +186,29 @@ export function Prototype() {
   }, []);
 
   const panel = useRef<HTMLDivElement>(null);
+  // The first draw: from the change to the second frame after React's update, when it is on screen.
+  useEffect(() => {
+    if (all === null) return;
+    if (changedAt.current === 0) changedAt.current = performance.now();
+    const from = changedAt.current;
+    changedAt.current = 0;
+    setDrawn(null);
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() =>
+        setDrawn({
+          ms: performance.now() - from,
+          nodes: panel.current?.querySelectorAll("*").length ?? 0,
+          styleTags: document.querySelectorAll("style").length,
+        }),
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [all, graph, paged, limit, cut, maxLanes]);
+  const library = LIBRARIES.includes(graph);
+  const loadMore = useCallback(() => {
+    const { count, more } = latest.current;
+    if (more) setShown(count + HISTORY_PAGE);
+  }, []);
   const run = useCallback(async (rowsPerSecond: number, seconds: number) => {
     const list = panel.current?.querySelector<HTMLElement>(".virtual-list, .proto-library");
     if (!list) return null;
@@ -181,8 +221,8 @@ export function Prototype() {
   }, []);
   // For a script driving the page (the measurements in docs/git-graph.md).
   useEffect(() => {
-    (window as unknown as { proto: unknown }).proto = { scrollTest: run };
-  }, [run]);
+    (window as unknown as { proto: unknown }).proto = { scrollTest: run, drawn };
+  }, [run, drawn]);
 
   const now = Date.now();
   return (
@@ -193,6 +233,22 @@ export function Prototype() {
         </div>
         {all === null ? (
           <p className="muted pad">Loading commits…</p>
+        ) : library ? (
+          <div
+            id={LIBRARY_BOX}
+            className="proto-library"
+            onScroll={(event) => {
+              // react-git-log has no "load more": the next 200 come near the end, as in the app.
+              const box = event.currentTarget;
+              if (box.scrollHeight - box.scrollTop - box.clientHeight < 50 * COMMIT_ROW_HEIGHT) loadMore();
+            }}
+          >
+            {graph === "commit-graph" ? (
+              <CommitGraphView commits={commits} more={latest.current.more} onMore={loadMore} />
+            ) : (
+              <ReactGitLogView commits={commits} canvas={graph === "react-git-log-canvas"} />
+            )}
+          </div>
         ) : (
           <VirtualList
             key={`${data}|${paged}`}
@@ -238,6 +294,9 @@ export function Prototype() {
           <select id="graph" value={graph} onChange={(e) => setGraph(e.target.value)}>
             <option value="own">Our own lane layout</option>
             <option value="none">No graph (the list as it is today)</option>
+            <option value="commit-graph">Library: commit-graph 2.4.0</option>
+            <option value="react-git-log-grid">Library: react-git-log 3.5.1, HTML grid</option>
+            <option value="react-git-log-canvas">Library: react-git-log 3.5.1, canvas</option>
           </select>
           <label htmlFor="cut">Cut a line after</label>
           <select id="cut" value={cut} onChange={(e) => setCut(Number(e.target.value))}>
@@ -259,6 +318,13 @@ export function Prototype() {
             <option value="1">200 commits at a time, on scroll (as the app)</option>
             <option value="0">all at once</option>
           </select>
+          <label htmlFor="limit">All at once: how many</label>
+          <select id="limit" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
+            <option value={0}>every commit</option>
+            <option value={200}>200</option>
+            <option value={2000}>2,000</option>
+            <option value={12000}>12,000</option>
+          </select>
           <label htmlFor="width">Panel width</label>
           <select id="width" value={width} onChange={(e) => setWidth(Number(e.target.value))}>
             <option value={272}>272 px (the app's default)</option>
@@ -275,6 +341,12 @@ export function Prototype() {
             widest row: {layout.maxWidth} lanes; graph column: {lanes} lanes = {lanes * LANE_WIDTH} px
           </li>
           <li>commits listed after a parent: {layout.parentsAbove}</li>
+          <li>
+            first draw:{" "}
+            {drawn
+              ? `${drawn.ms.toFixed(0)} ms; panel: ${drawn.nodes.toLocaleString("en")} elements; <style> tags in the page: ${drawn.styleTags}`
+              : "…"}
+          </li>
         </ul>
         <div className="proto-buttons">
           <Button onClick={() => void run(60, 10)}>Scroll test: 60 rows/s, 10 s</Button>
