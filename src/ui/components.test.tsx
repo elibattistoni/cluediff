@@ -14,6 +14,7 @@ import {
   DotIcon,
   Dropdown,
   IconButton,
+  IconTabs,
   KindBadge,
   MinusIcon,
   PlusIcon,
@@ -322,6 +323,50 @@ describe("Tabs", () => {
     }
     const panels = [...markup.matchAll(/<div[^>]*role="tabpanel"[^>]*>/g)].map((m) => m[0]);
     expect(panels.map((p) => p.includes("hidden"))).toEqual([true, false]);
+  });
+});
+
+describe("IconTabs", () => {
+  const tabs = [
+    { id: "files", icon: <PlusIcon />, name: "Files" },
+    { id: "history", icon: <MinusIcon />, name: "History" },
+    { id: "prs", icon: <DotIcon />, name: "Pull requests", disabled: true, disabledNote: "coming later" },
+  ];
+  const render = (selectedId = "history") =>
+    html(
+      <IconTabs
+        label="Views"
+        tabs={tabs}
+        selectedId={selectedId}
+        onSelect={() => {}}
+        controls="panel"
+        idPrefix="v"
+      />,
+    );
+
+  it("is a vertical tab list with one Tab stop, on the selected tab", () => {
+    const markup = render();
+    expect(markup).toMatch(/role="tablist" aria-label="Views" aria-orientation="vertical"/);
+    expect(tabIndexes(markup, "tab")).toEqual(["-1", "0", "-1"]);
+    expect(markup.match(/aria-selected="(true|false)"/g)).toEqual([
+      'aria-selected="false"',
+      'aria-selected="true"',
+      'aria-selected="false"',
+    ]);
+  });
+
+  it("names each tab for screen readers and in its tooltip, and links it to the panel", () => {
+    const markup = render();
+    expect(markup).toMatch(/id="v-tab-files" aria-label="Files" title="Files"/);
+    expect(markup).toContain('aria-label="Pull requests (coming later)"');
+    expect(markup.match(/aria-controls="panel"/g)).toHaveLength(3);
+  });
+
+  it("shows a disabled tab, never selected", () => {
+    const markup = render("prs");
+    expect(markup).toMatch(/aria-selected="false" aria-disabled="true"/);
+    // Nothing selected: the first tab keeps the Tab stop.
+    expect(tabIndexes(markup, "tab")).toEqual(["0", "-1", "-1"]);
   });
 });
 

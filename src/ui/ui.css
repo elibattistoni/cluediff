@@ -514,6 +514,62 @@
 }
 
 /*
+ * A column of icon-only tabs (IconTabs.tsx), the left edge's Files, History
+ * and PRs: 40 px wide, 40 px tabs. The selected one has the accent on the
+ * selected tint and a 2 px accent bar on its left edge; a disabled one is
+ * faint and never highlighted.
+ */
+.icon-tabs {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 40px;
+  box-sizing: border-box;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+.icon-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 39px;
+  height: 40px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.icon-tab:hover:not([aria-disabled="true"]) {
+  color: var(--text);
+}
+
+.icon-tab.selected {
+  color: var(--accent);
+  background: var(--selected);
+}
+
+.icon-tab.selected::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--accent);
+}
+
+.icon-tab[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.icon-tab:focus-visible {
+  outline-offset: -2px;
+}
+
+/*
  * A switch of joined options (Segmented.tsx), e.g. "Changed | All": the
  * button's frame around them; the option that is on has the pressed
  * toggle's look (accent text on the selected tint).
