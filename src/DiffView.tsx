@@ -468,13 +468,19 @@ function TextDiff({
     const scroller = parent.current;
     // The line at the top, as the user sees it (see `readTop`). Read again
     // after every scroll of the view (browsers send at most one a frame), and
-    // after the layout changed without one (Wrap lines, the divider, the
-    // window's size), in CodeMirror's measure step, where layout may be read.
+    // in the next frame after the layout changed without one (Wrap lines, the
+    // divider, the window's size): once for both sides, and outside either
+    // editor's update, since reading one side can make the merge view update
+    // the other.
     let top: ViewAnchor["top"] = null;
     let read: () => void = () => {};
-    const measureKey = {};
+    let relayout = 0;
     const relaid = EditorView.updateListener.of((update) => {
-      if (update.geometryChanged) update.view.requestMeasure({ key: measureKey, read: () => read() });
+      if (!update.geometryChanged || relayout) return;
+      relayout = requestAnimationFrame(() => {
+        relayout = 0;
+        read();
+      });
     });
     // A parser loaded earlier colours the text from the start; otherwise the
     // effect below adds it once loaded.
@@ -513,6 +519,7 @@ function TextDiff({
     scroller.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       cancel();
+      cancelAnimationFrame(relayout);
       read = () => {};
       scroller.removeEventListener("scroll", onScroll, { capture: true });
       anchor.current = { paths, texts, top, focus: readFocus(merge) };

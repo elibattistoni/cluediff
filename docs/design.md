@@ -448,7 +448,15 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   listings for each folder until it is listed again, while the requests follow only the
   new comparison's own state. So the rows, the selection, the focus and an open
   unchanged file stay; its contents are kept like the diff's (`reload` = the
-  comparison). Other sides start from none.
+  comparison). Other sides start from none; `sides` includes the repository, and
+  opening a repository clears the listings (branch names repeat across repositories).
+  A kept listing is dropped as soon as its folder is answered again, even with an
+  error, so it never comes back on a retry or a later Refresh; a folder deferred
+  (`later`) keeps it. It leaves out files the new comparison lists as changed (B's
+  side of a rename or copy), so none shows twice. With a folder, `keptAncestors`
+  also lists again the kept folders holding it: a compact row (`docs/api`) asks
+  only for its innermost folder, but its outer ones decide its shape. The list is
+  `aria-busy` while any folder listing loads.
 - **Busy state:** the list and the diff get `aria-busy`, and the Refresh icon turns
   (`.refreshing`; dimmed instead with reduced motion). The button stays enabled: a
   disabled one would drop the focus.
@@ -458,7 +466,8 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   px scrolled into it and its drawn height are read **as the view scrolls** (only the
   vertical scroller's events, not the editors' sideways ones), and again after the layout
   changed without a scroll (Wrap lines, the divider, the window size: CodeMirror's
-  `geometryChanged`, read in its measure step). Not when the old view is destroyed: by
+  `geometryChanged`, read in the next frame, once for both sides: not inside either
+  editor's update, since reading one side can make the merge view update the other). Not when the old view is destroyed: by
   then React has applied the new layout (e.g. A wider once B lost the file) and the
   lines have wrapped again. After the
   rebuild, that line is found in the new text by content (Elisa's choice, over the line
@@ -474,7 +483,9 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   (the file was deleted): then A's. The scroll waits one frame, for the merge view to line
   the sides up, then uses `scrollIntoView` with `y: "start"` and a negative margin, as
   CodeMirror's own `scrollSnapshot` does. The first step goes at most as far into the
-  line as CodeMirror thinks it is tall, so the line stays drawn; a second frame measures
+  line as CodeMirror thinks its text is tall (a spacer above it in the same line block
+  doesn't count; if the text's part can't be told apart, to the line's top), so the
+  line stays drawn; a second frame measures
   it and applies the offset, scaled if it now wraps into another height. A focused editor gets the focus back, its cursor
   on the same line and column, but only if nothing else took the focus. Lines the user
   unfolded fold up again (Elisa's choice: acceptable for now). The view scrolls in

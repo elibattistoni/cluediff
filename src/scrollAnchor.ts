@@ -144,6 +144,17 @@ interface SideTop {
   height: number;
 }
 
+/**
+ * The height CodeMirror has for a line's text, drawn or not: without a
+ * spacer or other block drawn above it in the same line block. 0 when the
+ * text's own part can't be told apart.
+ */
+function lineTextHeight(view: EditorView, pos: number): number {
+  const block = view.lineBlockAt(pos);
+  if (!Array.isArray(block.type)) return block.type === BlockType.Text ? block.height : 0;
+  return block.type.find((part) => part.type === BlockType.Text)?.height ?? 0;
+}
+
 /** The drawn height of a line's text (all its wrapped rows), if it is drawn. */
 function textHeight(view: EditorView, line: Line): number | null {
   const top = view.coordsAtPos(line.from, 1)?.top;
@@ -276,7 +287,7 @@ export function restoreAnchor(
   let frame = requestAnimationFrame(() => {
     // First at most as far into the line as CodeMirror thinks it is tall, so
     // the line stays drawn; exact for a line that doesn't wrap.
-    const first = Math.min(offset, Math.max(0, view.lineBlockAt(line.from).height - 1));
+    const first = Math.min(offset, Math.max(0, lineTextHeight(view, line.from) - 1));
     scrollTo(first);
     if (offset === 0) return;
     // Once it is drawn, the offset it should have: scaled to its new height
