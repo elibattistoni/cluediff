@@ -27,6 +27,7 @@ import {
   Tabs,
   Tree,
   type TreeItem,
+  VirtualList,
 } from ".";
 
 const html = (node: React.ReactNode) => renderToStaticMarkup(node);
@@ -367,6 +368,66 @@ describe("IconTabs", () => {
     expect(markup).toMatch(/aria-selected="false" aria-disabled="true"/);
     // Nothing selected: the first tab keeps the Tab stop.
     expect(tabIndexes(markup, "tab")).toEqual(["0", "-1", "-1"]);
+  });
+});
+
+describe("VirtualList", () => {
+  const items = Array.from({ length: 5_000 }, (_, i) => `item ${i}`);
+  const render = (selectedKey: string | undefined, more = false, footer?: string) =>
+    html(
+      <VirtualList
+        label="Commits"
+        items={items}
+        rowHeight={48}
+        itemKey={(item) => item}
+        selectedKey={selectedKey}
+        onSelect={() => {}}
+        renderRow={(item) => item}
+        footer={footer}
+        more={more}
+      />,
+    );
+  const options = (markup: string) => [...markup.matchAll(/<div[^>]*role="option"[^>]*>/g)].map((m) => m[0]);
+
+  it("draws only a few rows of thousands, placed by their index", () => {
+    const markup = render(undefined);
+    // Not measured yet (no layout here): the first row and the extra ones.
+    expect(options(markup)).toHaveLength(9);
+    expect(markup).toContain('style="height:240000px"');
+    expect(markup).toContain('style="top:96px;height:48px"');
+    expect(markup).toMatch(/role="listbox" aria-label="Commits" tabindex="0"/);
+  });
+
+  it("names the selected row, drawn even when out of view", () => {
+    const markup = render("item 4000");
+    const row = options(markup).find((o) => o.includes('aria-selected="true"'));
+    expect(row).toContain('aria-posinset="4001"');
+    expect(row).toContain('style="top:192000px;height:48px"');
+    const rowId = /id="([^"]+)"/.exec(row ?? "")?.[1];
+    expect(markup).toContain(`aria-activedescendant="${rowId}"`);
+    expect(options(markup)).toHaveLength(10);
+  });
+
+  it("says the size is unknown while more may come", () => {
+    expect(options(render(undefined))[0]).toContain('aria-setsize="5000"');
+    expect(options(render(undefined, true))[0]).toContain('aria-setsize="-1"');
+  });
+
+  it("has no Tab stop when empty", () => {
+    expect(
+      html(
+        <VirtualList
+          label="Commits"
+          items={[]}
+          rowHeight={48}
+          itemKey={(item: string) => item}
+          selectedKey={undefined}
+          onSelect={() => {}}
+          renderRow={(item) => item}
+          footer="Loading…"
+        />,
+      ),
+    ).toMatch(/tabindex="-1"[^>]*>.*aria-hidden="true"[^>]*>Loading…/);
   });
 });
 

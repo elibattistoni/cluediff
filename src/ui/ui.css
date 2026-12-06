@@ -441,6 +441,49 @@
 }
 
 /*
+ * A list that draws only the rows in view (VirtualList.tsx): the list's
+ * rows, placed by their index over a space as tall as all of them. The
+ * focus stays on the list: its ring goes on the selected row, or on the
+ * list when none is selected.
+ */
+.virtual-list {
+  position: relative;
+  overflow: auto;
+  min-height: 0;
+}
+
+.virtual-list-space {
+  position: relative;
+}
+
+.virtual-row {
+  position: absolute;
+  left: var(--space-8);
+  right: var(--space-8);
+  box-sizing: border-box;
+}
+
+.virtual-list:focus-visible {
+  outline-offset: -2px;
+}
+
+.virtual-list.has-selection:focus-visible {
+  outline: none;
+}
+
+.virtual-list.has-selection:focus-visible .virtual-row.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.virtual-list-footer {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-8);
+  color: var(--muted);
+}
+
+/*
  * Splitter: a 1 px border line inside a wider grab area (Splitter.tsx sets
  * its place and width); the accent, 2 px, on hover, focus and drag.
  */

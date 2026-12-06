@@ -17,3 +17,4 @@ export { type Tab, Tabs } from "./Tabs";
 export { Tree } from "./Tree";
 export type { TreeItem } from "./treeState";
 export { Toolbar, ToolbarSpacer } from "./Toolbar";
+export { VirtualList } from "./VirtualList";
