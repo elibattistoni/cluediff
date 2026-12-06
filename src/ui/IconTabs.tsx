@@ -76,7 +76,8 @@ export function IconTabs({ label, tabs, selectedId, onSelect, controls, idPrefix
             title={name}
             aria-selected={isSelected}
             aria-disabled={tab.disabled || undefined}
-            aria-controls={controls}
+            // A disabled tab has no panel yet (Codex review of PR #50).
+            aria-controls={tab.disabled ? undefined : controls}
             tabIndex={index === tabStop ? 0 : -1}
             className={classes("icon-tab", isSelected && "selected")}
             onClick={() => !tab.disabled && onSelect(tab.id)}

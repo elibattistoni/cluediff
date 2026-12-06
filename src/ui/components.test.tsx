@@ -356,11 +356,12 @@ describe("IconTabs", () => {
     ]);
   });
 
-  it("names each tab for screen readers and in its tooltip, and links it to the panel", () => {
+  it("names each tab for screen readers and in its tooltip, and links the enabled ones to the panel", () => {
     const markup = render();
     expect(markup).toMatch(/id="v-tab-files" aria-label="Files" title="Files"/);
     expect(markup).toContain('aria-label="Pull requests (coming later)"');
-    expect(markup.match(/aria-controls="panel"/g)).toHaveLength(3);
+    expect(markup.match(/aria-controls="panel"/g)).toHaveLength(2);
+    expect(markup).not.toMatch(/id="v-tab-prs"[^>]*aria-controls/);
   });
 
   it("shows a disabled tab, never selected", () => {

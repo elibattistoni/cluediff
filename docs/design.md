@@ -585,7 +585,9 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   bar on the left edge. PRs is shown but disabled (half opacity, like a disabled button),
   "Pull requests (coming later)". A WAI-ARIA vertical tab list with one Tab stop:
   Up/Down (wrapping), Home and End move and switch at once; the disabled tab gets the
-  focus but is never selected. The panel is the tab panel.
+  focus but is never selected, and points to no panel. The panel is the tab panel, one
+  for Files and History, so the Files part stays the same element (Codex review of PR
+  #50 suggested a panel each: declined for that reason).
 - **History view:** the panel splits in two halves, each scrolling on its own: the
   commits on top, the Files part (header, Changed | All, Ignored, tree) below. Half and
   half for now; Elisa decides on a top-to-bottom splitter after trying it. The Files part
