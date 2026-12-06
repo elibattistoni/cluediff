@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anchorSide, mapLine } from "./scrollAnchor";
+import { lineMapper, mapLine, restoreSide } from "./scrollAnchor";
 
 const lines = (...items: string[]) => items.join("\n") + "\n";
 const file = lines("one", "two", "three", "four", "five", "six", "seven", "eight");
@@ -54,11 +54,64 @@ describe("mapLine", () => {
   });
 });
 
-describe("anchorSide", () => {
-  it("anchors on B unless only A has text", () => {
-    expect(anchorSide("a", "b")).toBe("b");
-    expect(anchorSide("", "added")).toBe("b");
-    expect(anchorSide("deleted", "")).toBe("a");
-    expect(anchorSide("", "")).toBe("b");
+describe("mapLine with sparse edits", () => {
+  // One line in 25 changed, under the view's own diff limits: CodeMirror's
+  // chunks merge all of it into one change past their scan limit.
+  const config = { scanLimit: 500, timeout: 2000 };
+  const before = Array.from({ length: 1_000 }, (_, i) => `const value_${i} = "static contents";`);
+  const after = before.map((line, i) => (i % 25 === 2 ? line.replace("static", "UPDATE") : line));
+
+  it("keeps an unchanged line where it is", () => {
+    expect(mapLine(before.join("\n"), after.join("\n"), 500, config)).toBe(500);
+  });
+
+  it("follows it when lines were added far above", () => {
+    const added = ["// one", "// two", ...after];
+    expect(mapLine(before.join("\n"), added.join("\n"), 500, config)).toBe(502);
+  });
+});
+
+describe("mapLine with more distinct lines than symbols", () => {
+  it("still follows the line, through CodeMirror's chunks", () => {
+    const many = Array.from({ length: 70_000 }, (_, i) => `line ${i}`);
+    const after = ["new first line", ...many];
+    expect(mapLine(many.join("\n"), after.join("\n"), 40_000)).toBe(40_001);
+  });
+});
+
+describe("lineMapper", () => {
+  it("says whether the line itself is unchanged", () => {
+    const after = lines("zero", "one", "two", "three", "four", "FIVE", "six", "seven", "eight");
+    const map = lineMapper(file, after);
+    expect(map(4)).toEqual({ line: 5, same: true });
+    expect(map(5)).toEqual({ line: 6, same: false });
+    expect(map(6)).toEqual({ line: 7, same: true });
+  });
+
+  it("maps every line of an unchanged text to itself", () => {
+    expect(lineMapper(file, file)(3)).toEqual({ line: 3, same: true });
+  });
+});
+
+describe("restoreSide", () => {
+  const top = { line: 1, offset: 0 };
+  it("prefers B", () => {
+    expect(restoreSide({ a: top, b: top }, { a: "x", b: "y" })).toBe("b");
+    expect(restoreSide({ a: null, b: top }, { a: "x", b: "y" })).toBe("b");
+  });
+
+  it("uses A when B had a spacer at the top", () => {
+    expect(restoreSide({ a: top, b: null }, { a: "x", b: "y" })).toBe("a");
+  });
+
+  it("uses A when B has no text any more (the file was deleted)", () => {
+    expect(restoreSide({ a: top, b: top }, { a: "x", b: "" })).toBe("a");
+    // Without A's line, or without A's text, B stays.
+    expect(restoreSide({ a: null, b: top }, { a: "x", b: "" })).toBe("b");
+    expect(restoreSide({ a: top, b: top }, { a: "", b: "" })).toBe("b");
+  });
+
+  it("has nothing to show without a top line", () => {
+    expect(restoreSide({ a: null, b: null }, { a: "x", b: "y" })).toBeNull();
   });
 });
