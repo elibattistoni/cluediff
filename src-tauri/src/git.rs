@@ -1589,11 +1589,14 @@ struct Resolved {
     ignored_cut_short: Option<CutShort>,
     /// A worktree side's submodules whose checked-out commit couldn't be
     /// read safely, by path as git stores it, with why. Each is in the
-    /// tree under a random id, never a real commit, so it always shows as
-    /// changed and its preview gives the reason (see [`submodule`]).
+    /// tree under a random id, never a real commit, so it shows as changed
+    /// and its preview gives the reason (see [`submodule`]); in a worktree
+    /// compared with itself both sides share that id, and browsing B says
+    /// the reason (see [`Comparison::unchanged_file`]).
     unreadable: HashMap<Vec<u8>, String>,
-    /// A worktree side's files, as the snapshot found them on disk.
-    disk: Option<Disk>,
+    /// A worktree side's files, as the snapshot found them on disk; shared
+    /// with [`same_again`](Self::same_again).
+    disk: Option<std::sync::Arc<Disk>>,
 }
 
 /// The files of a worktree side that are small enough to preview, as the
@@ -1609,9 +1612,9 @@ struct Disk {
 
 impl Resolved {
     /// This worktree side again, for the other side of a comparison of the
-    /// worktree with itself: the same tree, snapshot folder and lists. The
-    /// files found on disk stay with this side: nothing differs, so nothing
-    /// is previewed.
+    /// worktree with itself: the same tree, snapshot folder, lists and
+    /// files found on disk (browsing B reads its files, see
+    /// [`Comparison::unchanged_file`]).
     fn same_again(&self) -> Self {
         Self {
             tree: self.tree.clone(),
@@ -1621,7 +1624,7 @@ impl Resolved {
             ignored: self.ignored.clone(),
             ignored_cut_short: self.ignored_cut_short,
             unreadable: self.unreadable.clone(),
-            disk: None,
+            disk: self.disk.clone(),
         }
     }
 
@@ -2004,10 +2007,10 @@ fn snapshot(
         ignored,
         ignored_cut_short,
         unreadable,
-        disk: Some(Disk {
+        disk: Some(std::sync::Arc::new(Disk {
             worktree: worktree.to_path_buf(),
             files,
-        }),
+        })),
     })
 }
 
