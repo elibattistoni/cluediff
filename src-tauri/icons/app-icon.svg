@@ -17,8 +17,8 @@
     <rect x="572" y="530" width="160" height="40" rx="20"/>
     <rect x="572" y="630" width="120" height="40" rx="20"/>
   </g>
-  <!-- The clue: the changed new line as a dark row across the whole pane (side B badge
-       background), the line in side B blue. -->
-  <rect x="528" y="400" width="296" height="100" fill="#0F2F45"/>
+  <!-- The clue: the changed new line as a mid-blue row across the whole pane, the line in side B
+       blue. Mid blue (T132), so the row stands out from the dark tile too and doesn't read as a gap. -->
+  <rect x="528" y="400" width="296" height="100" fill="#2B6A94"/>
   <rect x="572" y="430" width="208" height="40" rx="20" fill="#85D8FF"/>
 </svg>
