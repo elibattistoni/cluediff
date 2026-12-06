@@ -6387,6 +6387,24 @@ fn a_worktree_swapped_for_a_symlink_is_never_opened() {
     assert!(OpenWorktree::open(&base.join("elsewhere")).is_ok());
 }
 
+/// A folder above the worktree swapped for a symlink after the worktree's
+/// path was found is never followed: the worktree is opened one part at a
+/// time from `/` (review of PR #48).
+#[cfg(unix)]
+#[test]
+fn a_folder_above_the_worktree_swapped_for_a_symlink_is_never_followed() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    write(&base.join("above/worktree/f.txt"), "inside\n");
+    write(&base.join("elsewhere/worktree/f.txt"), "OUTSIDE\n");
+    let worktree = base.join("above/worktree");
+    assert!(OpenWorktree::open(&worktree).is_ok());
+
+    fs::rename(base.join("above"), base.join("above-moved")).unwrap();
+    std::os::unix::fs::symlink(base.join("elsewhere"), base.join("above")).unwrap();
+    assert!(OpenWorktree::open(&worktree).is_err());
+}
+
 /// A junction at `link` to the folder `target` (Windows: unlike a symlink,
 /// it needs no admin rights or Developer Mode, so an agent can always make
 /// one). `mklink` takes the paths without the `\\?\` prefix.
@@ -6440,6 +6458,96 @@ fn windows_never_follows_a_folder_swapped_for_a_junction() {
     assert_eq!(held.read(file, &checked, 100).unwrap(), b"inside\n");
 }
 
+/// Windows: a folder above the worktree swapped for a junction after the
+/// worktree's path was found is never followed: the worktree is opened one
+/// part at a time from the root of its volume (review of PR #48).
+#[cfg(windows)]
+#[test]
+fn windows_a_folder_above_the_worktree_swapped_for_a_junction_is_never_followed() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    write(&base.join("above/worktree/f.txt"), "inside\n");
+    write(&base.join("elsewhere/worktree/f.txt"), "OUTSIDE\n");
+    let worktree = base.join("above/worktree");
+    let mut wt = OpenWorktree::open(&worktree).unwrap();
+    let checked = wt.stat(Path::new("f.txt")).unwrap().unwrap();
+    assert_eq!(
+        wt.read(Path::new("f.txt"), &checked, 100).unwrap(),
+        b"inside\n"
+    );
+
+    fs::rename(base.join("above"), base.join("above-moved")).unwrap();
+    junction(&base.join("elsewhere"), &base.join("above"));
+    let err = OpenWorktree::open(&worktree).err().expect("refused");
+    assert!(err.contains("can't open worktree"), "{err}");
+}
+
+/// Windows: a symlink is read from a handle checked to be the link that was
+/// listed: one swapped for another link since is "changed" (review of PR
+/// #48).
+#[cfg(windows)]
+#[test]
+fn windows_reads_only_the_link_that_was_checked() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let dir = base.join("worktree");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir(base.join("first")).unwrap();
+    fs::create_dir(base.join("second")).unwrap();
+    junction(&base.join("first"), &dir.join("j"));
+    let mut wt = OpenWorktree::open(&dir).unwrap();
+    let checked = wt.stat(Path::new("j")).unwrap().unwrap();
+
+    fs::remove_dir(dir.join("j")).unwrap();
+    junction(&base.join("second"), &dir.join("j"));
+    let err = wt.read_link(Path::new("j"), &checked).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+}
+
+/// Windows: a name is never opened through another entry's 8.3 short name
+/// (`ABCDEF~1.TXT` for `abcdefghij.txt`): the lookup would find that entry,
+/// so the name counts as not there. Skipped where the volume makes no short
+/// names (review of PR #48).
+#[cfg(windows)]
+#[test]
+fn windows_never_opens_an_entry_by_its_short_name() {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let dir = fs::canonicalize(tmp.path()).unwrap();
+    write(&dir.join("abcdefghij.txt"), "secret\n");
+    fs::create_dir(dir.join("longfoldername")).unwrap();
+    let mut wt = OpenWorktree::open(&dir).unwrap();
+    for long in ["abcdefghij.txt", "longfoldername"] {
+        let full: Vec<u16> = dir
+            .join(long)
+            .as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect();
+        let mut buffer = vec![0u16; 1024];
+        // SAFETY: a NUL-terminated path and a buffer of that many units.
+        let len = unsafe {
+            windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
+                full.as_ptr(),
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+            )
+        } as usize;
+        assert!(len > 0 && len < buffer.len());
+        let short = PathBuf::from(OsString::from_wide(&buffer[..len]));
+        let short = short.file_name().unwrap().to_owned();
+        if short == long {
+            println!("no 8.3 short names on this volume: skipped");
+            return;
+        }
+        let found = wt.stat(Path::new(long)).unwrap().unwrap();
+        assert_eq!(wt.stat(Path::new(&short)).unwrap().map(|s| s.kind), None);
+        assert!(wt.read(Path::new(&short), &found, 100).is_err());
+        assert_eq!(wt.list(Path::new(&short)).unwrap(), None);
+        assert!(!wt.list(Path::new("")).unwrap().unwrap().contains(&short));
+    }
+}
+
 /// Windows: the worktree folder itself swapped for a junction is refused,
 /// not followed (T295).
 #[cfg(windows)]
@@ -6471,6 +6579,38 @@ fn windows_reads_a_junction_as_a_symlink() {
     assert_eq!(target, fs::read_link(dir.join("j")).unwrap());
     assert!(!target.to_string_lossy().starts_with(r"\"), "{target:?}");
     assert!(wt.read(Path::new("j"), &stat, 100).is_err());
+
+    // A target named by its volume (`\\?\Volume{…}\…`) keeps that prefix,
+    // as std's `read_link` gives it (review of PR #48).
+    let elsewhere = base.join("elsewhere");
+    let text = elsewhere.to_str().unwrap();
+    let drive = &text[r"\\?\".len()..r"\\?\C:\".len()];
+    let out = Command::new("mountvol")
+        .arg(drive)
+        .arg("/L")
+        .output()
+        .unwrap();
+    let volume = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    assert!(volume.starts_with(r"\\?\Volume{"), "{volume}");
+    let by_volume = format!("{volume}{}", &text[r"\\?\C:\".len()..]);
+    let link = dir.join("v");
+    let made = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link.to_str().unwrap().strip_prefix(r"\\?\").unwrap())
+        .arg(&by_volume)
+        .output()
+        .unwrap();
+    if !made.status.success() {
+        println!("mklink to {by_volume} failed: skipped");
+        return;
+    }
+    let stat = wt.stat(Path::new("v")).unwrap().unwrap();
+    let target = wt.read_link(Path::new("v"), &stat).unwrap();
+    assert_eq!(target, fs::read_link(&link).unwrap());
+    assert!(
+        target.to_string_lossy().starts_with(r"\\?\Volume{"),
+        "{target:?}"
+    );
 }
 
 /// Windows: a file swapped for another with the same size and modified
