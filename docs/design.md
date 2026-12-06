@@ -433,6 +433,32 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
 - **Stacking:** CodeMirror's gutters use `z-index: 200`, so the diff area is
   `isolation: isolate` and menus sit at `z-index: 300`.
 
+## In code (T150, Refresh)
+
+- **Nothing blanks on Refresh:** `useAsync` takes a `reload` value (the Refresh counter,
+  or the comparison for the open file). When only it changes, the last result stays on
+  screen with `reloading: true` until the new one arrives; changing A, B, the
+  repository or the Ignored toggle still shows "Comparing…". An error replaces the kept
+  result, and an older result never comes back after one. The file tree stays mounted,
+  so its focused row keeps the focus (or the tree's Tab stop takes it if the row went
+  away, as `Tree` already does).
+- **Busy state:** the list and the diff get `aria-busy`, and the Refresh icon turns
+  (`.refreshing`; dimmed instead with reduced motion). The button stays enabled: a
+  disabled one would drop the focus.
+- **Unchanged file:** `TextDiff` rebuilds only when a text differs, so the view, its
+  scroll (both ways), its unfolded lines and the focus stay as they are.
+- **Changed file (`src/scrollAnchor.ts`):** before the rebuild, the first line at the top
+  of side B (A when only A has the file) and the px scrolled into it are read; after it,
+  that line is found in the new text by content (Elisa's choice, over the line number or
+  the px offset): the old and new text of that side are diffed (`Chunk.build`, same
+  limits as the view), so lines added or removed above it move it. A changed or deleted
+  line goes to the start of its change. The scroll waits one frame, for the merge view to
+  line the sides up, then uses `scrollIntoView` with `y: "start"` and a negative margin,
+  as CodeMirror's own `scrollSnapshot` does. A focused editor gets the focus back, its
+  cursor on the same line and column, but only if nothing else took the focus. Lines the
+  user unfolded fold up again (Elisa's choice: acceptable for now). The view scrolls in
+  `.merge`, not in `.cm-mergeView`: the anchor reads the nearest scrolled element.
+
 ## In code (T180, Files tab)
 
 Elisa's choices of 5 Dec 2026 (Notion T180):
