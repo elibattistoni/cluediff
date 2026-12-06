@@ -9233,3 +9233,102 @@ fn browse_cost() {
     c.unchanged_file("wide/f9999.txt").unwrap();
     println!("one unchanged file: {} ms", start.elapsed().as_millis());
 }
+
+// --- Line counts ------------------------------------------------------------
+
+/// `git diff --numstat` of two revisions in the repository, by path:
+/// (added, removed), or `None` for a binary file.
+fn numstat(repo: &Path, a: &str, b: &str) -> BTreeMap<String, Option<LineCounts>> {
+    setup_git(repo, &["diff", "--numstat", "--no-renames", a, b])
+        .lines()
+        .map(|line| {
+            let mut fields = line.split('\t');
+            let (added, removed, path) = (
+                fields.next().unwrap(),
+                fields.next().unwrap(),
+                fields.next().unwrap(),
+            );
+            let counts = added.parse().ok().zip(removed.parse().ok());
+            (
+                path.to_string(),
+                counts.map(|(added, removed)| LineCounts { added, removed }),
+            )
+        })
+        .collect()
+}
+
+/// Counts of every file of a comparison, by id.
+fn line_counts(c: &Comparison) -> BTreeMap<String, Option<LineCounts>> {
+    let ids: Vec<String> = c.files.iter().map(ChangedFile::id).collect();
+    let counts = c.line_counts(&ids).unwrap();
+    ids.into_iter().zip(counts).collect()
+}
+
+fn lines(added: u64, removed: u64) -> Option<LineCounts> {
+    Some(LineCounts { added, removed })
+}
+
+#[test]
+fn line_counts_match_git_numstat() {
+    let s = sample();
+    let long: String = (1..=40).map(|i| format!("row {i}\n")).collect();
+    write(&s.repo.join("long.txt"), &long);
+    write(&s.repo.join("empty.txt"), "");
+    write(&s.repo.join("crlf.txt"), "one\r\ntwo\r\nthree\r\n");
+    write(&s.repo.join("tail.txt"), "no newline at the end");
+    setup_git(&s.repo, &["add", "."]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "more files"]);
+    setup_git(&s.repo, &["checkout", "-q", "-b", "counts"]);
+    let edited = long
+        .replace("row 3\n", "row 3 changed\n")
+        .replace("row 20\n", "");
+    write(&s.repo.join("long.txt"), format!("top\n{edited}bottom\n"));
+    write(&s.repo.join("empty.txt"), "now has\ntwo lines\n");
+    write(&s.repo.join("crlf.txt"), "one\r\nTWO\r\nthree\r\n");
+    write(&s.repo.join("tail.txt"), "no newline at the end, changed");
+    write(&s.repo.join("img.bin"), [0u8, 7, 7, 0]);
+    fs::remove_file(s.repo.join("a.txt")).unwrap();
+    write(&s.repo.join("added.txt"), "x\ny\nz\n");
+    setup_git(&s.repo, &["add", "-A"]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "edits"]);
+
+    let expected = numstat(&s.repo, "main", "counts");
+    assert_eq!(expected.len(), 7, "{expected:?}");
+    let c = compare(&s.repo, &rev("main"), &rev("counts")).unwrap();
+    assert_eq!(line_counts(&c), expected);
+    // Spot checks, so the comparison above can't pass with both sides wrong.
+    assert_eq!(expected["added.txt"], lines(3, 0));
+    assert_eq!(expected["a.txt"], lines(0, 1));
+    assert_eq!(expected["img.bin"], None);
+}
+
+#[test]
+fn line_counts_of_a_rename_and_a_worktree() {
+    let s = sample();
+    write(
+        &s.agent.join("moved.txt"),
+        "line one\nline 2\nline three\nline four\nline five\nsix\n",
+    );
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let counts = line_counts(&c);
+    // The rename's counts are of its two sides, as `git diff -M --numstat`.
+    assert_eq!(counts["old.txt\0moved.txt"], lines(2, 1));
+    assert_eq!(counts["untracked.txt"], lines(1, 0));
+    assert_eq!(counts["staged.txt"], lines(1, 0));
+    assert_eq!(counts["b.txt"], lines(0, 1));
+    assert_eq!(counts["a.txt"], lines(1, 1));
+}
+
+#[test]
+fn line_counts_refuse_other_ids_and_long_lists() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert!(c.line_counts(&["README.md".to_string()]).is_err());
+    assert_eq!(c.line_counts(&[]).unwrap(), vec![]);
+    let many = vec!["a.txt".to_string(); MAX_COUNTED_FILES + 1];
+    assert!(c.line_counts(&many).is_err());
+    assert_eq!(
+        c.line_counts(&["a.txt".to_string()]).unwrap(),
+        vec![lines(1, 1)]
+    );
+}

@@ -321,6 +321,19 @@ pub enum FileContent {
     },
 }
 
+/// Lines a changed file adds and removes, as `git diff --numstat` counts
+/// them. Binary, too large and unreadable files have none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineCounts {
+    pub added: u64,
+    pub removed: u64,
+}
+
+/// Most files one `line_counts` request counts: the page asks for the rows
+/// it shows, and each file costs one git call.
+pub const MAX_COUNTED_FILES: usize = 200;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileContents {
@@ -1259,6 +1272,53 @@ impl Comparison {
             })
         })();
         contents.map_err(|e: String| self.explain(e))
+    }
+
+    /// Added and removed lines of each file in `ids` (ids from the list), in
+    /// the same order: `None` for a binary or too large file, and for one that
+    /// can't be read now (the preview says why). The files are read as a
+    /// preview reads them (so checked against git's object ids), then
+    /// counted by `git diff --no-index --numstat` on two private copies: git's
+    /// own counting, but without `.gitattributes`, filters or textconv. One
+    /// request (see [`request`]), with a deadline of its own; at most
+    /// [`MAX_COUNTED_FILES`] files.
+    pub fn line_counts(&self, ids: &[String]) -> Result<Vec<Option<LineCounts>>, String> {
+        request::scoped(Request::Preview, || self.counts(ids))
+    }
+
+    /// [`line_counts`](Self::line_counts), inside its request.
+    fn counts(&self, ids: &[String]) -> Result<Vec<Option<LineCounts>>, String> {
+        if ids.len() > MAX_COUNTED_FILES {
+            return Err(format!("at most {MAX_COUNTED_FILES} files at a time"));
+        }
+        if let Some(id) = ids
+            .iter()
+            .find(|id| !self.files.iter().any(|f| &f.id() == *id))
+        {
+            return Err(format!("{id:?} is not a changed file of this comparison"));
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
+            .map_err(|e| format!("temporary folder: {e}"))?;
+        let git_dir = private_git_dir(self.view.object_format(), tmp.path(), "git")?;
+        let counts = ids
+            .iter()
+            .map(|id| {
+                request::check()?;
+                // A file that can't be read has no counts; a request that ran
+                // out of time fails at the next check.
+                match self.contents(id) {
+                    Ok(contents) => count_lines(tmp.path(), &git_dir, &contents),
+                    Err(_) => Ok(None),
+                }
+                .map_err(|e| self.explain(e))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        // A last file cut short by the deadline counted as unreadable.
+        request::check()?;
+        Ok(counts)
     }
 
     /// The error `e` of a request that read this comparison's temporary
@@ -4082,6 +4142,58 @@ fn unreadable_submodule(path: &[u8], why: &str) -> String {
         "{}: ClueDiff can't safely read which commit this submodule has checked out ({why}), so it shows it as changed",
         label(path)
     )
+}
+
+/// Lines added and removed between the two sides of `contents`, counted by
+/// git in the private folder `tmp` (`git_dir` is its git folder). `None` when
+/// a side is binary or too large. A missing side counts as an empty file.
+fn count_lines(
+    tmp: &Path,
+    git_dir: &Path,
+    contents: &FileContents,
+) -> Result<Option<LineCounts>, String> {
+    fn text_of(c: &FileContent) -> Option<&str> {
+        match c {
+            FileContent::Missing => Some(""),
+            FileContent::Text { text } => Some(text),
+            FileContent::Binary { .. } | FileContent::TooLarge { .. } => None,
+        }
+    }
+    let (Some(old), Some(new)) = (text_of(&contents.old), text_of(&contents.new)) else {
+        return Ok(None);
+    };
+    std::fs::write(tmp.join("a"), old).map_err(|e| format!("temporary file: {e}"))?;
+    std::fs::write(tmp.join("b"), new).map_err(|e| format!("temporary file: {e}"))?;
+    // `--no-index` exits with 1 when the files differ.
+    let out = Git::new(tmp)
+        .env("GIT_DIR", git_dir)
+        .arg("diff")
+        .args(DIFF_FLAGS)
+        .args(["--no-index", "--numstat", "--", "a", "b"])
+        .success_codes(&[0, 1])
+        .run()?;
+    parse_numstat(&out).map(Some)
+}
+
+/// Parses `git diff --numstat` of one file: "<added>\t<removed>\t<path>", or
+/// nothing when the files are the same.
+fn parse_numstat(out: &[u8]) -> Result<LineCounts, String> {
+    let line = String::from_utf8_lossy(out);
+    let line = line.lines().next().unwrap_or("");
+    if line.is_empty() {
+        return Ok(LineCounts {
+            added: 0,
+            removed: 0,
+        });
+    }
+    let mut fields = line.split('\t');
+    match (
+        fields.next().and_then(|n| n.parse().ok()),
+        fields.next().and_then(|n| n.parse().ok()),
+    ) {
+        (Some(added), Some(removed)) => Ok(LineCounts { added, removed }),
+        _ => Err(format!("unexpected git numstat output: {line:?}")),
+    }
 }
 
 /// The one rule for "binary": a NUL byte in the first 8000 bytes, the check
