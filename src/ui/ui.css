@@ -323,6 +323,11 @@
   background: none;
 }
 
+/* An unchanged file under "All": an empty slot, so its name lines up with the changed ones. */
+.unchanged-badge {
+  background: none;
+}
+
 .ignored-badge .icon {
   stroke-width: 2.5px;
 }

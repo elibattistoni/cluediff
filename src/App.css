@@ -260,6 +260,29 @@
   background: transparent;
 }
 
+/* An unchanged file (FileView in DiffView.tsx): one header, one pane. */
+.diff-single .diff-headers {
+  grid-template-columns: 1fr;
+}
+
+.diff-unchanged {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.file-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+}
+
+.file-view > .cm-editor {
+  flex: 1;
+  min-height: 0;
+}
+
 /* The merge view scrolls as one: both sides stay lined up. */
 .merge {
   flex: 1;
@@ -322,6 +345,21 @@
   align-items: center;
   gap: var(--space-8);
   padding: 0 var(--space-16) var(--space-8);
+}
+
+/*
+ * A note in the tree under "All" (a folder still loading, cut short or
+ * failed): muted, cut with "…", in full in the tooltip.
+ */
+.tree-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+
+.tree-note.error-text {
+  color: var(--error);
 }
 
 /* How many files a folder of the Files tab holds, at the row's end. */

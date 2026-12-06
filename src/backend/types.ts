@@ -45,6 +45,20 @@ export interface Backend {
    * is a comparison no longer kept (only the latest few are).
    */
   fileContents(comparison: ComparisonId, file: FileId): Promise<FileContents>;
+  /**
+   * B's folders `folders` as the comparison saw them (the Files tab's
+   * "All"): each folder's folders and the files the comparison didn't list
+   * as changed, in the order asked. At most 500 folders per call; a folder
+   * lists at most 10,000 entries, a call 50,000 (`cutShort` past that).
+   * Ignored files are never listed: the comparison never read them.
+   */
+  folderEntries(comparison: ComparisonId, folders: FolderId[]): Promise<FolderListing[]>;
+  /**
+   * The content of a file of B the comparison didn't list as changed (so A
+   * has the same), named by its `id` from `folderEntries`. A changed file,
+   * a folder or any other id is refused.
+   */
+  unchangedFile(comparison: ComparisonId, file: FileId): Promise<FileContent>;
 }
 
 export type BackendKind = "tauri" | "demo";
@@ -61,6 +75,18 @@ export type ComparisonId = string & { readonly __brand: "ComparisonId" };
  * also finds the file again after a Refresh. Don't parse it.
  */
 export type FileId = string & { readonly __brand: "FileId" };
+
+/**
+ * Names one folder of B exactly, like `FileId` names a file: `""` is the
+ * top folder. A path's id writes each byte that isn't UTF-8 as `\xFF` and a
+ * `\\` as `\\\\`, and leaves every `/` as it is: so the part of a file's
+ * id before a `/` is the id of that folder (see `folderIdsOf`). Otherwise
+ * don't parse it.
+ */
+export type FolderId = string & { readonly __brand: "FolderId" };
+
+/** The top folder's id. */
+export const TOP_FOLDER = "" as FolderId;
 
 export interface PickedRepo {
   /** Pass it as `repo` to the other methods. */
@@ -171,6 +197,29 @@ export interface ChangedFiles {
  * kept aren't the first ones).
  */
 export type IgnoredCut = "limit" | "walk";
+
+/** One entry of a folder of B (see `Backend.folderEntries`). */
+export type FolderEntry =
+  | { kind: "folder"; id: FolderId; path: string }
+  | {
+      /** A file the comparison didn't list as changed (a symlink: its target is its content). */
+      kind: "file" | "symlink" | "submodule";
+      /** Pass it to `unchangedFile`. */
+      id: FileId;
+      /** Path in B, for display only, like `ChangedFile.path`. */
+      path: string;
+    };
+
+export interface FolderListing {
+  /** The folder, as asked for. */
+  folder: FolderId;
+  /** Its folders and unchanged files, in git's order; changed files are left out. */
+  entries: FolderEntry[];
+  /** Only the first entries are here (past 10,000 in a folder, or 50,000 in the call). */
+  cutShort: boolean;
+  /** B has no such folder (e.g. one asked for after a Refresh). */
+  missing: boolean;
+}
 
 export type FileContent =
   | { kind: "missing" }

@@ -10,7 +10,14 @@ import {
   useState,
 } from "react";
 import { createBackend } from "./backend";
-import type { ChangedFile, ChangedFiles, PickedRepo } from "./backend";
+import type {
+  ChangedFile,
+  ChangedFiles,
+  ComparisonId,
+  FileContent,
+  FolderId,
+  PickedRepo,
+} from "./backend";
 import {
   type SideOption,
   defaultSides,
@@ -22,8 +29,20 @@ import {
   splitPath,
   visibleText,
 } from "./compare";
-import { DiffView } from "./DiffView";
-import { type FolderNode, type TreeRow, buildTree, firstFile, toggleClosed, visibleRows } from "./fileTree";
+import { DiffView, FileView } from "./DiffView";
+import {
+  type FolderNode,
+  type FolderState,
+  type TreeRow,
+  type UnchangedNode,
+  buildTree,
+  findUnchanged,
+  firstFile,
+  foldersToList,
+  toggleClosed,
+  toggleOpened,
+  visibleRows,
+} from "./fileTree";
 import {
   ArrowIcon,
   BranchIcon,
@@ -37,6 +56,7 @@ import {
   KindBadge,
   RefreshIcon,
   RepoIcon,
+  Segmented,
   SideBadge,
   Splitter,
   Tag,
@@ -74,6 +94,19 @@ function App() {
    * off by default, and off again each time a repository is opened.
    */
   const [showIgnored, setShowIgnored] = useState(false);
+  /**
+   * The Files tab shows all of B's files ("All"), not only the changed ones
+   * ("Changed"). Elisa's choice: like "Ignored", kept across a Refresh and
+   * a change of sides, back to "Changed" each time a repository is opened.
+   */
+  const [allFiles, setAllFiles] = useState(false);
+  /** Under "All": folders without changed files the user opened, by path (see `visibleRows`). */
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  /** Under "All": B's folders asked for, for one comparison. */
+  const [listed, setListed] = useState<{
+    comparison: ComparisonId | null;
+    folders: ReadonlyMap<FolderId, FolderState>;
+  }>({ comparison: null, folders: new Map() });
   const [wrap, setWrap] = useState(loadWrap);
   const toggleWrap = (on: boolean) => {
     setWrap(on);
@@ -95,6 +128,8 @@ function App() {
       setChosenFile(null);
       setClosed(new Set());
       setShowIgnored(false);
+      setAllFiles(false);
+      setOpened(new Set());
     } catch (error) {
       setPickError(errorMessage(error));
     } finally {
@@ -127,25 +162,68 @@ function App() {
   );
   const fileList = files.status === "ok" ? files.data.files : NO_FILES;
   const ignored = files.status === "ok" ? files.data.ignored : undefined;
-  const tree = useMemo(() => buildTree(fileList, ignored), [fileList, ignored]);
   // Previews read from this comparison, so they match the list.
   const comparison = files.status === "ok" ? files.data.comparison : null;
-  // The chosen file, else the tree's first one (also after a refresh removed it).
-  const selected = fileList.find((f) => f.id === chosenFile) ?? firstFile(tree);
-  const rows = useMemo(() => visibleRows(tree, closed), [tree, closed]);
+  // Under "All", the folders listed so far for this comparison.
+  const listings =
+    allFiles && comparison !== null
+      ? listed.comparison === comparison
+        ? listed.folders
+        : NO_LISTINGS
+      : undefined;
+  const tree = useMemo(() => buildTree(fileList, ignored, listings), [fileList, ignored, listings]);
+  // The chosen file: a changed one, or under "All" an unchanged one once its
+  // folder is listed; else the tree's first changed file (also after a
+  // refresh removed it).
+  const chosenChanged = fileList.find((f) => f.id === chosenFile);
+  const unchanged = useMemo(
+    () => (!chosenChanged && listings && chosenFile !== null ? findUnchanged(tree, chosenFile) : undefined),
+    [chosenChanged, listings, chosenFile, tree],
+  );
+  const selected = unchanged ? undefined : (chosenChanged ?? firstFile(tree));
+  const rows = useMemo(
+    () => visibleRows(tree, closed, allFiles ? opened : undefined),
+    [tree, closed, allFiles, opened],
+  );
   // Stable handlers, so the memoized file list doesn't draw again while the
   // panel is dragged wider (only the width changes then).
-  const toggleFolder = useCallback(
-    (folder: FolderNode, open: boolean) => setClosed((before) => toggleClosed(before, folder, open)),
-    [],
-  );
-  const selectFile = useCallback((file: ChangedFile) => setChosenFile(file.id), []);
+  const toggleFolder = useCallback((folder: FolderNode, open: boolean) => {
+    setClosed((before) => toggleClosed(before, folder, open));
+    setOpened((before) => toggleOpened(before, folder, open));
+  }, []);
+  const selectFile = useCallback((id: string) => setChosenFile(id), []);
+
+  // Under "All": lists the top and each open folder not asked for yet, in
+  // one call (the backend takes at most 500 folders at once).
+  useEffect(() => {
+    if (!listings || comparison === null) return;
+    const wanted = foldersToList(rows)
+      .filter((id) => !listings.has(id))
+      .slice(0, MAX_FOLDERS_PER_CALL);
+    if (wanted.length === 0) return;
+    const update = (states: [FolderId, FolderState][]) =>
+      setListed((before) => {
+        // A result for an older comparison is dropped.
+        const base = before.comparison === comparison ? before.folders : new Map();
+        return { comparison, folders: new Map([...base, ...states]) };
+      });
+    update(wanted.map((id) => [id, { status: "loading" }]));
+    backend.folderEntries(comparison, wanted).then(
+      (found) => update(found.map((listing) => [listing.folder, { status: "ok", listing }])),
+      (error: unknown) =>
+        update(wanted.map((id) => [id, { status: "error", error: errorMessage(error) }])),
+    );
+  }, [backend, comparison, listings, rows]);
 
   const sidebar = useSidebarWidth();
 
   const contents = useAsync(
     comparison && selected ? () => backend.fileContents(comparison, selected.id) : null,
     [backend, comparison, selected?.id],
+  );
+  const unchangedContent = useAsync(
+    comparison && unchanged ? () => backend.unchangedFile(comparison, unchanged.id) : null,
+    [backend, comparison, unchanged?.id],
   );
 
   return (
@@ -229,6 +307,12 @@ function App() {
             </h2>
             {a && b && (
               <div className="files-controls">
+                <Segmented
+                  label="Files shown"
+                  options={FILES_SHOWN}
+                  value={allFiles ? "all" : "changed"}
+                  onChange={(key) => setAllFiles(key === "all")}
+                />
                 <Button
                   icon={<EyeIcon />}
                   pressed={askIgnored}
@@ -247,7 +331,8 @@ function App() {
             <FileList
               state={files}
               rows={rows}
-              selected={selected}
+              selectedKey={unchanged ? unchanged.key : selected && `f:${selected.id}`}
+              allFiles={allFiles}
               hasSides={Boolean(a && b)}
               bothWorktrees={a?.kind === "worktree" && b?.kind === "worktree"}
               repoStatus={repoInfo.status}
@@ -257,7 +342,9 @@ function App() {
           </aside>
           {sidebar.splitter}
           <section className="viewer" aria-label="Diff">
-            {!selected ? null : contents.status === "loading" ? (
+            {unchanged ? (
+              <UnchangedViewer node={unchanged} state={unchangedContent} wrap={wrap} />
+            ) : !selected ? null : contents.status === "loading" ? (
               <p className="muted pad">Loading {visibleText(selected.path)}…</p>
             ) : contents.status === "error" ? (
               <p className="error">
@@ -354,7 +441,8 @@ function SidePicker({
 const FileList = memo(function FileList({
   state,
   rows,
-  selected,
+  selectedKey,
+  allFiles,
   hasSides,
   bothWorktrees,
   repoStatus,
@@ -364,14 +452,18 @@ const FileList = memo(function FileList({
   state: AsyncState<ChangedFiles>;
   /** The folder tree's shown rows (see `visibleRows`). */
   rows: TreeRow[];
-  selected: ChangedFile | undefined;
+  /** The selected row's key: `f:` and a changed file's id, `u:` and an unchanged one's. */
+  selectedKey: string | undefined;
+  /** "All": the tree has B's unchanged files too. */
+  allFiles: boolean;
   /** A and B are both chosen. */
   hasSides: boolean;
   /** A and B are both worktrees: an ignored name says which side ignores it. */
   bothWorktrees: boolean;
   /** Loading the branches and worktrees; an error is shown above. */
   repoStatus: AsyncState<unknown>["status"];
-  onSelect: (file: ChangedFile) => void;
+  /** A changed or unchanged file is chosen, by id. */
+  onSelect: (id: string) => void;
   /** A folder is opened or closed. */
   onToggle: (folder: FolderNode, open: boolean) => void;
 }) {
@@ -414,17 +506,25 @@ const FileList = memo(function FileList({
       {nested}
       {noDifferences}
       <Tree
-        label="Changed files"
+        label={allFiles ? "Files" : "Changed files"}
         rows={rows}
-        selectedKey={selected && `f:${selected.id}`}
-        onSelect={(row) => row.node.type === "file" && onSelect(row.node.file)}
+        selectedKey={selectedKey}
+        onSelect={(row) =>
+          row.node.type === "file"
+            ? onSelect(row.node.file.id)
+            : row.node.type === "unchanged" && onSelect(row.node.id)
+        }
         onToggle={(row, open) => row.node.type === "folder" && onToggle(row.node, open)}
         rowTitle={(row) =>
           row.node.type === "folder"
             ? visibleText(row.node.path)
             : row.node.type === "ignored"
               ? `${visibleText(row.node.path)} (${ignoredLabel(row.node.sides, bothWorktrees)})`
-              : visibleText(
+              : row.node.type === "unchanged"
+                ? `${visibleText(row.node.path)} (${unchangedLabel(row.node)})`
+                : row.node.type === "note"
+                  ? row.node.text
+                  : visibleText(
                 row.node.file.oldPath
                   ? `${row.node.file.oldPath} → ${row.node.file.path}`
                   : row.node.file.path,
@@ -442,6 +542,15 @@ const FileList = memo(function FileList({
             </>
           ) : row.node.type === "ignored" ? (
             <IgnoredRow sides={row.node.sides} name={row.node.name} bothWorktrees={bothWorktrees} />
+          ) : row.node.type === "unchanged" ? (
+            <>
+              <span className="badge kind-badge unchanged-badge">
+                <span className="visually-hidden">{unchangedLabel(row.node)}</span>
+              </span>
+              <span className="file-name">{visibleText(row.node.name)}</span>
+            </>
+          ) : row.node.type === "note" ? (
+            <span className={row.node.error ? "tree-note error-text" : "tree-note"}>{row.node.text}</span>
           ) : (
             <>
               <KindBadge kind={row.node.file.kind} />
@@ -483,6 +592,32 @@ function IgnoredRow({
       )}
     </>
   );
+}
+
+/** What an unchanged row says to screen readers and in its tooltip. */
+function unchangedLabel(node: UnchangedNode): string {
+  return node.kind === "file" ? "unchanged" : `unchanged ${node.kind}`;
+}
+
+/** An unchanged file under "All": one read-only pane (Elisa's choice). */
+function UnchangedViewer({
+  node,
+  state,
+  wrap,
+}: {
+  node: UnchangedNode;
+  state: AsyncState<FileContent>;
+  wrap: boolean;
+}) {
+  if (state.status === "loading") return <p className="muted pad">Loading {visibleText(node.path)}…</p>;
+  if (state.status === "error") {
+    return (
+      <p className="error">
+        Couldn't read {visibleText(node.path)}: {state.error}
+      </p>
+    );
+  }
+  return state.status === "ok" ? <FileView path={node.path} content={state.data} wrap={wrap} /> : null;
 }
 
 /** What an ignored row says to screen readers and in its tooltip. */
@@ -551,6 +686,16 @@ function gitSplit(path: string): { name: string; dir: string } {
 
 /** An empty list that keeps its identity, so the tree isn't built again for nothing. */
 const NO_FILES: ChangedFile[] = [];
+/** No folder listed yet (a new comparison under "All"); keeps its identity, like `NO_FILES`. */
+const NO_LISTINGS: ReadonlyMap<FolderId, FolderState> = new Map();
+/** The most folders one `folderEntries` call may ask for. */
+const MAX_FOLDERS_PER_CALL = 500;
+
+/** The Files tab's "Changed | All" switch. */
+const FILES_SHOWN = [
+  { key: "changed", label: "Changed", title: "Show the changed files only" },
+  { key: "all", label: "All", title: "Show all of B's files: an unchanged one opens read-only" },
+] as const;
 
 /** The left panel's width when nothing is remembered, in px (`--sidebar-width`). */
 const SIDEBAR_WIDTH = 272;

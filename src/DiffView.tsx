@@ -20,7 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ChangedFile, FileContents } from "./backend";
+import type { ChangedFile, FileContent, FileContents } from "./backend";
 import {
   changedWordRanges,
   lineEndingNote,
@@ -269,6 +269,96 @@ export function DiffView({ file, contents, sideNames, wrap }: Props) {
       )}
     </div>
   );
+}
+
+/**
+ * One file the comparison didn't list as changed (the Files tab's "All"),
+ * in one read-only pane (Elisa's choice): B's content, the same as A's, with
+ * syntax colours and no diff colours.
+ */
+export function FileView({
+  path,
+  content,
+  wrap,
+}: {
+  /** Its path in B, for display and to pick the language. */
+  path: string;
+  content: FileContent;
+  wrap: boolean;
+}) {
+  const reason = notShownReason(content);
+  return (
+    <div className="diff diff-single">
+      <div className="diff-headers">
+        <div className="diff-header" title={`${visibleText(path)}: unchanged, the same in A and B`}>
+          <span className="path">{visibleText(path)}</span>
+          <span className="diff-unchanged muted">Unchanged: same in A and B</span>
+        </div>
+      </div>
+      {reason ? (
+        <p className="notice">Not shown as text: {reason}.</p>
+      ) : (
+        <TextFile text={textOf(content)} path={path} wrap={wrap} />
+      )}
+    </div>
+  );
+}
+
+/** One read-only CodeMirror editor: rebuilt when the text changes, like `TextDiff`. */
+function TextFile({ text, path, wrap }: { text: string; path: string; wrap: boolean }) {
+  const parent = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const wrapNow = useRef(wrap);
+  wrapNow.current = wrap;
+  const language = diffLanguages({ path, text }, { path, text }).b;
+  const languageNow = useRef(language);
+  languageNow.current = language;
+
+  useEffect(() => {
+    if (!parent.current) return;
+    const editor = new EditorView({
+      doc: text,
+      extensions: [
+        sideExtensions,
+        colorScheme(),
+        wrapping.of(wrapExtension(wrapNow.current)),
+        initialLanguage(languageNow.current),
+      ],
+      parent: parent.current,
+    });
+    view.current = editor;
+    return () => {
+      view.current = null;
+      editor.destroy();
+    };
+  }, [text]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: wrapping.reconfigure(wrapExtension(wrap)) });
+  }, [wrap]);
+
+  // The language's parser, once loaded (see `TextDiff`).
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor) return;
+    let current = true;
+    const { effect, load } = switchLanguage(editor.state, language);
+    if (effect) editor.dispatch({ effects: effect });
+    if (load) {
+      load.load().then(
+        (support) => {
+          const loaded = current ? setLanguage(editor.state, support) : null;
+          if (loaded) editor.dispatch({ effects: loaded });
+        },
+        (error: unknown) => console.warn(`no syntax colours for ${load.name}`, error),
+      );
+    }
+    return () => {
+      current = false;
+    };
+  }, [text, language]);
+
+  return <div className="file-view" ref={parent} />;
 }
 
 function describe(kind: "missing" | "text" | "binary" | "tooLarge"): string {
