@@ -256,8 +256,8 @@ src/                  React + TypeScript UI (Vite)
   scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
   lineCounts.ts       "+/−" counts per changed file: asks for them after the list (and the demo's line diff)
   fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
-  HistoryPanel.tsx    History tab: its branch picker and the commit list, 200 commits a page
-  history.ts          History tab: what a commit compares, picker options, pages, dates (no React; tested)
+  HistoryPanel.tsx    History tab: its branch picker, where the branch split off, the commit list, 200 commits a page
+  history.ts          History tab: what a commit compares, picker options, pages, dates, merged notes (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, VirtualList…), see docs/design.md
   styles/             Design tokens, fonts and page defaults
@@ -271,6 +271,7 @@ src/                  React + TypeScript UI (Vite)
 src-tauri/            Tauri 2 app (Rust)
   src/git.rs          Read-only git access: listing, comparison, safe file reads
   src/git/browse.rs   B's folders and unchanged files of a kept comparison (the Files tab's "All")
+  src/git/lineage.rs  Where a branch split off from its base, and which branches are merged (History)
   src/git/request.rs  One time limit per request (comparison, preview, listing)
   src/git/runner.rs   The hardened git runner (every git call goes through it)
   src/git/submodule.rs A worktree submodule's checked-out commit, read without git
@@ -947,6 +948,20 @@ The diff viewer is a first version:
   diffs with a side over 512 Ki characters show plain text.
 - A defaults to the local `main` branch, which may be behind `origin/main` if it was
   never pulled; pick `origin/main` in A to compare with the remote.
+
+The History tab guesses what git doesn't record:
+
+- A branch's base is the branch sharing the newest commit with it (ties to `main` or
+  `master`, then local before remote). An older branch merged into it with a real merge
+  (not a squash) can win that way: pick the base by hand in the line under the History
+  header.
+- A squash merge is found by files, not lines: the branch counts as merged while
+  `main` (or `master`, local or remote) has the branch's version of every file the
+  branch changed. Once `main` changes one of those files again, it no longer does. A
+  branch with more than 1,000 commits of its own is never checked. `git merge-tree`
+  would find more, but git then refreshes the modification time of objects the
+  repository already has (whole pack files included): a write, so it isn't used.
+- Only `main` and `master` count as the branches others are merged into.
 - The list and the diff show the worktree as it was when the list was made: press
   **Refresh** to see newer changes.
 
