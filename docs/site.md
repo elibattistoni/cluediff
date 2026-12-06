@@ -83,6 +83,11 @@ down to 16–32 px the full icon's lines blur. See `docs/design.md`, "App icon".
   The script renders each SVG with the Tauri CLI (already in the repo) and packs the two
   PNGs into one file. `site/favicon.test.ts` checks that the file holds a 16 px and a 32 px
   PNG; it can't tell whether the images are up to date with the SVGs.
+- **Icon licences:** the drawn app window uses the app's icons, from Lucide (some derived
+  from Feather). Their licences ask that the notice go with every copy, so the site ships
+  `site/public/icons-LICENSE.txt` (served as `/icons-LICENSE.txt`), a copy of
+  `src/ui/icons-LICENSE.txt`. `site/icons-license.test.ts` fails if the two differ: after
+  updating Lucide in the app, copy the file again.
 - **Header logo:** `app-icon-32.svg` at exactly 32 px, so its lines sit on whole pixels on
   1× and 2× screens (Elisa's choice, 5 Dec 2026, from a side-by-side comparison with the
   full icon at 28 px, which smudged on 1× screens, and the 32 px drawing shrunk to 28 px).
