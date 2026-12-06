@@ -713,12 +713,16 @@ Decisions:
   not a folder of deleted files. On Windows a name ending in a dot or space, or naming a
   device (`CON`, `nul.txt`, `COM1`), is never opened: Windows would open another file or
   the device; nor is a name with `:`, which names a hidden stream of a file. A name
-  shaped like an 8.3 short name (`ABCDEF~1.TXT`) counts as not there when the entry it
-  opens has another long name: an agent can make it another file's short name after the
-  listing. A network or drive error is an error, not a missing file. Every file
+  shaped like a short name Windows makes (8.3 with a `~`, e.g. `ABCDEF~1.TXT`) counts as
+  not there when the entry it opens has another long name: an agent can make it another
+  file's short name after the listing. Where Windows can't give the long name (e.g. a
+  network drive with a folder above the worktree the user can't read), such a name fails
+  the comparison. A network or drive error is an error, not a missing file. Every file
   read is checked, on its open handle, to be the one listed before (same disk and file
   id; on Windows the volume serial number and file id), since an agent may be changing
-  files while ClueDiff reads. A hard link is no symlink: a worktree file can be another
+  files while ClueDiff reads. On FAT a file id names a folder entry's place and can come
+  back for another file; FAT has no links of any kind, so that only lets an agent's own
+  file pass for another. A hard link is no symlink: a worktree file can be another
   name for a file outside the worktree, and no open can tell them apart. So a file or
   symlink with more than one name is never read, even if it gains the second name after it was listed: a
   tracked one keeps the content the index has, an untracked one is left out, and the
@@ -846,6 +850,10 @@ The git core is a prototype:
   hard links to files the agent can't read or write itself; macOS has no such guard.
   Strict isolation needs a sandbox that stops the agent from hard-linking files from
   outside its worktree.
+- The worktree is checked by its path, then opened again by that path, without following
+  a link: an agent that can write in the folder holding the worktree can move another
+  real folder into its place in between, and that folder is read as the worktree. Such
+  an agent could as well move that folder into the worktree.
 - A worktree that changes while it is read gives a mix of moments: a folder ClueDiff
   already opened is read as it is, even if the agent swapped it for another since, and a
   file deleted and written again meanwhile can show as deleted. Refresh reads it again.
