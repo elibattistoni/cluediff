@@ -40,6 +40,21 @@ sha1-checked = { version = "=0.10.0", default-features = false }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Windows system calls std lacks, for reading a worktree's files relative to
+# folder handles (`NtCreateFile` with a root folder, without following a
+# reparse point), file ids and link counts (Microsoft's bindings; already in
+# Cargo.lock through Tauri's dependencies, only more features).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_SystemServices",
+] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
