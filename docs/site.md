@@ -174,7 +174,7 @@ When the app's screen changes, update the drawing in the same way: for example, 
   get smaller, and each fact's key goes above its value.
 - **The app window** is drawn 1174 px wide (the page's width minus its border). Below that
   width its code lines would get cut, so it keeps that width and is scaled down whole
-  (`zoom` steps from 0.88 to 0.24), as the R1.0 screenshot will be.
+  (`zoom` steps from 0.88 to 0.24), like an image.
 - **Checked** in Chrome at 320, 360, 375, 414, 600, 768, 964, 1023, 1024, 1100, 1240 and 1440 px:
   the page never scrolls sideways, and neither does the window. Not yet checked on a real
   phone.

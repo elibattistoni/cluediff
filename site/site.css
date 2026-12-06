@@ -447,7 +447,7 @@ figure {
 
 /* The window is drawn 1174 px wide: the page's full width minus its border (narrower, its
    code lines get cut). Where the page is narrower the window is scaled down
-   whole, like the screenshot that replaces it at R1.0; the steps below keep
+   whole, like an image; the steps below keep
    it inside the page's width (viewport minus 2 × --edge). The scroll is only
    a fallback. */
 .window-scroll {
