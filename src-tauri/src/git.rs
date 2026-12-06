@@ -450,7 +450,11 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
         .collect();
     // Git hides the parents of a commit where a shallow clone cut the
     // history, as if it were a first commit: the commit itself still
-    // names them.
+    // names them. Outside a shallow clone, a commit without parents is a
+    // first commit: no need to read it.
+    if !is_shallow(&view)? {
+        return Ok(commits);
+    }
     let parentless: Vec<&str> = commits
         .iter()
         .filter(|c| c.parents.is_empty())
@@ -469,6 +473,20 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
         commit.parents = parents;
     }
     Ok(commits)
+}
+
+/// Whether the repository is a shallow clone (`git rev-parse
+/// --is-shallow-repository`, in the view: its copy of the `shallow` file).
+fn is_shallow(view: &View) -> Result<bool, String> {
+    let out = view
+        .git()
+        .args(["rev-parse", "--is-shallow-repository"])
+        .run()?;
+    match output_line(&out).as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(format!("unexpected git rev-parse output: {other:?}")),
+    }
 }
 
 /// The parents each commit of `ids` names in its own header, in order:

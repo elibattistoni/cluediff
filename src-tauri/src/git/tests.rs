@@ -344,8 +344,14 @@ fn a_shallow_clone_keeps_the_parents_commits_name() {
         root.join(name)
     };
 
+    // Only a shallow clone needs the commits read again.
+    let (_, view) = open(&s.repo).unwrap();
+    assert!(!is_shallow(&view).unwrap());
+
     // Only `feature`, one commit deep: its parent isn't in the clone.
     let cut = clone("cut", &["--branch=feature"]);
+    let (_, view) = open(&cut).unwrap();
+    assert!(is_shallow(&view).unwrap());
     let commits = list_commits(&cut, "HEAD", 0, 10).unwrap();
     assert_eq!(commits.len(), 1);
     assert_eq!(commits[0].summary, "feature work");
