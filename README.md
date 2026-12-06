@@ -346,7 +346,8 @@ Decisions:
   loose object or pack that an agent swaps for a link while the review runs (git follows
   links in the live object store); on Windows (no such calls in Rust's standard library),
   a metadata folder, or the metadata file at the end of the path (a listed worktree's
-  root `.git` included), swapped for a link between its check and its open, and the
+  root `.git` included), swapped for a link between its check and its open, or with more
+  than one name (its link count isn't read there yet), and the
   `gitdir:` and `commondir` paths a worktree check compares, which it canonicalizes, so
   it opens handles on what they name (on Unix they are walked without following a link,
   and only folders on the approved paths are opened, for lookups); an agent that can
@@ -697,26 +698,32 @@ Decisions:
   `..` (an index file can hold `a/`, `a//b` or `a/./b`, which a path would turn into
   another file). Every disk access (metadata, listings, reads) then uses the spelling the
   folder lists, never git's, so the file system never resolves a name to another file.
-  On Unix, ClueDiff opens the worktree folder once and every folder and file below it
-  relative to a folder it already holds open (`openat` with `O_NOFOLLOW` and
-  `O_NONBLOCK`; `src-tauri/src/git/disk.rs`): a part that is a symlink at that moment
-  fails instead of being followed, even if it was a real folder a moment before, and
-  nothing that opens can block. On Windows (no such calls in Rust's standard library)
-  every part is checked not to be a symlink right before use, a file is opened without
-  following a reparse point, and must still be inside the worktree. A folder that can't
-  be listed is an error, not a folder of deleted files. On Windows a name ending in a dot
-  or space, or naming a device (`CON`, `nul.txt`, `COM1`), is never opened: Windows would
-  open another file or the device. Every file read is checked to be the one listed
-  before (same file id), since an agent may be changing files while ClueDiff reads. A
-  hard link is no symlink: a worktree file can be another name for a file outside the
-  worktree, and no open can tell them apart. So on Unix a file or symlink with more than
-  one name is never read, even if it gains the second name after it was listed: a
+  ClueDiff opens the worktree folder once and every folder and file below it relative
+  to a folder it already holds open, without following a link
+  (`src-tauri/src/git/disk.rs`): a part that is a link at that moment fails instead of
+  being followed, even if it was a real folder a moment before. On Unix that is `openat`
+  with `O_NOFOLLOW` and `O_NONBLOCK`, so nothing that opens can block. On Windows (no
+  such calls in Rust's standard library) it is `NtCreateFile` relative to the folder's
+  handle, which opens a symlink, junction or mount point as itself
+  (`FILE_OPEN_REPARSE_POINT`, `OBJ_DONT_REPARSE`: Windows 10 1607 or later), and it is
+  then refused; other reparse points, such as OneDrive's cloud files, lead nowhere else
+  and are read as they are. The handles let others go on reading, writing, renaming and
+  deleting, so the agent is never blocked. A folder that can't be listed is an error,
+  not a folder of deleted files. On Windows a name ending in a dot or space, or naming a
+  device (`CON`, `nul.txt`, `COM1`), is never opened: Windows would open another file or
+  the device; nor is a name with `:`, which names a hidden stream of a file. Every file
+  read is checked, on its open handle, to be the one listed before (same disk and file
+  id; on Windows the volume serial number and file id), since an agent may be changing
+  files while ClueDiff reads. A hard link is no symlink: a worktree file can be another
+  name for a file outside the worktree, and no open can tell them apart. So a file or
+  symlink with more than one name is never read, even if it gains the second name after it was listed: a
   tracked one keeps the content the index has, an untracked one is left out, and the
   page names both under "Not compared". A symlink is checked again after its target is
   read: still the one listed, with one name. Git metadata ClueDiff reads (index, `HEAD`,
   refs, config, `info/exclude`, `.git` and `commondir` pointers, worktree records) with
-  more than one name fails the comparison: git never leaves one so, and an agent can
-  write in a main worktree's `.git` folder. In a preview, files over 5 MiB come back as "too large", binary
+  more than one name fails the comparison (on Unix; on Windows, see "Still open" in the
+  view's point): git never leaves one so, and an agent can write in a main worktree's
+  `.git` folder. In a preview, files over 5 MiB come back as "too large", binary
   files as "binary".
 
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main
