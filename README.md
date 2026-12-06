@@ -665,7 +665,9 @@ Decisions:
   before its path is built, so a huge name or a deep folder never costs more memory than
   the budget, and changed files are matched by folder and name. Once a call has no
   entries left, the folders after it wait unread. A preview's id may be at most 16 MiB,
-  and a refusal repeats only its first 200 characters. B's folders are listed once per
+  and a refusal repeats only its first 200 characters. Modes are read as git reads
+  them: any regular-file mode is a file (older git recorded e.g. `100664`); an unknown
+  mode is an error that names only the start of the mode and of the entry's name. B's folders are listed once per
   comparison (`git ls-tree -r -d`). Each call then asks git for the sizes of the trees it
   needs (`git cat-file --batch-check`) and reads them in groups of at most 32 MiB (`git
   cat-file --batch`, whose answer is limited to that much), only while it can still

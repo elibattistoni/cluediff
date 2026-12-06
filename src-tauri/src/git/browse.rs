@@ -315,8 +315,8 @@ impl Comparison {
                     request::check()?;
                 }
                 let record = record.map_err(explain)?;
-                let kind = entry_kind(record.mode)
-                    .ok_or_else(|| unknown_mode(record.mode, &join(&dir, record.name)))?;
+                let (kind, _) = entry_kind(record.mode)
+                    .ok_or_else(|| unknown_mode(record.mode, record.name))?;
                 if kind != EntryKind::Folder && changed_here.contains(record.name) {
                     continue;
                 }
@@ -403,7 +403,8 @@ impl Comparison {
             }
         }
         let record = record.ok_or_else(refused)?;
-        let kind = entry_kind(record.mode).ok_or_else(|| unknown_mode(record.mode, &path))?;
+        let (kind, mode) =
+            entry_kind(record.mode).ok_or_else(|| unknown_mode(record.mode, record.name))?;
         match kind {
             EntryKind::Folder => Err(refused()),
             // A worktree's submodule whose checked-out commit couldn't be
@@ -418,7 +419,7 @@ impl Comparison {
             },
             EntryKind::File | EntryKind::Symlink => {
                 let blob = Blob {
-                    mode: record.mode.to_owned(),
+                    mode: mode.to_owned(),
                     oid: record.oid(),
                 };
                 self.read(&self.b, &blob, &path)
@@ -677,20 +678,40 @@ fn join(dir: &[u8], name: &[u8]) -> Vec<u8> {
     path
 }
 
-/// What a tree record with git mode `mode` is.
-fn entry_kind(mode: &str) -> Option<EntryKind> {
-    match mode {
-        "40000" | "040000" => Some(EntryKind::Folder),
-        "100644" | "100755" => Some(EntryKind::File),
-        "120000" => Some(EntryKind::Symlink),
-        "160000" => Some(EntryKind::Submodule),
+/// What a tree record with git mode `mode` is, and its mode as git reads
+/// it (`canon_mode` in git's `object.h`): any regular-file mode is a file,
+/// executable when its owner may run it, since older git versions recorded
+/// e.g. `100664`; a folder, symlink or submodule only by its exact mode.
+fn entry_kind(mode: &str) -> Option<(EntryKind, &'static str)> {
+    if mode.is_empty() || mode.len() > 6 || !mode.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+        return None;
+    }
+    let bits = u32::from_str_radix(mode, 8).ok()?;
+    match bits {
+        0o040000 => Some((EntryKind::Folder, "40000")),
+        0o120000 => Some((EntryKind::Symlink, "120000")),
+        0o160000 => Some((EntryKind::Submodule, "160000")),
+        _ if bits & 0o170000 == 0o100000 => Some(if bits & 0o100 != 0 {
+            (EntryKind::File, "100755")
+        } else {
+            (EntryKind::File, "100644")
+        }),
         _ => None,
     }
 }
 
-/// The error for a tree record at `path` whose git mode is unknown.
-fn unknown_mode(mode: &str, path: &[u8]) -> String {
-    format!("unexpected git mode {mode:?} for {}", label(path))
+/// The error for a tree record named `name` whose git mode is unknown:
+/// only the start of the mode and of the name, cut before anything is built
+/// from them.
+fn unknown_mode(mode: &str, name: &[u8]) -> String {
+    let shown_mode: String = mode.chars().take(40).collect();
+    let shown_name = label(&name[..name.len().min(200)]);
+    let more = if shown_mode.len() < mode.len() || name.len() > 200 {
+        "…"
+    } else {
+        ""
+    };
+    format!("unexpected git mode {shown_mode:?} in a folder of B, for {shown_name}{more}")
 }
 
 /// The content of the tree `oid` at the start of `out` (`git cat-file
@@ -839,6 +860,32 @@ mod tests {
         };
         let empty = serde_json::to_string(&listing).unwrap();
         assert!(empty.len() < LISTING_JSON + json_len(&folder), "{empty}");
+    }
+
+    /// Modes as git reads them: older regular-file modes too.
+    #[test]
+    fn reads_modes_as_git_does() {
+        for (mode, expected) in [
+            ("100644", Some((EntryKind::File, "100644"))),
+            ("100755", Some((EntryKind::File, "100755"))),
+            ("100664", Some((EntryKind::File, "100644"))),
+            ("100775", Some((EntryKind::File, "100755"))),
+            ("100000", Some((EntryKind::File, "100644"))),
+            ("40000", Some((EntryKind::Folder, "40000"))),
+            ("040000", Some((EntryKind::Folder, "40000"))),
+            ("120000", Some((EntryKind::Symlink, "120000"))),
+            ("160000", Some((EntryKind::Submodule, "160000"))),
+            ("40755", None),
+            ("120644", None),
+            ("170000", None),
+            ("100648", None),
+            ("1000644", None),
+            ("", None),
+        ] {
+            assert_eq!(entry_kind(mode), expected, "{mode:?}");
+        }
+        let err = unknown_mode(&"7".repeat(1_000), &[b'n'; 100_000]);
+        assert!(err.len() < 400 && err.ends_with('…'), "{err}");
     }
 
     #[test]

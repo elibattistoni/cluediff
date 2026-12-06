@@ -8626,6 +8626,41 @@ fn a_browsed_hard_link_shows_the_index_content() {
     assert!(err.contains("not an unchanged file"), "{err}");
 }
 
+/// A file an older git recorded with a group-writable mode (`100664`)
+/// browses and previews as a file, as git reads it.
+#[test]
+fn browses_a_file_with_an_old_git_mode() {
+    let s = sample();
+    let oid = blob(&s.repo, "legacy\n");
+    let mut raw = b"100664 legacy.txt\0".to_vec();
+    raw.extend(
+        (0..oid.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&oid[i..i + 2], 16).unwrap()),
+    );
+    let tree = setup_git_stdin(
+        &s.repo,
+        &["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],
+        &[],
+        &raw,
+    );
+    let commit = setup_git(&s.repo, &["commit-tree", &tree, "-m", "legacy"]);
+    setup_git(&s.repo, &["branch", "legacy", &commit]);
+    // `cat-file -p` shows the mode as git reads it: the raw tree keeps it.
+    let stored = plain_git(&s.repo)
+        .args(["cat-file", "tree", "legacy^{tree}"])
+        .output()
+        .unwrap()
+        .stdout;
+    assert!(
+        stored.starts_with(b"100664 legacy.txt\0"),
+        "sanity: {stored:?}"
+    );
+    let c = compare(&s.repo, &rev("legacy"), &rev("legacy")).unwrap();
+    assert_eq!(browse(&c, ""), Some(vec!["File legacy.txt".to_owned()]));
+    assert_eq!(unchanged(&c, "legacy.txt"), Ok(text("legacy\n")));
+}
+
 /// A preview's id is never longer than a listing could make it, and a
 /// refusal says only its start.
 #[test]
