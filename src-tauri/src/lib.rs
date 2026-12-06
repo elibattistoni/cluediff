@@ -64,8 +64,8 @@ async fn list_branches(
 }
 
 /// Commits reachable from `rev`, newest first, after the `skip` newest
-/// (none when left out). The History tab pages through a history by
-/// passing its first page's newest commit as `rev`.
+/// (none when left out). The History tab pages through a branch's history
+/// by passing its first page's newest commit as `rev`.
 #[tauri::command]
 async fn list_commits(
     repos: tauri::State<'_, Repos>,

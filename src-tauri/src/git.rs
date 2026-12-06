@@ -63,6 +63,9 @@ pub const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
 /// check, without the repository's attributes (see [`classify`]).
 const BINARY_CHECK_BYTES: usize = 8000;
 const MAX_COMMITS: u32 = 1000;
+/// Largest `skip` for [`list_commits`]: git reads it as a signed 32-bit
+/// number and refuses a larger one.
+pub const MAX_COMMIT_SKIP: u32 = i32::MAX as u32;
 /// Time allowed for checking all of a repository's listed worktrees (two
 /// git calls each), so a repository listing thousands of fake ones can't
 /// stall the app. Running out is an error, never a partial list.
@@ -381,8 +384,10 @@ fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
 }
 
 /// Commits reachable from `rev`, newest first: at most `limit`, after
-/// leaving out the `skip` newest. To page through a history that may grow
-/// meanwhile, pass the first page's newest commit id as `rev`.
+/// leaving out the `skip` newest (at most [`MAX_COMMIT_SKIP`]). To page
+/// through a branch's history while it may grow, pass the first page's
+/// newest commit id as `rev`. That works only for a `rev` naming one commit
+/// (a branch, tag or commit), not for a range like `a..b` or `HEAD^!`.
 pub fn list_commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>, String> {
     request::scoped(Request::Listing, || commits(repo, rev, skip, limit))
 }
@@ -391,6 +396,9 @@ pub fn list_commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec
 fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>, String> {
     ensure_supported_git()?;
     check_rev(rev)?;
+    if skip > MAX_COMMIT_SKIP {
+        return Err(format!("skip {skip} is over {MAX_COMMIT_SKIP}"));
+    }
     let limit = limit.clamp(1, MAX_COMMITS);
     let (_, view) = open(repo)?;
     let shallow = view.shallow_commits()?;

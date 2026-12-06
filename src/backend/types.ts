@@ -25,9 +25,11 @@ export interface Backend {
   listBranches(repo: RepoId): Promise<Branch[]>;
   /**
    * Commits reachable from `rev`, newest first: at most `limit` (default
-   * 100, at most 1,000) after leaving out the `skip` newest (default 0). To
-   * page through a history that may grow meanwhile, pass the first page's
-   * newest commit id as `rev`.
+   * 100, at most 1,000) after leaving out the `skip` newest (default 0, at
+   * most `MAX_COMMIT_SKIP`). To page through a branch's history while it may
+   * grow, pass the first page's newest commit id as `rev`. That works only
+   * for a `rev` naming one commit (a branch, tag or commit), not for a range
+   * like `a..b`.
    */
   listCommits(repo: RepoId, rev: string, page?: { skip?: number; limit?: number }): Promise<Commit[]>;
   /** Worktrees of the repository, main worktree first. */
@@ -67,6 +69,9 @@ export interface Backend {
 }
 
 export type BackendKind = "tauri" | "demo";
+
+/** Largest `skip` for `listCommits`: git reads it as a signed 32-bit number. */
+export const MAX_COMMIT_SKIP = 2 ** 31 - 1;
 
 /** Opaque handle for a picked repository, e.g. "repo-1". */
 export type RepoId = string & { readonly __brand: "RepoId" };

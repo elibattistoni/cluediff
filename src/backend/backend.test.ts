@@ -10,6 +10,7 @@ import {
   type Side,
 } from "./index";
 import { SYNTAX_SIZE_LIMIT } from "../syntax";
+import { MAX_COMMIT_SKIP } from "./types";
 
 /** A file id as the page would send it (for files the list didn't give). */
 const id = (file: string) => file as FileId;
@@ -60,6 +61,12 @@ describe("demo backend", () => {
       commits[1],
     ]);
     expect(await backend.listCommits(DEMO_REPO_ID, "main", { skip: 1 })).toEqual([]);
+    expect(
+      await backend.listCommits(DEMO_REPO_ID, "main", { skip: MAX_COMMIT_SKIP }),
+    ).toEqual([]);
+    await expect(
+      backend.listCommits(DEMO_REPO_ID, "main", { skip: MAX_COMMIT_SKIP + 1 }),
+    ).rejects.toThrow(/skip/);
     const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
     expect(worktrees.map((w) => w.main)).toEqual([true, false]);
   });

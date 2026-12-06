@@ -356,6 +356,19 @@ fn a_shallow_clones_oldest_commit_is_marked() {
     assert!(full.iter().all(|c| !c.shallow));
 }
 
+/// Git reads `skip` as a signed 32-bit number: the largest one gives an
+/// empty page, a larger one is refused before git runs.
+#[test]
+fn skip_stays_within_gits_range() {
+    let s = sample();
+    assert_eq!(
+        list_commits(&s.repo, "feature", MAX_COMMIT_SKIP, 10).unwrap(),
+        []
+    );
+    let err = list_commits(&s.repo, "feature", MAX_COMMIT_SKIP + 1, 10).unwrap_err();
+    assert!(err.contains("skip"), "{err}");
+}
+
 /// A first commit has no parent: compared with the empty side, every file
 /// it holds is added.
 #[test]

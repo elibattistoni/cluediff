@@ -15,6 +15,7 @@ import type {
   Side,
   Worktree,
 } from "./types";
+import { MAX_COMMIT_SKIP } from "./types";
 
 /** Path of the fake repository's main worktree. */
 export const DEMO_REPO = "/demo/cluediff";
@@ -357,6 +358,7 @@ export function createDemoBackend(): Backend {
       pickedPath(repo);
       // Same limits as the desktop app.
       const skip = Math.max(0, page?.skip ?? 0);
+      if (skip > MAX_COMMIT_SKIP) throw new Error(`skip ${skip} is over ${MAX_COMMIT_SKIP}`);
       const limit = Math.min(1000, Math.max(1, page?.limit ?? 100));
       const history = snapshotOf({ kind: "rev", rev }) === MAIN
         ? [COMMITS.base]
