@@ -88,7 +88,11 @@ function App() {
   // button: that would drop the keyboard focus to the page while the dialog
   // is open, and it wouldn't come back when the dialog closes.
   const picking = useRef(false);
-  /** Bumped by "Refresh": every list and the open diff load again. */
+  /**
+   * Bumped by "Refresh": every list and the open diff load again. What they
+   * show stays on screen meanwhile (`useAsync`'s `reload`), so the tree keeps
+   * its focus and an unchanged diff its scroll position.
+   */
   const [refresh, setRefresh] = useState(0);
   /** The user's A/B choice; `null` means the default. */
   const [chosenA, setChosenA] = useState<string | null>(null);
@@ -146,7 +150,8 @@ function App() {
     repo
       ? () => Promise.all([backend.listWorktrees(repo), backend.listBranches(repo)])
       : null,
-    [backend, repo, refresh],
+    [backend, repo],
+    refresh,
   );
   const options = repoInfo.status === "ok" ? sideOptions(...repoInfo.data) : [];
   const defaults =
@@ -162,7 +167,8 @@ function App() {
   const askIgnored = showIgnored && hasWorktree;
   const files = useAsync(
     repo && a && b ? () => backend.changedFiles(repo, a, b, { showIgnored: askIgnored }) : null,
-    [backend, repo, optionA?.key, optionB?.key, refresh, askIgnored],
+    [backend, repo, optionA?.key, optionB?.key, askIgnored],
+    refresh,
   );
   const fileList = files.status === "ok" ? files.data.files : NO_FILES;
   const ignored = files.status === "ok" ? files.data.ignored : undefined;
@@ -222,14 +228,18 @@ function App() {
 
   const sidebar = useSidebarWidth();
 
+  // A new comparison of the same sides (a Refresh) keeps the open diff on
+  // screen until the file is read again: unchanged, it isn't rebuilt at all.
   const contents = useAsync(
     comparison && selected ? () => backend.fileContents(comparison, selected.id) : null,
-    [backend, comparison, selected?.id],
+    [backend, optionA?.key, optionB?.key, selected?.id],
+    comparison,
   );
   const unchangedContent = useAsync(
     comparison && unchanged ? () => backend.unchangedFile(comparison, unchanged.id) : null,
     [backend, comparison, unchanged?.id],
   );
+  const reloading = [repoInfo, files, contents].some((s) => s.status === "ok" && s.reloading);
 
   return (
     <div className="app">
@@ -270,6 +280,7 @@ function App() {
             <IconButton
               icon={<RefreshIcon />}
               label="Refresh"
+              className={reloading ? "refreshing" : undefined}
               onClick={() => setRefresh((n) => n + 1)}
             />
           </>
@@ -299,6 +310,7 @@ function App() {
             className="files"
             id={sidebar.id}
             aria-labelledby="files-heading"
+            aria-busy={reloading}
             style={{ width: sidebar.width }}
           >
             <h2 className="files-header" id="files-heading">
@@ -346,7 +358,7 @@ function App() {
             />
           </aside>
           {sidebar.splitter}
-          <section className="viewer" aria-label="Diff">
+          <section className="viewer" aria-label="Diff" aria-busy={reloading}>
             {unchanged ? (
               <UnchangedViewer node={unchanged} state={unchangedContent} wrap={wrap} />
             ) : !selected ? null : contents.status === "loading" ? (
