@@ -11,6 +11,8 @@
     "allow-list-worktrees",
     "allow-changed-files",
     "allow-file-contents",
+    "allow-folder-entries",
+    "allow-unchanged-file",
     "allow-pick-repo"
   ]
 }

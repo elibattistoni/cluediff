@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-unchanged-file"
+description = "Enables the unchanged_file command without any pre-configured scope."
+commands.allow = ["unchanged_file"]
+
+[[permission]]
+identifier = "deny-unchanged-file"
+description = "Denies the unchanged_file command without any pre-configured scope."
+commands.deny = ["unchanged_file"]

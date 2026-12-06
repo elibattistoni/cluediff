@@ -10,6 +10,8 @@ fn main() {
             "list_worktrees",
             "changed_files",
             "file_contents",
+            "folder_entries",
+            "unchanged_file",
             "pick_repo",
         ]),
     ))

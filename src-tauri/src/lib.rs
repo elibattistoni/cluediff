@@ -4,8 +4,8 @@ mod repos;
 
 use comparisons::{ComparisonId, Comparisons};
 use git::{
-    Branch, ChangedFile, Commit, Comparison, FileContents, IgnoredCutShort, PerSide, Request, Side,
-    Worktree,
+    Branch, ChangedFile, Commit, Comparison, FileContent, FileContents, FolderListing,
+    IgnoredCutShort, PerSide, Request, Side, Worktree,
 };
 use repos::{PickedRepo, RepoId, Repos};
 use serde::Serialize;
@@ -174,6 +174,34 @@ async fn file_contents(
     request(Request::Preview, move || comparison.file_contents(&file)).await
 }
 
+/// B's folders `folders` in `comparison` (each by its id, `""` for the
+/// top): their folders and the files the comparison didn't list as
+/// changed, as the comparison saw them. For the Files tab's "All".
+#[tauri::command]
+async fn folder_entries(
+    comparisons: tauri::State<'_, Comparisons<Comparison>>,
+    comparison: ComparisonId,
+    folders: Vec<String>,
+) -> Result<Vec<FolderListing>, String> {
+    let comparison = comparisons.get(&comparison)?;
+    request(Request::Listing, move || {
+        comparison.folder_entries(&folders)
+    })
+    .await
+}
+
+/// The content of a file of B that `comparison` didn't list as changed
+/// (so A has the same), named by its id from [`folder_entries`].
+#[tauri::command]
+async fn unchanged_file(
+    comparisons: tauri::State<'_, Comparisons<Comparison>>,
+    comparison: ComparisonId,
+    file: String,
+) -> Result<FileContent, String> {
+    let comparison = comparisons.get(&comparison)?;
+    request(Request::Preview, move || comparison.unchanged_file(&file)).await
+}
+
 /// The folder picker's result, once the user closes it.
 type FolderPicker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
 
@@ -270,6 +298,8 @@ pub fn run() {
             list_worktrees,
             changed_files,
             file_contents,
+            folder_entries,
+            unchanged_file,
             pick_repo,
         ])
         .build(tauri::generate_context!())
@@ -314,6 +344,8 @@ mod tests {
                 "allow-list-worktrees",
                 "allow-changed-files",
                 "allow-file-contents",
+                "allow-folder-entries",
+                "allow-unchanged-file",
                 "allow-pick-repo",
             ])
         );
