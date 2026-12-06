@@ -13,7 +13,7 @@ import { defineConfig, type Plugin } from "vite";
 
 // `PROTO_CSP=1 npx vite build prototypes/git-graph` adds the app's content
 // security policy (src-tauri/tauri.conf.json: `default-src 'self'`), to see
-// what a library's own <style> tags do under it.
+// that the graph draws under it (and what a library's own <style> tags did).
 const csp: Plugin = {
   name: "proto-csp",
   apply: "build",
@@ -31,9 +31,6 @@ const csp: Plugin = {
 
 export default defineConfig({
   plugins: [react(), csp],
-  // One React for the page: the app's source (../../src) and the libraries
-  // here (node_modules, package.json) would each find their own copy.
-  resolve: { dedupe: ["react", "react-dom"] },
   // Its own dependency cache, as the product page has (site/vite.config.ts):
   // sharing node_modules/.vite with the app's dev server breaks both.
   cacheDir: "../../node_modules/.vite-proto-git-graph",

@@ -7,7 +7,6 @@ import { wantsMore } from "../../../src/ui/virtualListState";
 import "../../../src/App.css";
 import { GraphCell, LANE_WIDTH } from "./GraphCell";
 import { type LaneLayout, layoutOf } from "./lanes";
-import { CommitGraphView, LIBRARY_BOX, ReactGitLogView } from "./LibraryViews";
 import "./proto.css";
 
 /** The dumped histories (scripts/dump-log.mjs writes them to public/data). */
@@ -21,9 +20,6 @@ const DATASETS: [string, string][] = [
   ["git-topo", "git/git, 83,187 commits, --topo-order"],
   ["git-default", "git/git, 83,187 commits, plain git log"],
 ];
-
-/** The graphs that are a library's whole component, in the panel's place. */
-const LIBRARIES = ["commit-graph", "react-git-log-grid", "react-git-log-canvas"];
 
 /** What the page starts with, from the address: `?data=git-topo&cut=40&lanes=8&graph=own&paged=1&limit=2000&width=360`. */
 const START = new URLSearchParams(location.search);
@@ -204,13 +200,8 @@ export function Prototype() {
     });
     return () => cancelAnimationFrame(frame);
   }, [all, graph, paged, limit, cut, maxLanes]);
-  const library = LIBRARIES.includes(graph);
-  const loadMore = useCallback(() => {
-    const { count, more } = latest.current;
-    if (more) setShown(count + HISTORY_PAGE);
-  }, []);
   const run = useCallback(async (rowsPerSecond: number, seconds: number) => {
-    const list = panel.current?.querySelector<HTMLElement>(".virtual-list, .proto-library");
+    const list = panel.current?.querySelector<HTMLElement>(".virtual-list");
     if (!list) return null;
     setResult("Scrolling…");
     const measured = await scrollTest(list, rowsPerSecond, seconds, () => latest.current.count);
@@ -233,22 +224,6 @@ export function Prototype() {
         </div>
         {all === null ? (
           <p className="muted pad">Loading commits…</p>
-        ) : library ? (
-          <div
-            id={LIBRARY_BOX}
-            className="proto-library"
-            onScroll={(event) => {
-              // react-git-log has no "load more": the next 200 come near the end, as in the app.
-              const box = event.currentTarget;
-              if (box.scrollHeight - box.scrollTop - box.clientHeight < 50 * COMMIT_ROW_HEIGHT) loadMore();
-            }}
-          >
-            {graph === "commit-graph" ? (
-              <CommitGraphView commits={commits} more={latest.current.more} onMore={loadMore} />
-            ) : (
-              <ReactGitLogView commits={commits} canvas={graph === "react-git-log-canvas"} />
-            )}
-          </div>
         ) : (
           <VirtualList
             key={`${data}|${paged}`}
@@ -294,9 +269,6 @@ export function Prototype() {
           <select id="graph" value={graph} onChange={(e) => setGraph(e.target.value)}>
             <option value="own">Our own lane layout</option>
             <option value="none">No graph (the list as it is today)</option>
-            <option value="commit-graph">Library: commit-graph 2.4.0</option>
-            <option value="react-git-log-grid">Library: react-git-log 3.5.1, HTML grid</option>
-            <option value="react-git-log-canvas">Library: react-git-log 3.5.1, canvas</option>
           </select>
           <label htmlFor="cut">Cut a line after</label>
           <select id="cut" value={cut} onChange={(e) => setCut(Number(e.target.value))}>

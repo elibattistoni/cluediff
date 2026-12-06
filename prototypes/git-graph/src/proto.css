@@ -157,10 +157,3 @@
   font: var(--text-code);
   white-space: pre-wrap;
 }
-
-/* A library under test, in the panel's place: it scrolls as a whole. */
-.proto-library {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
