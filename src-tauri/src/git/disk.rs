@@ -778,6 +778,15 @@ mod sys {
     const FOLDER: libc::c_int =
         libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
 
+    /// A folder opened for lookups only: search permission is enough.
+    #[cfg(target_os = "macos")]
+    const SEARCH: libc::c_int = libc::O_SEARCH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    #[cfg(target_os = "linux")]
+    const SEARCH: libc::c_int =
+        libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    const SEARCH: libc::c_int = FOLDER;
+
     pub(super) fn open_root(path: &Path) -> io::Result<OwnedFd> {
         let path = c_name(path.as_os_str())?;
         // The worktree path is canonical, so none of its parts was a
@@ -788,8 +797,9 @@ mod sys {
     }
 
     /// The folder at the absolute path `path`, opened one part at a time
-    /// from `/` without following a symlink: the folders above it for
-    /// lookups only ([`search_folder_at`]), itself for listing.
+    /// from `/` without following a symlink: `/` and the folders above it
+    /// for lookups only ([`search_folder_at`]: no right to list them is
+    /// needed), itself for listing.
     pub(super) fn open_worktree(path: &Path) -> io::Result<OwnedFd> {
         use std::path::Component;
         let mut parts = path.components();
@@ -802,10 +812,11 @@ mod sys {
                 _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
             })
             .collect::<io::Result<Vec<_>>>()?;
-        let mut folder = open_root(Path::new("/"))?;
         let Some((last, above)) = names.split_last() else {
-            return Ok(folder);
+            return open_root(Path::new("/"));
         };
+        // SAFETY: a valid C string; the result is checked.
+        let mut folder = owned(unsafe { libc::open(c"/".as_ptr(), SEARCH) })?;
         for name in above {
             folder = search_folder_at(&folder, name)?;
         }
@@ -822,13 +833,6 @@ mod sys {
     /// lookups only: search permission is enough (`O_SEARCH` on macOS,
     /// `O_PATH` on Linux; elsewhere read permission is needed).
     pub(super) fn search_folder_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
-        #[cfg(target_os = "macos")]
-        const SEARCH: libc::c_int = libc::O_SEARCH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        #[cfg(target_os = "linux")]
-        const SEARCH: libc::c_int =
-            libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        const SEARCH: libc::c_int = FOLDER;
         let name = c_name(name)?;
         // SAFETY: an open descriptor and a valid C string; checked.
         let fd = owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), SEARCH) })?;
@@ -1140,15 +1144,15 @@ mod sys {
         STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_FULL_DIR_INFO, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY,
-        FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE, FileAttributeTagInfo,
-        FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileIdInfo, FileStandardInfo,
-        GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
-        GetFullPathNameW, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, OPEN_EXISTING, SYNCHRONIZE,
-        VOLUME_NAME_NONE,
+        BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS,
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE,
+        FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE,
+        FileAttributeTagInfo, FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileIdInfo,
+        FileStandardInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        GetFinalPathNameByHandleW, GetFullPathNameW, MAXIMUM_REPARSE_DATA_BUFFER_SIZE,
+        OPEN_EXISTING, SYNCHRONIZE, VOLUME_NAME_NONE,
     };
     use windows_sys::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
     use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
@@ -1274,12 +1278,17 @@ mod sys {
         Ok(handle)
     }
 
-    /// True when `name` has the shape of an 8.3 short name (at most 8
-    /// characters, then at most a dot and 3): only such a name can also be
-    /// another entry's short name (`ABCDEF~1.TXT` for `abcdefgh.txt`), which
-    /// a lookup by name also finds.
-    fn short_name_shaped(name: &[u16]) -> bool {
+    /// True when `name` can be a short name Windows made for another entry
+    /// (`ABCDEF~1.TXT` for `abcdefgh.txt`), which a lookup by name also
+    /// finds: an 8.3 shape (at most 8 characters, then at most a dot and 3)
+    /// with a `~`, which every short name Windows makes holds. Setting one
+    /// without it needs admin rights (`SetFileShortNameW`), and an agent
+    /// with those can read any file itself.
+    pub(super) fn short_name_shaped(name: &[u16]) -> bool {
         let dot = u16::from(b'.');
+        if !name.contains(&u16::from(b'~')) {
+            return false;
+        }
         let (base, ext) = match name.iter().position(|&c| c == dot) {
             Some(at) => (&name[..at], &name[at + 1..]),
             None => (name, &[][..]),
@@ -1319,14 +1328,22 @@ mod sys {
     /// is refused with `ERROR_STOPPED_ON_SYMLINK`, which `is_gone` takes as
     /// nothing there).
     fn folder_only(handle: OwnedHandle) -> io::Result<OwnedHandle> {
-        match stat_handle(handle.as_handle())?.kind {
-            Kind::Folder => Ok(handle),
-            Kind::Symlink => Err(refused_link()),
-            _ => Err(io::Error::from_raw_os_error(ERROR_DIRECTORY as i32)),
+        // SAFETY: the struct with the class that fills it.
+        let tag =
+            unsafe { info::<FILE_ATTRIBUTE_TAG_INFO>(handle.as_handle(), FileAttributeTagInfo)? };
+        if tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            && tag.ReparseTag & NAME_SURROGATE != 0
+        {
+            return Err(refused_link());
         }
+        if tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            return Err(io::Error::from_raw_os_error(ERROR_DIRECTORY as i32));
+        }
+        Ok(handle)
     }
 
-    pub(super) fn open_root(path: &Path) -> io::Result<OwnedHandle> {
+    /// The folder at `path` with `access`: see [`open_worktree`].
+    fn open_root(path: &Path, access: u32) -> io::Result<OwnedHandle> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         if wide[..wide.len() - 1].contains(&0) {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -1337,7 +1354,7 @@ mod sys {
         let handle = unsafe {
             CreateFileW(
                 wide.as_ptr(),
-                FOLDER_ACCESS,
+                access,
                 SHARE_ALL,
                 ptr::null(),
                 OPEN_EXISTING,
@@ -1374,10 +1391,11 @@ mod sys {
                 _ => Err(invalid()),
             })
             .collect::<io::Result<Vec<_>>>()?;
-        let mut folder = open_root(&volume)?;
         let Some((last, above)) = names.split_last() else {
-            return Ok(folder);
+            return open_root(&volume, FOLDER_ACCESS);
         };
+        // No right to list the volume's root is needed, only to look in it.
+        let mut folder = open_root(&volume, ABOVE_ACCESS)?;
         for name in above {
             folder =
                 open_at(&folder, name, ABOVE_ACCESS, FILE_DIRECTORY_FILE).and_then(folder_only)?;
@@ -1467,11 +1485,15 @@ mod sys {
     }
 
     /// The volume serial number and file id; only where the file system
-    /// doesn't answer the 128-bit query (FAT), the 64-bit ones, marked as such.
-    /// Any other failure is an error.
+    /// doesn't answer the 128-bit query or has no 128-bit id for the file
+    /// (FAT, older SMB servers), the 64-bit ones, marked as such: on FAT
+    /// they name a folder entry's place and can come back for another file,
+    /// but FAT has no links of any kind. Any other failure is an error.
     fn file_id(handle: BorrowedHandle<'_>) -> io::Result<FileId> {
         // SAFETY: the struct with the class that fills it.
         match unsafe { info::<FILE_ID_INFO>(handle, FileIdInfo) } {
+            // All zeroes: the file system has no such id for it.
+            Ok(id) if id.FileId.Identifier == [0; 16] => {}
             Ok(id) => {
                 return Ok(FileId {
                     volume: id.VolumeSerialNumber,
@@ -1500,6 +1522,11 @@ mod sys {
             out.assume_init()
         };
         let index = (u64::from(out.nFileIndexHigh) << 32) | u64::from(out.nFileIndexLow);
+        // 0: no id; all ones: ReFS's id doesn't fit in 64 bits. Neither
+        // tells files apart.
+        if index == 0 || index == u64::MAX {
+            return Err(io::Error::other("the file system gives no file id"));
+        }
         let mut file = [0; 16];
         file[..8].copy_from_slice(&index.to_le_bytes());
         Ok(FileId {
@@ -1562,6 +1589,8 @@ mod sys {
         let mut class = FileFullDirectoryRestartInfo;
         let mut names = Vec::new();
         loop {
+            // Cleared, so a record can never read what an earlier batch left.
+            buffer.fill(0);
             // SAFETY: an open folder handle and a buffer of that many bytes.
             let ok = unsafe {
                 GetFileInformationByHandleEx(
