@@ -19,6 +19,7 @@ import {
   PlusIcon,
   RefreshIcon,
   SwapIcon,
+  Segmented,
   SelectList,
   SideBadge,
   Splitter,
@@ -321,6 +322,27 @@ describe("Tabs", () => {
     }
     const panels = [...markup.matchAll(/<div[^>]*role="tabpanel"[^>]*>/g)].map((m) => m[0]);
     expect(panels.map((p) => p.includes("hidden"))).toEqual([true, false]);
+  });
+});
+
+describe("Segmented", () => {
+  const options = [
+    { key: "changed", label: "Changed" },
+    { key: "all", label: "All", title: "Show all files" },
+  ] as const;
+  const render = (value: "changed" | "all") =>
+    html(<Segmented label="Files shown" options={options} value={value} onChange={() => {}} />);
+
+  it("is a radio group with the option that is on checked", () => {
+    const markup = render("all");
+    expect(markup).toContain('role="radiogroup" aria-label="Files shown"');
+    expect(markup).toMatch(/role="radio" aria-checked="false"[^>]*>Changed</);
+    expect(markup).toMatch(/role="radio" aria-checked="true"[^>]*title="Show all files"[^>]*>All</);
+  });
+
+  it("has one Tab stop, on the option that is on", () => {
+    expect(tabIndexes(render("changed"), "radio")).toEqual(["0", "-1"]);
+    expect(tabIndexes(render("all"), "radio")).toEqual(["-1", "0"]);
   });
 });
 

@@ -1,6 +1,29 @@
 import { describe, expect, it } from "vitest";
-import type { ChangeKind, ChangedFile, FileId } from "./backend";
-import { type FolderNode, type TreeNode, buildTree, firstFile, toggleClosed, visibleRows } from "./fileTree";
+import type { ChangeKind, ChangedFile, ComparisonId, FileId, FolderEntry, FolderId, FolderListing } from "./backend";
+import {
+  CUT_SHORT_NOTE,
+  type FolderNode,
+  type FolderState,
+  LOADING_NOTE,
+  type Listed,
+  type TreeNode,
+  buildTree,
+  findUnchanged,
+  finishListing,
+  firstFile,
+  folderIdsOf,
+  foldersToList,
+  ID_TOO_LONG,
+  listingPending,
+  MAX_FOLDERS_PER_CALL,
+  MAX_ID_BYTES_PER_CALL,
+  nextBatch,
+  retryListing,
+  startListing,
+  toggleClosed,
+  toggleOpened,
+  visibleRows,
+} from "./fileTree";
 
 function file(path: string, kind: ChangeKind = "modified", oldPath: string | null = null): ChangedFile {
   return { kind, id: (oldPath ? `${oldPath}\0${path}` : path) as FileId, path, oldPath };
@@ -13,7 +36,11 @@ function outline(nodes: readonly TreeNode[], indent = ""): string[] {
       ? [`${indent}${node.name}/ (${node.fileCount})`, ...outline(node.children, `${indent}  `)]
       : node.type === "file"
         ? [`${indent}${node.file.path.split("/").pop()}`]
-        : [`${indent}~ ${node.name} [${node.sides.join("")}]`],
+        : node.type === "unchanged"
+          ? [`${indent}= ${node.name}`]
+          : node.type === "note"
+            ? [`${indent}! ${node.text}`]
+            : [`${indent}~ ${node.name} [${node.sides.join("")}]`],
   );
 }
 
@@ -265,5 +292,242 @@ describe("firstFile", () => {
   it("is the first file in the tree's order, even inside a closed folder", () => {
     const tree = buildTree([file("z.txt"), file("a/b.txt")]);
     expect(firstFile(tree)?.path).toBe("a/b.txt");
+  });
+});
+
+/**
+ * A listing of B's folder `folder` with these names (a folder's ends in
+ * `/`), as the backend gives it: full paths, UTF-8, so an id is the path.
+ */
+function listed(folder: string, names: string[], cutShort = false): [FolderId, FolderState] {
+  const entry = (name: string): FolderEntry => {
+    const folderName = name.endsWith("/");
+    const path = `${folder ? `${folder}/` : ""}${folderName ? name.slice(0, -1) : name}`;
+    return folderName
+      ? { kind: "folder", id: path as FolderId, path }
+      : { kind: "file", id: path as FileId, path };
+  };
+  return [
+    folder as FolderId,
+    {
+      status: "ok",
+      listing: { folder: folder as FolderId, entries: names.map(entry), cutShort, missing: false, later: false },
+    },
+  ];
+}
+
+describe("folderIdsOf", () => {
+  it("cuts a file's id at each /, after the NUL of a rename", () => {
+    expect(folderIdsOf(file("a/b/c.ts"))).toEqual(["a", "a/b"]);
+    expect(folderIdsOf(file("top.ts"))).toEqual([]);
+    expect(folderIdsOf(file("x/new.ts", "renamed", "y/z/old.ts"))).toEqual(["x"]);
+    // An id writes other bytes as `\xFF`: the folder's id keeps them.
+    const odd = { ...file("d\\xFF/f"), id: "d\\xFF/f" as FileId };
+    expect(folderIdsOf(odd)).toEqual(["d\\xFF"]);
+  });
+});
+
+describe("buildTree under All", () => {
+  const files = [file("src/app.ts"), file("src/lib/deep/x.ts", "added")];
+
+  it("adds B's unchanged files among the changed ones, by name, and its other folders", () => {
+    const listings = new Map([
+      listed("", ["docs/", "src/", "README.md"]),
+      listed("src", ["lib/", "b.ts", "z.ts"]),
+    ]);
+    expect(outline(buildTree(files, undefined, listings))).toEqual([
+      "docs/ (0)",
+      "src/ (2)",
+      // `src/lib` isn't listed yet: it may hold more than `deep`.
+      "  lib/ (1)",
+      "    deep/ (1)",
+      "      x.ts",
+      "  app.ts",
+      "  = b.ts",
+      "  = z.ts",
+      "= README.md",
+    ]);
+  });
+
+  it("merges a folder with its one folder only once its whole listing says so", () => {
+    // `src/lib` isn't listed yet: it may hold more than `deep`.
+    const listings = new Map([listed("", ["src/"]), listed("src", ["lib/"]), listed("src/lib", ["deep/", "y.ts"])]);
+    expect(outline(buildTree(files, undefined, listings))).toEqual([
+      "src/ (2)",
+      "  lib/ (1)",
+      "    deep/ (1)",
+      "      x.ts",
+      "    = y.ts",
+      "  app.ts",
+    ]);
+    // Listed, and `deep` is all it holds.
+    const whole = new Map([listed("", ["src/"]), listed("src", ["lib/"]), listed("src/lib", ["deep/"])]);
+    expect(outline(buildTree(files, undefined, whole))).toContain("  lib/deep/ (1)");
+    // Cut short: it may hold more.
+    const cut = new Map([listed("", ["src/"]), listed("src", ["lib/"]), listed("src/lib", ["deep/"], true)]);
+    expect(outline(buildTree(files, undefined, cut))).toEqual([
+      "src/ (2)",
+      "  lib/ (1)",
+      "    deep/ (1)",
+      "      x.ts",
+      `    ! ${CUT_SHORT_NOTE}`,
+      "  app.ts",
+    ]);
+  });
+
+  it("notes a folder that is loading or failed, and skips one whose parent isn't listed", () => {
+    const listings = new Map<FolderId, FolderState>([
+      listed("", ["docs/", "src/"]),
+      ["docs" as FolderId, { status: "loading" }],
+      ["src" as FolderId, { status: "error", error: "took too long" }],
+      listed("nope/deeper", ["x.ts"]),
+    ]);
+    expect(outline(buildTree([], undefined, listings))).toEqual([
+      "docs/ (0)",
+      `  ! ${LOADING_NOTE}`,
+      "src/ (0)",
+      "  ! Couldn't list this folder: took too long",
+    ]);
+  });
+
+  it("keeps an ignored folder B has as one folder row", () => {
+    const listings = new Map([listed("", ["dist/"])]);
+    expect(outline(buildTree([], { a: ["dist/"], b: [] }, listings))).toEqual(["dist/ (0)"]);
+  });
+
+  it("finds an unchanged file by id", () => {
+    const tree = buildTree(files, undefined, new Map([listed("", ["src/"]), listed("src", ["b.ts"])]));
+    expect(findUnchanged(tree, "src/b.ts")?.name).toBe("b.ts");
+    expect(findUnchanged(tree, "src/app.ts")).toBeUndefined();
+  });
+});
+
+describe("visibleRows under All", () => {
+  const files = [file("src/app.ts")];
+  const listings = new Map([listed("", ["docs/", "src/"]), listed("docs", ["a.md"]), listed("src", ["b.ts"])]);
+  const tree = buildTree(files, undefined, listings);
+  const shown = (closed: Set<string>, opened: Set<string>) =>
+    visibleRows(tree, closed, opened).map((row) => `${"  ".repeat(row.depth)}${row.key}${row.open === null ? "" : row.open ? " -" : " +"}`);
+
+  it("opens the folders with changed files, and others only by hand", () => {
+    expect(shown(new Set(), new Set())).toEqual(["d:docs +", "d:src -", "  f:src/app.ts", "  u:src/b.ts"]);
+    const docs = tree[0] as FolderNode;
+    const opened = toggleOpened(new Set(), docs, true);
+    expect(shown(new Set(), opened)).toEqual(["d:docs -", "  u:docs/a.md", "d:src -", "  f:src/app.ts", "  u:src/b.ts"]);
+    expect(toggleOpened(opened, docs, false)).toEqual(new Set());
+    // Closing a folder with changed files: the usual `closed` set.
+    expect(shown(toggleClosed(new Set(), tree[1] as FolderNode, false), new Set())).toEqual(["d:docs +", "d:src +"]);
+  });
+
+  it("lists the top and every open folder", () => {
+    const rows = visibleRows(tree, new Set(), new Set(["docs"]));
+    expect(foldersToList(rows)).toEqual(["", "docs", "src"]);
+    expect(foldersToList(visibleRows(tree, new Set(["src"]), new Set()))).toEqual([""]);
+  });
+
+  it("never selects a note", () => {
+    const loading = buildTree([], undefined, new Map<FolderId, FolderState>([["" as FolderId, { status: "loading" }]]));
+    expect(visibleRows(loading, new Set(), new Set())).toMatchObject([{ key: "n:", disabled: true, open: null }]);
+  });
+});
+
+describe("startListing and finishListing", () => {
+  const one = "comparison-1" as ComparisonId;
+  const two = "comparison-2" as ComparisonId;
+  const id = (path: string) => path as FolderId;
+  const listing = (folder: string, later = false): FolderListing => ({
+    folder: id(folder),
+    entries: [],
+    cutShort: false,
+    missing: false,
+    later,
+  });
+  const none: Listed = { comparison: null, folders: new Map() };
+  const statuses = (listed: Listed) =>
+    [listed.comparison, ...[...listed.folders].map(([folder, state]) => `${folder}:${state.status}`)];
+
+  it("marks the folders asked for as loading, then fills them in", () => {
+    let listed = startListing(none, one, [id(""), id("src")]);
+    expect(statuses(listed)).toEqual([one, ":loading", "src:loading"]);
+    listed = finishListing(listed, one, { ids: [id(""), id("src")], listings: [listing(""), listing("src")] });
+    expect(statuses(listed)).toEqual([one, ":ok", "src:ok"]);
+    listed = startListing(listed, one, [id("docs")]);
+    listed = finishListing(listed, one, { error: "boom", ids: [id("docs")] });
+    expect(statuses(listed)).toEqual([one, ":ok", "src:ok", "docs:error"]);
+  });
+
+  it("starts from none for another comparison", () => {
+    const listed = finishListing(startListing(none, one, [id("")]), one, { ids: [id("")], listings: [listing("")] });
+    expect(statuses(startListing(listed, two, [id("")]))).toEqual([two, ":loading"]);
+  });
+
+  it("drops a late answer for an older comparison, whatever the order", () => {
+    // Both asked for; the newer comparison's answer comes first, or last.
+    let listed = startListing(startListing(none, one, [id("old")]), two, [id("")]);
+    const newerFirst = finishListing(finishListing(listed, two, { ids: [id("")], listings: [listing("")] }), one, {
+      ids: [id("old")],
+      listings: [listing("old")],
+    });
+    expect(statuses(newerFirst)).toEqual([two, ":ok"]);
+    listed = finishListing(listed, one, { error: "late", ids: [id("old")] });
+    expect(statuses(listed)).toEqual([two, ":loading"]);
+    expect(statuses(finishListing(listed, two, { ids: [id("")], listings: [listing("")] }))).toEqual([two, ":ok"]);
+  });
+
+  it("marks a folder the answer left out as failed, never loading", () => {
+    let listed = startListing(none, one, [id(""), id("src")]);
+    listed = finishListing(listed, one, { ids: [id(""), id("src")], listings: [listing("")] });
+    expect(statuses(listed)).toEqual([one, ":ok", "src:error"]);
+    expect(listingPending(listed.folders)).toBe(false);
+  });
+
+  it("says whether a call is still out", () => {
+    let listed = startListing(none, one, [id("")]);
+    expect(listingPending(listed.folders)).toBe(true);
+    listed = finishListing(listed, one, { ids: [id("")], listings: [listing("")] });
+    expect(listingPending(listed.folders)).toBe(false);
+  });
+
+  it("forgets a failed folder to retry it, and only a failed one", () => {
+    let listed = startListing(none, one, [id(""), id("src")]);
+    listed = finishListing(listed, one, { ids: [id("")], listings: [listing("")] });
+    expect(retryListing(listed, id("src"))).toBe(listed);
+    expect(retryListing(listed, id(""))).toBe(listed);
+    listed = finishListing(listed, one, { error: "busy", ids: [id("src")] });
+    expect(statuses(retryListing(listed, id("src")))).toEqual([one, ":ok"]);
+  });
+
+  it("forgets a folder to ask for later, so it is asked for again", () => {
+    let listed = startListing(none, one, [id("big"), id("small")]);
+    listed = finishListing(listed, one, {
+      ids: [id("big"), id("small")],
+      listings: [listing("big"), listing("small", true)],
+    });
+    expect(statuses(listed)).toEqual([one, "big:ok"]);
+  });
+});
+
+describe("nextBatch", () => {
+  const ids = (...list: string[]) => list as FolderId[];
+
+  it("takes folders in order, at most the backend's number per call", () => {
+    const many = Array.from({ length: MAX_FOLDERS_PER_CALL + 2 }, (_, i) => `f${i}` as FolderId);
+    const { batch, tooLong } = nextBatch(many);
+    expect(batch).toEqual(many.slice(0, MAX_FOLDERS_PER_CALL));
+    expect(tooLong).toEqual([]);
+  });
+
+  it("stops before the ids pass the backend's bytes, counted in UTF-8", () => {
+    const third = "a".repeat(MAX_ID_BYTES_PER_CALL / 3);
+    expect(nextBatch(ids("", `x${third}`, `y${third}`, `z${third}`)).batch).toEqual(ids("", `x${third}`, `y${third}`));
+    // "é" is two bytes: two of these pass the limit together.
+    const accents = "é".repeat(MAX_ID_BYTES_PER_CALL / 4 + 1);
+    expect(nextBatch(ids(`a${accents}`, `b${accents}`)).batch).toEqual(ids(`a${accents}`));
+  });
+
+  it("sets aside a folder whose id alone is too long, and lists the others", () => {
+    const huge = "a".repeat(MAX_ID_BYTES_PER_CALL + 1);
+    expect(nextBatch(ids("", huge, "src"))).toEqual({ batch: ids("", "src"), tooLong: ids(huge) });
+    expect(ID_TOO_LONG).toContain("too long");
   });
 });

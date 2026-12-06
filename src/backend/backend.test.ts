@@ -4,6 +4,7 @@ import {
   type ComparisonId,
   createBackend,
   type FileId,
+  type FolderId,
   type RepoId,
   selectBackendKind,
   type Side,
@@ -190,6 +191,41 @@ describe("demo backend", () => {
         /not a changed file/,
       );
     }
+  });
+
+  it("lists B's folders with their unchanged files only, like the real backend", async () => {
+    const { comparison, files } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    const changed = new Set(files.filter((f) => f.kind !== "deleted").map((f) => f.path));
+    const [top, src, nope] = await backend.folderEntries(comparison, [
+      "" as FolderId,
+      "src" as FolderId,
+      "nope" as FolderId,
+    ]);
+    expect(top.folder).toBe("");
+    expect(top.entries.filter((e) => e.kind === "folder").map((e) => e.path)).toContain("src");
+    expect(src.entries.length).toBeGreaterThan(0);
+    for (const entry of [...top.entries, ...src.entries]) {
+      if (entry.kind !== "folder") expect(changed.has(entry.path), entry.path).toBe(false);
+      expect(entry.id).toBe(entry.path);
+    }
+    expect(nope).toEqual({ folder: "nope", entries: [], cutShort: false, missing: true, later: false });
+    const unchangedFile = src.entries.find((e) => e.kind === "file");
+    expect(unchangedFile).toBeDefined();
+    const content = await backend.unchangedFile(comparison, unchangedFile!.id as FileId);
+    expect(content.kind).toBe("text");
+  });
+
+  it("reads only B's unchanged files", async () => {
+    const { comparison, files } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    const changedB = files.find((f) => f.kind !== "deleted")!;
+    for (const file of [changedB.path, "src", "nope.txt", "toString", ""]) {
+      await expect(backend.unchangedFile(comparison, id(file))).rejects.toThrow(
+        /not an unchanged file/,
+      );
+    }
+    await expect(backend.unchangedFile("comparison-999" as ComparisonId, id("README.md"))).rejects.toThrow(
+      /out of date/,
+    );
   });
 
   it("keeps only the latest comparisons, and rejects ids it never issued", async () => {

@@ -25,6 +25,7 @@
 //! checked out, read by ClueDiff without git and without its files (see
 //! [`submodule`]).
 
+mod browse;
 mod disk;
 mod ignore;
 mod request;
@@ -33,6 +34,7 @@ mod submodule;
 mod temp;
 mod view;
 
+pub use browse::FolderListing;
 pub use request::{Request, detached};
 pub use runner::version;
 pub use temp::remove_stale_snapshots;
@@ -908,6 +910,12 @@ pub struct Comparison {
     b: Resolved,
     alternates: Option<OsString>,
     files: Vec<ChangedFile>,
+    /// The private git folder the file list came from (see
+    /// [`private_diff`]): checked copies of the revision sides' trees. Kept
+    /// so that browsing B's folders (see [`browse`]) reads the same trees.
+    trees: Trees,
+    /// B's folders, by path, once a browse asked for them (see [`browse`]).
+    folders: std::sync::Mutex<Option<std::sync::Arc<browse::Folders>>>,
 }
 
 /// What a comparison collects besides the files that differ.
@@ -991,7 +999,8 @@ fn compare_sides(repo: &Path, a: &Side, b: &Side, options: Options) -> Result<Co
     };
     step("side B resolved");
     let alternates = alternates(&[&a, &b])?;
-    let files = changes(&view, &a, &b, &alternates)?;
+    let trees = Trees::of(&view, [&a, &b])?;
+    let files = changes(&view, &trees, &a, &b, &alternates)?;
     step("diffed");
     Ok(Comparison {
         view,
@@ -999,6 +1008,8 @@ fn compare_sides(repo: &Path, a: &Side, b: &Side, options: Options) -> Result<Co
         b,
         alternates,
         files,
+        trees,
+        folders: std::sync::Mutex::new(None),
     })
 }
 
@@ -1112,20 +1123,27 @@ impl Comparison {
                 new: self.read(&self.b, &file.new, &file.path)?,
             })
         })();
-        // A snapshot folder removed while reading (e.g. by another window's
-        // cleanup) makes git fail on a missing object: say what to do.
-        contents.map_err(|e: String| {
-            let with_snapshot = self.a.snapshot.is_some() || self.b.snapshot.is_some();
-            if self.view.is_gone() || self.a.snapshot_gone() || self.b.snapshot_gone() {
-                snapshot_gone()
-            } else if with_snapshot && !e.contains("press Refresh") {
-                // Part of a snapshot folder may be gone (cleanup removes it
-                // file by file): keep git's error, say what may help.
-                format!("{e} (if this comparison's temporary files were removed, press Refresh)")
-            } else {
-                e
-            }
-        })
+        contents.map_err(|e: String| self.explain(e))
+    }
+
+    /// The error `e` of a request that read this comparison's temporary
+    /// folders. One removed while reading (e.g. by another window's
+    /// cleanup) makes git fail on a missing object: say what to do.
+    fn explain(&self, e: String) -> String {
+        let with_snapshot = self.a.snapshot.is_some() || self.b.snapshot.is_some();
+        if self.view.is_gone()
+            || self.a.snapshot_gone()
+            || self.b.snapshot_gone()
+            || !self.trees.tmp.path().exists()
+        {
+            snapshot_gone()
+        } else if with_snapshot && !e.contains("press Refresh") {
+            // Part of a snapshot folder may be gone (cleanup removes it
+            // file by file): keep git's error, say what may help.
+            format!("{e} (if this comparison's temporary files were removed, press Refresh)")
+        } else {
+            e
+        }
     }
 
     /// The content of one side of a changed file: `blob` is that side as the
@@ -1373,11 +1391,12 @@ const RAW: &[&str] = &["--raw", "-z", "--no-abbrev"];
 /// [`with_renames`]).
 fn changes(
     view: &View,
+    trees: &Trees,
     a: &Resolved,
     b: &Resolved,
     alternates: &Option<OsString>,
 ) -> Result<Vec<ChangedFile>, String> {
-    let listed = parse_raw(&private_diff(view, [a, b], alternates.as_ref())?)?;
+    let listed = parse_raw(&private_diff(trees, [a, b], alternates.as_ref())?)?;
     let has = |kind| listed.iter().any(|f| f.kind == kind);
     if !(has(ChangeKind::Added) && has(ChangeKind::Deleted)) {
         return Ok(listed); // Nothing to pair.
@@ -1387,34 +1406,65 @@ fn changes(
     Ok(with_renames(listed, parse_raw(&hints)?))
 }
 
-/// `git diff --raw --no-renames` of two sides in a private git folder that
-/// never reads the repository's object store: it holds checked copies of
-/// the revision sides' trees (see [`copy_trees`]) and reads the
-/// `snapshots` object folders, if any. Without rename detection, the diff
-/// reads trees only.
+/// `git diff --raw --no-renames` of two sides in the private git folder
+/// `trees`, which never reads the repository's object store (see
+/// [`Trees`]), also reading the `snapshots` object folders, if any.
+/// Without rename detection, the diff reads trees only.
 fn private_diff(
-    view: &View,
+    trees: &Trees,
     sides: [&Resolved; 2],
     snapshots: Option<&OsString>,
 ) -> Result<Vec<u8>, String> {
-    let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
-        .map_err(|e| format!("temporary folder: {e}"))?;
-    let git_dir = private_git_dir(view.object_format(), tmp.path(), "git")?;
-    let revs: Vec<&str> = sides
-        .iter()
-        .filter(|side| side.snapshot.is_none())
-        .map(|side| side.tree.as_str())
-        .collect();
-    copy_trees(view, &git_dir, &revs)?;
-    let mut git = Git::new(tmp.path()).env("GIT_DIR", &git_dir);
-    if let Some(snapshots) = snapshots {
-        git = git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", snapshots);
-    }
-    git.arg("diff")
+    trees
+        .git(snapshots)
+        .arg("diff")
         .args(DIFF_FLAGS)
         .args(RAW)
         .args(["--no-renames", &sides[0].tree, &sides[1].tree])
         .run()
+}
+
+/// A private git folder, in a temporary folder of its own, that holds
+/// checked copies of a comparison's revision sides' trees (see
+/// [`copy_trees`]) and never reads the repository's object store: the file
+/// list comes from a diff there (see [`changes`]), and browsing B's folders
+/// reads its trees there too (see [`browse`]). A worktree side's trees are
+/// in its snapshot folder, which git reads as an extra object folder.
+/// Deleted when dropped.
+struct Trees {
+    tmp: TempDir,
+    git_dir: PathBuf,
+}
+
+impl Trees {
+    /// The folder for `sides`, with their revision trees copied in.
+    fn of(view: &View, sides: [&Resolved; 2]) -> Result<Self, String> {
+        let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
+            .map_err(|e| format!("temporary folder: {e}"))?;
+        let git_dir = private_git_dir(view.object_format(), tmp.path(), "git")?;
+        let revs: Vec<&str> = sides
+            .iter()
+            .filter(|side| side.snapshot.is_none())
+            .map(|side| side.tree.as_str())
+            .collect();
+        copy_trees(view, &git_dir, &revs)?;
+        Ok(Self { tmp, git_dir })
+    }
+
+    /// Git in this folder, also reading the object folders `snapshots`.
+    fn git(&self, snapshots: Option<&OsString>) -> Git {
+        let git = Git::new(self.tmp.path()).env("GIT_DIR", &self.git_dir);
+        match snapshots {
+            Some(snapshots) => git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", snapshots),
+            None => git,
+        }
+    }
+
+    /// Marks the folder as in use, like a snapshot folder (see
+    /// [`Resolved::keep_snapshot`]); an error if it was already removed.
+    fn keep(&self) -> Result<(), String> {
+        self.tmp.mark_in_use().map_err(|_| snapshot_gone())
+    }
 }
 
 /// Copies every tree under the trees `trees` of the repository seen through
@@ -1539,11 +1589,14 @@ struct Resolved {
     ignored_cut_short: Option<CutShort>,
     /// A worktree side's submodules whose checked-out commit couldn't be
     /// read safely, by path as git stores it, with why. Each is in the
-    /// tree under a random id, never a real commit, so it always shows as
-    /// changed and its preview gives the reason (see [`submodule`]).
+    /// tree under a random id, never a real commit, so it shows as changed
+    /// and its preview gives the reason (see [`submodule`]); in a worktree
+    /// compared with itself both sides share that id, and browsing B says
+    /// the reason (see [`Comparison::unchanged_file`]).
     unreadable: HashMap<Vec<u8>, String>,
-    /// A worktree side's files, as the snapshot found them on disk.
-    disk: Option<Disk>,
+    /// A worktree side's files, as the snapshot found them on disk; shared
+    /// with [`same_again`](Self::same_again).
+    disk: Option<std::sync::Arc<Disk>>,
 }
 
 /// The files of a worktree side that are small enough to preview, as the
@@ -1559,9 +1612,9 @@ struct Disk {
 
 impl Resolved {
     /// This worktree side again, for the other side of a comparison of the
-    /// worktree with itself: the same tree, snapshot folder and lists. The
-    /// files found on disk stay with this side: nothing differs, so nothing
-    /// is previewed.
+    /// worktree with itself: the same tree, snapshot folder, lists and
+    /// files found on disk (browsing B reads its files, see
+    /// [`Comparison::unchanged_file`]).
     fn same_again(&self) -> Self {
         Self {
             tree: self.tree.clone(),
@@ -1571,7 +1624,7 @@ impl Resolved {
             ignored: self.ignored.clone(),
             ignored_cut_short: self.ignored_cut_short,
             unreadable: self.unreadable.clone(),
-            disk: None,
+            disk: self.disk.clone(),
         }
     }
 
@@ -1954,10 +2007,10 @@ fn snapshot(
         ignored,
         ignored_cut_short,
         unreadable,
-        disk: Some(Disk {
+        disk: Some(std::sync::Arc::new(Disk {
             worktree: worktree.to_path_buf(),
             files,
-        }),
+        })),
     })
 }
 

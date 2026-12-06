@@ -4,7 +4,9 @@ import type {
   Branch,
   ChangedFiles,
   Commit,
+  FileContent,
   FileContents,
+  FolderListing,
   PickedRepo,
   Worktree,
 } from "./types";
@@ -31,5 +33,9 @@ export function createTauriBackend(): Backend {
       }),
     fileContents: (comparison, file) =>
       invoke<FileContents>("file_contents", { comparison, file }),
+    folderEntries: (comparison, folders) =>
+      invoke<FolderListing[]>("folder_entries", { comparison, folders }),
+    unchangedFile: (comparison, file) =>
+      invoke<FileContent>("unchanged_file", { comparison, file }),
   };
 }

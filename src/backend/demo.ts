@@ -7,6 +7,9 @@ import type {
   ComparisonId,
   FileContent,
   FileId,
+  FolderEntry,
+  FolderId,
+  FolderListing,
   PickedRepo,
   RepoId,
   Side,
@@ -67,6 +70,19 @@ const SAMPLES: Snapshot = {
   "src/routes.ts": largeFile(false),
 };
 
+/**
+ * Files no side changes, so the Files tab's "All" has unchanged files to
+ * show: one in a changed folder, and a folder with none changed.
+ */
+const UNCHANGED: Snapshot = {
+  ".editorconfig": "root = true\n\n[*]\nindent_style = space\nindent_size = 2\n",
+  "src/config.ts": 'export const API_URL = "https://example.com/api";\n',
+  "src/components/Button.tsx":
+    'export function Button({ label }: { label: string }) {\n  return <button type="button">{label}</button>;\n}\n',
+  "src/components/Card.tsx":
+    "export function Card({ children }: { children: React.ReactNode }) {\n  return <div className=\"card\">{children}</div>;\n}\n",
+};
+
 const MAIN: Snapshot = {
   "README.md": "# Demo app\n\nA small app to try ClueDiff.\n",
   "src/login.ts":
@@ -76,6 +92,7 @@ const MAIN: Snapshot = {
   "src/legacy.ts": "// Old login, replaced by login.ts.\nexport const legacyLogin = () => null;\n",
   "docs/latest.md": "# Latest\n\nThe newest notes are in v2.md.\n",
   ...SAMPLES,
+  ...UNCHANGED,
 };
 
 /**
@@ -266,6 +283,43 @@ function contentOf(snapshot: Snapshot, path: string): FileContent {
   return { kind: "binary", size: value.binary };
 }
 
+/** B's paths in the comparison's list: never listed or read as unchanged. */
+function changedInB(files: readonly ChangedFile[]): Set<string> {
+  return new Set(files.filter((f) => f.kind !== "deleted").map((f) => f.path));
+}
+
+/**
+ * One folder of B, like the desktop app's `folder_entries`: its folders and
+ * the files the comparison didn't list as changed. The demo's paths are
+ * UTF-8 without `\\`, so an id is the path.
+ */
+function listFolder(b: Snapshot, changedPaths: Set<string>, folder: FolderId): FolderListing {
+  const prefix = folder === "" ? "" : `${folder}/`;
+  const folders = new Set<string>();
+  const entries: FolderEntry[] = [];
+  for (const path of Object.keys(b)) {
+    if (!path.startsWith(prefix)) continue;
+    const rest = path.slice(prefix.length);
+    const cut = rest.indexOf("/");
+    if (cut >= 0) {
+      folders.add(prefix + rest.slice(0, cut));
+    } else if (!changedPaths.has(path)) {
+      entries.push({ kind: isLink(b[path]) ? "symlink" : "file", id: path as FileId, path });
+    }
+  }
+  const missing = folder !== "" && !Object.keys(b).some((path) => path.startsWith(prefix));
+  return {
+    folder,
+    entries: [
+      ...[...folders].map((path): FolderEntry => ({ kind: "folder", id: path as FolderId, path })),
+      ...entries,
+    ],
+    cutShort: false,
+    missing,
+    later: false,
+  };
+}
+
 /** A comparison the demo keeps, like the desktop app's. */
 interface Kept {
   id: ComparisonId;
@@ -281,6 +335,11 @@ const KEPT = 4;
 export function createDemoBackend(): Backend {
   const kept: Kept[] = [];
   let next = 0;
+  const keptComparison = (comparison: ComparisonId): Kept => {
+    const found = kept.find((k) => k.id === comparison);
+    if (!found) throw new Error("this comparison is out of date; press Refresh");
+    return found;
+  };
   return {
     kind: "demo",
     pickRepo: async (): Promise<PickedRepo> => ({ id: AGENT_REPO_ID, path: AGENT_WORKTREE }),
@@ -322,14 +381,26 @@ export function createDemoBackend(): Backend {
       };
     },
     fileContents: async (comparison, file) => {
-      const found = kept.find((k) => k.id === comparison);
-      if (!found) throw new Error("this comparison is out of date; press Refresh");
+      const found = keptComparison(comparison);
       const listed = found.files.find((f) => f.id === file);
       if (!listed) throw new Error(`"${file}" is not a changed file of this comparison`);
       return {
         old: contentOf(found.a, listed.oldPath ?? listed.path),
         new: contentOf(found.b, listed.path),
       };
+    },
+    folderEntries: async (comparison, folders) => {
+      const found = keptComparison(comparison);
+      if (folders.length > 500) throw new Error(`asked for ${folders.length} folders at once; at most 500`);
+      const changedPaths = changedInB(found.files);
+      return folders.map((folder) => listFolder(found.b, changedPaths, folder));
+    },
+    unchangedFile: async (comparison, file) => {
+      const found = keptComparison(comparison);
+      if (entry(found.b, file) === undefined || changedInB(found.files).has(file)) {
+        throw new Error(`"${file}" is not an unchanged file of this comparison`);
+      }
+      return contentOf(found.b, file);
     },
   };
 }

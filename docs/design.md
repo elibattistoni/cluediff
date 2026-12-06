@@ -488,7 +488,27 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   entries to list (the names kept aren't the first ones; Codex review of PR #40): "Ignored
   names cut short in B: a folder with tracked files had too many entries to list them
   all."
-- **Next (PR 3 of T180):** the two-part switch **Changed | All** in the same row.
+- **Changed | All** (PR 3 of T180, Elisa's choices of 6 Dec 2026): a two-part switch
+  (`Segmented`, a radio group with one Tab stop; Left/Right or Up/Down move and turn an option on)
+  before **Ignored** in the same row; the option that is on looks like a pressed toggle.
+  Like Ignored, it is kept across a Refresh and a change of sides, and back to "Changed"
+  each time a repository is opened. Ignored works the same under both: its names show in
+  open folders, after the files.
+- **Under "All"** the tree adds B's folders and unchanged files, listed from the
+  comparison's snapshot as folders open: the top and every open folder, in one call.
+  Unchanged files sit among the changed ones by name, with an empty slot in the kind
+  badge's place (screen readers hear "unchanged"). A folder with changed files starts
+  open; any other starts closed, and opening it lists it. A folder shares a row with its
+  one folder only once its listing is complete. While a folder loads, or when its listing
+  was cut short or failed, a muted note row closes it ("Loading…", "Some entries aren't
+  shown: this folder has too many to list.", or the error); notes get the focus but are
+  never selected. One call goes at a time; a folder the call's limits left for later stays
+  "Loading…" and is asked for again in the next call. Opening a folder again after its
+  listing failed asks for it again. Folder counts stay changed files only.
+- **An unchanged file** opens in one read-only pane (Elisa's choice), full width: a
+  header with its path and "Unchanged: same in A and B" at the end, then B's content
+  with syntax colours and no diff colours (`FileView` in `DiffView.tsx`). Binary or too
+  large: a notice, as in the diff.
 
 ## Not decided here
 

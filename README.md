@@ -201,8 +201,8 @@ none.
 ```
 src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
-  DiffView.tsx        Side-by-side diff (CodeMirror merge view)
-  fileTree.ts         Files tab: changed files (and ignored names) as a folder tree (no React; tested)
+  DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
+  fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, SelectList…), see docs/design.md
   styles/             Design tokens, fonts and page defaults
@@ -215,6 +215,7 @@ src/                  React + TypeScript UI (Vite)
     demo.ts           Demo adapter: fake data in the browser
 src-tauri/            Tauri 2 app (Rust)
   src/git.rs          Read-only git access: listing, comparison, safe file reads
+  src/git/browse.rs   B's folders and unchanged files of a kept comparison (the Files tab's "All")
   src/git/request.rs  One time limit per request (comparison, preview, listing)
   src/git/runner.rs   The hardened git runner (every git call goes through it)
   src/git/submodule.rs A worktree submodule's checked-out commit, read without git
@@ -635,6 +636,50 @@ Decisions:
   `ignoredCutShort` says per side whether and why the list was cut (`limit` or `walk`,
   else `null`). The labels are made inside the comparison's request, under its deadline.
   The Files tab's **Ignored** toggle asks for them (off on every repository opened).
+- **Browsing B ("All") reads only the comparison's own trees.** `folder_entries` lists
+  B's folders of a kept comparison, a few per call (the Files tab asks for the top and
+  each open folder), and `unchanged_file` reads one of B's files that the comparison
+  didn't list as changed (so A has the same); both live in `src-tauri/src/git/browse.rs`.
+  Nothing new is read from disk or from the repository's tree objects: B's trees come from
+  the private git folder the file list came from (`Trees` in `git.rs`: checked copies of
+  the revision sides' trees, now kept with the comparison instead of deleted after the
+  diff) and from a worktree side's snapshot. A tree the repository plants under a
+  folder's id later changes nothing (tested). An ignored file, an untracked folder holding
+  a `.git` and an untracked hard-linked file are never in a worktree side's tree, so they
+  can't be listed or read; a tracked hard-linked file shows with the content the index
+  has, never the linked file's (tested). An id must be exactly what `file_id` makes for one path (so no `..`,
+  `//`, a rename's NUL, or a byte written another way); a changed file, a folder, a path
+  through a symlink, or a path B doesn't have is refused. The content is read like a
+  changed file's: from the object store, hashed again, or again from disk through folder
+  handles if the snapshot found it there (also in a worktree compared with itself). An
+  unchanged submodule whose checked-out commit couldn't be read safely shows the reason.
+  Limits: 500 folders and 1 MiB of folder ids per call (more is an error); 10,000
+  entries per folder (then `cutShort`); 50,000 entries and 16 MiB of JSON per call,
+  counted as JSON writes it (each listing's echoed id, then each entry's id and label: a
+  deep folder's paths are long), past which the remaining folders come back `later`,
+  unlisted, and the page asks for them again (a call always lists its first folder, with
+  the bytes it would have alone, so the other folders' ids never cut it short: the
+  answer can then pass 16 MiB by those ids); 500,000 folders in B. The page builds each
+  call within both limits on ids (in UTF-8 bytes); a folder whose id alone passes 1 MiB
+  is never asked for. Each entry's least cost (two bytes per byte of its path) is checked
+  before its path is built, so a huge name or a deep folder never costs more memory than
+  the budget, and changed files are matched by folder and name. Once a call has no
+  entries left, the folders after it wait unread. A preview's id may be at most 16 MiB,
+  and a refusal repeats only its first 200 characters. Modes are read as git reads
+  them: any regular-file mode is a file (older git recorded e.g. `100664`); an unknown
+  mode is an error that names only the start of the mode and of the entry's name. B's folders are listed once per
+  comparison (`git ls-tree -r -d`). Each call then asks git for the sizes of the trees it
+  needs (`git cat-file --batch-check`) and reads them in groups of at most 32 MiB (`git
+  cat-file --batch`, whose answer is limited to that much), only while it can still
+  return entries; a folder whose tree alone is larger is `cutShort`, unlisted. Records are
+  read one at a time, checking the request's deadline as it goes. An error reading the
+  kept trees asks for a Refresh. The page makes one call at a time per comparison, so
+  open folders never fill the backend's request workers. Measured on a generated repository of
+  65,000 files in 5,000 folders plus a folder of 10,000 files (release build, M3,
+  `browse_cost`): first call 59 ms, then about 38 ms; the 10,000-file folder 39 ms
+  (603 KiB of JSON); 200 folders in one call 39 ms; one unchanged file 77 ms. About
+  28 ms of each call is the extra `git cat-file --batch-check` that reads the trees'
+  sizes first (about 10 ms per call without it).
 - **A worktree file is read only if it is tracked, or untracked and not ignored,**
   only under its own name, never through a symlink (at the end of the path or in a
   parent folder), and never from a FIFO or device. "Its own name": every part of the
@@ -737,7 +782,8 @@ The git core is a prototype:
   commit made on any system can hold such a name) and a folder really named `a\xFF`.
   The files stay apart (each opens its own diff); only their folder row is shared.
   Ignored names are labels only, so two of them with matching labels share one row too,
-  and an ignored name whose label matches a changed file's isn't shown.
+  and an ignored name whose label matches a changed file's isn't shown. Under "All" such
+  a shared folder row lists only the first folder's contents.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,

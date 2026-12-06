@@ -1457,10 +1457,13 @@ fn never_fetches_missing_objects() {
         mode: "100644".into(),
         oid: oid.clone(),
     };
+    let view = open(&partial).unwrap().1;
+    let (a, b) = (side(), side());
+    let trees = Trees::of(&view, [&a, &b]).unwrap();
     let comparison = Comparison {
-        view: open(&partial).unwrap().1,
-        a: side(),
-        b: side(),
+        view,
+        a,
+        b,
         alternates: None,
         files: vec![ChangedFile {
             kind: ChangeKind::Modified,
@@ -1469,6 +1472,8 @@ fn never_fetches_missing_objects() {
             old: blob(),
             new: blob(),
         }],
+        trees,
+        folders: std::sync::Mutex::new(None),
     };
     let err = comparison.file_contents_at("a.txt", None).unwrap_err();
     assert!(err.contains("isn't available locally"), "{err}");
@@ -8161,4 +8166,585 @@ fn an_ignored_name_can_be_a_change_from_the_other_side() {
         }
     );
     assert_eq!(contents.new, FileContent::Missing);
+}
+
+// --- Browsing B's folders (T180, "All") -------------------------------------
+
+use super::browse::{Limits, TREE_READS, entry_bytes, json_len};
+
+/// Test shorthand: each entry of B's folder `dir` (UTF-8 path) as
+/// "<kind> <path>", sorted; `None` when B has no such folder.
+fn browse(c: &Comparison, dir: &str) -> Option<Vec<String>> {
+    let listing = c.folder_entries(&[file_id(None, dir.as_bytes())]).unwrap();
+    let [listing] = &listing[..] else {
+        panic!("one listing per folder: {listing:?}");
+    };
+    assert!(!listing.cut_short, "{listing:?}");
+    if listing.missing {
+        return None;
+    }
+    let mut lines: Vec<String> = listing
+        .entries
+        .iter()
+        .map(|e| format!("{:?} {}", e.kind, label(&e.path)))
+        .collect();
+    lines.sort();
+    Some(lines)
+}
+
+/// Test shorthand: B's unchanged file at this UTF-8 path.
+fn unchanged(c: &Comparison, path: &str) -> Result<FileContent, String> {
+    c.unchanged_file(&file_id(None, path.as_bytes()))
+}
+
+/// A worktree on branch `browse` with folders: `src/lib/x.rs`, `src/y.rs`,
+/// `docs/z.md` committed; then `src/y.rs` edited, `src/new.rs` untracked
+/// and `src/secret.log` ignored.
+fn browse_sample(s: &Sample) -> PathBuf {
+    let dir = branch_worktree(s, "browse");
+    write(&dir.join("src/lib/x.rs"), "x\n");
+    write(&dir.join("src/y.rs"), "y\n");
+    write(&dir.join("docs/z.md"), "z\n");
+    commit_all(&dir, "folders");
+    write(&dir.join("src/y.rs"), "y edited\n");
+    write(&dir.join("src/new.rs"), "new\n");
+    write(&dir.join("src/secret.log"), "ignored secret\n");
+    dir
+}
+
+/// B's folders list their folders and unchanged files: never a changed
+/// file (the list has it), never an ignored one (not in the snapshot).
+#[test]
+fn browses_bs_folders_with_unchanged_files_only() {
+    let s = sample();
+    let dir = browse_sample(&s);
+    let c = compare(&s.repo, &rev("browse"), &wt(&dir)).unwrap();
+    assert_eq!(
+        summary(c.files()),
+        ["Added src/new.rs", "Modified src/y.rs"]
+    );
+    let top = [
+        "File .gitignore",
+        "File a.txt",
+        "File b.txt",
+        "File img.bin",
+        "File old.txt",
+        "Folder docs",
+        "Folder src",
+    ];
+    assert_eq!(browse(&c, ""), Some(top.map(String::from).into()));
+    assert_eq!(browse(&c, "src"), Some(vec!["Folder src/lib".to_string()]));
+    assert_eq!(
+        browse(&c, "src/lib"),
+        Some(vec!["File src/lib/x.rs".to_string()])
+    );
+    assert_eq!(browse(&c, "nope"), None);
+    assert_eq!(browse(&c, "src/y.rs"), None, "a file is no folder");
+
+    // Several folders in one call, in the order asked, a stale one too.
+    let ids = ["docs", "gone", ""].map(|d| file_id(None, d.as_bytes()));
+    let listings = c.folder_entries(&ids).unwrap();
+    let shown: Vec<_> = listings
+        .iter()
+        .map(|l| (l.folder.as_str(), l.entries.len(), l.missing))
+        .collect();
+    assert_eq!(
+        shown,
+        [("docs", 1, false), ("gone", 0, true), ("", 7, false)]
+    );
+
+    assert_eq!(unchanged(&c, "src/lib/x.rs"), Ok(text("x\n")));
+    assert_eq!(unchanged(&c, "docs/z.md"), Ok(text("z\n")));
+    assert_eq!(unchanged(&c, "a.txt"), Ok(text("alpha\n")));
+}
+
+/// Only an unchanged file of B can be read: a changed one (it has its own
+/// preview), an ignored one, a folder, a path B doesn't have, or an id
+/// that isn't exactly one path's is refused.
+#[test]
+fn reads_only_bs_unchanged_files() {
+    let s = sample();
+    let dir = browse_sample(&s);
+    let c = compare(&s.repo, &rev("browse"), &wt(&dir)).unwrap();
+    for id in [
+        file_id(None, b"src/y.rs"),       // modified
+        file_id(None, b"src/new.rs"),     // added
+        file_id(None, b"src/secret.log"), // ignored
+        file_id(None, b"src"),            // a folder
+        file_id(None, b"src/lib"),
+        file_id(None, b"nope.txt"),
+        file_id(None, b"src/lib/x.rs/more"),
+        String::new(),                 // the top folder
+        "src/lib/../y.rs".to_string(), // never resolved
+        "./a.txt".to_string(),
+        "src//y.rs".to_string(),
+        "\\x61.txt".to_string(),             // "a.txt" written another way
+        file_id(Some(b"old.txt"), b"a.txt"), // a rename's id
+    ] {
+        let err = c.unchanged_file(&id).unwrap_err();
+        assert!(err.contains("not an unchanged file"), "{id:?}: {err}");
+        // A refusal, not a temporary folder gone.
+        assert!(!err.contains("press Refresh"), "{id:?}: {err}");
+    }
+    // The ignored file was never even listed.
+    assert!(
+        !browse(&c, "src")
+            .unwrap()
+            .iter()
+            .any(|e| e.contains("secret"))
+    );
+}
+
+/// A revision side B is browsed from the comparison's checked copy of its
+/// trees: a tree planted in the repository under a folder's id later
+/// changes nothing.
+#[test]
+fn a_planted_tree_cannot_change_a_browsed_folder() {
+    let mut seen = Vec::new();
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        browse_sample(&s);
+        let c = compare(&s.repo, &rev("browse"), &rev("browse")).unwrap();
+        // Planted after the comparison: `src/lib` now reads as a tree with
+        // only `forged.rs`.
+        let lib = setup_git(&s.repo, &["rev-parse", "browse:src/lib"]);
+        let forged = literal_tree(&s.repo, &[(b"forged.rs", &blob(&s.repo, "forged\n"))]);
+        plant(&s.repo, &lib, &forged, how);
+        let shown = setup_git(&s.repo, &["cat-file", "tree", &lib]);
+        assert!(
+            shown.contains("forged.rs"),
+            "sanity: git reads the planted tree ({how:?})"
+        );
+        seen.push((how, browse(&c, "src/lib"), unchanged(&c, "src/lib/x.rs")));
+    }
+    let expected = |how| {
+        (
+            how,
+            Some(vec!["File src/lib/x.rs".to_string()]),
+            Ok(text("x\n")),
+        )
+    };
+    assert_eq!(seen, [expected(Plant::Loose), expected(Plant::Packed)]);
+}
+
+/// A worktree compared with itself: nothing changed, every file is
+/// browsed and read from the one snapshot.
+#[test]
+fn browses_a_worktree_compared_with_itself() {
+    let s = sample();
+    let dir = browse_sample(&s);
+    let c = compare(&s.repo, &wt(&dir), &wt(&dir)).unwrap();
+    assert!(c.files().is_empty());
+    assert_eq!(
+        browse(&c, "src"),
+        Some(
+            ["File src/new.rs", "File src/y.rs", "Folder src/lib"]
+                .map(String::from)
+                .into()
+        )
+    );
+    assert_eq!(unchanged(&c, "src/y.rs"), Ok(text("y edited\n")));
+    assert_eq!(unchanged(&c, "src/new.rs"), Ok(text("new\n")));
+}
+
+/// A symlink is an entry of its own: its content is its target, and a
+/// path through it is no folder of B.
+#[cfg(unix)]
+#[test]
+fn a_browsed_symlink_is_never_followed() {
+    let s = sample();
+    let dir = branch_worktree(&s, "links");
+    let outside = s.tmp.path().join("outside");
+    write(&outside.join("x.txt"), "outside\n");
+    std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
+    commit_all(&dir, "a symlink to a folder outside");
+    let c = compare(&s.repo, &rev("links"), &wt(&dir)).unwrap();
+    assert!(c.files().is_empty());
+    assert!(
+        browse(&c, "")
+            .unwrap()
+            .contains(&"Symlink link".to_string())
+    );
+    assert_eq!(browse(&c, "link"), None);
+    assert_eq!(unchanged(&c, "link"), Ok(text(&outside.to_string_lossy())));
+    let err = unchanged(&c, "link/x.txt").unwrap_err();
+    assert!(err.contains("not an unchanged file"), "{err}");
+}
+
+/// A name that isn't UTF-8 keeps an id of its own: browsed and read by it.
+#[test]
+fn browses_names_that_are_not_utf8() {
+    let s = sample();
+    commit_names(&s.repo, "main", "odd", &[], &[(b"dir/x\xFFy.txt", "odd\n")]);
+    let odd = setup_git(&s.repo, &["rev-parse", "odd"]);
+    commit_names(&s.repo, &odd, "odd2", &[], &[(b"other.txt", "other\n")]);
+    let c = compare(&s.repo, &rev("odd"), &rev("odd2")).unwrap();
+    let listing = c.folder_entries(&[file_id(None, b"dir")]).unwrap();
+    let entry = &listing[0].entries[0];
+    assert_eq!(entry.path, b"dir/x\xFFy.txt");
+    let id = file_id(None, &entry.path);
+    assert_eq!(id, "dir/x\\xFFy.txt");
+    assert_eq!(c.unchanged_file(&id), Ok(text("odd\n")));
+    // The label alone names another path: a real `\` and `xFF`.
+    let err = c.unchanged_file("dir/x\\\\xFFy.txt").unwrap_err();
+    assert!(err.contains("not an unchanged file"), "{err}");
+}
+
+/// Past its limits a listing keeps the first entries in git's order and
+/// says it was cut short; a folder that doesn't fit what the folders
+/// before it left of the call's limits waits for a later call, whole; too
+/// many folders at once is an error.
+#[test]
+fn a_browsed_listing_is_cut_short_at_its_limits() {
+    let s = sample();
+    let dir = browse_sample(&s);
+    let c = compare(&s.repo, &rev("browse"), &wt(&dir)).unwrap();
+    let ids = ["", "docs"].map(|d| file_id(None, d.as_bytes()));
+    let big = Limits {
+        folders: 2,
+        per_folder: 100,
+        per_call: 100,
+        bytes: usize::MAX,
+        id_bytes: usize::MAX,
+        read: usize::MAX,
+    };
+    let sizes = |ids: &[String], limits| {
+        c.list_folders(ids, limits)
+            .unwrap()
+            .iter()
+            .map(|l| (l.entries.len(), l.cut_short, l.later))
+            .collect::<Vec<_>>()
+    };
+    // Git's order: `.gitignore` first.
+    let top = c.list_folders(&ids, big).unwrap()[0].entries.clone();
+    assert_eq!(label(&top[0].path), ".gitignore");
+    assert_eq!(top.len(), 7);
+    let all = [(7, false, false), (1, false, false)];
+    let per_folder = |per_folder| Limits { per_folder, ..big };
+    assert_eq!(
+        sizes(&ids, per_folder(3)),
+        [(3, true, false), (1, false, false)]
+    );
+    assert_eq!(sizes(&ids, per_folder(7)), all);
+    // The call's entries: `docs` waits once the top used them up.
+    let per_call = |per_call| Limits { per_call, ..big };
+    assert_eq!(
+        sizes(&ids, per_call(7)),
+        [(7, false, false), (0, false, true)]
+    );
+    assert_eq!(
+        sizes(&ids, per_call(5)),
+        [(5, true, false), (0, false, true)]
+    );
+    // The call's bytes of JSON: each listing's own (its echoed id) first,
+    // then each entry's, the same way.
+    let listings: usize = ids.iter().map(|id| 96 + json_len(id)).sum();
+    let top_bytes: usize = top.iter().map(|e| entry_bytes(&e.path)).sum();
+    let bytes = |bytes| Limits { bytes, ..big };
+    let docs = entry_bytes(b"docs/z.md");
+    assert_eq!(sizes(&ids, bytes(listings + top_bytes + docs)), all);
+    assert_eq!(
+        sizes(&ids, bytes(listings + top_bytes)),
+        [(7, false, false), (0, false, true)]
+    );
+    // The first folder listed gets the bytes it would have alone: the
+    // other folders' ids never cut it short, so it is listed the same
+    // alone and with them.
+    let top_alone = 96 + json_len(&ids[0]);
+    let top_only = [ids[0].clone()];
+    assert_eq!(
+        sizes(&ids, bytes(listings + top_bytes - 1)),
+        [(7, false, false), (0, false, true)]
+    );
+    assert_eq!(
+        sizes(&top_only, bytes(top_alone + top_bytes)),
+        [(7, false, false)]
+    );
+    for (asked, expected) in [
+        (&top_only[..], &[(6, true, false)][..]),
+        (&ids[..], &[(6, true, false), (0, false, true)][..]),
+    ] {
+        assert_eq!(sizes(asked, bytes(top_alone + top_bytes - 1)), expected);
+    }
+    // A control character counts as JSON writes it.
+    assert_eq!(json_len("a\u{1}\"\\"), 1 + 6 + 2 + 2);
+    // Asked first, `docs` fits, and the top waits.
+    let reversed = [ids[1].clone(), ids[0].clone()];
+    assert_eq!(
+        sizes(&reversed, per_call(3)),
+        [(1, false, false), (0, false, true)]
+    );
+    // Trees are read in groups that fit one read of git's (whose answer
+    // is limited to about that much): a tree too large on its own is cut
+    // short, unlisted; the others are still listed.
+    let tree_size = |rev: &str| -> usize {
+        setup_git(&s.repo, &["cat-file", "-s", rev])
+            .parse()
+            .unwrap()
+    };
+    let (top_tree, docs_tree) = (tree_size("browse^{tree}"), tree_size("browse:docs"));
+    assert!(top_tree > docs_tree, "sanity: {top_tree} {docs_tree}");
+    let read = |read| Limits { read, ..big };
+    let reads = |limits| {
+        let before = TREE_READS.with(|r| r.get());
+        assert_eq!(sizes(&ids, limits), all);
+        TREE_READS.with(|r| r.get()) - before
+    };
+    assert_eq!(reads(big), 1);
+    assert_eq!(reads(read(top_tree + docs_tree)), 1);
+    assert_eq!(reads(read(top_tree)), 2);
+    // Once the call has no entries left, the folders after wait, unread.
+    let before = TREE_READS.with(|r| r.get());
+    assert_eq!(
+        sizes(
+            &ids,
+            Limits {
+                per_call: 7,
+                read: top_tree,
+                ..big
+            }
+        ),
+        [(7, false, false), (0, false, true)]
+    );
+    assert_eq!(TREE_READS.with(|r| r.get()) - before, 1);
+    assert_eq!(
+        sizes(&ids, read(top_tree - 1)),
+        [(0, true, false), (1, false, false)]
+    );
+    // Too many folders, or too many bytes of ids, at once: an error that
+    // doesn't repeat them.
+    let three = [ids[0].clone(), ids[1].clone(), ids[0].clone()];
+    let err = c.list_folders(&three, big).unwrap_err();
+    assert!(err.contains("at most 2"), "{err}");
+    let long = ["x".repeat(2_000)];
+    let err = c
+        .list_folders(
+            &long,
+            Limits {
+                id_bytes: 1_000,
+                ..big
+            },
+        )
+        .unwrap_err();
+    assert!(
+        err.contains("at most 1000") && !err.contains("xxx"),
+        "{err}"
+    );
+}
+
+/// Browsing marks the kept folders in use, and says plainly when they were
+/// removed (e.g. by another window's cleanup).
+#[test]
+fn browsing_a_removed_comparison_asks_for_a_refresh() {
+    let s = sample();
+    let dir = browse_sample(&s);
+    let c = compare(&s.repo, &rev("main"), &wt(&dir)).unwrap();
+    let trees = c.trees.tmp.path().to_path_buf();
+    assert!(browse(&c, "src").is_some());
+    assert_eq!(unchanged(&c, "a.txt"), Ok(text("alpha\n")));
+    assert!(trees.join("in-use").exists());
+    fs::remove_dir_all(&trees).unwrap();
+    let err = c.folder_entries(&[file_id(None, b"docs")]).unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
+    // `a.txt` is the same in `main` and the worktree.
+    let err = unchanged(&c, "a.txt").unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
+}
+
+/// A revision comparison's kept trees removed in part (cleanup removes a
+/// folder file by file) or whole: browsing asks for a Refresh, never shows
+/// git's error alone.
+#[test]
+fn browsing_a_partly_removed_revision_comparison_asks_for_a_refresh() {
+    let s = sample();
+    browse_sample(&s);
+    let c = compare(&s.repo, &rev("main"), &rev("browse")).unwrap();
+    assert!(browse(&c, "").is_some());
+    fs::remove_dir_all(c.trees.git_dir.join("objects")).unwrap();
+    let err = c.folder_entries(&[file_id(None, b"src")]).unwrap_err();
+    assert!(err.contains("press Refresh"), "{err}");
+    fs::remove_dir_all(&c.trees.git_dir).unwrap();
+    let err = c.folder_entries(&[file_id(None, b"docs")]).unwrap_err();
+    assert!(err.contains("temporary files are gone"), "{err}");
+}
+
+/// In a worktree compared with itself, B reads its files again from disk
+/// when the repository's copy of their object can't be used, as A would.
+#[test]
+fn a_browsed_worktree_file_survives_a_planted_object() {
+    for decoy in ["x".repeat(MAX_FILE_SIZE as usize + 1), "fake!\n".to_owned()] {
+        let s = sample();
+        let dir = browse_sample(&s);
+        let c = compare(&s.repo, &wt(&dir), &wt(&dir)).unwrap();
+        let alpha = setup_git(&s.repo, &["rev-parse", "main:a.txt"]);
+        plant(&s.repo, &alpha, &blob(&s.repo, &decoy), Plant::Loose);
+        assert_eq!(
+            unchanged(&c, "a.txt"),
+            Ok(text("alpha\n")),
+            "{} bytes",
+            decoy.len()
+        );
+    }
+}
+
+/// A submodule whose checked-out commit couldn't be read safely has the
+/// same made-up id on both sides of a worktree compared with itself, so
+/// it is unchanged: browsing says why it can't show it.
+#[cfg(unix)]
+#[test]
+fn browsing_an_unreadable_submodule_says_why() {
+    let w = sample_with_submodule();
+    let s = &w.s;
+    write(&s.repo.join(".git/modules/lib/HEAD"), "garbage\n");
+    let c = compare(&s.repo, &wt(&s.repo), &wt(&s.repo)).unwrap();
+    assert!(c.files().is_empty(), "{:?}", summary(c.files()));
+    let top = browse(&c, "").unwrap();
+    assert!(top.contains(&"Submodule lib".to_owned()), "{top:?}");
+    let err = unchanged(&c, "lib").unwrap_err();
+    assert!(err.contains("can't safely read which commit"), "{err}");
+    assert!(!err.contains("shows it as changed"), "{err}");
+}
+
+/// A tracked file with more than one name keeps the content the index
+/// has: it shows under "All" with that content, never the linked file's.
+/// An untracked one isn't in the snapshot at all.
+#[cfg(unix)]
+#[test]
+fn a_browsed_hard_link_shows_the_index_content() {
+    let s = sample();
+    let outside = s.repo.parent().unwrap().join("outside-secret.txt");
+    write(&outside, "SECRET\n");
+    fs::remove_file(s.agent.join("a.txt")).unwrap();
+    fs::hard_link(&outside, s.agent.join("a.txt")).unwrap();
+    fs::hard_link(&outside, s.agent.join("stolen.txt")).unwrap();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let top = browse(&c, "").unwrap();
+    assert!(top.contains(&"File a.txt".to_owned()), "{top:?}");
+    assert!(!top.iter().any(|e| e.contains("stolen")), "{top:?}");
+    assert_eq!(unchanged(&c, "a.txt"), Ok(text("alpha\n")));
+    let err = unchanged(&c, "stolen.txt").unwrap_err();
+    assert!(err.contains("not an unchanged file"), "{err}");
+}
+
+/// A file an older git recorded with a group-writable mode (`100664`)
+/// browses and previews as a file, as git reads it.
+#[test]
+fn browses_a_file_with_an_old_git_mode() {
+    let s = sample();
+    let oid = blob(&s.repo, "legacy\n");
+    let mut raw = b"100664 legacy.txt\0".to_vec();
+    raw.extend(
+        (0..oid.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&oid[i..i + 2], 16).unwrap()),
+    );
+    let tree = setup_git_stdin(
+        &s.repo,
+        &["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],
+        &[],
+        &raw,
+    );
+    let commit = setup_git(&s.repo, &["commit-tree", &tree, "-m", "legacy"]);
+    setup_git(&s.repo, &["branch", "legacy", &commit]);
+    // `cat-file -p` shows the mode as git reads it: the raw tree keeps it.
+    let stored = plain_git(&s.repo)
+        .args(["cat-file", "tree", "legacy^{tree}"])
+        .output()
+        .unwrap()
+        .stdout;
+    assert!(
+        stored.starts_with(b"100664 legacy.txt\0"),
+        "sanity: {stored:?}"
+    );
+    let c = compare(&s.repo, &rev("legacy"), &rev("legacy")).unwrap();
+    assert_eq!(browse(&c, ""), Some(vec!["File legacy.txt".to_owned()]));
+    assert_eq!(unchanged(&c, "legacy.txt"), Ok(text("legacy\n")));
+}
+
+/// A preview's id is never longer than a listing could make it, and a
+/// refusal says only its start.
+#[test]
+fn a_long_preview_id_is_refused_briefly() {
+    let s = sample();
+    let dir = browse_sample(&s);
+    let c = compare(&s.repo, &rev("main"), &wt(&dir)).unwrap();
+    for id in [
+        "x".repeat(super::browse::MAX_BYTES_PER_CALL + 1),
+        format!("{}.txt", "y".repeat(5_000)),
+    ] {
+        let err = c.unchanged_file(&id).unwrap_err();
+        assert!(err.contains("not an unchanged file"), "{err}");
+        assert!(err.len() < 300, "{} bytes", err.len());
+    }
+}
+
+/// Time to browse B on a large generated repository: listing its folders
+/// the first time (once per comparison), one folder of 10,000 files, 200
+/// folders in one call, and reading one unchanged file. Run with
+/// `cargo test --release --lib -- --ignored --nocapture browse_cost`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn browse_cost() {
+    let s = sample();
+    let start = Instant::now();
+    // 65,000 files in 5,000 folders (about rust-lang/rust's 65,159 and
+    // 4,905), plus one folder of 10,000.
+    let mut info = Vec::new();
+    let one = blob(&s.repo, "same\n");
+    for i in 0..65_000 {
+        info.extend_from_slice(
+            format!(
+                "100644 {one}\tgen/{:02}/{:04}/f{i}.txt\0",
+                i % 50,
+                i % 5_000
+            )
+            .as_bytes(),
+        );
+    }
+    for i in 0..10_000 {
+        info.extend_from_slice(format!("100644 {one}\twide/f{i}.txt\0").as_bytes());
+    }
+    let index = s.tmp.path().join("bench.index");
+    let env = [("GIT_INDEX_FILE", index.as_os_str())];
+    setup_git_stdin(&s.repo, &["read-tree", "main"], &env, b"");
+    setup_git_stdin(
+        &s.repo,
+        &["update-index", "-z", "--index-info"],
+        &env,
+        &info,
+    );
+    let tree = setup_git_stdin(&s.repo, &["write-tree"], &env, b"");
+    let commit = setup_git(&s.repo, &["commit-tree", &tree, "-p", "main", "-m", "big"]);
+    setup_git(&s.repo, &["update-ref", "refs/heads/big", &commit]);
+    println!("setup: {} ms", start.elapsed().as_millis());
+
+    let start = Instant::now();
+    let c = compare(&s.repo, &rev("big"), &rev("big")).unwrap();
+    println!(
+        "comparison (big vs itself): {} ms",
+        start.elapsed().as_millis()
+    );
+    let time = |label: &str, folders: Vec<String>| {
+        let start = Instant::now();
+        let listings = c.folder_entries(&folders).unwrap();
+        let entries: usize = listings.iter().map(|l| l.entries.len()).sum();
+        let bytes = serde_json::to_vec(&listings).unwrap().len();
+        println!(
+            "{label}: {} ms, {entries} entries, {} KiB of JSON",
+            start.elapsed().as_millis(),
+            bytes / 1024
+        );
+    };
+    time("top, first browse (lists B's folders)", vec![String::new()]);
+    time("top, again", vec![String::new()]);
+    time("wide/ (10,000 files)", vec!["wide".into()]);
+    time(
+        "200 folders of gen/",
+        (0..200)
+            .map(|i| format!("gen/{:02}/{:04}", i % 50, i))
+            .collect(),
+    );
+    let start = Instant::now();
+    c.unchanged_file("wide/f9999.txt").unwrap();
+    println!("one unchanged file: {} ms", start.elapsed().as_millis());
 }

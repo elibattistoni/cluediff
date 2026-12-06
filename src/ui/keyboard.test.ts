@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropdownKey, nextIndex, tabStopIndex, typeAheadIndex } from "./keyboard";
+import { dropdownKey, nextIndex, radioIndex, tabStopIndex, typeAheadIndex } from "./keyboard";
 
 describe("nextIndex", () => {
   it("moves with Up/Down in a vertical group", () => {
@@ -47,6 +47,22 @@ describe("nextIndex", () => {
     expect(nextIndex("ArrowDown", 0, 0, "vertical")).toBeNull();
     expect(nextIndex("Enter", 1, 5, "vertical")).toBeNull();
     expect(nextIndex("a", 1, 5, "vertical")).toBeNull();
+  });
+});
+
+describe("radioIndex", () => {
+  it("moves back with Left and Up, forward with Right and Down, wrapping", () => {
+    for (const key of ["ArrowLeft", "ArrowUp"]) {
+      expect(radioIndex(key, 1, 2)).toBe(0);
+      expect(radioIndex(key, 0, 2)).toBe(1);
+    }
+    for (const key of ["ArrowRight", "ArrowDown"]) {
+      expect(radioIndex(key, 0, 2)).toBe(1);
+      expect(radioIndex(key, 1, 2)).toBe(0);
+    }
+    expect(radioIndex("Home", 1, 3)).toBe(0);
+    expect(radioIndex("End", 0, 3)).toBe(2);
+    expect(radioIndex("a", 0, 2)).toBeNull();
   });
 });
 

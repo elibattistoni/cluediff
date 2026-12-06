@@ -4,9 +4,17 @@
  * some folders closed. Plain functions, tested without a DOM; `Tree`
  * (src/ui/Tree.tsx) draws the rows.
  */
-import type { ChangedFile, ChangedFiles } from "./backend";
+import type {
+  ChangedFile,
+  ChangedFiles,
+  ComparisonId,
+  FileId,
+  FolderEntry,
+  FolderId,
+  FolderListing,
+} from "./backend";
 
-export type TreeNode = FolderNode | FileNode | IgnoredNode;
+export type TreeNode = FolderNode | FileNode | UnchangedNode | IgnoredNode | NoteNode;
 
 export interface FolderNode {
   type: "folder";
@@ -29,6 +37,11 @@ export interface FolderNode {
   children: TreeNode[];
   /** How many changed files are below it, at any depth (ignored names don't count). */
   fileCount: number;
+  /**
+   * The last folder's id in B, to list it under "All"; `null` when it isn't
+   * known (a folder made only of ignored names).
+   */
+  id: FolderId | null;
 }
 
 export interface FileNode {
@@ -36,6 +49,146 @@ export interface FileNode {
   /** Unique among the rows: `f:` and the file's id. */
   key: string;
   file: ChangedFile;
+}
+
+/**
+ * A file of B the comparison didn't list as changed (under "All"): opened
+ * read-only, from the comparison's own snapshot.
+ */
+export interface UnchangedNode {
+  type: "unchanged";
+  /** Unique among the rows: `u:` and the file's id. */
+  key: string;
+  id: FileId;
+  /** The last part of the path. */
+  name: string;
+  /** The label as the backend gives it. */
+  path: string;
+  kind: Exclude<FolderEntry["kind"], "folder">;
+}
+
+/**
+ * A line that says something about a folder's listing under "All": still
+ * loading, cut short, or failed. Shown, never chosen.
+ */
+export interface NoteNode {
+  type: "note";
+  /** Unique among the rows: `n:` and the folder's path. */
+  key: string;
+  text: string;
+  error: boolean;
+}
+
+/** What the tree knows of one of B's folders under "All". */
+export type FolderState =
+  | { status: "loading" }
+  | { status: "ok"; listing: FolderListing }
+  | { status: "error"; error: string };
+
+/** The folders of B asked for under "All", by id. */
+export type Listings = ReadonlyMap<FolderId, FolderState>;
+
+/** B's folders asked for under "All", for one comparison. */
+export interface Listed {
+  comparison: ComparisonId | null;
+  folders: Listings;
+}
+
+/** `listed` with the folders `ids` loading for `comparison`: another comparison starts from none. */
+export function startListing(listed: Listed, comparison: ComparisonId, ids: readonly FolderId[]): Listed {
+  const folders = new Map(listed.comparison === comparison ? listed.folders : []);
+  for (const id of ids) folders.set(id, { status: "loading" });
+  return { comparison, folders };
+}
+
+/**
+ * Whether a call for these folders is still out. The page makes one at a
+ * time per comparison, so open folders never fill the backend's workers:
+ * the next call goes when the answer comes.
+ */
+export function listingPending(listings: Listings): boolean {
+  for (const state of listings.values()) if (state.status === "loading") return true;
+  return false;
+}
+
+/** `listed` without folder `id`'s failed listing, so it is asked for again (e.g. when the folder is opened again). */
+export function retryListing(listed: Listed, id: FolderId): Listed {
+  if (listed.folders.get(id)?.status !== "error") return listed;
+  const folders = new Map(listed.folders);
+  folders.delete(id);
+  return { comparison: listed.comparison, folders };
+}
+
+/** Most folders one call of `folderEntries` may ask for (the backend's limit). */
+export const MAX_FOLDERS_PER_CALL = 500;
+/** Most bytes of folder ids one call may ask with, in UTF-8 (the backend's limit). */
+export const MAX_ID_BYTES_PER_CALL = 1024 * 1024;
+/** The error of a folder whose id alone passes `MAX_ID_BYTES_PER_CALL`: never asked for. */
+export const ID_TOO_LONG = "This folder's path is too long to list.";
+
+/**
+ * The folders of the next call of `folderEntries`, in order, within the
+ * backend's limits on folders and id bytes, so a call is never refused as a
+ * whole; and the folders whose id alone is too long, never asked for.
+ */
+export function nextBatch(ids: readonly FolderId[]): { batch: FolderId[]; tooLong: FolderId[] } {
+  const encoder = new TextEncoder();
+  const batch: FolderId[] = [];
+  const tooLong: FolderId[] = [];
+  let bytes = 0;
+  let full = false;
+  for (const id of ids) {
+    const size = encoder.encode(id).length;
+    if (size > MAX_ID_BYTES_PER_CALL) tooLong.push(id);
+    else if (full || batch.length === MAX_FOLDERS_PER_CALL || bytes + size > MAX_ID_BYTES_PER_CALL) full = true;
+    else {
+      batch.push(id);
+      bytes += size;
+    }
+  }
+  return { batch, tooLong };
+}
+
+/** What a call of `folderEntries` for the folders `ids` answered: their listings, or an error for all of them. */
+export type ListingAnswer = { ids: readonly FolderId[] } & ({ listings: readonly FolderListing[] } | { error: string });
+
+/** The error of a folder an answer left out: it never stays loading, which would hold up every later call. */
+export const NOT_ANSWERED = "The folder's listing didn't come back.";
+
+/**
+ * `listed` with the answer for `comparison`'s folders. Dropped when another
+ * comparison is listed meanwhile, so a late answer never replaces the
+ * current one. A folder to ask for `later` (the call's limits ran out
+ * before it) is forgotten, so it is asked for again.
+ */
+export function finishListing(listed: Listed, comparison: ComparisonId, answer: ListingAnswer): Listed {
+  if (listed.comparison !== comparison) return listed;
+  const folders = new Map(listed.folders);
+  if ("error" in answer) {
+    for (const id of answer.ids) folders.set(id, { status: "error", error: answer.error });
+  } else {
+    for (const id of answer.ids) folders.set(id, { status: "error", error: NOT_ANSWERED });
+    for (const listing of answer.listings) {
+      if (listing.later) folders.delete(listing.folder);
+      else folders.set(listing.folder, { status: "ok", listing });
+    }
+  }
+  return { comparison, folders };
+}
+
+/** The notes a folder's listing adds at its end. */
+export const LOADING_NOTE = "Loading…";
+export const CUT_SHORT_NOTE = "Some entries aren't shown: this folder has too many to list.";
+
+/**
+ * The ids of the folders a changed file is in, outermost first (see
+ * `FolderId`): its id cut at each `/`, from the path after the NUL for a
+ * rename or copy. A deleted file's folders may be gone from B.
+ */
+export function folderIdsOf(file: ChangedFile): FolderId[] {
+  const nul = file.id.indexOf("\u0000");
+  const parts = (nul >= 0 ? file.id.slice(nul + 1) : file.id).split("/");
+  return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/") as FolderId);
 }
 
 /**
@@ -58,7 +211,10 @@ export interface IgnoredNode {
 
 /**
  * The tree of `files`, by their `path` (the path in B, in A for a deleted
- * file), with the `ignored` names of each side when given. Paths are git
+ * file), with the `ignored` names of each side when given, and under "All"
+ * B's folders listed so far (`listings`): their folders, their unchanged
+ * files among the changed ones by name, and a note at a folder's end while
+ * it loads, when it was cut short or failed. Paths are git
  * paths, so only `/` separates folders; a `\` is part of a name. In each
  * folder, folders come first, then files, then ignored folders and files,
  * each by name (case and accents ignored, numbers in order: `file2` before
@@ -71,32 +227,106 @@ export interface IgnoredNode {
 export function buildTree(
   files: readonly ChangedFile[],
   ignored?: ChangedFiles["ignored"],
+  listings?: Listings,
 ): TreeNode[] {
   interface Draft {
     folders: Map<string, Draft>;
     files: ChangedFile[];
+    unchanged: UnchangedNode[];
     /** Ignored entries, by name (a folder's with its final `/`). */
     ignored: Map<string, IgnoredNode>;
+    /** Its id in B, when known. */
+    id: FolderId | null;
+    /** B has it: a listing named it. */
+    inB: boolean;
+    /** Its whole listing is here: under "All", only then may it share a row with its one folder. */
+    complete: boolean;
+    note: NoteNode | null;
+    /** Its path (labels), `""` at the top. */
+    path: string;
   }
-  const draft = (): Draft => ({ folders: new Map(), files: [], ignored: new Map() });
-  const root = draft();
-  /** The folder draft for the folders of `parts`, made as needed. */
-  const folderOf = (parts: readonly string[]): Draft => {
+  const draft = (path: string): Draft => ({
+    folders: new Map(),
+    files: [],
+    unchanged: [],
+    ignored: new Map(),
+    id: null,
+    inB: false,
+    complete: false,
+    note: null,
+    path,
+  });
+  const root = draft("");
+  root.id = "" as FolderId;
+  const byId = new Map<FolderId, Draft>([[root.id, root]]);
+  /**
+   * The folder draft for the folders of `parts`, made as needed; `ids`,
+   * when given, are their ids, part by part.
+   */
+  const folderOf = (parts: readonly string[], ids?: readonly FolderId[]): Draft => {
     let at = root;
     // An empty part (a path with `//`) can't come from git; it would only
     // make an unnamed folder, so it is skipped.
-    for (const part of parts) {
-      if (part === "") continue;
+    parts.forEach((part, i) => {
+      if (part === "") return;
       let next = at.folders.get(part);
       if (!next) {
-        next = draft();
+        next = draft(at.path ? `${at.path}/${part}` : part);
         at.folders.set(part, next);
       }
+      const id = ids?.length === parts.length ? ids[i] : undefined;
+      if (id !== undefined && next.id === null) {
+        next.id = id;
+        byId.set(id, next);
+      }
       at = next;
-    }
+    });
     return at;
   };
-  for (const file of files) folderOf(file.path.split("/").slice(0, -1)).files.push(file);
+  for (const file of files) {
+    folderOf(file.path.split("/").slice(0, -1), listings && folderIdsOf(file)).files.push(file);
+  }
+
+  // B's listed folders, outer ones first: a folder's draft (and id) comes
+  // from its parent's listing, or from a changed file below it.
+  const depth = (id: string) => (id === "" ? 0 : id.split("/").length);
+  const listed = [...(listings ?? [])].sort(([x], [y]) => depth(x) - depth(y));
+  for (const [id, state] of listed) {
+    const at = byId.get(id);
+    if (!at) continue; // Not reached yet: its parent isn't listed.
+    const noteKey = `n:${at.path}`;
+    if (state.status === "loading") {
+      at.note = { type: "note", key: noteKey, text: LOADING_NOTE, error: false };
+      continue;
+    }
+    if (state.status === "error") {
+      at.note = { type: "note", key: noteKey, text: `Couldn't list this folder: ${state.error}`, error: true };
+      continue;
+    }
+    const { listing } = state;
+    if (listing.missing) continue;
+    at.complete = !listing.cutShort;
+    if (listing.cutShort) at.note = { type: "note", key: noteKey, text: CUT_SHORT_NOTE, error: false };
+    for (const entry of listing.entries) {
+      const parts = entry.path.split("/");
+      const name = parts[parts.length - 1];
+      if (name === "") continue;
+      if (entry.kind === "folder") {
+        let child = at.folders.get(name);
+        if (!child) {
+          child = draft(at.path ? `${at.path}/${name}` : name);
+          at.folders.set(name, child);
+        }
+        child.inB = true;
+        if (child.id === null) {
+          child.id = entry.id;
+          byId.set(entry.id, child);
+        }
+      } else {
+        at.unchanged.push({ type: "unchanged", key: `u:${entry.id}`, id: entry.id, name, path: entry.path, kind: entry.kind });
+      }
+    }
+  }
 
   const changed = new Set(files.map((file) => file.path));
   for (const side of ["a", "b"] as const) {
@@ -119,13 +349,23 @@ export function buildTree(
 
   const toNodes = (draft: Draft, dir: string): TreeNode[] => {
     const folders: FolderNode[] = [];
+    /** Folders B has (first path of the row), by a listing. */
+    const inB = new Set<string>();
     for (const [name, child] of draft.folders) {
       let label = name;
       let path = dir ? `${dir}/${name}` : name;
       const paths = [path];
       let inner = child;
-      // Merge a chain of folders that each hold only one folder.
-      while (inner.files.length === 0 && inner.ignored.size === 0 && inner.folders.size === 1) {
+      // Merge a chain of folders that each hold only one folder (under
+      // "All", only once the folder's whole listing says so).
+      while (
+        inner.files.length === 0 &&
+        inner.unchanged.length === 0 &&
+        inner.ignored.size === 0 &&
+        inner.note === null &&
+        inner.folders.size === 1 &&
+        (!listings || inner.complete)
+      ) {
         const [nextName, next] = inner.folders.entries().next().value as [string, Draft];
         label = `${label}/${nextName}`;
         path = `${path}/${nextName}`;
@@ -144,18 +384,24 @@ export function buildTree(
           (n, c) => n + (c.type === "file" ? 1 : c.type === "folder" ? c.fileCount : 0),
           0,
         ),
+        id: inner.id,
       });
+      if (child.inB) inB.add(paths[0]);
     }
     folders.sort((x, y) => compareNames(x.name, y.name));
-    const fileNodes: FileNode[] = draft.files
-      .map((file): FileNode => ({ type: "file", key: `f:${file.id}`, file }))
-      .sort((x, y) => compareNames(fileName(x.file), fileName(y.file)) || compareIds(x, y));
-    // An ignored folder that also holds changed files has its folder row already.
-    const shown = new Set(folders.filter((f) => f.fileCount > 0).map((f) => f.paths[0]));
+    // Changed and unchanged files together, by name.
+    const fileNodes: (FileNode | UnchangedNode)[] = [
+      ...draft.files.map((file): FileNode => ({ type: "file", key: `f:${file.id}`, file })),
+      ...draft.unchanged,
+    ].sort((x, y) => compareNames(leafName(x), leafName(y)) || compareKeys(x, y));
+    // An ignored folder that also holds changed files, or that B has, has its folder row already.
+    const shown = new Set(
+      folders.filter((f) => f.fileCount > 0 || inB.has(f.paths[0])).map((f) => f.paths[0]),
+    );
     const ignoredNodes = [...draft.ignored.values()]
       .filter((node) => !(node.folder && shown.has(node.path.slice(0, -1))))
       .sort((x, y) => Number(y.folder) - Number(x.folder) || compareNames(x.name, y.name));
-    return [...folders, ...fileNodes, ...ignoredNodes];
+    return [...folders, ...fileNodes, ...ignoredNodes, ...(draft.note ? [draft.note] : [])];
   };
   return toNodes(root, "");
 }
@@ -167,9 +413,13 @@ function compareNames(x: string, y: string): number {
   return collator.compare(x, y) || (x < y ? -1 : x > y ? 1 : 0);
 }
 
-/** Two files with the same label (see `ChangedFile.path`): a fixed order by id. */
-function compareIds(x: FileNode, y: FileNode): number {
-  return x.file.id < y.file.id ? -1 : x.file.id > y.file.id ? 1 : 0;
+/** Two files with the same label (see `ChangedFile.path`): a fixed order by key (so by id). */
+function compareKeys(x: FileNode | UnchangedNode, y: FileNode | UnchangedNode): number {
+  return x.key < y.key ? -1 : x.key > y.key ? 1 : 0;
+}
+
+function leafName(node: FileNode | UnchangedNode): string {
+  return node.type === "file" ? fileName(node.file) : node.name;
 }
 
 /** The last part of a git path. */
@@ -189,22 +439,33 @@ export interface TreeRow {
   /** Its place among the rows of its folder (1-based) and how many there are. */
   position: number;
   siblings: number;
-  /** For a folder: whether it is open. `null` for a file or an ignored name. */
+  /** For a folder: whether it is open. `null` for a file, an ignored name or a note. */
   open: boolean | null;
-  /** An ignored name: shown, never chosen. */
+  /** An ignored name or a note: shown, never chosen. */
   disabled: boolean;
 }
 
 /**
  * The rows shown when the folders whose paths are in `closed` are closed:
  * every other folder is open, so a new folder (after a Refresh) shows its
- * files. A merged row is closed when any folder it stands for is.
+ * files. A merged row is closed when any folder it stands for is. Under
+ * "All" (`opened` given), a folder without changed files is open only when
+ * the user opened it (one of its paths is in `opened`): the whole repository
+ * would be too long a list.
  */
-export function visibleRows(tree: readonly TreeNode[], closed: ReadonlySet<string>): TreeRow[] {
+export function visibleRows(
+  tree: readonly TreeNode[],
+  closed: ReadonlySet<string>,
+  opened?: ReadonlySet<string>,
+): TreeRow[] {
   const rows: TreeRow[] = [];
   const walk = (nodes: readonly TreeNode[], depth: number, parent: string | null) => {
     nodes.forEach((node, i) => {
-      const open = node.type === "folder" ? !node.paths.some((path) => closed.has(path)) : null;
+      const open =
+        node.type === "folder"
+          ? !node.paths.some((path) => closed.has(path)) &&
+            (opened === undefined || node.fileCount > 0 || node.paths.some((path) => opened.has(path)))
+          : null;
       rows.push({
         key: node.key,
         node,
@@ -213,7 +474,7 @@ export function visibleRows(tree: readonly TreeNode[], closed: ReadonlySet<strin
         position: i + 1,
         siblings: nodes.length,
         open,
-        disabled: node.type === "ignored",
+        disabled: node.type === "ignored" || node.type === "note",
       });
       if (node.type === "folder" && open) walk(node.children, depth + 1, node.key);
     });
@@ -248,4 +509,44 @@ export function toggleClosed(
   if (open) for (const path of folder.paths) after.delete(path);
   else after.add(folder.path);
   return after;
+}
+
+/**
+ * `opened` (the folders opened by hand under "All", see `visibleRows`)
+ * after opening or closing `folder`: every path the row stands for.
+ */
+export function toggleOpened(
+  opened: ReadonlySet<string>,
+  folder: FolderNode,
+  open: boolean,
+): Set<string> {
+  const after = new Set(opened);
+  for (const path of folder.paths) {
+    if (open) after.add(path);
+    else after.delete(path);
+  }
+  return after;
+}
+
+/**
+ * The folders of B to list under "All", for the rows shown: the top and
+ * every open folder row whose id is known, in the order shown.
+ */
+export function foldersToList(rows: readonly TreeRow[]): FolderId[] {
+  const ids: FolderId[] = ["" as FolderId];
+  for (const row of rows) {
+    if (row.node.type === "folder" && row.open && row.node.id !== null) ids.push(row.node.id);
+  }
+  return ids;
+}
+
+/** The unchanged file with this id in the tree, if it is there. */
+export function findUnchanged(tree: readonly TreeNode[], id: string): UnchangedNode | undefined {
+  for (const node of tree) {
+    if (node.type === "unchanged" && node.id === id) return node;
+    if (node.type !== "folder") continue;
+    const inner = findUnchanged(node.children, id);
+    if (inner) return inner;
+  }
+  return undefined;
 }
