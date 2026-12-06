@@ -45,6 +45,16 @@ export function scrollToRow(
   return scrollTop;
 }
 
+/**
+ * The first row wholly in view (or the one partly in view when nothing else
+ * is): where the keyboard starts when the list is reached with Tab and
+ * nothing is selected. `-1` for an empty list.
+ */
+export function firstRowInView(scrollTop: number, rowHeight: number, count: number): number {
+  if (count <= 0) return -1;
+  return Math.min(Math.ceil(Math.max(scrollTop, 0) / rowHeight), count - 1);
+}
+
 /** How many whole rows fit in the viewport: what Page Up and Page Down move by. */
 export function pageRows(height: number, rowHeight: number): number {
   return Math.max(1, Math.floor(height / rowHeight));

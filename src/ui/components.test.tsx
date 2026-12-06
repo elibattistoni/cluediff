@@ -406,7 +406,15 @@ describe("VirtualList", () => {
     expect(row).toContain('style="top:192000px;height:48px"');
     const rowId = /id="([^"]+)"/.exec(row ?? "")?.[1];
     expect(markup).toContain(`aria-activedescendant="${rowId}"`);
+    expect(row).toContain("selected active");
+    expect(markup).toContain('class="virtual-list has-active"');
     expect(options(markup)).toHaveLength(10);
+  });
+
+  it("has no active row before a selection or a Tab into it", () => {
+    const markup = render(undefined);
+    expect(markup).not.toContain("aria-activedescendant");
+    expect(markup).not.toContain("has-active");
   });
 
   it("says the size is unknown while more may come", () => {

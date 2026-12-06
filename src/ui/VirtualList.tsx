@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { classes } from "./Button";
-import { listKey, pageRows, scrollToRow, visibleRange } from "./virtualListState";
+import { firstRowInView, listKey, pageRows, scrollToRow, visibleRange } from "./virtualListState";
 
 interface VirtualListProps<T> {
   /** The list's name for screen readers (e.g. "Commits"). */
@@ -90,6 +90,13 @@ export function VirtualList<T>({
   const rows = count + (footer ? 1 : 0);
   const { start, end } = visibleRange(scrollTop, height, rowHeight, rows);
   const selected = selectedKey === undefined ? -1 : items.findIndex((item) => itemKey(item) === selectedKey);
+  /**
+   * The row the keyboard is on while nothing is selected (Tab into the
+   * list): announced and ringed, not selected, so A/B stay until a key
+   * moves or Enter picks it (Codex review of PR #50, round 2).
+   */
+  const [pointed, setPointed] = useState(-1);
+  const active = selected >= 0 ? selected : pointed < count ? pointed : -1;
   const rowId = (index: number) => `${id}-row-${index}`;
 
   useEffect(() => {
@@ -99,26 +106,31 @@ export function VirtualList<T>({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const element = list.current;
     if (!element || event.altKey || event.ctrlKey || event.metaKey) return;
-    const to = listKey(event.key, selected, count, pageRows(element.clientHeight, rowHeight));
+    if ((event.key === "Enter" || event.key === " ") && selected < 0 && active >= 0) {
+      event.preventDefault();
+      onSelect(items[active]);
+      return;
+    }
+    const to = listKey(event.key, active, count, pageRows(element.clientHeight, rowHeight));
     if (to === null) return;
     event.preventDefault();
     onSelect(items[to]);
     element.scrollTop = scrollToRow(to, element.scrollTop, element.clientHeight, rowHeight);
   };
 
-  // The rows in view, and the selected one wherever it is, so
+  // The rows in view, and the active one wherever it is, so
   // `aria-activedescendant` always names a row that is in the page.
   const drawn: number[] = [];
-  if (selected >= 0 && (selected < start || selected >= end)) drawn.push(selected);
+  if (active >= 0 && (active < start || active >= end)) drawn.push(active);
   for (let index = start; index < Math.min(end, count); index++) drawn.push(index);
 
   return (
     <div
       ref={list}
-      className={classes("virtual-list", selected >= 0 && "has-selection")}
+      className={classes("virtual-list", active >= 0 && "has-active")}
       role="listbox"
       aria-label={label}
-      aria-activedescendant={selected >= 0 ? rowId(selected) : undefined}
+      aria-activedescendant={active >= 0 ? rowId(active) : undefined}
       aria-busy={busy || undefined}
       tabIndex={count > 0 ? 0 : -1}
       onKeyDown={onKeyDown}
@@ -126,10 +138,16 @@ export function VirtualList<T>({
         // Reached with Tab, the selected row comes into view, so the focus
         // ring isn't on a row scrolled away (Codex review of PR #50). Not on
         // a click: the list would move under the pointer.
+        // With nothing selected, the first row in view becomes the active one.
         const element = event.currentTarget;
-        if (event.target !== element || selected < 0 || !element.matches(":focus-visible")) return;
+        if (event.target !== element || !element.matches(":focus-visible")) return;
+        if (selected < 0) {
+          setPointed(firstRowInView(element.scrollTop, rowHeight, count));
+          return;
+        }
         element.scrollTop = scrollToRow(selected, element.scrollTop, element.clientHeight, rowHeight);
       }}
+      onBlur={() => setPointed(-1)}
       onScroll={(event) => {
         const top = event.currentTarget.scrollTop;
         // Hidden, a list reads 0: keep the position it had.
@@ -142,6 +160,7 @@ export function VirtualList<T>({
         {drawn.map((index) => {
           const item = items[index];
           const isSelected = index === selected;
+          const isActive = index === active;
           return (
             <div
               key={itemKey(item)}
@@ -150,7 +169,7 @@ export function VirtualList<T>({
               aria-selected={isSelected}
               aria-setsize={more ? -1 : count}
               aria-posinset={index + 1}
-              className={classes("list-row", "virtual-row", isSelected && "selected")}
+              className={classes("list-row", "virtual-row", isSelected && "selected", isActive && "active")}
               style={{ top: index * rowHeight, height: rowHeight }}
               title={rowTitle?.(item)}
               onClick={() => onSelect(item)}

@@ -467,11 +467,11 @@
   outline-offset: -2px;
 }
 
-.virtual-list.has-selection:focus-visible {
+.virtual-list.has-active:focus-visible {
   outline: none;
 }
 
-.virtual-list.has-selection:focus-visible .virtual-row.selected {
+.virtual-list.has-active:focus-visible .virtual-row.active {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

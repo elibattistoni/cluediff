@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listKey, pageRows, scrollToRow, visibleRange, wantsMore } from "./virtualListState";
+import { firstRowInView, listKey, pageRows, scrollToRow, visibleRange, wantsMore } from "./virtualListState";
 
 describe("visibleRange", () => {
   it("draws the rows in view and a few around them", () => {
@@ -43,6 +43,20 @@ describe("pageRows", () => {
     expect(pageRows(480, 48)).toBe(10);
     expect(pageRows(500, 48)).toBe(10);
     expect(pageRows(10, 48)).toBe(1);
+  });
+});
+
+describe("firstRowInView", () => {
+  it("is the first row wholly in view", () => {
+    expect(firstRowInView(0, 48, 100)).toBe(0);
+    expect(firstRowInView(48 * 10, 48, 100)).toBe(10);
+    // Row 10 is partly scrolled away: row 11 is the first one wholly in view.
+    expect(firstRowInView(48 * 10 + 5, 48, 100)).toBe(11);
+  });
+
+  it("stays in the list", () => {
+    expect(firstRowInView(48 * 99 + 5, 48, 100)).toBe(99);
+    expect(firstRowInView(0, 48, 0)).toBe(-1);
   });
 });
 
