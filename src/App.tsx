@@ -299,10 +299,13 @@ function App() {
 
   // A commit of the History tab: A = its first parent, B = the commit
   // (Elisa's choice). Picking a branch in a dropdown replaces its side.
-  // What the next History click would replace, for "Back to …".
+  // What the next History click would replace, for "Back to …": the options
+  // shown, not the raw choices, since "the default" can change with a
+  // Refresh (Codex review of PR #50). One gone by then falls back to the
+  // default, as any choice no longer offered does.
   const current: BackTo = {
-    chosenA,
-    chosenB,
+    chosenA: optionA?.key ?? null,
+    chosenB: optionB?.key ?? null,
     commitA,
     commitB,
     pickedCommit,
@@ -899,9 +902,11 @@ const NO_FILES: ChangedFile[] = [];
 /** No folder listed yet (a new comparison under "All"); keeps its identity, like `NO_FILES`. */
 const NO_LISTINGS: ReadonlyMap<FolderId, FolderState> = new Map();
 
-/** An A/B pair as the dropdowns had it, to bring back with "Back to …". */
+/** An A/B pair as the dropdowns showed it, to bring back with "Back to …". */
 interface BackTo {
+  /** The key of the option A showed. */
   chosenA: string | null;
+  /** The key of the option B showed. */
   chosenB: string | null;
   commitA: SideOption | null;
   commitB: SideOption | null;

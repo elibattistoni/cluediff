@@ -625,8 +625,9 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   its commit option. The list highlights the commit while B is still it.
 - **Back to the pair before** (Elisa's choice, 6 Dec 2026): the first commit clicked
   remembers the A/B pair it replaced; a button "Back to main → agent/fix-login" (Lucide
-  "undo-2") under the Files header, in both views, brings it back exactly (commit options
-  included). Further clicks keep the first pair; picking anything in a dropdown, or
+  "undo-2") under the Files header, in both views, brings it back exactly: the options the
+  dropdowns showed (commit options included), not "the default", which a Refresh can
+  change (Codex review of PR #50). An option gone by then falls back to the default. Further clicks keep the first pair; picking anything in a dropdown, or
   opening a repository, forgets it and hides the button. Cut with "…", in full in its
   tooltip.
 - **Shallow clone:** when comparing a cut commit (`shallow`) with its parent fails, a
