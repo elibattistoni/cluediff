@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import type { Backend, ChangedFile, ComparisonId, FileId, LineCounts } from "./backend/types";
 
-/** Files asked for in one call: the desktop app's own limit. */
-export const LINE_COUNT_BATCH = 200;
+/** Files asked for in one call: small, so the first counts show within a few seconds. */
+export const LINE_COUNT_BATCH = 25;
 /**
- * Files that get counts, the first ones of the list: each file costs the
- * app one git call (see the README's "Line counts"), so a very long list
- * shows counts only for its first files.
+ * Files that get counts, the first ones of the list: a file costs the app
+ * about 0.12 s (see the README's "Line counts"), so a very long list shows
+ * counts only for its first files.
  */
-export const LINE_COUNT_LIMIT = 2000;
+export const LINE_COUNT_LIMIT = 300;
 
 /** The counts known so far, by file id; `null` for a file that has none (binary, too large). */
 export type CountsById = ReadonlyMap<FileId, LineCounts | null>;
