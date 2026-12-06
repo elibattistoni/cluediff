@@ -12,6 +12,6 @@
     <rect x="19" y="21" width="6" height="2" rx="1"/>
   </g>
   <!-- The clue row, as in app-icon.svg. -->
-  <rect x="17" y="13" width="12" height="6" fill="#0F2F45"/>
+  <rect x="17" y="13" width="12" height="6" fill="#2B6A94"/>
   <rect x="19" y="15" width="7" height="2" rx="1" fill="#85D8FF"/>
 </svg>

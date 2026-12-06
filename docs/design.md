@@ -208,8 +208,8 @@ The lines are mirrored: the old side's end at the middle gap and the new side's 
 there. With both sides left-aligned the icon looked shifted left, though it measured
 centred (the empty ends of the lines sat on the right, next to the tile's edge).
 
-Since T131 the second line of the new side is **the clue**: a dark row across the whole
-pane with the line in the pane's blue, like a highlighted line in the diff. It gives the
+Since T131 the second line of the new side is **the clue**: a mid-blue row (dark until
+T132) across the whole pane with the line in the pane's blue, like a highlighted line in the diff. It gives the
 icon a point the eye goes to first, and says what ClueDiff does: it shows which line
 matters.
 
@@ -219,7 +219,7 @@ matters.
 | Old side (left pane) | `#FF8A2A` (dark `side-a-text`) |
 | New side (right pane) | `#85D8FF` (dark `side-b-text`) |
 | Code lines | `#10131A` |
-| Clue row / its line | `#0F2F45` (dark `side-b-bg`) / `#85D8FF` |
+| Clue row / its line | `#2B6A94` / `#85D8FF` |
 
 - **Why not violet and teal** (the A/B colours until T136): violet with teal or cyan is
   the common scheme of diff and git tools (in Dec 2026: the Sublime Merge, Perforce and
@@ -239,6 +239,16 @@ matters.
   Not chosen: left-aligned lines, which would bring back the shift T130 fixed; dark
   panes, which almost merge with the dark tile in the Dock and at 32 px; the tint and
   the mark, which fade below 128 and 64 px.
+- **Mid-blue row (T132):** on the product page the dark row (`#0F2F45`, dark
+  `side-b-bg`) almost merged with the dark tile (contrast 1.3 : 1), so it read as a gap
+  cutting the pane in two, not as a highlighted line. The row and the line on it can't
+  both be far from the pane: the line is the pane's blue, so a lighter row stands out
+  more from the tile but less from its line. Four mid blues were compared at 1024 to
+  16 px, in a mock Dock and in the page header, on a dark and a light background.
+  Chosen: `#2B6A94`, the only one at 3 : 1 or more (the WCAG minimum for shapes) both
+  against the tile (3.2 : 1) and against the pane and its line (3.7 : 1). Not chosen:
+  `#1F5A80` and `#24618C` (2.5 and 2.8 : 1 to the tile, still close to a gap) and
+  `#3478A6` (3.0 : 1 to the line, which starts to fade at 16 px).
 - **Why the app's colours:** the product page shows the A and B badges next to the icon,
   where `#7AA2FF` (periwinkle) against `#85D8FF` (sky blue) showed. The saturated orange
   also holds up better next to other Dock icons than the old pastel `#FFB38A`.
