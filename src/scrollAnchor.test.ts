@@ -93,6 +93,21 @@ describe("mapLine in a large repetitive file", () => {
   });
 });
 
+describe("mapLine with a duplicated block", () => {
+  it("keeps a line in its own copy when lines are added at the end", () => {
+    const block = ["-3", "-2", "-1", "anchor", "+1", "+2", "+3"];
+    const numbered = (n: number, label: string) => Array.from({ length: n }, (_, i) => label + i);
+    const before = [
+      "old header", ...numbered(500, "initial "), "begin first", ...block, "end first",
+      ...numbered(400, "gap "), "begin second", ...block, "end second",
+    ];
+    const after = ["new header", ...before.slice(1), ...numbered(500, "appended ")];
+    // Line 506 is the first copy's "anchor"; the second copy's is line 915.
+    expect(lineMapper(before.join("\n"), after.join("\n"))(506)).toEqual({ line: 506, same: true });
+    expect(lineMapper(before.join("\n"), after.join("\n"))(915)).toEqual({ line: 915, same: true });
+  });
+});
+
 describe("lineMapper", () => {
   it("says whether the line itself is unchanged", () => {
     const after = lines("zero", "one", "two", "three", "four", "FIVE", "six", "seven", "eight");

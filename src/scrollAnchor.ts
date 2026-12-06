@@ -28,6 +28,8 @@ export interface Mapped {
 
 /** Lines around a line that also have to match, to tell repeated lines apart. */
 const CONTEXT = 3;
+/** How far from a line to look for a line that appears once on each side, to see how far it moved. */
+const SHIFT_WINDOW = 500;
 
 /**
  * Maps line numbers (from 1) of `before` to `after`, by content, without a
@@ -36,7 +38,10 @@ const CONTEXT = 3;
  *
  * Lines both texts share at the start and the end map exactly. In between,
  * a line goes to the same line of text in the new middle whose neighbours
- * match best, the nearest to its expected place on a tie. A line that
+ * match best, the nearest to its expected place on a tie. The expected
+ * place follows the nearest line that appears exactly once in each middle
+ * (how far that one moved), so a duplicated block isn't confused with its
+ * copy; without one, the same relative place in the middle. A line that
  * changed goes after its nearest unchanged line above (or before the one
  * below), within the new middle; else to the same relative place in it.
  */
@@ -53,8 +58,34 @@ export function lineMapper(before: string, after: string): (line: number) => Map
   const endA = a.length - suffix;
   const endB = b.length - suffix;
 
-  const expected = (i: number) =>
-    endA === prefix ? prefix : prefix + Math.round(((i - prefix) * (endB - prefix)) / (endA - prefix));
+  // Lines that appear once in each middle: where they are in the new one.
+  const countA = new Map<string, number>();
+  for (let i = prefix; i < endA; i++) countA.set(a[i], (countA.get(a[i]) ?? 0) + 1);
+  const onceB = new Map<string, number>();
+  const seenB = new Set<string>();
+  for (let j = prefix; j < endB; j++) {
+    if (seenB.has(b[j])) onceB.delete(b[j]);
+    else {
+      seenB.add(b[j]);
+      onceB.set(b[j], j);
+    }
+  }
+  /** How far the nearest line found once on each side moved, if there is one near `i`. */
+  const localShift = (i: number): number | null => {
+    for (let k = 0; k <= SHIFT_WINDOW; k++) {
+      for (const j of k === 0 ? [i] : [i - k, i + k]) {
+        if (j < prefix || j >= endA || countA.get(a[j]) !== 1) continue;
+        const to = onceB.get(a[j]);
+        if (to !== undefined) return to - j;
+      }
+    }
+    return null;
+  };
+  const expected = (i: number) => {
+    const shift = localShift(i);
+    if (shift !== null) return i + shift;
+    return endA === prefix ? prefix : prefix + Math.round(((i - prefix) * (endB - prefix)) / (endA - prefix));
+  };
   const neighbours = (i: number, j: number) => {
     let score = 0;
     for (let k = 1; k <= CONTEXT; k++) {
