@@ -10,6 +10,20 @@ const repo = "repo-1" as RepoId;
 const a: Side = { kind: "rev", rev: "main" };
 const b: Side = { kind: "worktree", path: "/wt" };
 
+describe("tauri backend: listCommits", () => {
+  beforeEach(() => invoke.mockReset());
+
+  it("passes the page as skip and limit, left out when not given", async () => {
+    const backend = createTauriBackend();
+    await backend.listCommits(repo, "main");
+    await backend.listCommits(repo, "abc123", { skip: 200, limit: 200 });
+    expect(invoke.mock.calls).toEqual([
+      ["list_commits", { repo, rev: "main", skip: undefined, limit: undefined }],
+      ["list_commits", { repo, rev: "abc123", skip: 200, limit: 200 }],
+    ]);
+  });
+});
+
 describe("tauri backend: changedFiles", () => {
   beforeEach(() => invoke.mockReset());
 

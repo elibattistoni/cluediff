@@ -51,8 +51,15 @@ describe("demo backend", () => {
       "agent/fix-login",
       "main",
     ]);
-    expect(await backend.listCommits(DEMO_REPO_ID, "agent/fix-login")).toHaveLength(2);
-    expect(await backend.listCommits(DEMO_REPO_ID, "agent/fix-login", 1)).toHaveLength(1);
+    const commits = await backend.listCommits(DEMO_REPO_ID, "agent/fix-login");
+    expect(commits.map((c) => c.parents)).toEqual([[commits[1].id], []]);
+    expect(await backend.listCommits(DEMO_REPO_ID, "agent/fix-login", { limit: 1 })).toEqual([
+      commits[0],
+    ]);
+    expect(await backend.listCommits(DEMO_REPO_ID, commits[0].id, { skip: 1 })).toEqual([
+      commits[1],
+    ]);
+    expect(await backend.listCommits(DEMO_REPO_ID, "main", { skip: 1 })).toEqual([]);
     const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
     expect(worktrees.map((w) => w.main)).toEqual([true, false]);
   });

@@ -156,6 +156,9 @@ pub struct Commit {
     /// Author date, ISO 8601.
     pub date: String,
     pub summary: String,
+    /// Full ids of the parents, first parent first: none for a first
+    /// (root) commit, two or more for a merge.
+    pub parents: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -370,13 +373,15 @@ fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
     Ok(branches)
 }
 
-/// The most recent commits reachable from `rev`, newest first.
-pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
-    request::scoped(Request::Listing, || commits(repo, rev, limit))
+/// Commits reachable from `rev`, newest first: at most `limit`, after
+/// leaving out the `skip` newest. To page through a history that may grow
+/// meanwhile, pass the first page's newest commit id as `rev`.
+pub fn list_commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>, String> {
+    request::scoped(Request::Listing, || commits(repo, rev, skip, limit))
 }
 
 /// [`list_commits`], inside its request.
-fn commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
+fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>, String> {
     ensure_supported_git()?;
     check_rev(rev)?;
     let limit = limit.clamp(1, MAX_COMMITS);
@@ -389,8 +394,9 @@ fn commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
             "log",
             "--no-show-signature",
             "-z",
+            &format!("--skip={skip}"),
             &format!("--max-count={limit}"),
-            "--format=format:%H%x00%h%x00%an%x00%aI%x00%s",
+            "--format=format:%H%x00%h%x00%an%x00%aI%x00%s%x00%P",
             "--end-of-options",
             rev,
             "--",
@@ -403,7 +409,7 @@ fn commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
         .split(|b| *b == 0)
         .map(|f| String::from_utf8_lossy(f).into_owned())
         .collect();
-    let (commits, rest) = fields.as_chunks::<5>();
+    let (commits, rest) = fields.as_chunks::<6>();
     if !rest.is_empty() {
         return Err(format!(
             "unexpected git log output: {} fields",
@@ -412,12 +418,17 @@ fn commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
     }
     Ok(commits
         .iter()
-        .map(|[id, short_id, author, date, summary]| Commit {
+        .map(|[id, short_id, author, date, summary, parents]| Commit {
             id: id.clone(),
             short_id: short_id.clone(),
             author: author.clone(),
             date: date.clone(),
             summary: summary.clone(),
+            parents: parents
+                .split(' ')
+                .filter(|p| !p.is_empty())
+                .map(String::from)
+                .collect(),
         })
         .collect())
 }

@@ -134,6 +134,7 @@ const COMMITS: Record<string, Commit> = {
     author: "Elisa",
     date: "2026-11-30T10:00:00+01:00",
     summary: "Add login",
+    parents: [],
   },
   agent: {
     id: "7b2e4d6f8a0c1e3579bdf2468ace0246813579bd",
@@ -141,6 +142,7 @@ const COMMITS: Record<string, Commit> = {
     author: "Coding agent",
     date: "2026-12-01T09:30:00+01:00",
     summary: "Fix login error handling",
+    parents: ["1f3a9c0e5b7d2468ace13579bdf02468ace13579"],
   },
 };
 
@@ -348,12 +350,15 @@ export function createDemoBackend(): Backend {
       pickedPath(repo);
       return BRANCHES;
     },
-    listCommits: async (repo, rev, limit = 100) => {
+    listCommits: async (repo, rev, page) => {
       pickedPath(repo);
+      // Same limits as the desktop app.
+      const skip = Math.max(0, page?.skip ?? 0);
+      const limit = Math.min(1000, Math.max(1, page?.limit ?? 100));
       const history = snapshotOf({ kind: "rev", rev }) === MAIN
         ? [COMMITS.base]
         : [COMMITS.agent, COMMITS.base];
-      return history.slice(0, Math.max(1, limit));
+      return history.slice(skip, skip + limit);
     },
     listWorktrees: async (repo) => {
       const opened = pickedPath(repo);

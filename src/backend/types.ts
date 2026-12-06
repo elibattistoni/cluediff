@@ -23,8 +23,13 @@ export interface Backend {
   gitVersion(): Promise<string>;
   /** Local and remote-tracking branches. */
   listBranches(repo: RepoId): Promise<Branch[]>;
-  /** Recent commits reachable from `rev`, newest first (default 100). */
-  listCommits(repo: RepoId, rev: string, limit?: number): Promise<Commit[]>;
+  /**
+   * Commits reachable from `rev`, newest first: at most `limit` (default
+   * 100, at most 1,000) after leaving out the `skip` newest (default 0). To
+   * page through a history that may grow meanwhile, pass the first page's
+   * newest commit id as `rev`.
+   */
+  listCommits(repo: RepoId, rev: string, page?: { skip?: number; limit?: number }): Promise<Commit[]>;
   /** Worktrees of the repository, main worktree first. */
   listWorktrees(repo: RepoId): Promise<Worktree[]>;
   /**
@@ -116,6 +121,11 @@ export interface Commit {
   /** Author date, ISO 8601. */
   date: string;
   summary: string;
+  /**
+   * Full ids of the parents, first parent first: none for a first (root)
+   * commit, two or more for a merge.
+   */
+  parents: string[];
 }
 
 export interface Worktree {

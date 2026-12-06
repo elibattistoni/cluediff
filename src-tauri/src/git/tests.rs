@@ -280,12 +280,12 @@ fn lists_branches_commits_and_worktrees() {
         [("agent", false), ("feature", false), ("main", true)]
     );
 
-    let commits = list_commits(&s.repo, "feature", 10).unwrap();
+    let commits = list_commits(&s.repo, "feature", 0, 10).unwrap();
     let summaries: Vec<&str> = commits.iter().map(|c| c.summary.as_str()).collect();
     assert_eq!(summaries, ["feature work", "first commit"]);
     assert_eq!(commits[1].id, s.base);
     assert_eq!(commits[0].author, "Test");
-    assert_eq!(list_commits(&s.repo, "feature", 1).unwrap().len(), 1);
+    assert_eq!(list_commits(&s.repo, "feature", 0, 1).unwrap().len(), 1);
 
     let worktrees = list_worktrees(&s.repo).unwrap();
     assert_eq!(worktrees.len(), 2);
@@ -295,6 +295,36 @@ fn lists_branches_commits_and_worktrees() {
     assert_eq!(worktrees[1].branch.as_deref(), Some("agent"));
     assert_eq!(fs::canonicalize(&worktrees[1].path).unwrap(), s.agent);
     assert_eq!(worktrees[1].head.as_deref(), Some(s.base.as_str()));
+}
+
+/// Each commit names its parents, first parent first; `skip` pages through
+/// a history pinned to its newest commit.
+#[test]
+fn commits_name_their_parents_and_page() {
+    let s = sample();
+    let feature = list_commits(&s.repo, "feature", 0, 10).unwrap();
+    assert_eq!(feature[0].parents, std::slice::from_ref(&s.base));
+    assert!(feature[1].parents.is_empty(), "first commit");
+
+    // A merge of `feature` into `main`: `main`'s commit is the first parent.
+    setup_git(
+        &s.repo,
+        &["merge", "-q", "--no-ff", "-m", "merge feature", "feature"],
+    );
+    let main = list_commits(&s.repo, "main", 0, 10).unwrap();
+    assert_eq!(main.len(), 3);
+    assert_eq!(main[0].summary, "merge feature");
+    assert_eq!(main[0].parents, [s.base.clone(), feature[0].id.clone()]);
+
+    // One commit per page, from the newest commit's id: the same commits,
+    // and nothing past the end.
+    let newest = main[0].id.clone();
+    let paged: Vec<String> = (0..4)
+        .flat_map(|skip| list_commits(&s.repo, &newest, skip, 1).unwrap())
+        .map(|c| c.id)
+        .collect();
+    let all: Vec<String> = main.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(paged, all);
 }
 
 /// Paths of the worktrees marked as opened when `folder` is opened.
@@ -812,7 +842,7 @@ fn rejects_option_like_revisions_and_unknown_worktrees() {
             changed_files(&s.repo, &rev(bad), &rev("main")).is_err(),
             "{bad:?}"
         );
-        assert!(list_commits(&s.repo, bad, 10).is_err(), "{bad:?}");
+        assert!(list_commits(&s.repo, bad, 0, 10).is_err(), "{bad:?}");
     }
     assert!(changed_files(&s.repo, &rev("no-such-branch"), &rev("main")).is_err());
 
@@ -940,7 +970,7 @@ fn tree_state(dir: &Path) -> BTreeMap<PathBuf, (u64, SystemTime, Vec<u8>)> {
 fn run_everything(s: &Sample) {
     let sides = [rev("main"), rev("feature"), wt(&s.repo), wt(&s.agent)];
     list_branches(&s.repo).unwrap();
-    list_commits(&s.repo, "feature", 10).unwrap();
+    list_commits(&s.repo, "feature", 0, 10).unwrap();
     list_worktrees(&s.repo).unwrap();
     for a in &sides {
         for b in &sides {
@@ -1829,7 +1859,7 @@ fn branches_keep_their_full_ref() {
     );
     assert!(!refs.contains(&"refs/remotes/origin/HEAD"), "{refs:?}");
 
-    let summary = |r: &str| list_commits(&s.repo, r, 1).unwrap()[0].summary.clone();
+    let summary = |r: &str| list_commits(&s.repo, r, 0, 1).unwrap()[0].summary.clone();
     assert_eq!(summary("refs/heads/origin/topic"), "feature work");
     assert_eq!(summary("refs/remotes/origin/topic"), "first commit");
 }
@@ -1853,7 +1883,7 @@ fn commit_fields_stay_in_place() {
             "",
         ],
     );
-    let commits = list_commits(&s.repo, "main", 3).unwrap();
+    let commits = list_commits(&s.repo, "main", 0, 3).unwrap();
     let summaries: Vec<&str> = commits.iter().map(|c| c.summary.as_str()).collect();
     assert_eq!(summaries, ["", "odd author", "first commit"]);
     assert_eq!(commits[1].author, "Evil\u{1f}Name");
@@ -4787,7 +4817,7 @@ fn refuses_a_repository_that_borrows_objects() {
 
     let errors = [
         list_branches(&s.repo).err(),
-        list_commits(&s.repo, "main", 10).err(),
+        list_commits(&s.repo, "main", 0, 10).err(),
         list_worktrees(&s.repo).err(),
         compare(&s.repo, &rev("main"), &rev("feature")).err(),
         compare(&s.repo, &rev("main"), &wt(&s.agent)).err(),
@@ -6101,7 +6131,7 @@ fn reflog_revisions_resolve() {
     setup_git(&s.agent, &["checkout", "-q", "--detach"]);
     for (dir, rev_text) in [(&s.repo, "HEAD@{1}"), (&s.agent, "HEAD@{1}")] {
         let expected = setup_git(dir, &["rev-parse", rev_text]);
-        let commits = list_commits(dir, rev_text, 1).unwrap();
+        let commits = list_commits(dir, rev_text, 0, 1).unwrap();
         assert_eq!(commits[0].id, expected, "{rev_text} in {}", dir.display());
     }
     let feature = setup_git(&s.repo, &["rev-parse", "feature"]);

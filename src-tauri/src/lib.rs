@@ -63,18 +63,22 @@ async fn list_branches(
     request(Request::Listing, move || git::list_branches(&repo)).await
 }
 
-/// Recent commits reachable from `rev`, newest first.
+/// Commits reachable from `rev`, newest first, after the `skip` newest
+/// (none when left out). The History tab pages through a history by
+/// passing its first page's newest commit as `rev`.
 #[tauri::command]
 async fn list_commits(
     repos: tauri::State<'_, Repos>,
     repo: RepoId,
     rev: String,
+    skip: Option<u32>,
     limit: Option<u32>,
 ) -> Result<Vec<Commit>, String> {
     let repo = repos.path(&repo)?;
+    let skip = skip.unwrap_or(0);
     let limit = limit.unwrap_or(DEFAULT_COMMIT_LIMIT);
     request(Request::Listing, move || {
-        git::list_commits(&repo, &rev, limit)
+        git::list_commits(&repo, &rev, skip, limit)
     })
     .await
 }
