@@ -9,6 +9,8 @@
     "allow-git-version",
     "allow-list-branches",
     "allow-list-commits",
+    "allow-branch-base",
+    "allow-merged-branches",
     "allow-list-worktrees",
     "allow-changed-files",
     "allow-file-contents",

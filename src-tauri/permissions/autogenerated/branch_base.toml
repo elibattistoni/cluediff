@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-branch-base"
+description = "Enables the branch_base command without any pre-configured scope."
+commands.allow = ["branch_base"]
+
+[[permission]]
+identifier = "deny-branch-base"
+description = "Denies the branch_base command without any pre-configured scope."
+commands.deny = ["branch_base"]
