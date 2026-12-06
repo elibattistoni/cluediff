@@ -1749,6 +1749,78 @@ mod sys {
     }
 }
 
+/// Windows: what only the handle-level calls show.
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use crate::git::temp::TempDir;
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::os::windows::ffi::OsStrExt;
+    use std::process::Command;
+
+    /// A junction at `link` to the folder `target` (no admin rights needed).
+    fn junction(target: &Path, link: &Path) {
+        let plain = |path: &Path| {
+            let text = path.to_str().unwrap();
+            text.strip_prefix(r"\\?\").unwrap_or(text).to_owned()
+        };
+        let out = Command::new("cmd")
+            .args(["/C", "mklink", "/J", &plain(link), &plain(target)])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mklink failed");
+    }
+
+    /// A link's target is read only through a handle that is the link
+    /// expected: another link under that name gives `None`, before its
+    /// target is read (review of PR #48).
+    #[test]
+    fn a_link_is_read_only_through_the_handle_expected() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let dir = base.join("worktree");
+        for folder in [&dir, &base.join("first"), &base.join("second")] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        junction(&base.join("first"), &dir.join("a"));
+        junction(&base.join("second"), &dir.join("b"));
+        let root = sys::open_worktree(&dir).unwrap();
+        let a = sys::stat_at(&root, OsStr::new("a")).unwrap();
+        let b = sys::stat_at(&root, OsStr::new("b")).unwrap();
+        assert_eq!((a.kind, b.kind), (Kind::Symlink, Kind::Symlink));
+        assert!(!a.same_file(&b));
+        assert!(
+            sys::read_link_at(&root, OsStr::new("a"), &a)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(sys::read_link_at(&root, OsStr::new("b"), &a).unwrap(), None);
+    }
+
+    /// Which names are checked for being another entry's short name: an
+    /// 8.3 shape with a `~`, as every short name Windows makes.
+    #[test]
+    fn short_name_shapes() {
+        let shaped = |name: &str| {
+            let wide: Vec<u16> = OsStr::new(name).encode_wide().collect();
+            sys::short_name_shaped(&wide)
+        };
+        for name in ["ABCDEF~1.TXT", "abcdef~1.txt", "LONGFO~1", "A~1.C"] {
+            assert!(shaped(name), "{name}");
+        }
+        for name in [
+            "a.txt",
+            "README.md",
+            "ABCDEFGHI~1.TXT",
+            "ABC~1.TEXT",
+            "A~1.B.C",
+        ] {
+            assert!(!shaped(name), "{name}");
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
