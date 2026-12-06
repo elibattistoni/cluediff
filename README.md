@@ -207,8 +207,10 @@ src/                  React + TypeScript UI (Vite)
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
   scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
   fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
+  HistoryPanel.tsx    History tab: its branch picker and the commit list, 200 commits a page
+  history.ts          History tab: what a commit compares, picker options, pages, dates (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
-  ui/                 Base components (Button, Dropdown, SelectList…), see docs/design.md
+  ui/                 Base components (Button, Dropdown, VirtualList…), see docs/design.md
   styles/             Design tokens, fonts and page defaults
   compare.ts          A/B options, defaults and labels (no React; tested)
   cspNonce.ts         Style nonce for CodeMirror under the strict CSP

@@ -500,9 +500,9 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
 
 Elisa's choices of 5 Dec 2026 (Notion T180):
 
-- **No icon column yet:** the Files, History and PRs column comes with T190 (History);
-  one icon alone looks like a stray button. The panel's header says "Files" with the
-  count of changed files.
+- **No icon column yet:** the Files, History and PRs column comes with T190 (History,
+  see below); one icon alone looks like a stray button. The panel's header says "Files"
+  with the count of changed files.
 - **Folder tree** (`src/fileTree.ts`, drawn by `Tree` in `src/ui/Tree.tsx`): folders
   first, then files, by name (case ignored, numbers by value). A folder that holds only
   one folder shares its row (`src-tauri/src/git`), like VS Code's compact folders. Rows
@@ -572,6 +572,57 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   header with its path and "Unchanged: same in A and B" at the end, then B's content
   with syntax colours and no diff colours (`FileView` in `DiffView.tsx`). Binary or too
   large: a notice, as in the diff.
+
+## In code (T190, History tab)
+
+Elisa's choices of 6 Dec 2026 (Notion T190):
+
+- **Icon column** (`IconTabs`, `src/ui/IconTabs.tsx`): a 40 px strip at the window's left
+  edge, outside the resizable panel (the panel's `Splitter` measures only the panel and
+  the diff). Icons only, 20 px, Lucide "files", "rotate-ccw-clock" (its deprecated name in
+  Lucide 1.86.0 is "history") and "git-pull-request"; the name in a tooltip and as the
+  tab's accessible name. Selected: accent icon on the `selected` tint and a 2 px accent
+  bar on the left edge. PRs is shown but disabled (half opacity, like a disabled button),
+  "Pull requests (coming later)". A WAI-ARIA vertical tab list with one Tab stop:
+  Up/Down (wrapping), Home and End move and switch at once; the disabled tab gets the
+  focus but is never selected. The panel is the tab panel.
+- **History view:** the panel splits in two halves, each scrolling on its own: the
+  commits on top, the Files part (header, Changed | All, Ignored, tree) below. Half and
+  half for now; Elisa decides on a top-to-bottom splitter after trying it. The Files part
+  is the same element in both views, so switching keeps the tree's focus, folders and
+  scroll; the History half is drawn the first time it is shown, then only hidden, so its
+  list and scroll stay too.
+- **Branch picker** above the list ("History" and a dropdown, as tall as the Files
+  header): the opened worktree's branch (or its detached commit) first, tagged
+  "opened", then local and remote branches. Clicking a commit changes A and B, never the
+  list.
+- **Rows** (`VirtualList`, `src/ui/VirtualList.tsx`): two lines, 48 px: the summary; then
+  the short id (mono), the author and a relative date ("3 h ago", `relativeDate` in
+  `src/history.ts`), muted, `text-label`. Both lines are cut with "…"; the row's tooltip
+  has the summary, id, author and the full date ("6 Dec 2026, 12:23", this computer's time
+  zone). The selected row has the list's selected tint.
+- **Only the rows in view are drawn** (plus 8 above and below): a WAI-ARIA listbox with
+  one Tab stop and `aria-activedescendant`, since rows out of view aren't in the page.
+  The selected row is always drawn, so the active descendant exists. Up/Down, Page Up/Down,
+  Home and End move the selection and scroll it into view; each move compares that
+  commit, like the tree selects files as the keys reach them. While more may come,
+  `aria-setsize` is -1. Measured in the demo (5,002 commits): 25 rows in the page, and
+  200 jumps to random places each drawn within the next frame (33 ms for the two frames
+  the measure waits).
+- **Pages:** 200 commits, the next 200 asked for when the drawn rows come within 50 of
+  the end, with a "Loading…" row (hidden from screen readers: the list is `aria-busy`).
+  Later pages pass the first page's newest commit as `rev` with `skip`, so new commits
+  don't shift them. A failed page shows the error under the list with "Try again"; it is
+  not retried on its own. Refresh loads the first page again and keeps the later ones
+  when it lists the same commits (else the list starts over from 200).
+- **A click** sets A = the first parent (also for a merge) and B = the commit. Each
+  dropdown then starts with a "Commits" group (commit icon): B `<short id> <summary>`, A
+  its parent the same way (only the short id when the parent isn't listed yet), or
+  "Nothing (first commit)", the `empty` side. Picking anything else in a dropdown replaces
+  its commit option. The list highlights the commit while B is still it.
+- **Shallow clone:** comparing a cut commit (`shallow`) with a parent the clone lacks
+  shows "Parent not in this shallow clone: this commit can't be compared with it." instead
+  of git's error.
 
 ## Not decided here
 
