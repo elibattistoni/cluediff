@@ -629,9 +629,10 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   included). Further clicks keep the first pair; picking anything in a dropdown, or
   opening a repository, forgets it and hides the button. Cut with "…", in full in its
   tooltip.
-- **Shallow clone:** comparing a cut commit (`shallow`) with a parent the clone lacks
-  shows "Parent not in this shallow clone: this commit can't be compared with it." instead
-  of git's error.
+- **Shallow clone:** when comparing a cut commit (`shallow`) with its parent fails, a
+  notice says "This commit is where a shallow clone was cut: its parent may not be in the
+  clone.", above git's error. Not instead of it: the failure can have another cause (a
+  timeout), and only the backend could tell for sure (Codex review of PR #50).
 
 ## Not decided here
 

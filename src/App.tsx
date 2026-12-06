@@ -341,7 +341,7 @@ function App() {
   };
   // The list shows the commit B is, while B is still the clicked one.
   const commitShown = pickedCommit && commitB && optionB?.key === commitB.key ? pickedCommit : null;
-  // A shallow clone may not have the parent: say so instead of git's error.
+  // A shallow clone may not have the parent: say so, above git's error.
   const parentMissing =
     files.status === "error" && commitShown?.shallow === true && optionA?.key === commitA?.key;
   const chooseView = (id: string) => {
@@ -656,7 +656,11 @@ const FileList = memo(function FileList({
   bothWorktrees: boolean;
   /** Loading the branches and worktrees; an error is shown above. */
   repoStatus: AsyncState<unknown>["status"];
-  /** The comparison failed for a shallow commit of the History tab: its parent isn't in the clone. */
+  /**
+   * The comparison failed for a shallow commit of the History tab: its
+   * parent may not be in the clone. Only likely, not known: git's error
+   * still shows (Codex review of PR #50).
+   */
   parentMissing: boolean;
   /** A changed or unchanged file is chosen, by id. */
   onSelect: (id: string) => void;
@@ -670,10 +674,15 @@ const FileList = memo(function FileList({
     return <p className="muted pad">Comparing…</p>;
   }
   if (state.status === "error") {
-    return parentMissing ? (
-      <p className="notice pad">Parent not in this shallow clone: this commit can't be compared with it.</p>
-    ) : (
-      <p className="error">Couldn't compare: {state.error}</p>
+    return (
+      <>
+        {parentMissing && (
+          <p className="notice pad">
+            This commit is where a shallow clone was cut: its parent may not be in the clone.
+          </p>
+        )}
+        <p className="error">Couldn't compare: {state.error}</p>
+      </>
     );
   }
   const nested = (
