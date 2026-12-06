@@ -13,6 +13,7 @@ import { createBackend } from "./backend";
 import type {
   ChangedFile,
   ChangedFiles,
+  Commit,
   FileContent,
   FolderId,
   PickedRepo,
@@ -29,6 +30,8 @@ import {
   visibleText,
 } from "./compare";
 import { DiffView, FileView } from "./DiffView";
+import { commitOptions, historyRevs } from "./history";
+import { HistoryPanel } from "./HistoryPanel";
 import {
   type FolderNode,
   type FolderState,
@@ -58,13 +61,18 @@ import {
   ArrowIcon,
   BranchIcon,
   Button,
+  CommitIcon,
   CountPill,
   Dropdown,
   type DropdownOption,
   EyeIcon,
+  FilesIcon,
+  HistoryIcon,
   IconButton,
+  IconTabs,
   IgnoredBadge,
   KindBadge,
+  PullRequestIcon,
   RefreshIcon,
   RepoIcon,
   Segmented,
@@ -76,6 +84,8 @@ import {
   Tree,
   WorktreeIcon,
   WrapIcon,
+  classes,
+  iconTabId,
 } from "./ui";
 import { clampShare } from "./ui/splitterState";
 import { type AsyncState, useAsync } from "./useAsync";
@@ -119,6 +129,19 @@ function App() {
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   /** Under "All": B's folders asked for, for one comparison. */
   const [listed, setListed] = useState<Listed>({ comparison: null, folders: new Map() });
+  /** The left panel's view, picked in the icon column (Elisa's choice: Files, History, PRs later). */
+  const [view, setView] = useState<View>("files");
+  /** The History view was shown once: it stays in the page, hidden, to keep its list and scroll. */
+  const [historyShown, setHistoryShown] = useState(false);
+  /** The History tab's branch picker; `null` means the default (the opened worktree's HEAD). */
+  const [historyRev, setHistoryRev] = useState<string | null>(null);
+  /**
+   * What a commit clicked in the History tab put in the A and B dropdowns
+   * (their "Commits" group), until a branch replaces it; and that commit.
+   */
+  const [commitA, setCommitA] = useState<SideOption | null>(null);
+  const [commitB, setCommitB] = useState<SideOption | null>(null);
+  const [pickedCommit, setPickedCommit] = useState<Commit | null>(null);
   const [wrap, setWrap] = useState(loadWrap);
   const toggleWrap = (on: boolean) => {
     setWrap(on);
@@ -144,6 +167,10 @@ function App() {
       setOpened(new Set());
       // Listings of another repository never show, even for the same branch names.
       setListed({ comparison: null, folders: new Map() });
+      setHistoryRev(null);
+      setCommitA(null);
+      setCommitB(null);
+      setPickedCommit(null);
     } catch (error) {
       setPickError(errorMessage(error));
     } finally {
@@ -159,12 +186,21 @@ function App() {
     [backend, repo],
     refresh,
   );
-  const options = repoInfo.status === "ok" ? sideOptions(...repoInfo.data) : [];
+  const options = useMemo(
+    () => (repoInfo.status === "ok" ? sideOptions(...repoInfo.data) : []),
+    [repoInfo],
+  );
+  const revs = useMemo(
+    () => (repoInfo.status === "ok" ? historyRevs(...repoInfo.data) : []),
+    [repoInfo],
+  );
   const defaults =
     repoInfo.status === "ok" ? defaultSides(...repoInfo.data) : { a: null, b: null };
-  const findOption = (key: string | null) => options.find((o) => o.key === key);
-  const optionA = findOption(chosenA) ?? findOption(defaults.a);
-  const optionB = findOption(chosenB) ?? findOption(defaults.b);
+  // A clicked commit (or its parent) heads its side's dropdown, in a "Commits" group.
+  const optionsA = commitA ? [commitA, ...options] : options;
+  const optionsB = commitB ? [commitB, ...options] : options;
+  const optionA = optionsA.find((o) => o.key === chosenA) ?? options.find((o) => o.key === defaults.a);
+  const optionB = optionsB.find((o) => o.key === chosenB) ?? options.find((o) => o.key === defaults.b);
   const a = optionA?.side;
   const b = optionB?.side;
 
@@ -252,6 +288,36 @@ function App() {
   }, [backend, comparison, listings, listed, rows, sides]);
 
   const sidebar = useSidebarWidth();
+  const viewIds = useId();
+
+  // A commit of the History tab: A = its first parent, B = the commit
+  // (Elisa's choice). Picking a branch in a dropdown replaces its side.
+  const pickCommit = useCallback((commit: Commit, parent: Commit | undefined) => {
+    const { a, b } = commitOptions(commit, parent);
+    setCommitA(a);
+    setCommitB(b);
+    setChosenA(a.key);
+    setChosenB(b.key);
+    setPickedCommit(commit);
+  }, []);
+  const chooseA = (key: string) => {
+    setChosenA(key);
+    if (key !== commitA?.key) setCommitA(null);
+  };
+  const chooseB = (key: string) => {
+    setChosenB(key);
+    if (key !== commitB?.key) setCommitB(null);
+  };
+  // The list shows the commit B is, while B is still the clicked one.
+  const commitShown = pickedCommit && commitB && optionB?.key === commitB.key ? pickedCommit : null;
+  // A shallow clone may not have the parent: say so instead of git's error.
+  const parentMissing =
+    files.status === "error" && commitShown?.shallow === true && optionA?.key === commitA?.key;
+  const chooseView = (id: string) => {
+    if (id !== "files" && id !== "history") return;
+    setView(id);
+    if (id === "history") setHistoryShown(true);
+  };
 
   // A new comparison of the same sides (a Refresh) keeps the open diff on
   // screen until the file is read again: unchanged, it isn't rebuilt at all.
@@ -286,22 +352,22 @@ function App() {
           <>
             <SidePicker
               label="A"
-              options={options}
+              options={optionsA}
               value={optionA}
               other={optionB}
               loading={repoInfo.status === "loading"}
-              onChange={setChosenA}
+              onChange={chooseA}
             />
             <span className="arrow">
               <ArrowIcon />
             </span>
             <SidePicker
               label="B"
-              options={options}
+              options={optionsB}
               value={optionB}
               other={optionA}
               loading={repoInfo.status === "loading"}
-              onChange={setChosenB}
+              onChange={chooseB}
             />
             <ToolbarSpacer />
             <Button icon={<WrapIcon />} pressed={wrap} onClick={() => toggleWrap(!wrap)}>
@@ -335,83 +401,112 @@ function App() {
           {gitVersion.status === "error" && <p className="error">{gitVersion.error}</p>}
         </div>
       ) : (
-        <div className="body" ref={sidebar.body}>
-          <aside
-            className="files"
-            id={sidebar.id}
-            aria-labelledby="files-heading"
-            aria-busy={reloading || (listings !== undefined && listingPending(listings))}
-            style={{ width: sidebar.width }}
-          >
-            <h2 className="files-header" id="files-heading">
-              Files
-              {files.status === "ok" && (
-                <CountPill
-                  count={fileList.length}
-                  label={`${fileList.length} changed ${fileList.length === 1 ? "file" : "files"}`}
-                />
+        <div className="workspace">
+          <IconTabs
+            label="Views"
+            tabs={VIEWS}
+            selectedId={view}
+            onSelect={chooseView}
+            controls={sidebar.id}
+            idPrefix={viewIds}
+          />
+          <div className="body" ref={sidebar.body}>
+            <aside
+              className={classes("files", view === "history" && "history-view")}
+              id={sidebar.id}
+              role="tabpanel"
+              aria-labelledby={iconTabId(viewIds, view)}
+              aria-busy={reloading || (listings !== undefined && listingPending(listings))}
+              style={{ width: sidebar.width }}
+            >
+              {historyShown && (
+                <section className="history" aria-label="History" hidden={view !== "history"}>
+                  <HistoryPanel
+                    backend={backend}
+                    repo={repo}
+                    revs={revs}
+                    revsLoading={repoInfo.status === "loading"}
+                    chosenRev={historyRev}
+                    onChooseRev={setHistoryRev}
+                    refresh={refresh}
+                    selectedId={commitShown?.id}
+                    onPick={pickCommit}
+                  />
+                </section>
               )}
-            </h2>
-            {a && b && (
-              <div className="files-controls">
-                <Segmented
-                  label="Files shown"
-                  options={FILES_SHOWN}
-                  value={allFiles ? "all" : "changed"}
-                  onChange={(key) => setAllFiles(key === "all")}
+              <section className="files-section" aria-labelledby="files-heading">
+                <h2 className="files-header" id="files-heading">
+                  Files
+                  {files.status === "ok" && (
+                    <CountPill
+                      count={fileList.length}
+                      label={`${fileList.length} changed ${fileList.length === 1 ? "file" : "files"}`}
+                    />
+                  )}
+                </h2>
+                {a && b && (
+                  <div className="files-controls">
+                    <Segmented
+                      label="Files shown"
+                      options={FILES_SHOWN}
+                      value={allFiles ? "all" : "changed"}
+                      onChange={(key) => setAllFiles(key === "all")}
+                    />
+                    <Button
+                      icon={<EyeIcon />}
+                      pressed={askIgnored}
+                      disabled={!hasWorktree}
+                      title={
+                        hasWorktree
+                          ? "Show ignored files"
+                          : "Show ignored files: only a worktree side has them"
+                      }
+                      onClick={() => setShowIgnored(!showIgnored)}
+                    >
+                      Ignored
+                    </Button>
+                  </div>
+                )}
+                <FileList
+                  state={files}
+                  rows={rows}
+                  selectedKey={unchanged ? unchanged.key : selected && `f:${selected.id}`}
+                  allFiles={allFiles}
+                  hasSides={Boolean(a && b)}
+                  bothWorktrees={a?.kind === "worktree" && b?.kind === "worktree"}
+                  repoStatus={repoInfo.status}
+                  parentMissing={parentMissing}
+                  onSelect={selectFile}
+                  onToggle={toggleFolder}
                 />
-                <Button
-                  icon={<EyeIcon />}
-                  pressed={askIgnored}
-                  disabled={!hasWorktree}
-                  title={
-                    hasWorktree
-                      ? "Show ignored files"
-                      : "Show ignored files: only a worktree side has them"
-                  }
-                  onClick={() => setShowIgnored(!showIgnored)}
-                >
-                  Ignored
-                </Button>
-              </div>
-            )}
-            <FileList
-              state={files}
-              rows={rows}
-              selectedKey={unchanged ? unchanged.key : selected && `f:${selected.id}`}
-              allFiles={allFiles}
-              hasSides={Boolean(a && b)}
-              bothWorktrees={a?.kind === "worktree" && b?.kind === "worktree"}
-              repoStatus={repoInfo.status}
-              onSelect={selectFile}
-              onToggle={toggleFolder}
-            />
-          </aside>
-          {sidebar.splitter}
-          <section
-            className="viewer"
-            aria-label="Diff"
-            aria-busy={
-              reloading || contents.status === "loading" || unchangedContent.status === "loading"
-            }
-          >
-            {unchanged ? (
-              <UnchangedViewer node={unchanged} state={unchangedContent} wrap={wrap} />
-            ) : !selected ? null : contents.status === "loading" ? (
-              <p className="muted pad">Loading {visibleText(selected.path)}…</p>
-            ) : contents.status === "error" ? (
-              <p className="error">
-                Couldn't read {visibleText(selected.path)}: {contents.error}
-              </p>
-            ) : contents.status === "ok" ? (
-              <DiffView
-                file={selected}
-                contents={contents.data}
-                sideNames={{ a: optionA?.label, b: optionB?.label }}
-                wrap={wrap}
-              />
-            ) : null}
-          </section>
+              </section>
+            </aside>
+            {sidebar.splitter}
+            <section
+              className="viewer"
+              aria-label="Diff"
+              aria-busy={
+                reloading || contents.status === "loading" || unchangedContent.status === "loading"
+              }
+            >
+              {unchanged ? (
+                <UnchangedViewer node={unchanged} state={unchangedContent} wrap={wrap} />
+              ) : !selected ? null : contents.status === "loading" ? (
+                <p className="muted pad">Loading {visibleText(selected.path)}…</p>
+              ) : contents.status === "error" ? (
+                <p className="error">
+                  Couldn't read {visibleText(selected.path)}: {contents.error}
+                </p>
+              ) : contents.status === "ok" ? (
+                <DiffView
+                  file={selected}
+                  contents={contents.data}
+                  sideNames={{ a: optionA?.label, b: optionB?.label }}
+                  wrap={wrap}
+                />
+              ) : null}
+            </section>
+          </div>
         </div>
       )}
     </div>
@@ -458,7 +553,14 @@ function SidePicker({
     key: o.key,
     label: o.label,
     group: o.group,
-    icon: o.group === "Worktrees" ? <WorktreeIcon size={14} /> : <BranchIcon size={14} />,
+    icon:
+      o.group === "Commits" ? (
+        <CommitIcon size={14} />
+      ) : o.group === "Worktrees" ? (
+        <WorktreeIcon size={14} />
+      ) : (
+        <BranchIcon size={14} />
+      ),
     extra:
       o.tags.length > 0 || o.key === other?.key ? (
         <>
@@ -499,6 +601,7 @@ const FileList = memo(function FileList({
   hasSides,
   bothWorktrees,
   repoStatus,
+  parentMissing,
   onSelect,
   onToggle,
 }: {
@@ -515,6 +618,8 @@ const FileList = memo(function FileList({
   bothWorktrees: boolean;
   /** Loading the branches and worktrees; an error is shown above. */
   repoStatus: AsyncState<unknown>["status"];
+  /** The comparison failed for a shallow commit of the History tab: its parent isn't in the clone. */
+  parentMissing: boolean;
   /** A changed or unchanged file is chosen, by id. */
   onSelect: (id: string) => void;
   /** A folder is opened or closed. */
@@ -526,7 +631,13 @@ const FileList = memo(function FileList({
   if (state.status === "loading" || state.status === "idle") {
     return <p className="muted pad">Comparing…</p>;
   }
-  if (state.status === "error") return <p className="error">Couldn't compare: {state.error}</p>;
+  if (state.status === "error") {
+    return parentMissing ? (
+      <p className="notice pad">Parent not in this shallow clone: this commit can't be compared with it.</p>
+    ) : (
+      <p className="error">Couldn't compare: {state.error}</p>
+    );
+  }
   const nested = (
     <>
       <NotCompared
@@ -741,6 +852,21 @@ function gitSplit(path: string): { name: string; dir: string } {
 const NO_FILES: ChangedFile[] = [];
 /** No folder listed yet (a new comparison under "All"); keeps its identity, like `NO_FILES`. */
 const NO_LISTINGS: ReadonlyMap<FolderId, FolderState> = new Map();
+
+/** The left panel's views (Elisa's choice: icons only, the name in a tooltip). */
+type View = "files" | "history";
+
+const VIEWS = [
+  { id: "files", icon: <FilesIcon size={20} />, name: "Files" },
+  { id: "history", icon: <HistoryIcon size={20} />, name: "History" },
+  {
+    id: "prs",
+    icon: <PullRequestIcon size={20} />,
+    name: "Pull requests",
+    disabled: true,
+    disabledNote: "coming later",
+  },
+];
 
 /** The Files tab's "Changed | All" switch. */
 const FILES_SHOWN = [

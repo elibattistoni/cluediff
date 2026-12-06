@@ -124,6 +124,14 @@ export function addPage(pages: CommitPages, page: Commit[]): CommitPages {
   return { ...pages, commits: [...pages.commits, ...page], more: page.length >= HISTORY_PAGE };
 }
 
+/**
+ * Whether two first pages list the same commits, in the same order: after a
+ * Refresh that found nothing new, the later pages still follow and stay.
+ */
+export function samePage(a: readonly Commit[], b: readonly Commit[]): boolean {
+  return a.length === b.length && a.every((c, i) => c.id === b[i].id);
+}
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;

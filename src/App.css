@@ -90,6 +90,13 @@
   letter-spacing: -0.01em;
 }
 
+/* The icon column (Files, History, PRs), then the panel and the diff. */
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .body {
   /* The left panel's splitter is placed over it. */
   position: relative;
@@ -390,4 +397,95 @@
   padding-left: var(--space-8);
   font: var(--text-label);
   color: var(--muted);
+}
+
+/*
+ * The History view (T190): the commits on top and the clicked commit's
+ * files below, half the panel each (Elisa's choice, for now). Only the two
+ * halves scroll, each on its own.
+ */
+.files.history-view {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.history {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.history[hidden] {
+  display: none;
+}
+
+.history .virtual-list {
+  flex: 1;
+}
+
+.history-view .files-section {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* "History" and its branch picker, as tall as the "Files" header. */
+.history-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--diff-header-height);
+  padding: 0 var(--space-8) 0 var(--space-16);
+}
+
+.history-title {
+  margin: 0;
+  font: var(--text-label);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.history-rev {
+  flex: 1;
+  min-width: 0;
+}
+
+/*
+ * A commit row, two lines (Elisa's choice): the summary, then the short
+ * id, the author and how long ago, in muted text. Both cut with "…"; the
+ * row's tooltip has them in full.
+ */
+.commit-row {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.commit-summary,
+.commit-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-meta {
+  font: var(--text-label);
+  color: var(--muted);
+}
+
+.list-row.selected .commit-meta {
+  font-weight: 400;
+}
+
+.commit-id {
+  font-family: var(--mono);
+}
+
+.history-more-error {
+  flex-shrink: 0;
 }

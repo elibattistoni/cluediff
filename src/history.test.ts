@@ -10,6 +10,7 @@ import {
   historyRevs,
   nextPage,
   relativeDate,
+  samePage,
 } from "./history";
 
 const commit = (id: string, parents: string[] = [], summary = `Commit ${id}`): Commit => ({
@@ -114,6 +115,15 @@ describe("pages", () => {
     const two = addPage(one, full.slice(0, 3));
     expect(two.commits).toHaveLength(HISTORY_PAGE + 3);
     expect(two.more).toBe(false);
+  });
+});
+
+describe("samePage", () => {
+  it("compares the commits' ids in order", () => {
+    const page = [commit("a"), commit("b")];
+    expect(samePage(page, [commit("a"), commit("b")])).toBe(true);
+    expect(samePage(page, [commit("b"), commit("a")])).toBe(false);
+    expect(samePage(page, [commit("c"), commit("a"), commit("b")])).toBe(false);
   });
 });
 
