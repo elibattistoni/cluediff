@@ -5095,7 +5095,6 @@ fn large_repo_cost() {
 /// A worktree compared with itself: one snapshot for both sides, nothing
 /// listed, and the same names on both sides (ignored files, nested
 /// repositories, files with more than one name).
-#[cfg(unix)]
 #[test]
 fn a_worktree_compared_with_itself_is_snapshotted_once() {
     let s = sample();
@@ -6336,7 +6335,6 @@ fn an_unreadable_ignored_folder_is_never_listed() {
 /// worktree: such a file is never read. A tracked one keeps the index's
 /// content, an untracked one is left out, and both are named. A file that
 /// gains a second name after it was listed is refused when opened.
-#[cfg(unix)]
 #[test]
 fn hard_linked_files_are_never_read() {
     let s = sample();
@@ -6387,6 +6385,157 @@ fn a_worktree_swapped_for_a_symlink_is_never_opened() {
     std::os::unix::fs::symlink(base.join("elsewhere"), base.join("worktree")).unwrap();
     assert!(OpenWorktree::open(&base.join("worktree")).is_err());
     assert!(OpenWorktree::open(&base.join("elsewhere")).is_ok());
+}
+
+/// A junction at `link` to the folder `target` (Windows: unlike a symlink,
+/// it needs no admin rights or Developer Mode, so an agent can always make
+/// one). `mklink` takes the paths without the `\\?\` prefix.
+#[cfg(windows)]
+fn junction(target: &Path, link: &Path) {
+    let plain = |path: &Path| {
+        let text = path.to_str().unwrap();
+        text.strip_prefix(r"\\?\").unwrap_or(text).to_owned()
+    };
+    let out = Command::new("cmd")
+        .args(["/C", "mklink", "/J", &plain(link), &plain(target)])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "mklink: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Windows: a parent folder swapped for a junction after the file was
+/// checked is never followed: every part is opened from the folder before
+/// it, a link as itself, and refused. A folder held open before the swap
+/// still reads what it holds, even moved, and holding it doesn't stop the
+/// agent from moving it (T295).
+#[cfg(windows)]
+#[test]
+fn windows_never_follows_a_folder_swapped_for_a_junction() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let dir = base.join("worktree");
+    write(&dir.join("sub/f.txt"), "inside\n");
+    write(&base.join("outside/f.txt"), "OUTSIDE\n");
+    let file = Path::new("sub/f.txt");
+    let mut held = OpenWorktree::open(&dir).unwrap();
+    let checked = held.stat(file).unwrap().unwrap();
+    assert_eq!((checked.kind, checked.links), (Kind::File, 1));
+
+    fs::rename(dir.join("sub"), base.join("sub-moved")).unwrap();
+    junction(&base.join("outside"), &dir.join("sub"));
+
+    let mut wt = OpenWorktree::open(&dir).unwrap();
+    let sub = wt.stat(Path::new("sub")).unwrap().map(|s| s.kind);
+    assert_eq!(sub, Some(Kind::Symlink));
+    let err = wt.read(file, &checked, 100).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+    assert_eq!(wt.stat(file).unwrap().map(|s| s.kind), None);
+    assert_eq!(wt.list(Path::new("sub")).unwrap(), None);
+
+    assert_eq!(held.read(file, &checked, 100).unwrap(), b"inside\n");
+}
+
+/// Windows: the worktree folder itself swapped for a junction is refused,
+/// not followed (T295).
+#[cfg(windows)]
+#[test]
+fn windows_a_worktree_swapped_for_a_junction_is_never_opened() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    write(&base.join("elsewhere/f.txt"), "outside\n");
+    junction(&base.join("elsewhere"), &base.join("worktree"));
+    assert!(OpenWorktree::open(&base.join("worktree")).is_err());
+    assert!(OpenWorktree::open(&base.join("elsewhere")).is_ok());
+}
+
+/// Windows: a junction in the worktree is a symlink to ClueDiff, read from
+/// the link itself, with its target as `read_link` gives it (T295).
+#[cfg(windows)]
+#[test]
+fn windows_reads_a_junction_as_a_symlink() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let dir = base.join("worktree");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir(base.join("elsewhere")).unwrap();
+    junction(&base.join("elsewhere"), &dir.join("j"));
+    let mut wt = OpenWorktree::open(&dir).unwrap();
+    let stat = wt.stat(Path::new("j")).unwrap().unwrap();
+    assert_eq!((stat.kind, stat.links), (Kind::Symlink, 1));
+    let target = wt.read_link(Path::new("j"), &stat).unwrap();
+    assert_eq!(target, fs::read_link(dir.join("j")).unwrap());
+    assert!(!target.to_string_lossy().starts_with(r"\"), "{target:?}");
+    assert!(wt.read(Path::new("j"), &stat, 100).is_err());
+}
+
+/// Windows: a file swapped for another with the same size and modified
+/// time between listing and reading is refused: files are told apart by
+/// volume and file id, not by size and time (T295).
+#[cfg(windows)]
+#[test]
+fn windows_tells_files_apart_by_their_id() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let dir = fs::canonicalize(tmp.path()).unwrap();
+    let file = Path::new("f.txt");
+    write(&dir.join(file), "real\n");
+    let mut wt = OpenWorktree::open(&dir).unwrap();
+    let checked = wt.stat(file).unwrap().unwrap();
+    assert_eq!(wt.read(file, &checked, 100).unwrap(), b"real\n");
+
+    let modified = fs::metadata(dir.join(file)).unwrap().modified().unwrap();
+    write(&dir.join("other.txt"), "fake\n");
+    fs::File::options()
+        .write(true)
+        .open(dir.join("other.txt"))
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    fs::rename(dir.join("other.txt"), dir.join(file)).unwrap();
+    let now = wt.stat(file).unwrap().unwrap();
+    let then = fs::metadata(dir.join(file)).unwrap();
+    assert_eq!((now.len, then.modified().unwrap()), (checked.len, modified));
+    assert!(!now.same_file(&checked));
+    let err = wt.read(file, &checked, 100).unwrap_err();
+    assert!(err.contains("changed while being read"), "{err}");
+}
+
+/// Windows: `name:stream` names a hidden stream of a file, never listed:
+/// such a name is never opened (T295).
+#[cfg(windows)]
+#[test]
+fn windows_never_opens_a_stream_of_a_file() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let dir = fs::canonicalize(tmp.path()).unwrap();
+    write(&dir.join("f.txt"), "visible\n");
+    fs::write(dir.join("f.txt:hidden"), "stream\n").unwrap();
+    let mut wt = OpenWorktree::open(&dir).unwrap();
+    let names = wt.list(Path::new("")).unwrap().unwrap();
+    assert_eq!(names, HashSet::from([OsString::from("f.txt")]));
+    assert!(!matches!(wt.stat(Path::new("f.txt:hidden")), Ok(Some(_))));
+}
+
+/// Windows: a folder listed through its handle takes several calls when
+/// its names don't fit in one buffer; each listing starts from the top,
+/// also on a folder held open (T295).
+#[cfg(windows)]
+#[test]
+fn windows_lists_large_folders_completely() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let dir = fs::canonicalize(tmp.path()).unwrap();
+    let long = "x".repeat(100);
+    for i in 0..2000 {
+        write(&dir.join(format!("sub/{i:04}-{long}")), "");
+    }
+    let mut wt = OpenWorktree::open(&dir).unwrap();
+    let first = wt.list(Path::new("sub")).unwrap().unwrap();
+    assert_eq!(first.len(), 2000);
+    assert!(first.contains(&OsString::from(format!("1999-{long}"))));
+    assert_eq!(wt.list(Path::new("sub")).unwrap().unwrap(), first);
 }
 
 /// An untracked name with a wildcard is checked against the ignore rules
@@ -7294,7 +7443,6 @@ fn a_fifo_gitignore_fails_at_once() {
 
 /// A `.gitignore` with more than one name can be a file outside the
 /// worktree: it fails the comparison instead of being read.
-#[cfg(unix)]
 #[test]
 fn a_hard_linked_gitignore_is_never_read() {
     let s = sample();
