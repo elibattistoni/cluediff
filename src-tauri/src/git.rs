@@ -162,10 +162,11 @@ pub struct Commit {
     /// Full ids of the parents, first parent first: none for a first
     /// (root) commit, two or more for a merge.
     pub parents: Vec<String>,
-    /// A shallow clone left out this commit's parents: git lists it
-    /// without any, but it isn't a first commit, so it can't be compared
-    /// with its parent (nor with the empty side, which would show every
-    /// file as added).
+    /// A shallow clone cut the history here: git hides this commit's
+    /// parents, but the commit names them, so `parents` holds them all the
+    /// same. Their trees may not be in the clone: comparing with the first
+    /// parent then fails. (A first commit has no parents and isn't shallow,
+    /// even when the clone's depth stops at it.)
     pub shallow: bool,
 }
 
@@ -401,7 +402,6 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
     }
     let limit = limit.clamp(1, MAX_COMMITS);
     let (_, view) = open(repo)?;
-    let shallow = view.shallow_commits()?;
     // NUL between fields and between commits: no field can contain a NUL,
     // so a control character in a name can't shift the fields.
     let out = view
@@ -432,7 +432,7 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
             fields.len()
         ));
     }
-    Ok(commits
+    let mut commits: Vec<Commit> = commits
         .iter()
         .map(|[id, short_id, author, date, summary, parents]| Commit {
             id: id.clone(),
@@ -445,9 +445,100 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
                 .filter(|p| !p.is_empty())
                 .map(String::from)
                 .collect(),
-            shallow: shallow.contains(id),
+            shallow: false,
         })
-        .collect())
+        .collect();
+    // Git hides the parents of a commit where a shallow clone cut the
+    // history, as if it were a first commit: the commit itself still
+    // names them.
+    let parentless: Vec<&str> = commits
+        .iter()
+        .filter(|c| c.parents.is_empty())
+        .map(|c| c.id.as_str())
+        .collect();
+    if parentless.is_empty() {
+        return Ok(commits);
+    }
+    let named = named_parents(&view, &parentless)?;
+    for (commit, parents) in commits
+        .iter_mut()
+        .filter(|c| c.parents.is_empty())
+        .zip(named)
+    {
+        commit.shallow = !parents.is_empty();
+        commit.parents = parents;
+    }
+    Ok(commits)
+}
+
+/// The parents each commit of `ids` names in its own header, in order:
+/// what git shows without a shallow clone's cut. One `cat-file --batch`
+/// call; its output stays under the runner's cap.
+fn named_parents(view: &View, ids: &[&str]) -> Result<Vec<Vec<String>>, String> {
+    let mut input = ids.join("\n");
+    input.push('\n');
+    let out = view
+        .git()
+        .args(["cat-file", "--batch"])
+        .stdin(input.into_bytes())
+        .run()?;
+    let hex_len = if view.object_format() == "sha256" {
+        64
+    } else {
+        40
+    };
+    let mut rest = &out[..];
+    ids.iter()
+        .map(|id| {
+            let (parents, after) = parse_commit_parents(rest, id, hex_len)
+                .ok_or_else(|| format!("unexpected git cat-file output for {id}"))?;
+            rest = after;
+            Ok(parents)
+        })
+        .collect()
+}
+
+/// Parses one `cat-file --batch` answer for commit `id` at the start of
+/// `out` ("<id> commit <size>\n", the content, "\n"): the parent ids its
+/// header names, and the rest of `out`. `None` for anything else (another
+/// id or type, a cut answer, a malformed parent line).
+fn parse_commit_parents<'a>(
+    out: &'a [u8],
+    id: &str,
+    hex_len: usize,
+) -> Option<(Vec<String>, &'a [u8])> {
+    let newline = out.iter().position(|b| *b == b'\n')?;
+    let header = std::str::from_utf8(&out[..newline]).ok()?;
+    let size = match header.split(' ').collect::<Vec<_>>()[..] {
+        [found, "commit", size] if found == id => size.parse::<usize>().ok()?,
+        _ => return None,
+    };
+    let start = newline + 1;
+    let end = start.checked_add(size)?;
+    let content = out.get(start..end)?;
+    let rest = out.get(end..)?.strip_prefix(b"\n")?;
+    // The header ends at the first empty line; "tree" comes first, then
+    // one "parent" line per parent.
+    let head_end = content
+        .windows(2)
+        .position(|w| w == b"\n\n")
+        .unwrap_or(content.len());
+    let mut parents = Vec::new();
+    for line in content[..head_end].split(|b| *b == b'\n').skip(1) {
+        let Some(parent) = line.strip_prefix(b"parent ") else {
+            break;
+        };
+        let parent = std::str::from_utf8(parent).ok()?;
+        if parent.len() != hex_len
+            || !parent
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return None;
+        }
+        parents.push(parent.to_string());
+    }
+    Some((parents, rest))
 }
 
 /// The repository that holds the folder `dir`, found by ClueDiff itself,

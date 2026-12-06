@@ -132,9 +132,10 @@ export interface Commit {
    */
   parents: string[];
   /**
-   * A shallow clone left out this commit's parents: it is listed without
-   * any, but it isn't a first commit, so it can't be compared with its
-   * parent (nor with the empty side, which would show every file as added).
+   * A shallow clone cut the history here: `parents` still holds the
+   * parents the commit names, but their trees may not be in the clone, so
+   * comparing with the first parent can fail. A first commit has no parents
+   * and is never shallow.
    */
   shallow: boolean;
 }

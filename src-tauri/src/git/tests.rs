@@ -327,33 +327,103 @@ fn commits_name_their_parents_and_page() {
     assert_eq!(paged, all);
 }
 
-/// In a shallow clone, the oldest fetched commit is listed without parents
-/// but marked `shallow`: it isn't a first commit. The sample's own first
-/// commit isn't.
+/// In a shallow clone, git hides the parents of a commit where the history
+/// was cut: the listing still names them, from the commit itself, and marks
+/// the commit `shallow`. A real first commit at the clone's depth has no
+/// parents and isn't marked.
 #[test]
-fn a_shallow_clones_oldest_commit_is_marked() {
+fn a_shallow_clone_keeps_the_parents_commits_name() {
     let s = sample();
     let root = s.repo.parent().unwrap();
-    setup_git(
-        root,
-        &[
-            "clone",
-            "-q",
-            "--depth=1",
-            "--branch=feature",
-            &file_url(&s.repo),
-            "shallow",
-        ],
-    );
-    let clone = root.join("shallow");
-    let commits = list_commits(&clone, "HEAD", 0, 10).unwrap();
+    let clone = |name: &str, args: &[&str]| {
+        let url = file_url(&s.repo);
+        let mut all = vec!["clone", "-q", "--depth=1"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&[url.as_str(), name]);
+        setup_git(root, &all);
+        root.join(name)
+    };
+
+    // Only `feature`, one commit deep: its parent isn't in the clone.
+    let cut = clone("cut", &["--branch=feature"]);
+    let commits = list_commits(&cut, "HEAD", 0, 10).unwrap();
     assert_eq!(commits.len(), 1);
     assert_eq!(commits[0].summary, "feature work");
-    assert!(commits[0].parents.is_empty());
+    assert_eq!(commits[0].parents, std::slice::from_ref(&s.base));
     assert!(commits[0].shallow);
+    assert!(changed_files(&cut, &rev(&s.base), &rev("HEAD")).is_err());
 
+    // `main` (one commit, a first commit), one commit deep.
+    let first = clone("first", &["--branch=main"]);
+    let commits = list_commits(&first, "HEAD", 0, 10).unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].id, s.base);
+    assert!(commits[0].parents.is_empty());
+    assert!(!commits[0].shallow);
+
+    // Every branch one commit deep: `feature`'s parent is `main`'s tip, so
+    // it is in the clone and the commit compares with it.
+    let both = clone("both", &["--no-single-branch", "--branch=feature"]);
+    let commits = list_commits(&both, "HEAD", 0, 10).unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].parents, std::slice::from_ref(&s.base));
+    assert!(commits[0].shallow);
+    let files = changed_files(&both, &rev(&s.base), &rev("HEAD")).unwrap();
+    let expected = changed_files(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(summary(&files), summary(&expected));
+
+    // Nothing is marked in the full repository.
     let full = list_commits(&s.repo, "feature", 0, 10).unwrap();
     assert!(full.iter().all(|c| !c.shallow));
+}
+
+/// The parents a commit names are read from its own header, and only from
+/// a well-formed answer for that commit.
+#[test]
+fn parses_the_parents_a_commit_names() {
+    let id = "a".repeat(40);
+    let p1 = "b".repeat(40);
+    let p2 = "c".repeat(40);
+    let content = format!(
+        "tree {}\nparent {p1}\nparent {p2}\nauthor x\n\nparent {}\n",
+        "d".repeat(40),
+        "e".repeat(40)
+    );
+    let answer = format!("{id} commit {}\n{content}\nrest", content.len());
+    let (parents, rest) = parse_commit_parents(answer.as_bytes(), &id, 40).unwrap();
+    assert_eq!(parents, [p1.clone(), p2]);
+    assert_eq!(rest, b"rest");
+
+    let root = format!("tree {}\nauthor x\n\nmsg\n", "d".repeat(40));
+    let answer = format!("{id} commit {}\n{root}\n", root.len());
+    assert_eq!(
+        parse_commit_parents(answer.as_bytes(), &id, 40),
+        Some((vec![], &b""[..]))
+    );
+
+    for bad in [
+        format!("{p1} commit {}\n{content}\n", content.len()),
+        format!("{id} blob {}\n{content}\n", content.len()),
+        format!("{id} commit {}\n{content}", content.len() + 5),
+        format!("{id} missing\n"),
+    ] {
+        assert_eq!(
+            parse_commit_parents(bad.as_bytes(), &id, 40),
+            None,
+            "{bad:?}"
+        );
+    }
+    // A parent line that isn't a lowercase id of the right length.
+    for parent in ["B".repeat(40), "b".repeat(39), "b".repeat(64)] {
+        let content = format!("tree {}\nparent {parent}\n\nmsg\n", "d".repeat(40));
+        let bad = format!("{id} commit {}\n{content}\n", content.len());
+        assert_eq!(
+            parse_commit_parents(bad.as_bytes(), &id, 40),
+            None,
+            "{bad:?}"
+        );
+    }
+    assert_eq!(parse_commit_parents(b"", &id, 40), None, "no answer");
 }
 
 /// Git reads `skip` as a signed 32-bit number: the largest one gives an
