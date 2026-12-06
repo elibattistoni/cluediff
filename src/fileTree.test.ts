@@ -13,7 +13,11 @@ import {
   firstFile,
   folderIdsOf,
   foldersToList,
+  ID_TOO_LONG,
   listingPending,
+  MAX_FOLDERS_PER_CALL,
+  MAX_ID_BYTES_PER_CALL,
+  nextBatch,
   retryListing,
   startListing,
   toggleClosed,
@@ -500,5 +504,30 @@ describe("startListing and finishListing", () => {
       listings: [listing("big"), listing("small", true)],
     });
     expect(statuses(listed)).toEqual([one, "big:ok"]);
+  });
+});
+
+describe("nextBatch", () => {
+  const ids = (...list: string[]) => list as FolderId[];
+
+  it("takes folders in order, at most the backend's number per call", () => {
+    const many = Array.from({ length: MAX_FOLDERS_PER_CALL + 2 }, (_, i) => `f${i}` as FolderId);
+    const { batch, tooLong } = nextBatch(many);
+    expect(batch).toEqual(many.slice(0, MAX_FOLDERS_PER_CALL));
+    expect(tooLong).toEqual([]);
+  });
+
+  it("stops before the ids pass the backend's bytes, counted in UTF-8", () => {
+    const third = "a".repeat(MAX_ID_BYTES_PER_CALL / 3);
+    expect(nextBatch(ids("", `x${third}`, `y${third}`, `z${third}`)).batch).toEqual(ids("", `x${third}`, `y${third}`));
+    // "é" is two bytes: two of these pass the limit together.
+    const accents = "é".repeat(MAX_ID_BYTES_PER_CALL / 4 + 1);
+    expect(nextBatch(ids(`a${accents}`, `b${accents}`)).batch).toEqual(ids(`a${accents}`));
+  });
+
+  it("sets aside a folder whose id alone is too long, and lists the others", () => {
+    const huge = "a".repeat(MAX_ID_BYTES_PER_CALL + 1);
+    expect(nextBatch(ids("", huge, "src"))).toEqual({ batch: ids("", "src"), tooLong: ids(huge) });
+    expect(ID_TOO_LONG).toContain("too long");
   });
 });

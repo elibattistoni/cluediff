@@ -119,6 +119,36 @@ export function retryListing(listed: Listed, id: FolderId): Listed {
   return { comparison: listed.comparison, folders };
 }
 
+/** Most folders one call of `folderEntries` may ask for (the backend's limit). */
+export const MAX_FOLDERS_PER_CALL = 500;
+/** Most bytes of folder ids one call may ask with, in UTF-8 (the backend's limit). */
+export const MAX_ID_BYTES_PER_CALL = 1024 * 1024;
+/** The error of a folder whose id alone passes `MAX_ID_BYTES_PER_CALL`: never asked for. */
+export const ID_TOO_LONG = "This folder's path is too long to list.";
+
+/**
+ * The folders of the next call of `folderEntries`, in order, within the
+ * backend's limits on folders and id bytes, so a call is never refused as a
+ * whole; and the folders whose id alone is too long, never asked for.
+ */
+export function nextBatch(ids: readonly FolderId[]): { batch: FolderId[]; tooLong: FolderId[] } {
+  const encoder = new TextEncoder();
+  const batch: FolderId[] = [];
+  const tooLong: FolderId[] = [];
+  let bytes = 0;
+  let full = false;
+  for (const id of ids) {
+    const size = encoder.encode(id).length;
+    if (size > MAX_ID_BYTES_PER_CALL) tooLong.push(id);
+    else if (full || batch.length === MAX_FOLDERS_PER_CALL || bytes + size > MAX_ID_BYTES_PER_CALL) full = true;
+    else {
+      batch.push(id);
+      bytes += size;
+    }
+  }
+  return { batch, tooLong };
+}
+
 /** What a call of `folderEntries` for the folders `ids` answered: their listings, or an error for all of them. */
 export type ListingAnswer = { ids: readonly FolderId[] } & ({ listings: readonly FolderListing[] } | { error: string });
 

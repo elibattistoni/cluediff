@@ -41,7 +41,9 @@ import {
   finishListing,
   firstFile,
   foldersToList,
+  ID_TOO_LONG,
   listingPending,
+  nextBatch,
   retryListing,
   startListing,
   toggleClosed,
@@ -199,15 +201,18 @@ function App() {
   const selectFile = useCallback((id: string) => setChosenFile(id), []);
 
   // Under "All": lists the top and each open folder not asked for yet, in
-  // one call (the backend takes at most 500 folders at once), one call at a
+  // one call within the backend's limits (see `nextBatch`), one call at a
   // time: the next goes when the answer comes.
   useEffect(() => {
     if (!listings || comparison === null || listingPending(listings)) return;
-    const wanted = foldersToList(rows)
-      .filter((id) => !listings.has(id))
-      .slice(0, MAX_FOLDERS_PER_CALL);
-    if (wanted.length === 0) return;
+    const { batch: wanted, tooLong } = nextBatch(foldersToList(rows).filter((id) => !listings.has(id)));
     const finish = (answer: ListingAnswer) => setListed((before) => finishListing(before, comparison, answer));
+    if (tooLong.length > 0) {
+      setListed((before) =>
+        finishListing(startListing(before, comparison, tooLong), comparison, { ids: tooLong, error: ID_TOO_LONG }),
+      );
+    }
+    if (wanted.length === 0) return;
     setListed((before) => startListing(before, comparison, wanted));
     backend.folderEntries(comparison, wanted).then(
       (listings) => finish({ ids: wanted, listings }),
@@ -688,8 +693,6 @@ function gitSplit(path: string): { name: string; dir: string } {
 const NO_FILES: ChangedFile[] = [];
 /** No folder listed yet (a new comparison under "All"); keeps its identity, like `NO_FILES`. */
 const NO_LISTINGS: ReadonlyMap<FolderId, FolderState> = new Map();
-/** The most folders one `folderEntries` call may ask for. */
-const MAX_FOLDERS_PER_CALL = 500;
 
 /** The Files tab's "Changed | All" switch. */
 const FILES_SHOWN = [
