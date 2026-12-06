@@ -199,6 +199,43 @@ folder handles. Check: run three or five comparisons at once of a worktree 64 fo
 deep under `ulimit -S -n 256`; without the raise 4 of 12 and 13 of 20 failed, with it
 none.
 
+### Line counts
+
+The Files tree shows `+added −removed` next to each changed file (T181). The page asks for
+them after the list is shown, 25 files at a time, for the first 300 files of the list
+(`src/lineCounts.ts`), so the list never waits. Each file costs about 7 git calls: the
+preview's reads (size, content, and a hash check of the content against its object id, per
+side) and `git diff --no-index --numstat` on two private copies of the content. A file that
+is binary, too large (over 5 MiB) or unreadable has no counts.
+
+`line_counts_cost` (in `src-tauri/src/git/tests.rs`, ignored by default) times it:
+
+```sh
+cd src-tauri
+CLUEDIFF_BENCH_REPO=<worktree> cargo test --release --lib -- --ignored --nocapture line_counts_cost
+```
+
+On `rust-lang/rust` (`git clone --depth 100`), `HEAD~50` vs `HEAD` (2,264 changed files),
+Apple M3, git 2.54, 6 Dec 2026:
+
+| | Time |
+| --- | --- |
+| The comparison, as before (no counts) | 0.44 to 0.65 s |
+| Counts of the first 25 files (the page's first call) | 3.0 s |
+| Counts of the first 300 files, 12 calls | 29 s |
+| Per file | 0.1 to 0.13 s |
+
+Counting every file this way would have taken 228 s for 2,000 (a first try: 200 files per
+call, 25 s per call), too long for a background job: hence the limit of 300. Cost per file
+is git processes starting, not counting: doing the hash check inside the app instead of
+in a git call would save 2 of the 7 (not tried). The 60 s
+request limit holds: a call of 25 files took about 3 s, and the backend allows at most 200
+per call (25 s at this speed).
+
+Counts match `git diff --numstat` (tested, including CRLF, empty files, a missing final
+newline and renames), but without `.gitattributes`, filters or textconv, like the rest of
+the content (a file the repository marks `-diff` still counts).
+
 ## Architecture
 
 ```
@@ -206,6 +243,7 @@ src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
   scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
+  lineCounts.ts       "+/−" counts per changed file: asks for them after the list (and the demo's line diff)
   fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
   HistoryPanel.tsx    History tab: its branch picker and the commit list, 200 commits a page
   history.ts          History tab: what a commit compares, picker options, pages, dates (no React; tested)
@@ -812,6 +850,8 @@ The git core is a prototype:
   Ignored names are labels only, so two of them with matching labels share one row too,
   and an ignored name whose label matches a changed file's isn't shown. Under "All" such
   a shared folder row lists only the first folder's contents.
+- Line counts in the Files tab are shown for the first 300 changed files only (see "Line
+  counts"); a file past that, a binary or a too large file shows none.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,
