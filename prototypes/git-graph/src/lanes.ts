@@ -92,8 +92,8 @@ export class LaneLayout {
   private readonly cutAfter: number;
   private readonly maxLanes: number;
   private nextColor = 0;
-  /** Every commit laid out, to notice a parent that came before its child. */
-  private seen = new Set<string>();
+  /** The row of every commit laid out; also tells a parent that came before its child. */
+  private index = new Map<string, number>();
   private firstId: string | undefined;
   private lastId: string | undefined;
 
@@ -109,6 +109,12 @@ export class LaneLayout {
       this.firstId ??= commits[0].id;
       this.lastId = commits[commits.length - 1].id;
     }
+  }
+
+  /** The row of a commit, if it was laid out. */
+  rowOf(id: string): GraphRow | undefined {
+    const at = this.index.get(id);
+    return at === undefined ? undefined : this.rows[at];
   }
 
   /**
@@ -165,7 +171,7 @@ export class LaneLayout {
     const parents = commit.shallow ? [] : commit.parents;
     for (let k = 0; k < parents.length; k++) {
       const parent = parents[k];
-      if (this.seen.has(parent)) {
+      if (this.index.has(parent)) {
         parentAbove = true;
         continue;
       }
@@ -193,7 +199,7 @@ export class LaneLayout {
     colors.length = lanes.length;
     since.length = lanes.length;
 
-    this.seen.add(commit.id);
+    this.index.set(commit.id, row);
     if (parentAbove) this.parentsAbove++;
     if (width > this.maxWidth) this.maxWidth = width;
     return {

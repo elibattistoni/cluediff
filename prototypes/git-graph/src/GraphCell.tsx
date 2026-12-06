@@ -1,0 +1,80 @@
+import type { GraphRow } from "./lanes";
+
+/** The width of one lane, in px. */
+export const LANE_WIDTH = 14;
+/** How many lane colours the stylesheet has (proto.css: `.graph-line-0` …). */
+export const LANE_COLORS = 8;
+
+/** The radius of the corner where a line bends into another lane. */
+const BEND = 7;
+
+/**
+ * The graph of one row: an SVG as tall as the row, with the lines that
+ * cross it and the commit's dot. Rows are drawn one by one, as the virtual
+ * list shows them: a line meets its next piece at the row's edge, at the
+ * same x. No inline styles and no `<style>` tag, so the app's content
+ * security policy (`default-src 'self'`) allows it.
+ *
+ * `lanes` is the width of the graph column, in lanes; a row that uses more
+ * is cut at the edge.
+ */
+export function GraphCell({ row, lanes, height }: { row: GraphRow; lanes: number; height: number }) {
+  const mid = height / 2;
+  const x = (lane: number) => lane * LANE_WIDTH + LANE_WIDTH / 2;
+  const dot = x(row.lane);
+  // One path per colour, however many lines the row has.
+  const paths: string[] = Array.from({ length: LANE_COLORS }, () => "");
+  const draw = (color: number, d: string) => {
+    paths[color % LANE_COLORS] += d;
+  };
+
+  for (let k = 0; k < row.through.length; k += 2) {
+    draw(row.through[k + 1], `M${x(row.through[k])} 0V${height}`);
+  }
+  let fromAbove = false;
+  for (let k = 0; k < row.joins.length; k += 2) {
+    const from = x(row.joins[k]);
+    if (from === dot) {
+      fromAbove = true;
+      draw(row.joins[k + 1], `M${from} 0V${mid}`);
+    } else {
+      // Down the lane, then a rounded corner and along the row to the dot.
+      const toward = dot > from ? BEND : -BEND;
+      draw(row.joins[k + 1], `M${from} 0V${mid - BEND}Q${from} ${mid} ${from + toward} ${mid}H${dot}`);
+    }
+  }
+  for (let k = 0; k < row.forks.length; k += 2) {
+    const to = x(row.forks[k]);
+    if (to === dot) {
+      draw(row.forks[k + 1], `M${to} ${mid}V${height}`);
+    } else {
+      // Along the row from the dot, then a rounded corner and down the lane.
+      const toward = to > dot ? BEND : -BEND;
+      draw(row.forks[k + 1], `M${dot} ${mid}H${to - toward}Q${to} ${mid} ${to} ${mid + BEND}V${height}`);
+    }
+  }
+  // A cut line stops above the middle, with a small arrowhead pointing down.
+  for (let k = 0; k < row.cuts.length; k += 2) {
+    const at = x(row.cuts[k]);
+    draw(row.cuts[k + 1], `M${at} 0V${mid - 6}M${at - 3} ${mid - 10}L${at} ${mid - 6}L${at + 3} ${mid - 10}`);
+  }
+  // The commit a cut line led to: a short stub with an arrowhead pointing up.
+  if (row.resumes) {
+    const at = fromAbove ? dot + 5 : dot;
+    draw(row.color, `M${at} ${mid - 6}V${mid - 15}M${at - 3} ${mid - 11}L${at} ${mid - 15}L${at + 3} ${mid - 11}`);
+  }
+
+  const merge = row.forks.length > 2;
+  const dotColor = row.color % LANE_COLORS;
+  return (
+    <svg className="graph-cell" width={lanes * LANE_WIDTH} height={height} aria-hidden="true">
+      {paths.map((d, color) => (d ? <path key={color} className={`graph-line graph-line-${color}`} d={d} /> : null))}
+      <circle
+        className={`graph-dot graph-dot-${dotColor}${merge ? " merge" : ""}${row.parentAbove ? " odd" : ""}`}
+        cx={dot}
+        cy={mid}
+        r={merge ? 3.5 : 4}
+      />
+    </svg>
+  );
+}
