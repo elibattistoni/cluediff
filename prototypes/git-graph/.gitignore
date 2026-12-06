@@ -2,3 +2,4 @@
 public/data/
 node_modules/
 dist/
+dist-size/
