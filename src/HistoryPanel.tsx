@@ -9,8 +9,8 @@ import {
   addPage,
   fullDate,
   nextPage,
+  keepsLaterPages,
   relativeDate,
-  samePage,
 } from "./history";
 import {
   BranchIcon,
@@ -24,8 +24,10 @@ import {
 import { wantsMore } from "./ui/virtualListState";
 import { useAsync } from "./useAsync";
 
-/** Later pages of one first page: they go when the first page loads again. */
+/** Later pages of one first page of one branch: they go when the first page loads again. */
 interface LaterPages {
+  repo: RepoId;
+  rev: string;
   /** The first page they follow. */
   base: Commit[];
   pages: CommitPages;
@@ -76,8 +78,11 @@ export function HistoryPanel({
   const firstPage = first.status === "ok" ? first.data : null;
   const [later, setLater] = useState<LaterPages | null>(null);
   // A Refresh that finds the same first page keeps the later ones, so the
-  // list doesn't jump back to 200 rows.
-  const current = later && firstPage && samePage(later.base, firstPage) ? later : null;
+  // list doesn't jump back to 200 rows (see `keepsLaterPages`).
+  const current =
+    later && firstPage && revKey && keepsLaterPages({ ...later, commits: later.pages.commits }, repo, revKey, firstPage)
+      ? later
+      : null;
   const pages = useMemo(
     () =>
       current?.pages ??
@@ -89,16 +94,18 @@ export function HistoryPanel({
 
   /** Asks for the next page; after an error, only when `retry` (the "Try again" button). */
   const loadMore = (retry = false) => {
-    if (!pages || !firstPage || !pages.more || current?.loading) return;
+    if (!pages || !firstPage || !revKey || !pages.more || current?.loading) return;
     if (current?.error && !retry) return;
     const base = current?.base ?? firstPage;
     const { rev: from, skip } = nextPage(pages);
-    const same = (before: LaterPages | null) => before?.base === base && before.pages === pages;
-    setLater({ base, pages, loading: true, error: null });
+    // Only the answer to this very request, for this repository and branch, is kept.
+    const same = (before: LaterPages | null) =>
+      before?.repo === repo && before.rev === revKey && before.base === base && before.pages === pages;
+    setLater({ repo, rev: revKey, base, pages, loading: true, error: null });
     backend.listCommits(repo, from, { skip, limit: HISTORY_PAGE }).then(
       (page) =>
         setLater((before) =>
-          same(before) ? { base, pages: addPage(pages, page), loading: false, error: null } : before,
+          same(before) && before ? { ...before, pages: addPage(pages, page), loading: false, error: null } : before,
         ),
       (error: unknown) =>
         setLater((before) =>

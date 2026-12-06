@@ -9,6 +9,7 @@ import {
   commitSides,
   fullDate,
   historyRevs,
+  keepsLaterPages,
   nextPage,
   relativeDate,
   samePage,
@@ -135,6 +136,32 @@ describe("samePage", () => {
     expect(samePage(page, [commit("a"), commit("b")])).toBe(true);
     expect(samePage(page, [commit("b"), commit("a")])).toBe(false);
     expect(samePage(page, [commit("c"), commit("a"), commit("b")])).toBe(false);
+  });
+});
+
+describe("keepsLaterPages", () => {
+  const first = [commit("a"), commit("b")];
+  const kept = { repo: "repo-1", rev: "refs/heads/main", base: first, commits: [...first, commit("c")] };
+
+  it("keeps them for the same repository, branch and first page", () => {
+    expect(keepsLaterPages(kept, "repo-1", "refs/heads/main", first)).toBe(true);
+    // A Refresh that found the same commits.
+    expect(keepsLaterPages(kept, "repo-1", "refs/heads/main", [commit("a"), commit("b")])).toBe(true);
+  });
+
+  it("drops them for another repository or branch, even with the same first page", () => {
+    expect(keepsLaterPages(kept, "repo-2", "refs/heads/main", first)).toBe(false);
+    expect(keepsLaterPages(kept, "repo-1", "refs/heads/feat", first)).toBe(false);
+  });
+
+  it("drops them when the first page changed", () => {
+    expect(keepsLaterPages(kept, "repo-1", "refs/heads/main", [commit("n"), commit("a")])).toBe(false);
+  });
+
+  it("drops them after a Refresh of a shallow clone, where more history may have come", () => {
+    const shallow = { ...kept, commits: [...first, { ...commit("c"), shallow: true }] };
+    expect(keepsLaterPages(shallow, "repo-1", "refs/heads/main", first)).toBe(true);
+    expect(keepsLaterPages(shallow, "repo-1", "refs/heads/main", [commit("a"), commit("b")])).toBe(false);
   });
 });
 

@@ -141,6 +141,29 @@ export function samePage(a: readonly Commit[], b: readonly Commit[]): boolean {
   return a.length === b.length && a.every((c, i) => c.id === b[i].id);
 }
 
+/** Later pages, with what they were listed for. */
+export interface KeptPages {
+  repo: string;
+  rev: string;
+  /** The first page they follow, as it was loaded. */
+  base: readonly Commit[];
+  /** All the commits listed: the first page and the later ones. */
+  commits: readonly Commit[];
+}
+
+/**
+ * Whether later pages still follow `firstPage` of `rev` in `repo`: the same
+ * repository and branch, and the same first page (a Refresh that found
+ * nothing new). Not after a Refresh of a shallow clone (a listed commit is
+ * `shallow`): fetching more history there changes what comes after, though
+ * the first page stays the same (Codex review of PR #50).
+ */
+export function keepsLaterPages(kept: KeptPages, repo: string, rev: string, firstPage: readonly Commit[]): boolean {
+  if (kept.repo !== repo || kept.rev !== rev) return false;
+  if (kept.base === firstPage) return true;
+  return samePage(kept.base, firstPage) && !kept.commits.some((c) => c.shallow);
+}
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
