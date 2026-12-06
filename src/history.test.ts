@@ -11,6 +11,7 @@ import {
   historyRevs,
   keepsLaterPages,
   nextPage,
+  shownOption,
   tailMatches,
   tailRequest,
   relativeDate,
@@ -72,6 +73,24 @@ describe("backLabel", () => {
       "Back to main → agent/fix-login · cluediff-agent",
     );
     expect(backLabel(undefined, side("main"))).toBe("Back to — → main");
+  });
+});
+
+describe("shownOption", () => {
+  const side = (key: string) => ({ key, label: key, group: "Local branches" as const, side: { kind: "empty" as const }, tags: [] });
+  const options = [side("main"), side("topic")];
+  const picked = { ...side("rev:abc"), group: "Commits" as const };
+
+  it("shows the chosen option, a clicked commit's included", () => {
+    expect(shownOption("topic", null, options, "main")?.key).toBe("topic");
+    expect(shownOption("rev:abc", picked, options, "main")?.key).toBe("rev:abc");
+  });
+
+  it("falls back to the default when the choice is gone", () => {
+    // "topic" deleted, then Refresh: "Back to …" names main, as the click restores it.
+    expect(shownOption("topic", null, [side("main")], "main")?.key).toBe("main");
+    expect(shownOption(null, null, options, "main")?.key).toBe("main");
+    expect(shownOption("gone", null, options, null)).toBeUndefined();
   });
 });
 

@@ -30,7 +30,7 @@ import {
   visibleText,
 } from "./compare";
 import { DiffView, FileView } from "./DiffView";
-import { backLabel, commitOptions, historyRevs } from "./history";
+import { backLabel, commitOptions, historyRevs, shownOption } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
 import {
   type FolderNode,
@@ -206,8 +206,8 @@ function App() {
   // A clicked commit (or its parent) heads its side's dropdown, in a "Commits" group.
   const optionsA = commitA ? [commitA, ...options] : options;
   const optionsB = commitB ? [commitB, ...options] : options;
-  const optionA = optionsA.find((o) => o.key === chosenA) ?? options.find((o) => o.key === defaults.a);
-  const optionB = optionsB.find((o) => o.key === chosenB) ?? options.find((o) => o.key === defaults.b);
+  const optionA = shownOption(chosenA, commitA, options, defaults.a);
+  const optionB = shownOption(chosenB, commitB, options, defaults.b);
   const a = optionA?.side;
   const b = optionB?.side;
 
@@ -309,7 +309,6 @@ function App() {
     commitA,
     commitB,
     pickedCommit,
-    label: backLabel(optionA, optionB),
   };
   const currentRef = useRef(current);
   currentRef.current = current;
@@ -332,6 +331,13 @@ function App() {
     if (key !== commitB?.key) setCommitB(null);
     setBack(null);
   };
+  // Named from the options as they are now: what the click restores.
+  const backText =
+    back &&
+    backLabel(
+      shownOption(back.chosenA, back.commitA, options, defaults.a),
+      shownOption(back.chosenB, back.commitB, options, defaults.b),
+    );
   const goBack = () => {
     if (!back) return;
     setChosenA(back.chosenA);
@@ -477,10 +483,10 @@ function App() {
                     />
                   )}
                 </h2>
-                {back && (
+                {back && backText && (
                   <div className="back-row">
-                    <Button icon={<BackIcon />} title={back.label} onClick={goBack}>
-                      <span className="back-label">{back.label}</span>
+                    <Button icon={<BackIcon />} title={backText} onClick={goBack}>
+                      <span className="back-label">{backText}</span>
                     </Button>
                   </div>
                 )}
@@ -911,8 +917,6 @@ interface BackTo {
   commitA: SideOption | null;
   commitB: SideOption | null;
   pickedCommit: Commit | null;
-  /** "Back to main → agent/fix-login". */
-  label: string;
 }
 
 /** The left panel's views (Elisa's choice: icons only, the name in a tooltip). */

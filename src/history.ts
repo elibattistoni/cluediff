@@ -59,6 +59,22 @@ export function commitOptions(
 }
 
 /**
+ * The option a side's dropdown shows: the one chosen (a clicked commit's
+ * option included), else the default. Also what "Back to …" names, so its
+ * label is what the click restores, even after a Refresh removed the saved
+ * branch (Codex review of PR #50, round 2).
+ */
+export function shownOption(
+  chosen: string | null,
+  commit: SideOption | null,
+  options: readonly SideOption[],
+  defaultKey: string | null,
+): SideOption | undefined {
+  const offered = commit ? [commit, ...options] : options;
+  return offered.find((o) => o.key === chosen) ?? options.find((o) => o.key === defaultKey);
+}
+
+/**
  * The text of the button that brings back the A/B pair a History click
  * replaced: "Back to main → agent/fix-login". A side that had no choice
  * yet reads "—".
