@@ -20,6 +20,7 @@
 //!
 //! [`Trees`]: super::Trees
 
+use super::runner::MAX_OUTPUT;
 use super::{
     Blob, ChangeKind, ChangedFile, Comparison, FileContent, Request, escape, file_id, is_oid,
     label, request, snapshot_gone, split_nul, submodule_commit,
@@ -34,10 +35,17 @@ pub const MAX_FOLDER_ENTRIES: usize = 10_000;
 /// Most entries one call returns, all its folders together: the folders
 /// past it are cut short too (or come back empty and cut short).
 pub const MAX_ENTRIES_PER_CALL: usize = 50_000;
-/// Most bytes of ids and labels one call returns, all its folders
-/// together: a deep folder's paths are long, and each entry carries its
-/// whole path twice.
+/// Most bytes of JSON one call returns, all its folders together (see
+/// [`json_len`]): a deep folder's paths are long, and each entry carries
+/// its whole path twice.
 pub const MAX_BYTES_PER_CALL: usize = 16 * 1024 * 1024;
+/// Most bytes of folder ids one call may ask with.
+pub const MAX_ID_BYTES_PER_CALL: usize = 1024 * 1024;
+/// Most bytes of tree objects one `git cat-file --batch` reads, well under
+/// the runner's limit on git's answer: a call reads its folders in groups
+/// up to this, and only while it can still return entries. A folder whose
+/// tree alone is larger is cut short, unlisted.
+pub const MAX_TREE_BYTES_PER_READ: usize = 32 * 1024 * 1024;
 /// Most folders one call may ask for.
 pub const MAX_FOLDERS_PER_CALL: usize = 500;
 /// Tree records read between two checks of the request's deadline.
@@ -118,8 +126,12 @@ pub(crate) struct Limits {
     pub per_folder: usize,
     /// Entries of all its folders together.
     pub per_call: usize,
-    /// Bytes of ids and labels of all its folders together.
+    /// Bytes of JSON of all its folders together.
     pub bytes: usize,
+    /// Bytes of the folder ids asked for.
+    pub id_bytes: usize,
+    /// Bytes of tree objects one read of git's takes.
+    pub read: usize,
 }
 
 impl Default for Limits {
@@ -129,6 +141,8 @@ impl Default for Limits {
             per_folder: MAX_FOLDER_ENTRIES,
             per_call: MAX_ENTRIES_PER_CALL,
             bytes: MAX_BYTES_PER_CALL,
+            id_bytes: MAX_ID_BYTES_PER_CALL,
+            read: MAX_TREE_BYTES_PER_READ,
         }
     }
 }
@@ -195,6 +209,13 @@ impl Comparison {
                 limits.folders
             ));
         }
+        let id_bytes: usize = ids.iter().map(String::len).sum();
+        if id_bytes > limits.id_bytes {
+            return Err(format!(
+                "asked with {id_bytes} bytes of folder ids at once; at most {}",
+                limits.id_bytes
+            ));
+        }
         self.trees.keep()?;
         self.b.keep_snapshot()?;
         // A git error may come from a temporary folder removed meanwhile:
@@ -207,12 +228,17 @@ impl Comparison {
             .map(|id| path_of_id(id).and_then(|path| folders.trees.get(&path)))
             .collect();
         let oids: Vec<&str> = found.iter().flatten().map(|oid| oid.as_str()).collect();
-        let batch = self.read_trees(&oids).map_err(explain)?;
+        let sizes = self.tree_sizes(&oids).map_err(explain)?;
+        // The trees read so far: a group of `oids`, from the one at `start`.
+        let mut batch: Option<(usize, TreeBatch)> = None;
         let changed = self.changed_in_b();
         // What the call can still return, and whether a folder already
         // used some of it (then one that doesn't fit waits for a later call).
+        // Every listing's own JSON (its folder's id echoed) comes first.
         let mut entries_left = limits.per_call;
-        let mut bytes_left = limits.bytes;
+        let mut bytes_left = limits
+            .bytes
+            .saturating_sub(ids.iter().map(|id| LISTING_JSON + json_len(id)).sum());
         let mut used = false;
         let mut full = false;
         let mut next_tree = 0;
@@ -229,16 +255,42 @@ impl Comparison {
                 listings.push(listing);
                 continue;
             }
-            // `read_trees` answers each id it was given, in order.
-            let records = batch
-                .tree(next_tree)
-                .ok_or("git cat-file answered too few trees")?;
+            let k = next_tree;
             next_tree += 1;
             if full {
                 listing.later = true;
                 listings.push(listing);
                 continue;
             }
+            if sizes[k] > limits.read {
+                listing.cut_short = true;
+                listings.push(listing);
+                continue;
+            }
+            if !batch
+                .as_ref()
+                .is_some_and(|(start, b)| k < start + b.trees.len())
+            {
+                // The next group: the trees from this one while they fit
+                // one read together.
+                let mut end = k;
+                let mut total = 0;
+                while end < oids.len() && total + sizes[end] <= limits.read {
+                    total += sizes[end];
+                    end += 1;
+                }
+                let read = self
+                    .read_trees(&oids[k..end], limits.read)
+                    .map_err(explain)?;
+                batch = Some((k, read));
+            }
+            let Some((start, trees)) = &batch else {
+                unreachable!("read above");
+            };
+            // `read_trees` answers each id it was given, in order.
+            let records = trees
+                .tree(k - start)
+                .ok_or("git cat-file answered too few trees")?;
             let dir = path_of_id(id).unwrap_or_default();
             let mut bytes = 0;
             let mut call_limit = false;
@@ -303,7 +355,9 @@ impl Comparison {
         let explain_trees = |e| self.explain_trees(e);
         let folders = self.folders().map_err(explain_trees)?;
         let tree = folders.trees.get(dir).ok_or_else(refused)?;
-        let batch = self.read_trees(&[tree]).map_err(explain_trees)?;
+        let batch = self
+            .read_trees(&[tree], MAX_OUTPUT)
+            .map_err(explain_trees)?;
         let mut record = None;
         for (n, found) in batch.tree(0).into_iter().flatten().enumerate() {
             if n % CHECK_EVERY == 0 {
@@ -406,7 +460,9 @@ impl Comparison {
 
     /// The trees `oids`, in order, read from the kept trees (see
     /// [`Trees`](super::Trees)) in one `git cat-file --batch`.
-    fn read_trees(&self, oids: &[&str]) -> Result<TreeBatch, String> {
+    /// `read` is the trees' size together, at most; git's answer adds a
+    /// line per tree.
+    fn read_trees(&self, oids: &[&str], read: usize) -> Result<TreeBatch, String> {
         let hash_len = oids.first().map_or(20, |oid| oid.len() / 2);
         if oids.is_empty() {
             return Ok(TreeBatch {
@@ -418,12 +474,18 @@ impl Comparison {
         if let Some(bad) = oids.iter().find(|oid| !is_oid(oid)) {
             return Err(format!("unexpected tree id: {bad:?}"));
         }
+        #[cfg(test)]
+        TREE_READS.with(|reads| reads.set(reads.get() + 1));
         let input: String = oids.iter().map(|oid| format!("{oid}\n")).collect();
         let out = self
             .trees
             .git(self.alternates.as_ref())
             .args(["cat-file", "--batch"])
             .stdin(input.into_bytes())
+            .max_output(
+                read.saturating_add(TREE_HEADER * oids.len())
+                    .min(MAX_OUTPUT),
+            )
             .run()?;
         let mut rest = out.as_slice();
         let mut trees = Vec::with_capacity(oids.len());
@@ -443,6 +505,44 @@ impl Comparison {
         })
     }
 
+    /// The sizes of the trees `oids`, in order, from the kept trees (see
+    /// [`read_trees`](Self::read_trees)) in one `git cat-file --batch-check`.
+    fn tree_sizes(&self, oids: &[&str]) -> Result<Vec<usize>, String> {
+        if oids.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Some(bad) = oids.iter().find(|oid| !is_oid(oid)) {
+            return Err(format!("unexpected tree id: {bad:?}"));
+        }
+        let input: String = oids.iter().map(|oid| format!("{oid}\n")).collect();
+        let out = self
+            .trees
+            .git(self.alternates.as_ref())
+            .args(["cat-file", "--batch-check"])
+            .stdin(input.into_bytes())
+            .max_output(TREE_HEADER * oids.len())
+            .run()?;
+        let lines: Vec<&[u8]> = out
+            .strip_suffix(b"\n")
+            .unwrap_or(&out)
+            .split(|b| *b == b'\n')
+            .collect();
+        if lines.len() != oids.len() {
+            return Err("git cat-file answered another number of trees".to_owned());
+        }
+        oids.iter()
+            .zip(lines)
+            .map(|(oid, line)| {
+                let bad = || format!("unexpected git cat-file output for tree {oid}");
+                let line = std::str::from_utf8(line).map_err(|_| bad())?;
+                match line.split(' ').collect::<Vec<_>>()[..] {
+                    [found, "tree", size] if found == *oid => size.parse().map_err(|_| bad()),
+                    _ => Err(bad()),
+                }
+            })
+            .collect()
+    }
+
     /// [`explain`](Self::explain) for an error reading the kept trees,
     /// which every comparison has: one removed in part (cleanup removes a
     /// folder file by file) makes git miss an object.
@@ -459,9 +559,39 @@ impl Comparison {
     }
 }
 
-/// The bytes an entry adds to a listing: its id and its label.
-fn entry_bytes(path: &[u8]) -> usize {
-    file_id(None, path).len() + label(path).len()
+#[cfg(test)]
+thread_local! {
+    /// Tests: how many reads of trees (`git cat-file --batch`) were made on
+    /// this thread.
+    pub(crate) static TREE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Bytes of git's line before a tree's content (`<oid> tree <size>`), at
+/// most.
+const TREE_HEADER: usize = 128;
+/// Bytes of a listing's JSON besides its folder's id and its entries, at
+/// most: `{"folder":"","entries":[],"cutShort":false,"missing":false,"later":false},`.
+const LISTING_JSON: usize = 96;
+/// Bytes of an entry's JSON besides its id and label, at most:
+/// `{"kind":"submodule","id":"","path":""},`.
+const ENTRY_JSON: usize = 48;
+
+/// The bytes an entry adds to a listing's JSON: its id, its label and the
+/// rest.
+pub(crate) fn entry_bytes(path: &[u8]) -> usize {
+    ENTRY_JSON + json_len(&file_id(None, path)) + json_len(&label(path))
+}
+
+/// Bytes of `text` as a JSON string's content, at most: `"` and `\\` take
+/// two, a control character up to six (`\u0001`).
+pub(crate) fn json_len(text: &str) -> usize {
+    text.bytes()
+        .map(|b| match b {
+            b'"' | b'\\' => 2,
+            0..=0x1f => 6,
+            _ => 1,
+        })
+        .sum()
 }
 
 /// The path that a page id names (see [`ChangedFile::id`]): `None` unless
@@ -640,6 +770,31 @@ mod tests {
             let renamed = file_id(Some(b"old/name"), path);
             assert_eq!(renamed.split_once('\0').unwrap().1, id);
         }
+    }
+
+    /// The JSON bytes a listing counts are at least what it takes.
+    #[test]
+    fn counts_at_least_a_listings_json() {
+        let path = b"dir\x01\"\\/x\xFFy";
+        let entry = FolderEntry {
+            kind: EntryKind::Submodule,
+            path: path.to_vec(),
+        };
+        let one = serde_json::to_string(&entry).unwrap();
+        assert!(one.len() < entry_bytes(path), "{one}");
+        let folder = file_id(None, b"dir\x01");
+        let listing = FolderListing {
+            folder: folder.clone(),
+            entries: Vec::new(),
+            cut_short: false,
+            missing: false,
+            later: false,
+        };
+        let empty = serde_json::to_string(&listing).unwrap();
+        assert!(
+            empty.len() < LISTING_JSON + json_len(&folder),
+            "{empty}"
+        );
     }
 
     #[test]

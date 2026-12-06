@@ -8170,7 +8170,7 @@ fn an_ignored_name_can_be_a_change_from_the_other_side() {
 
 // --- Browsing B's folders (T180, "All") -------------------------------------
 
-use super::browse::Limits;
+use super::browse::{Limits, TREE_READS, entry_bytes, json_len};
 
 /// Test shorthand: each entry of B's folder `dir` (UTF-8 path) as
 /// "<kind> <path>", sorted; `None` when B has no such folder.
@@ -8400,11 +8400,13 @@ fn a_browsed_listing_is_cut_short_at_its_limits() {
     let dir = browse_sample(&s);
     let c = compare(&s.repo, &rev("browse"), &wt(&dir)).unwrap();
     let ids = ["", "docs"].map(|d| file_id(None, d.as_bytes()));
-    let limits = |per_folder, per_call, bytes| Limits {
+    let big = Limits {
         folders: 2,
-        per_folder,
-        per_call,
-        bytes,
+        per_folder: 100,
+        per_call: 100,
+        bytes: usize::MAX,
+        id_bytes: usize::MAX,
+        read: usize::MAX,
     };
     let sizes = |ids: &[String], limits| {
         c.list_folders(ids, limits)
@@ -8413,55 +8415,92 @@ fn a_browsed_listing_is_cut_short_at_its_limits() {
             .map(|l| (l.entries.len(), l.cut_short, l.later))
             .collect::<Vec<_>>()
     };
-    let big = usize::MAX;
     // Git's order: `.gitignore` first.
-    let top = c.list_folders(&ids, limits(100, 100, big)).unwrap()[0]
-        .entries
-        .clone();
+    let top = c.list_folders(&ids, big).unwrap()[0].entries.clone();
     assert_eq!(label(&top[0].path), ".gitignore");
     assert_eq!(top.len(), 7);
     let all = [(7, false, false), (1, false, false)];
+    let per_folder = |per_folder| Limits { per_folder, ..big };
     assert_eq!(
-        sizes(&ids, limits(3, 100, big)),
+        sizes(&ids, per_folder(3)),
         [(3, true, false), (1, false, false)]
     );
-    assert_eq!(sizes(&ids, limits(7, 100, big)), all);
+    assert_eq!(sizes(&ids, per_folder(7)), all);
     // The call's entries: `docs` waits once the top used them up.
+    let per_call = |per_call| Limits { per_call, ..big };
     assert_eq!(
-        sizes(&ids, limits(100, 7, big)),
+        sizes(&ids, per_call(7)),
         [(7, false, false), (0, false, true)]
     );
     assert_eq!(
-        sizes(&ids, limits(100, 5, big)),
+        sizes(&ids, per_call(5)),
         [(5, true, false), (0, false, true)]
     );
-    // The call's bytes (each entry's id and label), the same way.
-    let bytes: usize = top
-        .iter()
-        .map(|e| file_id(None, &e.path).len() + label(&e.path).len())
-        .sum();
-    assert_eq!(sizes(&ids, limits(100, 100, bytes + 30)), all);
+    // The call's bytes of JSON: each listing's own (its echoed id) first,
+    // then each entry's, the same way.
+    let listings: usize = ids.iter().map(|id| 96 + json_len(id)).sum();
+    let top_bytes: usize = top.iter().map(|e| entry_bytes(&e.path)).sum();
+    let bytes = |bytes| Limits { bytes, ..big };
+    let docs = entry_bytes(b"docs/z.md");
+    assert_eq!(sizes(&ids, bytes(listings + top_bytes + docs)), all);
     assert_eq!(
-        sizes(&ids, limits(100, 100, bytes)),
+        sizes(&ids, bytes(listings + top_bytes)),
         [(7, false, false), (0, false, true)]
     );
     assert_eq!(
-        sizes(&ids, limits(100, 100, bytes - 1)),
+        sizes(&ids, bytes(listings + top_bytes - 1)),
         [(6, true, false), (0, false, true)]
     );
+    // A control character counts as JSON writes it.
+    assert_eq!(json_len("a\u{1}\"\\"), 1 + 6 + 2 + 2);
     // Asked first, `docs` fits, and the top waits.
     let reversed = [ids[1].clone(), ids[0].clone()];
     assert_eq!(
-        sizes(&reversed, limits(100, 3, big)),
+        sizes(&reversed, per_call(3)),
         [(1, false, false), (0, false, true)]
     );
+    // Trees are read in groups that fit one read of git's (whose answer
+    // is limited to about that much): a tree too large on its own is cut
+    // short, unlisted; the others are still listed.
+    let tree_size = |rev: &str| -> usize {
+        setup_git(&s.repo, &["cat-file", "-s", rev])
+            .parse()
+            .unwrap()
+    };
+    let (top_tree, docs_tree) = (tree_size("browse^{tree}"), tree_size("browse:docs"));
+    assert!(top_tree > docs_tree, "sanity: {top_tree} {docs_tree}");
+    let read = |read| Limits { read, ..big };
+    let reads = |limits| {
+        let before = TREE_READS.with(|r| r.get());
+        assert_eq!(sizes(&ids, limits), all);
+        TREE_READS.with(|r| r.get()) - before
+    };
+    assert_eq!(reads(big), 1);
+    assert_eq!(reads(read(top_tree + docs_tree)), 1);
+    assert_eq!(reads(read(top_tree)), 2);
+    assert_eq!(
+        sizes(&ids, read(top_tree - 1)),
+        [(0, true, false), (1, false, false)]
+    );
+    // Too many folders, or too many bytes of ids, at once: an error that
+    // doesn't repeat them.
+    let three = [ids[0].clone(), ids[1].clone(), ids[0].clone()];
+    let err = c.list_folders(&three, big).unwrap_err();
+    assert!(err.contains("at most 2"), "{err}");
+    let long = ["x".repeat(2_000)];
     let err = c
         .list_folders(
-            &[ids[0].clone(), ids[1].clone(), ids[0].clone()],
-            limits(100, 100, big),
+            &long,
+            Limits {
+                id_bytes: 1_000,
+                ..big
+            },
         )
         .unwrap_err();
-    assert!(err.contains("at most 2"), "{err}");
+    assert!(
+        err.contains("at most 1000") && !err.contains("xxx"),
+        "{err}"
+    );
 }
 
 /// Browsing marks the kept folders in use, and says plainly when they were
