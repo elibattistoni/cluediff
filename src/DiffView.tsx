@@ -30,6 +30,7 @@ import {
   visibleText,
 } from "./compare";
 import { styleNonce } from "./cspNonce";
+import { readAnchor, restoreAnchor, type ViewAnchor } from "./scrollAnchor";
 import {
   diffLanguages,
   initialLanguage,
@@ -436,7 +437,9 @@ function TextDiffWithNote(props: TextDiffProps) {
 
 /**
  * The CodeMirror merge view: rebuilt when the texts change; the wrap toggle
- * and the languages only reconfigure it, so the scroll position stays.
+ * and the languages only reconfigure it, so the scroll position stays. A
+ * rebuild of the same file (a Refresh that found it changed) shows the same
+ * lines again and gives the focus back (`scrollAnchor.ts`).
  */
 function TextDiff({
   oldText,
@@ -450,6 +453,9 @@ function TextDiff({
 }: TextDiffProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<MergeView | null>(null);
+  /** Where the last view was, read as it was destroyed. */
+  const anchor = useRef<ViewAnchor | null>(null);
+  const paths = `${oldPath}\0${newPath}`;
   // Read when the view is built; later changes go through the effects below.
   const wrapNow = useRef(wrap);
   wrapNow.current = wrap;
@@ -479,7 +485,14 @@ function TextDiff({
     });
     merge.a.dom.id = paneA;
     view.current = merge;
+    const texts = { a: oldText, b: newText };
+    const kept = anchor.current;
+    anchor.current = null;
+    const cancel =
+      kept?.paths === paths ? restoreAnchor(merge, kept, texts, DIFF_CONFIG) : () => {};
     return () => {
+      cancel();
+      anchor.current = readAnchor(merge, paths, texts);
       view.current = null;
       merge.destroy();
     };
