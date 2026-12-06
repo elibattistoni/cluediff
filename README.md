@@ -49,7 +49,7 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | Command | What it does |
 | --- | --- |
 | `npm run tauri dev` | Desktop app with hot reload, real git. |
-| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. |
+| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. `main` has 5,000 generated older commits, to try the History tab's scrolling. |
 | `npm run tauri build` | Builds the macOS app and disk image (see "Build the macOS app"). |
 
 In the app: **Open repository…** picks a folder (any worktree of the repository). A

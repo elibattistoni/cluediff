@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_REPO_ID, AGENT_WORKTREE, DEMO_REPO_ID } from "./demo";
+import { AGENT_REPO_ID, AGENT_WORKTREE, DEMO_HISTORY_LENGTH, DEMO_REPO_ID } from "./demo";
 import {
   type ComparisonId,
   createBackend,
@@ -53,14 +53,23 @@ describe("demo backend", () => {
       "main",
     ]);
     const commits = await backend.listCommits(DEMO_REPO_ID, "agent/fix-login");
-    expect(commits.map((c) => c.parents)).toEqual([[commits[1].id], []]);
+    expect(commits).toHaveLength(100);
+    // Newest first, each commit's first parent right after it (no merge here).
+    expect(commits.slice(0, 3).map((c) => c.parents)).toEqual([
+      [commits[1].id],
+      [commits[2].id],
+      [commits[3].id],
+    ]);
     expect(await backend.listCommits(DEMO_REPO_ID, "agent/fix-login", { limit: 1 })).toEqual([
       commits[0],
     ]);
-    expect(await backend.listCommits(DEMO_REPO_ID, commits[0].id, { skip: 1 })).toEqual([
+    expect(await backend.listCommits(DEMO_REPO_ID, commits[0].id, { skip: 1, limit: 1 })).toEqual([
       commits[1],
     ]);
-    expect(await backend.listCommits(DEMO_REPO_ID, "main", { skip: 1 })).toEqual([]);
+    // "main" is "Add login" and the generated history.
+    const total = DEMO_HISTORY_LENGTH + 1;
+    expect(await backend.listCommits(DEMO_REPO_ID, "main", { skip: total })).toEqual([]);
+    expect(await backend.listCommits(DEMO_REPO_ID, "main", { skip: total - 1 })).toHaveLength(1);
     expect(
       await backend.listCommits(DEMO_REPO_ID, "main", { skip: MAX_COMMIT_SKIP }),
     ).toEqual([]);
@@ -69,6 +78,24 @@ describe("demo backend", () => {
     ).rejects.toThrow(/skip/);
     const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
     expect(worktrees.map((w) => w.main)).toEqual([true, false]);
+  });
+
+  it("has a long history: each commit compares with its first parent", async () => {
+    const page = await backend.listCommits(DEMO_REPO_ID, "main", { skip: 1_000, limit: 1_000 });
+    expect(page).toHaveLength(1_000);
+    for (const commit of [page[0], page[999]]) {
+      const parent: Side = { kind: "rev", rev: commit.parents[0] };
+      const { files } = await backend.changedFiles(DEMO_REPO_ID, parent, { kind: "rev", rev: commit.id });
+      expect(files.map((f) => f.kind)).toEqual(["modified", "modified"]);
+    }
+    const merges = page.filter((c) => c.parents.length > 1);
+    expect(merges).toHaveLength(4);
+    expect(new Set(page.map((c) => c.id)).size).toBe(1_000);
+    // The oldest is a first commit.
+    const [first] = await backend.listCommits(DEMO_REPO_ID, "main", { skip: DEMO_HISTORY_LENGTH });
+    expect(first.parents).toEqual([]);
+    const { files } = await backend.changedFiles(DEMO_REPO_ID, { kind: "empty" }, { kind: "rev", rev: first.id });
+    expect(files.map((f) => `${f.kind} ${f.path}`)).toEqual(["added CHANGELOG.md", "added history/part-1.ts"]);
   });
 
   it("compares a first commit with the empty side: every file added", async () => {

@@ -84,7 +84,76 @@ const UNCHANGED: Snapshot = {
     "export function Card({ children }: { children: React.ReactNode }) {\n  return <div className=\"card\">{children}</div>;\n}\n",
 };
 
+/**
+ * A long generated history before "Add login", so the History tab has
+ * thousands of commits to scroll through. Commit 1 is the first (root)
+ * commit; each later one adds a line to `CHANGELOG.md` and changes one of
+ * the `history/` files; one in 250 is a merge (A is its first parent).
+ */
+export const DEMO_HISTORY_LENGTH = 5_000;
+/** How many `history/part-<n>.ts` files the generated commits take turns changing. */
+const HISTORY_PARTS = 7;
+const HISTORY_AUTHORS = ["Elisa", "Coding agent", "Sam Rivera", "Robin Chen"];
+const HISTORY_VERBS = ["Tune", "Fix", "Rename in", "Document", "Simplify"];
+/** Hours between two generated commits; the newest is a day before "Add login". */
+const HISTORY_STEP_HOURS = 7;
+
+/** A 40-digit hex id for generated commit `n`, like a git object id: stable, unique. */
+function historyId(n: number): string {
+  let out = "";
+  let h = (n * 2654435761) >>> 0;
+  while (out.length < 40) {
+    h ^= h << 13;
+    h ^= h >>> 17;
+    h ^= h << 5;
+    h >>>= 0;
+    out += h.toString(16).padStart(8, "0");
+  }
+  // The number at the end keeps the ids unique whatever the mixing does.
+  return out.slice(0, 32) + n.toString(16).padStart(8, "0");
+}
+
+/** The files of generated commit `n` (1 to `DEMO_HISTORY_LENGTH`). */
+function historySnapshot(n: number): Snapshot {
+  const snapshot: Snapshot = {};
+  const log: string[] = ["# Changelog", ""];
+  for (let i = 1; i <= n; i++) log.push(`- Step ${i}`);
+  snapshot["CHANGELOG.md"] = `${log.join("\n")}\n`;
+  for (let part = 0; part < HISTORY_PARTS; part++) {
+    // The last commit that changed this part: the newest i <= n with i % parts == part.
+    const last = n - ((n - part + HISTORY_PARTS) % HISTORY_PARTS);
+    if (last < 1) continue;
+    snapshot[`history/part-${part}.ts`] =
+      `// Part ${part}, last changed in step ${last}.\nexport const part${part} = ${last};\n`;
+  }
+  return snapshot;
+}
+
+/** The commit for generated commit `n`. */
+function historyCommit(n: number, newestDate: number): Commit {
+  const id = historyId(n);
+  const merge = n % 250 === 125;
+  const parents = n === 1 ? [] : merge ? [historyId(n - 1), historyId(n - 2)] : [historyId(n - 1)];
+  const date = new Date(newestDate - (DEMO_HISTORY_LENGTH - n) * HISTORY_STEP_HOURS * 3_600_000);
+  const verb = HISTORY_VERBS[n % HISTORY_VERBS.length];
+  return {
+    id,
+    shortId: id.slice(0, 7),
+    author: HISTORY_AUTHORS[n % HISTORY_AUTHORS.length],
+    date: date.toISOString().replace(/\.\d{3}Z$/, "+00:00"),
+    summary:
+      n === 1
+        ? "Start the demo app"
+        : merge
+          ? `Merge branch 'steps-${n}'`
+          : `${verb} part ${n % HISTORY_PARTS} (step ${n})`,
+    parents,
+    shallow: false,
+  };
+}
+
 const MAIN: Snapshot = {
+  ...historySnapshot(DEMO_HISTORY_LENGTH),
   "README.md": "# Demo app\n\nA small app to try ClueDiff.\n",
   "src/login.ts":
     'export function login(user: string) {\n  return fetch("/login", { body: user });\n}\n',
@@ -135,7 +204,7 @@ const COMMITS: Record<string, Commit> = {
     author: "Elisa",
     date: "2026-11-30T10:00:00+01:00",
     summary: "Add login",
-    parents: [],
+    parents: [historyId(DEMO_HISTORY_LENGTH)],
     shallow: false,
   },
   agent: {
@@ -148,6 +217,27 @@ const COMMITS: Record<string, Commit> = {
     shallow: false,
   },
 };
+
+/** The generated history, oldest first: `HISTORY[n - 1]` is commit `n`. */
+const HISTORY: Commit[] = Array.from({ length: DEMO_HISTORY_LENGTH }, (_, i) =>
+  historyCommit(i + 1, Date.parse(COMMITS.base.date) - 24 * 3_600_000),
+);
+
+/** The generated commit number `rev` names (a full id or a prefix), or 0. */
+function historyNumber(rev: string): number {
+  if (rev.length < MIN_ID_PREFIX) return 0;
+  const index = HISTORY.findIndex((c) => c.id.startsWith(rev));
+  return index + 1;
+}
+
+/** The commits reachable from `rev`, newest first, like `git log`. */
+function historyOf(rev: string): Commit[] {
+  const older = (n: number) => HISTORY.slice(0, n).reverse();
+  const snapshot = snapshotOf({ kind: "rev", rev });
+  if (snapshot === MAIN) return [COMMITS.base, ...older(DEMO_HISTORY_LENGTH)];
+  if (snapshot === AGENT_COMMIT) return [COMMITS.agent, COMMITS.base, ...older(DEMO_HISTORY_LENGTH)];
+  return older(historyNumber(rev));
+}
 
 const BRANCHES: Branch[] = [
   {
@@ -206,6 +296,8 @@ function snapshotOf(side: Side): Snapshot {
   const isBranch = (name: string) => rev === name || rev === `refs/heads/${name}`;
   if (isBranch("main") || isCommit(COMMITS.base.id)) return MAIN;
   if (isBranch("agent/fix-login") || isCommit(COMMITS.agent.id)) return AGENT_COMMIT;
+  const n = historyNumber(rev);
+  if (n > 0) return historySnapshot(n);
   throw new Error(`unknown revision: ${rev}`);
 }
 
@@ -360,10 +452,7 @@ export function createDemoBackend(): Backend {
       const skip = Math.max(0, page?.skip ?? 0);
       if (skip > MAX_COMMIT_SKIP) throw new Error(`skip ${skip} is over ${MAX_COMMIT_SKIP}`);
       const limit = Math.min(1000, Math.max(1, page?.limit ?? 100));
-      const history = snapshotOf({ kind: "rev", rev }) === MAIN
-        ? [COMMITS.base]
-        : [COMMITS.agent, COMMITS.base];
-      return history.slice(skip, skip + limit);
+      return historyOf(rev).slice(skip, skip + limit);
     },
     listWorktrees: async (repo) => {
       const opened = pickedPath(repo);
