@@ -620,9 +620,10 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   don't shift them. A failed page shows the error under the list with "Try again"; it is
   not retried on its own. Refresh loads the first page again and keeps the later ones
   when it lists the same commits of the same repository and branch (else the list starts
-  over from 200); never in a shallow clone, where fetching more history changes what
-  comes after (Codex review of PR #50). A late answer for another repository or branch
-  is dropped.
+  over from 200), and when one small request (the last loaded commit and the one after)
+  shows the list still ends the same way: a shallow clone fetched deeper or cut shorter,
+  or a rewritten history, starts over (Codex review of PR #50, rounds 1 and 2). A late
+  answer for another repository or branch is dropped.
 - **A click** sets A = the first parent (also for a merge) and B = the commit. Each
   dropdown then starts with a "Commits" group (commit icon): B `<short id> <summary>`, A
   its parent the same way (only the short id when the parent isn't listed yet), or

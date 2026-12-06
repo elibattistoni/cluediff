@@ -11,6 +11,8 @@ import {
   nextPage,
   keepsLaterPages,
   relativeDate,
+  tailMatches,
+  tailRequest,
 } from "./history";
 import {
   BranchIcon,
@@ -78,11 +80,24 @@ export function HistoryPanel({
   const firstPage = first.status === "ok" ? first.data : null;
   const [later, setLater] = useState<LaterPages | null>(null);
   // A Refresh that finds the same first page keeps the later ones, so the
-  // list doesn't jump back to 200 rows (see `keepsLaterPages`).
-  const current =
-    later && firstPage && revKey && keepsLaterPages({ ...later, commits: later.pages.commits }, repo, revKey, firstPage)
-      ? later
-      : null;
+  // list doesn't jump back to 200 rows (see `keepsLaterPages`), while one
+  // small request checks the end of the list (below).
+  const current = later && firstPage && revKey && keepsLaterPages(later, repo, revKey, firstPage) ? later : null;
+
+  // After a Refresh, the later pages stay only if git still ends the list
+  // the same way (`tailMatches`): else back to the first page.
+  useEffect(() => {
+    if (!current || !firstPage || current.base === firstPage) return;
+    const kept = current;
+    const { rev: from, skip, limit } = tailRequest(kept.pages);
+    backend.listCommits(repo, from, { skip, limit }).then(
+      (tail) =>
+        setLater((before) =>
+          before !== kept ? before : tailMatches(kept.pages, tail) ? { ...kept, base: firstPage } : null,
+        ),
+      () => setLater((before) => (before === kept ? null : before)),
+    );
+  }, [backend, repo, current, firstPage]);
   const pages = useMemo(
     () =>
       current?.pages ??

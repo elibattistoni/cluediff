@@ -11,6 +11,8 @@ import {
   historyRevs,
   keepsLaterPages,
   nextPage,
+  tailMatches,
+  tailRequest,
   relativeDate,
   samePage,
 } from "./history";
@@ -141,7 +143,7 @@ describe("samePage", () => {
 
 describe("keepsLaterPages", () => {
   const first = [commit("a"), commit("b")];
-  const kept = { repo: "repo-1", rev: "refs/heads/main", base: first, commits: [...first, commit("c")] };
+  const kept = { repo: "repo-1", rev: "refs/heads/main", base: first };
 
   it("keeps them for the same repository, branch and first page", () => {
     expect(keepsLaterPages(kept, "repo-1", "refs/heads/main", first)).toBe(true);
@@ -157,11 +159,29 @@ describe("keepsLaterPages", () => {
   it("drops them when the first page changed", () => {
     expect(keepsLaterPages(kept, "repo-1", "refs/heads/main", [commit("n"), commit("a")])).toBe(false);
   });
+});
 
-  it("drops them after a Refresh of a shallow clone, where more history may have come", () => {
-    const shallow = { ...kept, commits: [...first, { ...commit("c"), shallow: true }] };
-    expect(keepsLaterPages(shallow, "repo-1", "refs/heads/main", first)).toBe(true);
-    expect(keepsLaterPages(shallow, "repo-1", "refs/heads/main", [commit("a"), commit("b")])).toBe(false);
+describe("tailRequest and tailMatches", () => {
+  const pages = (ids: string[], more: boolean) => ({ rev: "refs/heads/main", commits: ids.map((id) => commit(id)), more });
+
+  it("asks for the last loaded commit and the one after, from the pinned commit", () => {
+    expect(tailRequest(pages(["a", "b", "c"], true))).toEqual({ rev: commit("a").id, skip: 2, limit: 2 });
+  });
+
+  it("accepts a list that still ends the same way", () => {
+    expect(tailMatches(pages(["a", "b", "c"], true), [commit("c"), commit("d")])).toBe(true);
+    expect(tailMatches(pages(["a", "b", "c"], false), [commit("c")])).toBe(true);
+    // More was expected, but the history now ends there: the next page finds nothing.
+    expect(tailMatches(pages(["a", "b", "c"], true), [commit("c")])).toBe(true);
+  });
+
+  it("refuses a history cut shorter, fetched deeper or rewritten", () => {
+    // A shallow clone cut shorter: the last loaded commit is gone.
+    expect(tailMatches(pages(["a", "b", "c"], false), [])).toBe(false);
+    // Fetched deeper: something follows a list that had ended.
+    expect(tailMatches(pages(["a", "b", "c"], false), [commit("c"), commit("d")])).toBe(false);
+    // Rewritten: another commit at that place.
+    expect(tailMatches(pages(["a", "b", "c"], true), [commit("x"), commit("y")])).toBe(false);
   });
 });
 

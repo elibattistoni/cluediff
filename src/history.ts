@@ -147,21 +147,38 @@ export interface KeptPages {
   rev: string;
   /** The first page they follow, as it was loaded. */
   base: readonly Commit[];
-  /** All the commits listed: the first page and the later ones. */
-  commits: readonly Commit[];
 }
 
 /**
- * Whether later pages still follow `firstPage` of `rev` in `repo`: the same
- * repository and branch, and the same first page (a Refresh that found
- * nothing new). Not after a Refresh of a shallow clone (a listed commit is
- * `shallow`): fetching more history there changes what comes after, though
- * the first page stays the same (Codex review of PR #50).
+ * Whether later pages may still follow `firstPage` of `rev` in `repo`: the
+ * same repository and branch, and the same first page (a Refresh that found
+ * nothing new). After a Refresh, `tailMatches` then confirms what comes
+ * after did not change either.
  */
 export function keepsLaterPages(kept: KeptPages, repo: string, rev: string, firstPage: readonly Commit[]): boolean {
   if (kept.repo !== repo || kept.rev !== rev) return false;
-  if (kept.base === firstPage) return true;
-  return samePage(kept.base, firstPage) && !kept.commits.some((c) => c.shallow);
+  return kept.base === firstPage || samePage(kept.base, firstPage);
+}
+
+/**
+ * What to ask git for to check the end of the loaded list after a Refresh:
+ * the last loaded commit and the one after it, from the same pinned commit.
+ */
+export function tailRequest(pages: CommitPages): { rev: string; skip: number; limit: number } {
+  const { rev, skip } = nextPage(pages);
+  return { rev, skip: Math.max(skip - 1, 0), limit: 2 };
+}
+
+/**
+ * Whether git's answer to `tailRequest` shows the loaded list still ends
+ * the same way: the last loaded commit is where it was, and nothing follows
+ * a list that had ended. A shallow clone cut shorter or fetched deeper, or a
+ * rewritten history, fails it (Codex review of PR #50, rounds 1 and 2).
+ */
+export function tailMatches(pages: CommitPages, tail: readonly Commit[]): boolean {
+  const last = pages.commits[pages.commits.length - 1] as Commit | undefined;
+  if (!last) return tail.length === 0;
+  return tail[0]?.id === last.id && (pages.more || tail.length === 1);
 }
 
 const MINUTE = 60_000;
