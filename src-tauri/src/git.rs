@@ -159,6 +159,11 @@ pub struct Commit {
     /// Full ids of the parents, first parent first: none for a first
     /// (root) commit, two or more for a merge.
     pub parents: Vec<String>,
+    /// A shallow clone left out this commit's parents: git lists it
+    /// without any, but it isn't a first commit, so it can't be compared
+    /// with its parent (nor with the empty side, which would show every
+    /// file as added).
+    pub shallow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -388,6 +393,7 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
     check_rev(rev)?;
     let limit = limit.clamp(1, MAX_COMMITS);
     let (_, view) = open(repo)?;
+    let shallow = view.shallow_commits()?;
     // NUL between fields and between commits: no field can contain a NUL,
     // so a control character in a name can't shift the fields.
     let out = view
@@ -431,6 +437,7 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
                 .filter(|p| !p.is_empty())
                 .map(String::from)
                 .collect(),
+            shallow: shallow.contains(id),
         })
         .collect())
 }

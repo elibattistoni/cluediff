@@ -51,6 +51,7 @@ use super::disk::Folder;
 use super::disk::Kind;
 use super::runner::Git;
 use super::temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
@@ -1242,6 +1243,22 @@ impl View {
         }
         let git_dir = view.worktree_dir(&location.git_dir, settings.reftable, "worktree")?;
         Ok(Self { git_dir, ..view })
+    }
+
+    /// Ids of the commits whose parents a shallow clone left out: the
+    /// private copy of the repository's `shallow` file (none when it has
+    /// none). Git lists such a commit without parents.
+    pub(crate) fn shallow_commits(&self) -> Result<HashSet<String>, String> {
+        match fs::read(self.common.join("shallow")) {
+            Ok(bytes) => Ok(String::from_utf8_lossy(&bytes)
+                .lines()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(String::from)
+                .collect()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(HashSet::new()),
+            Err(e) => Err(format!("shallow commits: {e}")),
+        }
     }
 
     /// The object format of the repository: `sha1` or `sha256`.

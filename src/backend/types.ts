@@ -126,6 +126,12 @@ export interface Commit {
    * commit, two or more for a merge.
    */
   parents: string[];
+  /**
+   * A shallow clone left out this commit's parents: it is listed without
+   * any, but it isn't a first commit, so it can't be compared with its
+   * parent (nor with the empty side, which would show every file as added).
+   */
+  shallow: boolean;
 }
 
 export interface Worktree {

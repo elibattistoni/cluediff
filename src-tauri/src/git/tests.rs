@@ -327,6 +327,35 @@ fn commits_name_their_parents_and_page() {
     assert_eq!(paged, all);
 }
 
+/// In a shallow clone, the oldest fetched commit is listed without parents
+/// but marked `shallow`: it isn't a first commit. The sample's own first
+/// commit isn't.
+#[test]
+fn a_shallow_clones_oldest_commit_is_marked() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    setup_git(
+        root,
+        &[
+            "clone",
+            "-q",
+            "--depth=1",
+            "--branch=feature",
+            &file_url(&s.repo),
+            "shallow",
+        ],
+    );
+    let clone = root.join("shallow");
+    let commits = list_commits(&clone, "HEAD", 0, 10).unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].summary, "feature work");
+    assert!(commits[0].parents.is_empty());
+    assert!(commits[0].shallow);
+
+    let full = list_commits(&s.repo, "feature", 0, 10).unwrap();
+    assert!(full.iter().all(|c| !c.shallow));
+}
+
 /// A first commit has no parent: compared with the empty side, every file
 /// it holds is added.
 #[test]
