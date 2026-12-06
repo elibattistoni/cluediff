@@ -10,6 +10,7 @@ import {
   buildTree,
   findUnchanged,
   finishListing,
+  keptAncestors,
   firstFile,
   folderIdsOf,
   foldersToList,
@@ -552,6 +553,54 @@ describe("shownListings across a Refresh (T150)", () => {
   it("keeps only listings that loaded", () => {
     const failed = finishListing(startListing(none, one, [id("docs")], "x"), one, { error: "boom", ids: [id("docs")] });
     expect(shown(shownListings(failed, two, "x"))).toEqual([]);
+  });
+
+  it("never brings an older listing back after a failed relist (retry, or another Refresh)", () => {
+    let listed = startListing(listedOne, two, [id("src")], "x");
+    listed = finishListing(listed, two, { error: "boom", ids: [id("src")] });
+    expect(shownListings(listed, two, "x").get(id("src"))?.status).toBe("error");
+    // Retry: the error is forgotten so the folder is asked for again; nothing old shows meanwhile.
+    expect(shownListings(retryListing(listed, id("src")), two, "x").get(id("src"))).toBeUndefined();
+    // Another Refresh: only the top's kept listing comes along.
+    const three = "comparison-3" as ComparisonId;
+    expect(shown(shownListings(listed, three, "x"))).toEqual([":ok"]);
+  });
+
+  it("keeps a kept listing for a folder the answer defers (`later`)", () => {
+    let listed = startListing(listedOne, two, [id(""), id("src")], "x");
+    listed = finishListing(listed, two, {
+      ids: [id(""), id("src")],
+      listings: [listing(""), { ...listing("src"), later: true }],
+    });
+    expect(shown(shownListings(listed, two, "x"))).toEqual([":ok", "src:ok"]);
+    expect(listed.folders.has(id("src"))).toBe(false);
+  });
+
+  it("leaves out of a kept listing the files the new comparison lists as changed", () => {
+    const withFiles = (folder: string, ...files: string[]): FolderListing => ({
+      ...listing(folder),
+      entries: files.map((path) => ({ kind: "file" as const, id: path as FileId, path })),
+    });
+    const one2 = finishListing(startListing(none, one, [id("docs")], "x"), one, {
+      ids: [id("docs")],
+      listings: [withFiles("docs", "docs/guide.md", "docs/intro.md", "docs/new.md")],
+    });
+    const changed = [file("docs/guide.md"), file("docs/new.md", "renamed", "docs/old.md")];
+    const state = shownListings(one2, two, "x", changed).get(id("docs"));
+    expect(state?.status === "ok" && state.listing.entries.map((e) => e.path)).toEqual(["docs/intro.md"]);
+  });
+
+  it("asks again for the kept folders holding a folder it lists", () => {
+    const nested = finishListing(startListing(none, one, [id(""), id("docs"), id("docs/api")], "x"), one, {
+      ids: [id(""), id("docs"), id("docs/api")],
+      listings: [listing(""), listing("docs"), listing("docs/api")],
+    });
+    const relisting = startListing(nested, two, [], "x");
+    expect(keptAncestors(relisting, [id(""), id("docs/api")]).sort()).toEqual(["docs"]);
+    expect(keptAncestors(relisting, [id("docs/api")]).sort()).toEqual(["", "docs"]);
+    // Not again once this comparison asked for them, nor without kept listings.
+    expect(keptAncestors(startListing(relisting, two, [id("docs")], "x"), [id("docs/api")])).toEqual([""]);
+    expect(keptAncestors(nested, [id("docs/api")])).toEqual([]);
   });
 
   it("keeps the kept listings through a second Refresh before they were listed again", () => {

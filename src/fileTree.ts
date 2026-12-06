@@ -134,19 +134,65 @@ export function startListing(
  * The listings to show for `comparison` of `sides`: its own, and while a
  * folder is listed again after a Refresh, the last comparison's (only
  * listings that loaded: a folder still loading or failed shows its own state).
- * Also before the first call for a new comparison goes out.
+ * Also before the first call for a new comparison goes out. A kept listing
+ * leaves out the files `changed` now lists (B's side of a rename or copy):
+ * they show once, as changed.
  */
-export function shownListings(listed: Listed, comparison: ComparisonId, sides?: string): Listings {
-  if (listed.comparison !== comparison) {
-    return listed.comparison !== null && listed.sides === sides ? lastListings(listed) : new Map();
-  }
-  if (!listed.kept || listed.kept.size === 0) return listed.folders;
-  const shown = new Map(listed.folders);
-  for (const [id, state] of listed.kept) {
-    const own = shown.get(id);
-    if (own === undefined || own.status === "loading") shown.set(id, state);
+export function shownListings(
+  listed: Listed,
+  comparison: ComparisonId,
+  sides?: string,
+  changed: readonly ChangedFile[] = [],
+): Listings {
+  const kept =
+    listed.comparison === comparison
+      ? listed.kept
+      : listed.comparison !== null && listed.sides === sides
+        ? lastListings(listed)
+        : undefined;
+  const own: Listings = listed.comparison === comparison ? listed.folders : new Map();
+  if (!kept || kept.size === 0) return own;
+  const now = new Set(changed.map((file) => bSideId(file)));
+  const shown = new Map(own);
+  for (const [id, state] of kept) {
+    const mine = shown.get(id);
+    if (mine !== undefined && mine.status !== "loading") continue;
+    shown.set(id, withoutChanged(state, now));
   }
   return shown;
+}
+
+/** A changed file's id on B: the part after the NUL for a rename or copy. */
+function bSideId(file: ChangedFile): string {
+  const nul = file.id.indexOf("\u0000");
+  return nul >= 0 ? file.id.slice(nul + 1) : file.id;
+}
+
+/** `state` without the entries whose file is in `changed`. */
+function withoutChanged(state: FolderState, changed: ReadonlySet<string>): FolderState {
+  if (state.status !== "ok" || changed.size === 0) return state;
+  const entries = state.listing.entries.filter((entry) => entry.kind === "folder" || !changed.has(entry.id));
+  return entries.length === state.listing.entries.length ? state : { status: "ok", listing: { ...state.listing, entries } };
+}
+
+/**
+ * The kept folders to list again for `ids` (folders about to be asked for):
+ * the ones holding them, so a compact row (`docs/api`) also gets its outer
+ * folders (`docs`, the top) checked, which decide its shape. Only folders
+ * kept from the last comparison and not asked for in this one.
+ */
+export function keptAncestors(listed: Listed, ids: readonly FolderId[]): FolderId[] {
+  const kept = listed.kept;
+  if (!kept || kept.size === 0) return [];
+  const out = new Set<FolderId>();
+  for (const id of ids) {
+    const parts = id === "" ? [] : id.split("/");
+    for (let n = 0; n < parts.length; n++) {
+      const outer = parts.slice(0, n).join("/") as FolderId;
+      if (kept.has(outer) && !listed.folders.has(outer) && !ids.includes(outer)) out.add(outer);
+    }
+  }
+  return [...out];
 }
 
 /**
@@ -221,7 +267,16 @@ export function finishListing(listed: Listed, comparison: ComparisonId, answer: 
       else folders.set(listing.folder, { status: "ok", listing });
     }
   }
-  return { ...listed, folders };
+  // A folder listed again for this comparison, even if it failed, no longer
+  // shows the last one's listing (nor brings it back on a retry or the next
+  // Refresh); one asked for `later` keeps it until then.
+  let kept = listed.kept;
+  if (kept) {
+    const left = new Map(kept);
+    for (const id of answer.ids) if (folders.has(id)) left.delete(id);
+    kept = left;
+  }
+  return { ...listed, folders, kept };
 }
 
 /** The notes a folder's listing adds at its end. */

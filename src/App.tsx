@@ -39,6 +39,7 @@ import {
   buildTree,
   findUnchanged,
   finishListing,
+  keptAncestors,
   firstFile,
   foldersToList,
   ID_TOO_LONG,
@@ -139,6 +140,8 @@ function App() {
       setShowIgnored(false);
       setAllFiles(false);
       setOpened(new Set());
+      // Listings of another repository never show, even for the same branch names.
+      setListed({ comparison: null, folders: new Map() });
     } catch (error) {
       setPickError(errorMessage(error));
     } finally {
@@ -177,7 +180,7 @@ function App() {
   const comparison = files.status === "ok" ? files.data.comparison : null;
   // What is compared: a Refresh compares the same again, so under "All" the
   // last comparison's folder listings show until they are listed again.
-  const sides = [optionA?.key, optionB?.key, askIgnored].join("\0");
+  const sides = [repo, optionA?.key, optionB?.key, askIgnored].join("\0");
   // Under "All", the folders listed so far for this comparison (what to ask
   // for next), and what the tree shows meanwhile.
   const listings =
@@ -187,8 +190,8 @@ function App() {
         : NO_LISTINGS
       : undefined;
   const shown = useMemo(
-    () => (allFiles && comparison !== null ? shownListings(listed, comparison, sides) : undefined),
-    [allFiles, comparison, listed, sides],
+    () => (allFiles && comparison !== null ? shownListings(listed, comparison, sides, fileList) : undefined),
+    [allFiles, comparison, listed, sides, fileList],
   );
   const tree = useMemo(() => buildTree(fileList, ignored, shown), [fileList, ignored, shown]);
   // The chosen file: a changed one, or under "All" an unchanged one once its
@@ -220,7 +223,10 @@ function App() {
   // time: the next goes when the answer comes.
   useEffect(() => {
     if (!listings || comparison === null || listingPending(listings)) return;
-    const { batch: wanted, tooLong } = nextBatch(foldersToList(rows).filter((id) => !listings.has(id)));
+    const unlisted = foldersToList(rows).filter((id) => !listings.has(id));
+    // After a Refresh, also the kept folders holding them (a compact row's
+    // outer folders decide its shape).
+    const { batch: wanted, tooLong } = nextBatch([...keptAncestors(listed, unlisted), ...unlisted]);
     const finish = (answer: ListingAnswer) => setListed((before) => finishListing(before, comparison, answer));
     if (tooLong.length > 0) {
       setListed((before) =>
@@ -236,7 +242,7 @@ function App() {
       (listings) => finish({ ids: wanted, listings }),
       (error: unknown) => finish({ error: errorMessage(error), ids: wanted }),
     );
-  }, [backend, comparison, listings, rows, sides]);
+  }, [backend, comparison, listings, listed, rows, sides]);
 
   const sidebar = useSidebarWidth();
 
@@ -327,7 +333,7 @@ function App() {
             className="files"
             id={sidebar.id}
             aria-labelledby="files-heading"
-            aria-busy={reloading}
+            aria-busy={reloading || (listings !== undefined && listingPending(listings))}
             style={{ width: sidebar.width }}
           >
             <h2 className="files-header" id="files-heading">
