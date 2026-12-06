@@ -87,16 +87,22 @@ const UNCHANGED: Snapshot = {
 /**
  * A long generated history before "Add login", so the History tab has
  * thousands of commits to scroll through. Commit 1 is the first (root)
- * commit; each later one adds a line to `CHANGELOG.md` and changes one of
- * the `history/` files; one in 250 is a merge (A is its first parent).
+ * commit. The demo app's files (`APP`, all but `src/login.ts`) come one by
+ * one in older commits; every other commit makes 1 to 3 small changes: an
+ * edit of one or two lines of a `src/parts/` file, a note added, an old one
+ * deleted or moved to `notes/archive/` (a rename), a changelog line. One in
+ * 250 is a merge (A is its first parent).
  */
 export const DEMO_HISTORY_LENGTH = 5_000;
-/** How many `history/part-<n>.ts` files the generated commits take turns changing. */
-const HISTORY_PARTS = 7;
+/** The `src/parts/part-<k>.ts` files the commits edit, and their lines. */
+const HISTORY_PARTS = 8;
+const PART_LINES = 12;
 const HISTORY_AUTHORS = ["Elisa", "Coding agent", "Sam Rivera", "Robin Chen"];
-const HISTORY_VERBS = ["Tune", "Fix", "Rename in", "Document", "Simplify"];
+const PART_VERBS = ["Tune", "Fix", "Adjust", "Simplify"];
 /** Hours between two generated commits; the newest is a day before "Add login". */
 const HISTORY_STEP_HOURS = 7;
+/** The file "Add login" adds; every other file of the app comes in the generated history. */
+const LOGIN_FILE = "src/login.ts";
 
 /** A 40-digit hex id for generated commit `n`, like a git object id: stable, unique. */
 function historyId(n: number): string {
@@ -113,47 +119,130 @@ function historyId(n: number): string {
   return out.slice(0, 32) + n.toString(16).padStart(8, "0");
 }
 
+/** A number from 0 to 1 that depends only on `n` and `salt`: the same on every run. */
+function historyRandom(n: number, salt: number): number {
+  let h = (Math.imul(n, 2654435761) ^ Math.imul(salt + 1, 40503)) >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 2246822507) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 3266489909) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) / 2 ** 32;
+}
+
+/** The files of the generated history at one commit, as numbers and lists (cheap to replay). */
+interface HistoryState {
+  /** The app's files added so far, in `APP_ORDER`. */
+  app: number;
+  /** `parts[k][line]`: the step that last set that line. */
+  parts: number[][];
+  /** Notes in `notes/`, oldest first (their step numbers). */
+  notes: number[];
+  /** Notes moved to `notes/archive/`. */
+  archived: number[];
+  /** The changelog's steps. */
+  changelog: number[];
+}
+
+/** The order the app's files come in: README and package.json first, the login file never. */
+function appOrder(app: Snapshot): string[] {
+  const first = ["README.md", "package.json"];
+  return [...first, ...Object.keys(app).filter((p) => !first.includes(p) && p !== LOGIN_FILE)];
+}
+
+/** The commit that adds the app's file `i` (0 and 1 come with the first commit). */
+function appCommit(i: number): number {
+  return i < 2 ? 1 : 40 + (i - 2) * 230;
+}
+
+/**
+ * Plays the generated history up to commit `upTo` and returns its files'
+ * state; `onCommit` gets each commit's summary.
+ */
+function replayHistory(upTo: number, appFiles: number, onCommit?: (n: number, summary: string) => void): HistoryState {
+  const state: HistoryState = {
+    app: 2,
+    parts: Array.from({ length: HISTORY_PARTS }, () => Array<number>(PART_LINES).fill(1)),
+    notes: [],
+    archived: [],
+    changelog: [1],
+  };
+  onCommit?.(1, "Start the demo app");
+  for (let n = 2; n <= upTo; n++) {
+    if (state.app < appFiles && appCommit(state.app) === n) {
+      onCommit?.(n, `Add ${APP_ORDER[state.app]}`);
+      state.app += 1;
+      continue;
+    }
+    const changes = 1 + Math.floor(historyRandom(n, 0) * 3);
+    let summary = "";
+    for (let c = 0; c < changes; c++) {
+      const pick = historyRandom(n, 10 + c);
+      let said: string;
+      if (pick < 0.45) {
+        const part = Math.floor(historyRandom(n, 20 + c) * HISTORY_PARTS);
+        const line = Math.floor(historyRandom(n, 30 + c) * PART_LINES);
+        state.parts[part][line] = n;
+        if (historyRandom(n, 40 + c) < 0.3) state.parts[part][(line + 5) % PART_LINES] = n;
+        said = `${PART_VERBS[n % PART_VERBS.length]} part ${part}`;
+      } else if (pick < 0.65 || state.notes.length < 2) {
+        state.notes.push(n);
+        said = `Add note ${n}`;
+      } else if (pick < 0.75 && state.notes.length >= 4) {
+        const gone = state.notes.shift();
+        said = `Remove note ${gone}`;
+      } else if (pick < 0.85) {
+        const moved = state.notes.shift() as number;
+        state.archived.push(moved);
+        said = `Archive note ${moved}`;
+      } else {
+        state.changelog.push(n);
+        said = "Update the changelog";
+      }
+      if (c === 0) summary = said;
+    }
+    onCommit?.(n, changes > 1 ? `${summary} (+${changes - 1} more)` : summary);
+  }
+  return state;
+}
+
+/** A note's text: different for every note, so a moved one shows as renamed. */
+const noteText = (step: number) => `# Note ${step}\n\nWritten in step ${step}.\n`;
+
 /** The files of generated commit `n` (1 to `DEMO_HISTORY_LENGTH`). */
 function historySnapshot(n: number): Snapshot {
+  const state = replayHistory(n, APP_ORDER.length);
   const snapshot: Snapshot = {};
-  const log: string[] = ["# Changelog", ""];
-  for (let i = 1; i <= n; i++) log.push(`- Step ${i}`);
-  snapshot["CHANGELOG.md"] = `${log.join("\n")}\n`;
-  for (let part = 0; part < HISTORY_PARTS; part++) {
-    // The last commit that changed this part: the newest i <= n with i % parts == part.
-    const last = n - ((n - part + HISTORY_PARTS) % HISTORY_PARTS);
-    if (last < 1) continue;
-    snapshot[`history/part-${part}.ts`] =
-      `// Part ${part}, last changed in step ${last}.\nexport const part${part} = ${last};\n`;
-  }
+  for (const path of APP_ORDER.slice(0, state.app)) snapshot[path] = APP[path];
+  state.parts.forEach((lines, part) => {
+    const body = lines.map((step, line) => `export const value${line} = ${step};`).join("\n");
+    snapshot[`src/parts/part-${part}.ts`] = `// Part ${part} of the demo.\n${body}\n`;
+  });
+  for (const step of state.notes) snapshot[`notes/note-${step}.md`] = noteText(step);
+  for (const step of state.archived) snapshot[`notes/archive/note-${step}.md`] = noteText(step);
+  snapshot["CHANGELOG.md"] = `# Changelog\n\n${state.changelog.map((step) => `- Step ${step}`).join("\n")}\n`;
   return snapshot;
 }
 
-/** The commit for generated commit `n`. */
-function historyCommit(n: number, newestDate: number): Commit {
+/** The commit for generated commit `n`, with its summary. */
+function historyCommit(n: number, summary: string, newestDate: number): Commit {
   const id = historyId(n);
   const merge = n % 250 === 125;
   const parents = n === 1 ? [] : merge ? [historyId(n - 1), historyId(n - 2)] : [historyId(n - 1)];
   const date = new Date(newestDate - (DEMO_HISTORY_LENGTH - n) * HISTORY_STEP_HOURS * 3_600_000);
-  const verb = HISTORY_VERBS[n % HISTORY_VERBS.length];
   return {
     id,
     shortId: id.slice(0, 7),
     author: HISTORY_AUTHORS[n % HISTORY_AUTHORS.length],
     date: date.toISOString().replace(/\.\d{3}Z$/, "+00:00"),
-    summary:
-      n === 1
-        ? "Start the demo app"
-        : merge
-          ? `Merge branch 'steps-${n}'`
-          : `${verb} part ${n % HISTORY_PARTS} (step ${n})`,
+    summary: merge ? `Merge branch 'steps-${n}': ${summary}` : summary,
     parents,
     shallow: false,
   };
 }
 
-const MAIN: Snapshot = {
-  ...historySnapshot(DEMO_HISTORY_LENGTH),
+/** The demo app as "Add login" leaves it, without the generated history's files. */
+const APP: Snapshot = {
   "README.md": "# Demo app\n\nA small app to try ClueDiff.\n",
   "src/login.ts":
     'export function login(user: string) {\n  return fetch("/login", { body: user });\n}\n',
@@ -164,6 +253,11 @@ const MAIN: Snapshot = {
   ...SAMPLES,
   ...UNCHANGED,
 };
+
+const APP_ORDER = appOrder(APP);
+
+/** Branch `main`: the generated history's files and the whole app, login included. */
+const MAIN: Snapshot = { ...historySnapshot(DEMO_HISTORY_LENGTH), ...APP };
 
 /**
  * Branch `agent/fix-login`: one commit from a coding agent. With the
@@ -219,9 +313,14 @@ const COMMITS: Record<string, Commit> = {
 };
 
 /** The generated history, oldest first: `HISTORY[n - 1]` is commit `n`. */
-const HISTORY: Commit[] = Array.from({ length: DEMO_HISTORY_LENGTH }, (_, i) =>
-  historyCommit(i + 1, Date.parse(COMMITS.base.date) - 24 * 3_600_000),
-);
+const HISTORY: Commit[] = (() => {
+  const summaries: string[] = [];
+  replayHistory(DEMO_HISTORY_LENGTH, APP_ORDER.length, (n, summary) => {
+    summaries[n] = summary;
+  });
+  const newest = Date.parse(COMMITS.base.date) - 24 * 3_600_000;
+  return Array.from({ length: DEMO_HISTORY_LENGTH }, (_, i) => historyCommit(i + 1, summaries[i + 1], newest));
+})();
 
 /** The generated commit number `rev` names (a full id or a prefix), or 0. */
 function historyNumber(rev: string): number {
