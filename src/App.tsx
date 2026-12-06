@@ -41,6 +41,8 @@ import {
   finishListing,
   firstFile,
   foldersToList,
+  listingPending,
+  retryListing,
   startListing,
   toggleClosed,
   toggleOpened,
@@ -190,13 +192,17 @@ function App() {
   const toggleFolder = useCallback((folder: FolderNode, open: boolean) => {
     setClosed((before) => toggleClosed(before, folder, open));
     setOpened((before) => toggleOpened(before, folder, open));
+    // Under "All", opening a folder whose listing failed asks for it again.
+    const id = folder.id;
+    if (open && id !== null) setListed((before) => retryListing(before, id));
   }, []);
   const selectFile = useCallback((id: string) => setChosenFile(id), []);
 
   // Under "All": lists the top and each open folder not asked for yet, in
-  // one call (the backend takes at most 500 folders at once).
+  // one call (the backend takes at most 500 folders at once), one call at a
+  // time: the next goes when the answer comes.
   useEffect(() => {
-    if (!listings || comparison === null) return;
+    if (!listings || comparison === null || listingPending(listings)) return;
     const wanted = foldersToList(rows)
       .filter((id) => !listings.has(id))
       .slice(0, MAX_FOLDERS_PER_CALL);
@@ -204,7 +210,7 @@ function App() {
     const finish = (answer: ListingAnswer) => setListed((before) => finishListing(before, comparison, answer));
     setListed((before) => startListing(before, comparison, wanted));
     backend.folderEntries(comparison, wanted).then(
-      (listings) => finish({ listings }),
+      (listings) => finish({ ids: wanted, listings }),
       (error: unknown) => finish({ error: errorMessage(error), ids: wanted }),
     );
   }, [backend, comparison, listings, rows]);

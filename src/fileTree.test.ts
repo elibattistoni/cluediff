@@ -13,6 +13,8 @@ import {
   firstFile,
   folderIdsOf,
   foldersToList,
+  listingPending,
+  retryListing,
   startListing,
   toggleClosed,
   toggleOpened,
@@ -443,7 +445,7 @@ describe("startListing and finishListing", () => {
   it("marks the folders asked for as loading, then fills them in", () => {
     let listed = startListing(none, one, [id(""), id("src")]);
     expect(statuses(listed)).toEqual([one, ":loading", "src:loading"]);
-    listed = finishListing(listed, one, { listings: [listing(""), listing("src")] });
+    listed = finishListing(listed, one, { ids: [id(""), id("src")], listings: [listing(""), listing("src")] });
     expect(statuses(listed)).toEqual([one, ":ok", "src:ok"]);
     listed = startListing(listed, one, [id("docs")]);
     listed = finishListing(listed, one, { error: "boom", ids: [id("docs")] });
@@ -451,25 +453,52 @@ describe("startListing and finishListing", () => {
   });
 
   it("starts from none for another comparison", () => {
-    const listed = finishListing(startListing(none, one, [id("")]), one, { listings: [listing("")] });
+    const listed = finishListing(startListing(none, one, [id("")]), one, { ids: [id("")], listings: [listing("")] });
     expect(statuses(startListing(listed, two, [id("")]))).toEqual([two, ":loading"]);
   });
 
   it("drops a late answer for an older comparison, whatever the order", () => {
     // Both asked for; the newer comparison's answer comes first, or last.
     let listed = startListing(startListing(none, one, [id("old")]), two, [id("")]);
-    const newerFirst = finishListing(finishListing(listed, two, { listings: [listing("")] }), one, {
+    const newerFirst = finishListing(finishListing(listed, two, { ids: [id("")], listings: [listing("")] }), one, {
+      ids: [id("old")],
       listings: [listing("old")],
     });
     expect(statuses(newerFirst)).toEqual([two, ":ok"]);
     listed = finishListing(listed, one, { error: "late", ids: [id("old")] });
     expect(statuses(listed)).toEqual([two, ":loading"]);
-    expect(statuses(finishListing(listed, two, { listings: [listing("")] }))).toEqual([two, ":ok"]);
+    expect(statuses(finishListing(listed, two, { ids: [id("")], listings: [listing("")] }))).toEqual([two, ":ok"]);
+  });
+
+  it("marks a folder the answer left out as failed, never loading", () => {
+    let listed = startListing(none, one, [id(""), id("src")]);
+    listed = finishListing(listed, one, { ids: [id(""), id("src")], listings: [listing("")] });
+    expect(statuses(listed)).toEqual([one, ":ok", "src:error"]);
+    expect(listingPending(listed.folders)).toBe(false);
+  });
+
+  it("says whether a call is still out", () => {
+    let listed = startListing(none, one, [id("")]);
+    expect(listingPending(listed.folders)).toBe(true);
+    listed = finishListing(listed, one, { ids: [id("")], listings: [listing("")] });
+    expect(listingPending(listed.folders)).toBe(false);
+  });
+
+  it("forgets a failed folder to retry it, and only a failed one", () => {
+    let listed = startListing(none, one, [id(""), id("src")]);
+    listed = finishListing(listed, one, { ids: [id("")], listings: [listing("")] });
+    expect(retryListing(listed, id("src"))).toBe(listed);
+    expect(retryListing(listed, id(""))).toBe(listed);
+    listed = finishListing(listed, one, { error: "busy", ids: [id("src")] });
+    expect(statuses(retryListing(listed, id("src")))).toEqual([one, ":ok"]);
   });
 
   it("forgets a folder to ask for later, so it is asked for again", () => {
     let listed = startListing(none, one, [id("big"), id("small")]);
-    listed = finishListing(listed, one, { listings: [listing("big"), listing("small", true)] });
+    listed = finishListing(listed, one, {
+      ids: [id("big"), id("small")],
+      listings: [listing("big"), listing("small", true)],
+    });
     expect(statuses(listed)).toEqual([one, "big:ok"]);
   });
 });

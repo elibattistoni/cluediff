@@ -101,8 +101,29 @@ export function startListing(listed: Listed, comparison: ComparisonId, ids: read
   return { comparison, folders };
 }
 
-/** What a call of `folderEntries` answered: its listings, or an error for all the folders asked for. */
-export type ListingAnswer = { listings: readonly FolderListing[] } | { error: string; ids: readonly FolderId[] };
+/**
+ * Whether a call for these folders is still out. The page makes one at a
+ * time per comparison, so open folders never fill the backend's workers:
+ * the next call goes when the answer comes.
+ */
+export function listingPending(listings: Listings): boolean {
+  for (const state of listings.values()) if (state.status === "loading") return true;
+  return false;
+}
+
+/** `listed` without folder `id`'s failed listing, so it is asked for again (e.g. when the folder is opened again). */
+export function retryListing(listed: Listed, id: FolderId): Listed {
+  if (listed.folders.get(id)?.status !== "error") return listed;
+  const folders = new Map(listed.folders);
+  folders.delete(id);
+  return { comparison: listed.comparison, folders };
+}
+
+/** What a call of `folderEntries` for the folders `ids` answered: their listings, or an error for all of them. */
+export type ListingAnswer = { ids: readonly FolderId[] } & ({ listings: readonly FolderListing[] } | { error: string });
+
+/** The error of a folder an answer left out: it never stays loading, which would hold up every later call. */
+export const NOT_ANSWERED = "The folder's listing didn't come back.";
 
 /**
  * `listed` with the answer for `comparison`'s folders. Dropped when another
@@ -116,6 +137,7 @@ export function finishListing(listed: Listed, comparison: ComparisonId, answer: 
   if ("error" in answer) {
     for (const id of answer.ids) folders.set(id, { status: "error", error: answer.error });
   } else {
+    for (const id of answer.ids) folders.set(id, { status: "error", error: NOT_ANSWERED });
     for (const listing of answer.listings) {
       if (listing.later) folders.delete(listing.folder);
       else folders.set(listing.folder, { status: "ok", listing });
