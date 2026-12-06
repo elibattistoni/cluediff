@@ -1,0 +1,5 @@
+# The dumped histories (large, made again with scripts/dump-log.mjs) and build output.
+public/data/
+node_modules/
+dist/
+dist-size/

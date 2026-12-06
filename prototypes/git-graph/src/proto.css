@@ -1,0 +1,159 @@
+/*
+ * The git graph prototype (T200). The page reuses the app's tokens, base
+ * styles, list and commit rows; only the graph and the test controls are
+ * styled here.
+ */
+
+/*
+ * Lane colours: a draft for T210, taken from hues the tokens already have
+ * (accent, added, side A, syntax keyword, side B, deleted, syntax type,
+ * muted), for the light and the dark theme.
+ */
+:root {
+  --graph-0: #3b5bdb;
+  --graph-1: #0b7a52;
+  --graph-2: #b23c00;
+  --graph-3: #7031d6;
+  --graph-4: #005a86;
+  --graph-5: #c92a48;
+  --graph-6: #8f4200;
+  --graph-7: #585f73;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --graph-0: #7aa2ff;
+    --graph-1: #3ddc97;
+    --graph-2: #ff8a2a;
+    --graph-3: #b89bff;
+    --graph-4: #85d8ff;
+    --graph-5: #ff6b81;
+    --graph-6: #ffc857;
+    --graph-7: #9aa1b3;
+  }
+}
+
+.graph-cell {
+  flex-shrink: 0;
+  /* As tall as the row, so the lines of two rows meet. */
+  align-self: stretch;
+  overflow: hidden;
+}
+
+.graph-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.graph-line-0 { stroke: var(--graph-0); }
+.graph-line-1 { stroke: var(--graph-1); }
+.graph-line-2 { stroke: var(--graph-2); }
+.graph-line-3 { stroke: var(--graph-3); }
+.graph-line-4 { stroke: var(--graph-4); }
+.graph-line-5 { stroke: var(--graph-5); }
+.graph-line-6 { stroke: var(--graph-6); }
+.graph-line-7 { stroke: var(--graph-7); }
+
+/* The dot: filled, with a ring in the panel's colour so lines don't touch it. */
+.graph-dot {
+  stroke: var(--panel);
+  stroke-width: 1.5;
+}
+
+.graph-dot-0 { fill: var(--graph-0); }
+.graph-dot-1 { fill: var(--graph-1); }
+.graph-dot-2 { fill: var(--graph-2); }
+.graph-dot-3 { fill: var(--graph-3); }
+.graph-dot-4 { fill: var(--graph-4); }
+.graph-dot-5 { fill: var(--graph-5); }
+.graph-dot-6 { fill: var(--graph-6); }
+.graph-dot-7 { fill: var(--graph-7); }
+
+/* A merge: a ring in the lane's colour. */
+.graph-dot.merge { fill: var(--panel); stroke-width: 2; }
+.graph-dot-0.merge { stroke: var(--graph-0); }
+.graph-dot-1.merge { stroke: var(--graph-1); }
+.graph-dot-2.merge { stroke: var(--graph-2); }
+.graph-dot-3.merge { stroke: var(--graph-3); }
+.graph-dot-4.merge { stroke: var(--graph-4); }
+.graph-dot-5.merge { stroke: var(--graph-5); }
+.graph-dot-6.merge { stroke: var(--graph-6); }
+.graph-dot-7.merge { stroke: var(--graph-7); }
+
+/* A commit listed after its parent (plain `git log` order, dates off). */
+.graph-dot.odd {
+  stroke: var(--error);
+  stroke-width: 2;
+}
+
+/* The page: the History list as wide as the app's panel, the controls beside it. */
+.proto {
+  display: flex;
+  height: 100%;
+}
+
+.proto-panel {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 0;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+.proto-panel .virtual-list {
+  flex: 1;
+}
+
+/* The graph's lines run from row to row: no gap and no rounded ends between rows. */
+.proto-panel .list-row {
+  border-radius: 0;
+}
+
+.proto-side {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-16) var(--space-24);
+  overflow: auto;
+}
+
+.proto-side h1 {
+  margin: 0 0 var(--space-12);
+  font: var(--text-heading);
+}
+
+.proto-controls {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  gap: var(--space-8) var(--space-12);
+  align-items: center;
+  margin-bottom: var(--space-16);
+}
+
+.proto-controls select {
+  height: var(--control-height);
+  padding: 0 var(--space-8);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.proto-stats {
+  margin: 0 0 var(--space-16);
+  padding: 0;
+  list-style: none;
+  font: var(--text-code);
+}
+
+.proto-buttons {
+  display: flex;
+  gap: var(--space-8);
+  margin-bottom: var(--space-12);
+}
+
+.proto-result {
+  font: var(--text-code);
+  white-space: pre-wrap;
+}
