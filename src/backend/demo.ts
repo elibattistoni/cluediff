@@ -15,6 +15,7 @@ import type {
   Side,
   Worktree,
 } from "./types";
+import { countChangedLines } from "../lineCounts";
 import { MAX_COMMIT_SKIP } from "./types";
 
 /** Path of the fake repository's main worktree. */
@@ -586,6 +587,19 @@ export function createDemoBackend(): Backend {
         old: contentOf(found.a, listed.oldPath ?? listed.path),
         new: contentOf(found.b, listed.path),
       };
+    },
+    lineCounts: async (comparison, files) => {
+      const found = keptComparison(comparison);
+      if (files.length > 200) throw new Error(`asked for ${files.length} files at once; at most 200`);
+      return files.map((file) => {
+        const listed = found.files.find((f) => f.id === file);
+        if (!listed) throw new Error(`"${file}" is not a changed file of this comparison`);
+        const text = (c: FileContent) =>
+          c.kind === "missing" ? "" : c.kind === "text" ? c.text : null;
+        const old = text(contentOf(found.a, listed.oldPath ?? listed.path));
+        const next = text(contentOf(found.b, listed.path));
+        return old === null || next === null ? null : countChangedLines(old, next);
+      });
     },
     folderEntries: async (comparison, folders) => {
       const found = keptComparison(comparison);

@@ -374,6 +374,23 @@
   color: var(--muted);
 }
 
+/* A changed file's added and removed lines, at the row's end (green and red, like the diff). */
+.line-counts {
+  margin-left: auto;
+  padding-left: var(--space-8);
+  font: var(--text-label);
+  white-space: nowrap;
+  flex: none;
+}
+
+.line-added {
+  color: var(--added-text);
+}
+
+.line-removed {
+  color: var(--deleted-text);
+}
+
 /* The side that ignores a name, when only one of two worktrees does: at the row's end. */
 .tree-side {
   display: inline-flex;

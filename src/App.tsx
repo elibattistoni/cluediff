@@ -16,6 +16,7 @@ import type {
   Commit,
   FileContent,
   FolderId,
+  LineCounts,
   PickedRepo,
 } from "./backend";
 import {
@@ -88,6 +89,7 @@ import {
   iconTabId,
 } from "./ui";
 import { clampShare } from "./ui/splitterState";
+import { countsLabel, type CountsById, useLineCounts } from "./lineCounts";
 import { type AsyncState, useAsync } from "./useAsync";
 import "./App.css";
 
@@ -223,6 +225,8 @@ function App() {
   const ignored = files.status === "ok" ? files.data.ignored : undefined;
   // Previews read from this comparison, so they match the list.
   const comparison = files.status === "ok" ? files.data.comparison : null;
+  // Added and removed lines per file, filled in after the list is shown.
+  const lineCounts = useLineCounts(backend, comparison, fileList);
   // What is compared: a Refresh compares the same again, so under "All" the
   // last comparison's folder listings show until they are listed again.
   const sides = [repo, optionA?.key, optionB?.key, askIgnored].join("\0");
@@ -525,6 +529,7 @@ function App() {
                 <FileList
                   state={files}
                   rows={rows}
+                  lineCounts={lineCounts}
                   selectedKey={unchanged ? unchanged.key : selected && `f:${selected.id}`}
                   allFiles={allFiles}
                   hasSides={Boolean(a && b)}
@@ -651,6 +656,7 @@ function SidePicker({
 const FileList = memo(function FileList({
   state,
   rows,
+  lineCounts,
   selectedKey,
   allFiles,
   hasSides,
@@ -663,6 +669,8 @@ const FileList = memo(function FileList({
   state: AsyncState<ChangedFiles>;
   /** The folder tree's shown rows (see `visibleRows`). */
   rows: TreeRow[];
+  /** Added and removed lines of the changed files counted so far. */
+  lineCounts: CountsById;
   /** The selected row's key: `f:` and a changed file's id, `u:` and an unchanged one's. */
   selectedKey: string | undefined;
   /** "All": the tree has B's unchanged files too. */
@@ -783,6 +791,7 @@ const FileList = memo(function FileList({
             <>
               <KindBadge kind={row.node.file.kind} />
               <FileName file={row.node.file} />
+              <LineCountsLabel counts={lineCounts.get(row.node.file.id)} />
             </>
           )
         }
@@ -894,6 +903,20 @@ function NotCompared({
  * name in grey: only the name when it stayed in the same folder, else the
  * old path.
  */
+/** "+12 −3" at the row's end; nothing while not counted, and for a file with no counts. */
+function LineCountsLabel({ counts }: { counts: LineCounts | null | undefined }) {
+  if (!counts) return null;
+  return (
+    <span className="line-counts" title={countsLabel(counts)}>
+      <span aria-hidden="true">
+        <span className="line-added">+{counts.added}</span>{" "}
+        <span className="line-removed">−{counts.removed}</span>
+      </span>
+      <span className="visually-hidden">{countsLabel(counts)}</span>
+    </span>
+  );
+}
+
 function FileName({ file }: { file: ChangedFile }) {
   const { name, dir } = gitSplit(file.path);
   const old = file.oldPath ? gitSplit(file.oldPath) : null;

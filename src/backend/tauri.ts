@@ -7,6 +7,7 @@ import type {
   FileContent,
   FileContents,
   FolderListing,
+  LineCounts,
   PickedRepo,
   Worktree,
 } from "./types";
@@ -33,6 +34,8 @@ export function createTauriBackend(): Backend {
       }),
     fileContents: (comparison, file) =>
       invoke<FileContents>("file_contents", { comparison, file }),
+    lineCounts: (comparison, files) =>
+      invoke<(LineCounts | null)[]>("line_counts", { comparison, files }),
     folderEntries: (comparison, folders) =>
       invoke<FolderListing[]>("folder_entries", { comparison, folders }),
     unchangedFile: (comparison, file) =>
