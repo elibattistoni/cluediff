@@ -2,22 +2,27 @@
 //!
 //! An agent may run while ClueDiff reads its worktree, and can swap a folder
 //! for a symlink (and back) between two steps. Opening a file by its full
-//! path follows such a symlink anywhere on the disk. So on Unix ClueDiff
-//! opens the worktree folder once, and every folder and file below it
-//! relative to a folder it already holds open (`openat` with `O_NOFOLLOW`):
-//! a part that is a symlink at that moment fails instead of being followed,
-//! and a folder moved after it was opened still only lists what it holds.
-//! Nothing is opened that could block (`O_NONBLOCK`: a FIFO opens at once,
-//! and is then refused for not being a regular file).
+//! path follows such a symlink anywhere on the disk. So ClueDiff opens the
+//! worktree folder once, and every folder and file below it relative to a
+//! folder it already holds open, without following a link: a part that is a
+//! symlink at that moment fails instead of being followed, and a folder
+//! moved after it was opened still only lists what it holds.
+//!
+//! - Unix: `openat` with `O_NOFOLLOW`. Nothing is opened that could block
+//!   (`O_NONBLOCK`: a FIFO opens at once, and is then refused for not being a
+//!   regular file).
+//! - Windows (no such calls in std): `NtCreateFile` with the folder as its
+//!   root, `FILE_OPEN_REPARSE_POINT` and `OBJ_DONT_REPARSE`, so a symlink,
+//!   junction or mount point opens as itself, never what it points to, and is
+//!   then refused for not being a folder or file. Other reparse points (e.g.
+//!   OneDrive's cloud files) don't lead elsewhere and are read as they are.
+//!   Every handle lets others read, write, rename and delete the entry, so the
+//!   agent is never blocked.
 //!
 //! A hard link is no symlink: a file of the worktree can be another name
 //! for a file outside it, which no open can tell apart. So a file with
 //! more than one name is never read (see [`Stat::links`]): the comparison
 //! leaves it out and the page names it.
-//!
-//! Windows has no such calls in std: there every part is checked not to be
-//! a symlink right before it is used, a file is opened without following a
-//! reparse point, and the file opened must still be inside the worktree.
 //!
 //! Paths given to [`OpenWorktree`] are relative to the worktree, spelled as its
 //! folders list them (see `on_disk` in the parent module), and made only of
@@ -47,8 +52,7 @@ pub(super) struct Stat {
     /// The owner's execute bit, the one git looks at (never set on Windows).
     pub(super) executable: bool,
     /// How many names (hard links) the entry has. Only a file or symlink
-    /// with exactly one is read. Always 1 on Windows, where std can't tell (a known
-    /// limit).
+    /// with exactly one is read.
     pub(super) links: u64,
     id: FileId,
 }
@@ -68,13 +72,23 @@ struct FileId {
     ino: u64,
 }
 
-/// Without file ids in std on Windows: what is available.
-#[cfg(not(unix))]
+/// Which file an entry is on Windows: the volume's serial number and the
+/// file's id on it (128 bits: ReFS ids don't fit in 64). `legacy` marks
+/// the 64-bit ids of a file system without the 128-bit query (FAT), so the
+/// two kinds never compare equal.
+#[cfg(windows)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileId {
-    len: u64,
-    modified: Option<std::time::SystemTime>,
+    volume: u64,
+    file: [u8; 16],
+    legacy: bool,
 }
+
+/// An open folder: a descriptor on Unix, a handle on Windows.
+#[cfg(unix)]
+type Handle = std::os::fd::OwnedFd;
+#[cfg(windows)]
+type Handle = std::os::windows::io::OwnedHandle;
 
 /// The message for a file that was swapped or changed between the moment
 /// it was listed and the moment it was read.
@@ -86,10 +100,13 @@ pub(super) fn changed(path: &Path) -> String {
 /// (`e`): the app has as many files open as it may, or else [`changed`].
 fn not_opened(path: &Path, e: &io::Error) -> String {
     #[cfg(unix)]
-    if matches!(e.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) {
+    let too_many = matches!(e.raw_os_error(), Some(libc::EMFILE | libc::ENFILE));
+    #[cfg(windows)]
+    let too_many =
+        e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_TOO_MANY_OPEN_FILES as i32);
+    if too_many {
         return format!("{}: too many files open; try again", path.display());
     }
-    let _ = e;
     changed(path)
 }
 
@@ -99,62 +116,42 @@ fn not_opened(path: &Path, e: &io::Error) -> String {
 /// stop too ([`OpenWorktree::blob_id`]).
 pub(super) struct OpenWorktree {
     root: PathBuf,
-    #[cfg(unix)]
-    fd: std::os::fd::OwnedFd,
+    fd: Handle,
     /// The folders below the root opened last, outermost first, by name:
     /// files are read in path order, so most need no new open. Holds as
     /// many handles as the deepest path has parts.
-    #[cfg(unix)]
-    open: Vec<(OsString, std::os::fd::OwnedFd)>,
+    open: Vec<(OsString, Handle)>,
 }
 
 impl OpenWorktree {
-    /// Opens the worktree folder `root` (canonical).
+    /// Opens the worktree folder `root` (canonical, so free of links when it
+    /// was checked) one part at a time from the top of its disk, each part
+    /// relative to the one above and without following a link: a folder
+    /// above the worktree that an agent swaps for a link since fails instead
+    /// of leading elsewhere (`sys::open_worktree`).
     pub(super) fn open(root: &Path) -> Result<Self, String> {
         let fail = |e: io::Error| format!("can't open worktree {}: {e}", root.display());
-        #[cfg(unix)]
-        {
-            Ok(Self {
-                root: root.to_path_buf(),
-                fd: sys::open_root(root).map_err(fail)?,
-                open: Vec::new(),
-            })
-        }
-        #[cfg(not(unix))]
-        {
-            let meta = std::fs::symlink_metadata(root).map_err(fail)?;
-            if !meta.is_dir() {
-                return Err(format!("{} is not a folder", root.display()));
-            }
-            Ok(Self {
-                root: root.to_path_buf(),
-            })
-        }
+        Ok(Self {
+            root: root.to_path_buf(),
+            fd: sys::open_worktree(root).map_err(fail)?,
+            open: Vec::new(),
+        })
     }
 
     /// The same worktree, for another thread: a copy of the handle this one
-    /// opened (on Unix, `dup`), never a new open by path, which could now
-    /// lead elsewhere. Its folders below the root are opened again as
-    /// needed.
+    /// opened (`dup`, `DuplicateHandle`), never a new open by path, which
+    /// could now lead elsewhere. Its folders below the root are opened again
+    /// as needed.
     pub(super) fn try_clone(&self) -> Result<Self, String> {
-        #[cfg(unix)]
-        {
-            let fd = self
-                .fd
-                .try_clone()
-                .map_err(|e| format!("can't open worktree {}: {e}", self.root.display()))?;
-            Ok(Self {
-                root: self.root.clone(),
-                fd,
-                open: Vec::new(),
-            })
-        }
-        #[cfg(not(unix))]
-        {
-            Ok(Self {
-                root: self.root.clone(),
-            })
-        }
+        let fd = self
+            .fd
+            .try_clone()
+            .map_err(|e| format!("can't open worktree {}: {e}", self.root.display()))?;
+        Ok(Self {
+            root: self.root.clone(),
+            fd,
+            open: Vec::new(),
+        })
     }
 
     pub(super) fn root(&self) -> &Path {
@@ -169,30 +166,12 @@ impl OpenWorktree {
         super::request::check()?;
         let shown = self.root.join(dir);
         let cant = |e: io::Error| format!("can't list folder {}: {e}", shown.display());
-        #[cfg(unix)]
-        {
-            let Some(folder) = self.folder(dir).map_err(cant)? else {
-                return Ok(None);
-            };
-            match sys::list(folder, usize::MAX) {
-                Ok(names) => Ok(Some(names.unwrap_or_default().into_iter().collect())),
-                Err(e) => Err(cant(e)),
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let Some(folder) = self.folder(dir).map_err(cant)? else {
-                return Ok(None);
-            };
-            let entries = match std::fs::read_dir(&folder) {
-                Ok(entries) => entries,
-                Err(e) if is_gone(&e) => return Ok(None),
-                Err(e) => return Err(cant(e)),
-            };
-            entries
-                .map(|entry| entry.map(|e| e.file_name()).map_err(cant))
-                .collect::<Result<_, _>>()
-                .map(Some)
+        let Some(folder) = self.folder(dir).map_err(cant)? else {
+            return Ok(None);
+        };
+        match sys::list(folder, usize::MAX) {
+            Ok(names) => Ok(Some(names.unwrap_or_default().into_iter().collect())),
+            Err(e) => Err(cant(e)),
         }
     }
 
@@ -205,38 +184,25 @@ impl OpenWorktree {
         let Some((dir, name)) = split(path) else {
             return Ok(None);
         };
-        #[cfg(unix)]
-        {
-            let Some(folder) = self.folder(dir).map_err(fail)? else {
-                return Ok(None);
-            };
-            match sys::stat_at(folder, name) {
-                Ok(stat) => Ok(Some(stat)),
-                Err(e) if is_gone(&e) => Ok(None),
-                Err(e) => Err(fail(e)),
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let Some(folder) = self.folder(dir).map_err(fail)? else {
-                return Ok(None);
-            };
-            match std::fs::symlink_metadata(folder.join(name)) {
-                Ok(meta) => Ok(Some(Stat::of(&meta))),
-                Err(e) if is_gone(&e) => Ok(None),
-                Err(e) => Err(fail(e)),
-            }
+        let Some(folder) = self.folder(dir).map_err(fail)? else {
+            return Ok(None);
+        };
+        match sys::stat_at(folder, name) {
+            Ok(stat) => Ok(Some(stat)),
+            Err(e) if is_gone(&e) => Ok(None),
+            Err(e) => Err(fail(e)),
         }
     }
 
     /// The target of the symlink at `path`, only if it is still the
     /// symlink `checked` describes (with one name) after it was read; else a
-    /// "changed" error. The name is resolved twice, so an agent that swaps
-    /// it for another symlink and back in between can still win (see the
-    /// README's known limits); one swap is caught.
+    /// "changed" error. On Unix the name is resolved twice, so an agent that
+    /// swaps it for another symlink and back in between can still win (see
+    /// the README's known limits); one swap is caught. On Windows the target
+    /// is read from a handle that is checked to be that very link first.
     pub(super) fn read_link(&mut self, path: &Path, checked: &Stat) -> Result<PathBuf, String> {
         super::request::check()?;
-        let target = self.read_link_once(path)?;
+        let target = self.read_link_once(path, checked)?;
         let again = self.stat(path)?;
         let same = again.is_some_and(|now| {
             now.kind == Kind::Symlink && now.links == 1 && now.same_file(checked)
@@ -247,27 +213,18 @@ impl OpenWorktree {
         Ok(target)
     }
 
-    fn read_link_once(&mut self, path: &Path) -> Result<PathBuf, String> {
+    fn read_link_once(&mut self, path: &Path, checked: &Stat) -> Result<PathBuf, String> {
         let shown = self.root.join(path);
         let fail = |e: io::Error| format!("{}: {e}", shown.display());
         let (dir, name) = split(path).ok_or_else(|| fail(io::ErrorKind::NotFound.into()))?;
-        #[cfg(unix)]
-        {
-            let folder = self
-                .folder(dir)
-                .map_err(fail)?
-                .ok_or_else(|| fail(io::ErrorKind::NotFound.into()))?;
-            sys::read_link_at(folder, name)
-                .map(PathBuf::from)
-                .map_err(fail)
-        }
-        #[cfg(not(unix))]
-        {
-            let folder = self
-                .folder(dir)
-                .map_err(fail)?
-                .ok_or_else(|| fail(io::ErrorKind::NotFound.into()))?;
-            std::fs::read_link(folder.join(name)).map_err(fail)
+        let folder = self
+            .folder(dir)
+            .map_err(fail)?
+            .ok_or_else(|| fail(io::ErrorKind::NotFound.into()))?;
+        match sys::read_link_at(folder, name, checked) {
+            Ok(Some(target)) => Ok(PathBuf::from(target)),
+            Ok(None) => Err(changed(&shown)),
+            Err(e) => Err(fail(e)),
         }
     }
 
@@ -279,40 +236,20 @@ impl OpenWorktree {
         let shown = self.root.join(path);
         let changed = || changed(&shown);
         let (dir, name) = split(path).ok_or_else(changed)?;
-        #[cfg(unix)]
-        let file = {
-            let folder = match self.folder(dir) {
-                Ok(Some(folder)) => folder,
-                Ok(None) => return Err(changed()),
-                Err(e) => return Err(not_opened(&shown, &e)),
-            };
-            sys::open_file_at(folder, name).map_err(|e| not_opened(&shown, &e))?
+        let folder = match self.folder(dir) {
+            Ok(Some(folder)) => folder,
+            Ok(None) => return Err(changed()),
+            Err(e) => return Err(not_opened(&shown, &e)),
         };
-        #[cfg(not(unix))]
-        let file = {
-            use std::os::windows::fs::OpenOptionsExt;
-            // Opens a symlink or junction itself, never what it points to.
-            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-            let folder = self.folder(dir).ok().flatten().ok_or_else(changed)?;
-            let full = folder.join(name);
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(&full)
-                .map_err(|_| changed())?;
-            // A parent folder swapped for a link would put the file elsewhere.
-            let canonical = std::fs::canonicalize(&full).map_err(|_| changed())?;
-            if !canonical.starts_with(&self.root) {
-                return Err(changed());
-            }
-            file
-        };
-        let opened = file.metadata().map_err(|_| changed())?;
-        if !opened.is_file()
-            || FileId::of(&opened) != checked.id
+        let file = sys::open_file_at(folder, name).map_err(|e| not_opened(&shown, &e))?;
+        // Checked on the handle itself: what was opened, not what the name
+        // leads to now.
+        let opened = sys::stat_file(&file).map_err(|_| changed())?;
+        if opened.kind != Kind::File
+            || !opened.same_file(checked)
+            || opened.links != 1
             || checked.kind != Kind::File
             || checked.links != 1
-            || links(&opened) != 1
         {
             return Err(changed());
         }
@@ -358,8 +295,7 @@ impl OpenWorktree {
     /// The open handle of folder `dir`, opened part by part from the
     /// worktree, each part without following a symlink; `None` when a part
     /// isn't a folder.
-    #[cfg(unix)]
-    fn folder(&mut self, dir: &Path) -> io::Result<Option<&std::os::fd::OwnedFd>> {
+    fn folder(&mut self, dir: &Path) -> io::Result<Option<&Handle>> {
         let mut names = Vec::new();
         for component in dir.components() {
             let Component::Normal(name) = component else {
@@ -385,26 +321,6 @@ impl OpenWorktree {
             }
         }
         Ok(Some(self.open.last().map_or(&self.fd, |(_, fd)| fd)))
-    }
-
-    /// The path of folder `dir`, once each of its parts was checked to be a
-    /// folder, not a symlink or junction; `None` when a part isn't one.
-    #[cfg(not(unix))]
-    fn folder(&mut self, dir: &Path) -> io::Result<Option<PathBuf>> {
-        let mut path = self.root.clone();
-        for component in dir.components() {
-            let Component::Normal(name) = component else {
-                return Ok(None);
-            };
-            path.push(name);
-            match std::fs::symlink_metadata(&path) {
-                Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
-                Ok(_) => return Ok(None),
-                Err(e) if is_gone(&e) => return Ok(None),
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(Some(path))
     }
 }
 
@@ -773,19 +689,11 @@ fn read_exactly(
     Ok(())
 }
 
-/// How many names (hard links) the opened file has; 1 on Windows (see
-/// [`Stat::links`]).
+/// How many names (hard links) the opened file has.
+#[cfg(unix)]
 fn links(meta: &std::fs::Metadata) -> u64 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        meta.nlink()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = meta;
-        1
-    }
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink()
 }
 
 /// `path` as its folder and its name; `None` for an empty or unusual path.
@@ -796,66 +704,49 @@ fn split(path: &Path) -> Option<(&Path, &std::ffi::OsStr)> {
     }
 }
 
-/// Nothing there, or a part of the path isn't a folder (or, with
-/// `O_NOFOLLOW`, is a symlink): as if the path didn't exist.
+/// Nothing there, or a part of the path isn't a folder (or, opened without
+/// following a link, is a symlink or junction): as if the path didn't exist.
 fn is_gone(e: &io::Error) -> bool {
-    if matches!(
-        e.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    ) {
-        return true;
-    }
     #[cfg(unix)]
     {
-        // A symlink opened with `O_NOFOLLOW` (FreeBSD: `EMLINK`).
         matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ) || matches!(
+            // A symlink opened with `O_NOFOLLOW` (FreeBSD: `EMLINK`).
             e.raw_os_error(),
             Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK)
         )
     }
-    #[cfg(not(unix))]
+    // Only the codes for these cases: a drive or network share that stops
+    // answering (`ERROR_BAD_NETPATH`, which std also calls `NotFound`) is an
+    // error, not a folder of deleted files.
+    #[cfg(windows)]
     {
-        false
+        use windows_sys::Win32::Foundation::{
+            ERROR_DIRECTORY, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_STOPPED_ON_SYMLINK,
+        };
+        e.raw_os_error().is_some_and(|code| {
+            [
+                ERROR_FILE_NOT_FOUND,
+                ERROR_PATH_NOT_FOUND,
+                // Not a folder (`STATUS_NOT_A_DIRECTORY`, `sys::folder_only`).
+                ERROR_DIRECTORY,
+                // A link opened as itself and refused (`sys::folder_only`).
+                ERROR_STOPPED_ON_SYMLINK,
+            ]
+            .contains(&(code as u32))
+        })
     }
 }
 
+#[cfg(unix)]
 impl FileId {
-    #[cfg(unix)]
     fn of(meta: &std::fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
         Self {
             dev: meta.dev(),
             ino: meta.ino(),
-        }
-    }
-
-    #[cfg(not(unix))]
-    fn of(meta: &std::fs::Metadata) -> Self {
-        Self {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-        }
-    }
-}
-
-#[cfg(not(unix))]
-impl Stat {
-    fn of(meta: &std::fs::Metadata) -> Self {
-        let kind = if meta.file_type().is_symlink() {
-            Kind::Symlink
-        } else if meta.is_file() {
-            Kind::File
-        } else if meta.is_dir() {
-            Kind::Folder
-        } else {
-            Kind::Other
-        };
-        Self {
-            kind,
-            len: meta.len(),
-            executable: false,
-            links: 1,
-            id: FileId::of(meta),
         }
     }
 }
@@ -887,6 +778,15 @@ mod sys {
     const FOLDER: libc::c_int =
         libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
 
+    /// A folder opened for lookups only: search permission is enough.
+    #[cfg(target_os = "macos")]
+    const SEARCH: libc::c_int = libc::O_SEARCH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    #[cfg(target_os = "linux")]
+    const SEARCH: libc::c_int =
+        libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    const SEARCH: libc::c_int = FOLDER;
+
     pub(super) fn open_root(path: &Path) -> io::Result<OwnedFd> {
         let path = c_name(path.as_os_str())?;
         // The worktree path is canonical, so none of its parts was a
@@ -894,6 +794,33 @@ mod sys {
         // itself, which an agent can swap for a symlink since: refused.
         // SAFETY: a valid C string; the result is checked.
         owned(unsafe { libc::open(path.as_ptr(), FOLDER) })
+    }
+
+    /// The folder at the absolute path `path`, opened one part at a time
+    /// from `/` without following a symlink: `/` and the folders above it
+    /// for lookups only ([`search_folder_at`]: no right to list them is
+    /// needed), itself for listing.
+    pub(super) fn open_worktree(path: &Path) -> io::Result<OwnedFd> {
+        use std::path::Component;
+        let mut parts = path.components();
+        if parts.next() != Some(Component::RootDir) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let names = parts
+            .map(|part| match part {
+                Component::Normal(name) => Ok(name),
+                _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let Some((last, above)) = names.split_last() else {
+            return open_root(Path::new("/"));
+        };
+        // SAFETY: a valid C string; the result is checked.
+        let mut folder = owned(unsafe { libc::open(c"/".as_ptr(), SEARCH) })?;
+        for name in above {
+            folder = search_folder_at(&folder, name)?;
+        }
+        open_folder_at(&folder, last)
     }
 
     pub(super) fn open_folder_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
@@ -906,13 +833,6 @@ mod sys {
     /// lookups only: search permission is enough (`O_SEARCH` on macOS,
     /// `O_PATH` on Linux; elsewhere read permission is needed).
     pub(super) fn search_folder_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
-        #[cfg(target_os = "macos")]
-        const SEARCH: libc::c_int = libc::O_SEARCH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        #[cfg(target_os = "linux")]
-        const SEARCH: libc::c_int =
-            libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        const SEARCH: libc::c_int = FOLDER;
         let name = c_name(name)?;
         // SAFETY: an open descriptor and a valid C string; checked.
         let fd = owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), SEARCH) })?;
@@ -1039,7 +959,6 @@ mod sys {
         Ok(NO_HARD_LINKS.contains(&(st.f_type as u64)))
     }
 
-    #[allow(clippy::unnecessary_cast)] // The field types differ by system.
     pub(super) fn stat_at(parent: &OwnedFd, name: &OsStr) -> io::Result<Stat> {
         let name = c_name(name)?;
         let mut st = MaybeUninit::<libc::stat>::uninit();
@@ -1057,13 +976,32 @@ mod sys {
             }
             st.assume_init()
         };
+        Ok(of_stat(&st))
+    }
+
+    /// What the open `file` is.
+    pub(super) fn stat_file(file: &File) -> io::Result<Stat> {
+        let mut st = MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: an open descriptor and room for the result, which is only
+        // read on success.
+        let st = unsafe {
+            if libc::fstat(file.as_raw_fd(), st.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            st.assume_init()
+        };
+        Ok(of_stat(&st))
+    }
+
+    #[allow(clippy::unnecessary_cast)] // The field types differ by system.
+    fn of_stat(st: &libc::stat) -> Stat {
         let kind = match st.st_mode & libc::S_IFMT {
             libc::S_IFREG => Kind::File,
             libc::S_IFLNK => Kind::Symlink,
             libc::S_IFDIR => Kind::Folder,
             _ => Kind::Other,
         };
-        Ok(Stat {
+        Stat {
             kind,
             len: st.st_size as u64,
             executable: st.st_mode & 0o100 != 0,
@@ -1072,10 +1010,18 @@ mod sys {
                 dev: st.st_dev as u64,
                 ino: st.st_ino as u64,
             },
-        })
+        }
     }
 
-    pub(super) fn read_link_at(parent: &OwnedFd, name: &OsStr) -> io::Result<OsString> {
+    /// The target of the symlink `name` in `parent`; always `Some`: a
+    /// symlink can't be opened here, so [`OpenWorktree::read_link`] checks
+    /// it is `expected` by name, after reading.
+    pub(super) fn read_link_at(
+        parent: &OwnedFd,
+        name: &OsStr,
+        expected: &Stat,
+    ) -> io::Result<Option<OsString>> {
+        let _ = expected;
         let name = c_name(name)?;
         let mut buf: Vec<u8> = Vec::with_capacity(256);
         loop {
@@ -1096,7 +1042,7 @@ mod sys {
             if n < buf.capacity() {
                 // SAFETY: `readlinkat` wrote `n` bytes.
                 unsafe { buf.set_len(n) };
-                return Ok(OsString::from_vec(buf));
+                return Ok(Some(OsString::from_vec(buf)));
             }
             // Possibly cut: try again with more room.
             buf.reserve(buf.capacity() * 2);
@@ -1164,6 +1110,713 @@ mod sys {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         unsafe {
             *libc::__errno_location() = value;
+        }
+    }
+}
+
+/// The system calls behind [`OpenWorktree`] on Windows, which std lacks
+/// (std itself uses the same ones to remove a folder tree safely). Every
+/// open is relative to a folder handle, by one plain name, and opens a link
+/// as itself (`FILE_OPEN_REPARSE_POINT`, `OBJ_DONT_REPARSE`); what was
+/// opened is then checked on its handle.
+#[cfg(windows)]
+mod sys {
+    use super::{FileId, Kind, Stat};
+    use std::ffi::{OsStr, OsString};
+    use std::fs::File;
+    use std::io;
+    use std::mem::{MaybeUninit, size_of};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::io::{
+        AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle, RawHandle,
+    };
+    use std::path::{Component, Path, PathBuf};
+    use std::ptr;
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile, SYMLINK_FLAG_RELATIVE,
+    };
+    use windows_sys::Win32::Foundation::{
+        ERROR_DIRECTORY, ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER,
+        ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, ERROR_STOPPED_ON_SYMLINK, INVALID_HANDLE_VALUE,
+        NTSTATUS, OBJ_DONT_REPARSE, RtlNtStatusToDosError, STATUS_DELETE_PENDING,
+        STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS,
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE,
+        FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE,
+        FileAttributeTagInfo, FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileIdInfo,
+        FileStandardInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        GetFinalPathNameByHandleW, GetFullPathNameW, MAXIMUM_REPARSE_DATA_BUFFER_SIZE,
+        OPEN_EXISTING, SYNCHRONIZE, VOLUME_NAME_NONE,
+    };
+    use windows_sys::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
+    use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
+    use windows_sys::Win32::System::SystemServices::{
+        IO_REPARSE_TAG_AF_UNIX, IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK,
+    };
+
+    /// Others may still read, write, rename and delete what ClueDiff holds
+    /// open: the agent is never blocked, and a folder renamed while open
+    /// still lists only what it holds (as on Unix).
+    const SHARE_ALL: FILE_SHARE_MODE = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+    /// Rights on a folder: list it, look up names in it, read what it is.
+    const FOLDER_ACCESS: u32 =
+        FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+
+    /// Rights on a folder above the worktree: look up names in it, read what
+    /// it is (no listing: its owner may not allow that).
+    const ABOVE_ACCESS: u32 = FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+
+    /// The bit of a reparse tag that marks a link to another name (symlink,
+    /// junction, mount point): `IsReparseTagNameSurrogate`, as std's
+    /// `is_symlink` reads it.
+    const NAME_SURROGATE: u32 = 0x2000_0000;
+
+    fn last_error() -> io::Error {
+        io::Error::last_os_error()
+    }
+
+    fn not_found() -> io::Error {
+        io::Error::from_raw_os_error(ERROR_FILE_NOT_FOUND as i32)
+    }
+
+    fn refused_link() -> io::Error {
+        io::Error::from_raw_os_error(ERROR_STOPPED_ON_SYMLINK as i32)
+    }
+
+    /// An `NTSTATUS` as the Win32 error it stands for. A link met while
+    /// opening (`OBJ_DONT_REPARSE`) is a refused link; a file being deleted
+    /// is gone.
+    fn nt_error(status: NTSTATUS) -> io::Error {
+        match status {
+            STATUS_REPARSE_POINT_ENCOUNTERED => refused_link(),
+            STATUS_DELETE_PENDING => not_found(),
+            // SAFETY: a plain conversion of a status code.
+            _ => io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32),
+        }
+    }
+
+    /// `name` as UTF-16, only if it is one plain name: not empty, `.` or
+    /// `..`, without a separator, and without `:`, which would name a stream
+    /// of the file (`a:b`) instead of the file.
+    fn plain_name(name: &OsStr) -> io::Result<Vec<u16>> {
+        let wide: Vec<u16> = name.encode_wide().collect();
+        let dot = u16::from(b'.');
+        let plain = !wide.is_empty()
+            && wide != [dot]
+            && wide != [dot, dot]
+            && !wide.iter().any(|&c| {
+                c == 0 || c == u16::from(b'\\') || c == u16::from(b'/') || c == u16::from(b':')
+            });
+        if !plain {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(wide)
+    }
+
+    /// Opens `name` in the folder `parent` with `access`, as itself if it is a
+    /// link (`FILE_OPEN_REPARSE_POINT`), failing if a link would be followed
+    /// on the way (`OBJ_DONT_REPARSE`, Windows 10 1607 and later).
+    fn open_at(
+        parent: &OwnedHandle,
+        name: &OsStr,
+        access: u32,
+        options: u32,
+    ) -> io::Result<OwnedHandle> {
+        let mut wide = plain_name(name)?;
+        let bytes = u16::try_from(wide.len() * 2)
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let name = UNICODE_STRING {
+            Length: bytes,
+            MaximumLength: bytes,
+            Buffer: wide.as_mut_ptr(),
+        };
+        let object = OBJECT_ATTRIBUTES {
+            Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: parent.as_raw_handle(),
+            ObjectName: &name,
+            Attributes: OBJ_DONT_REPARSE,
+            SecurityDescriptor: ptr::null(),
+            SecurityQualityOfService: ptr::null(),
+        };
+        let mut handle: RawHandle = ptr::null_mut();
+        // SAFETY: all zeroes is a valid status block; it is only written.
+        let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+        // SAFETY: `object` points to a name and an open folder handle that
+        // outlive the call; the new handle is only used on success.
+        let status = unsafe {
+            NtCreateFile(
+                &mut handle,
+                access,
+                &object,
+                &mut status_block,
+                ptr::null(),
+                0,
+                SHARE_ALL,
+                FILE_OPEN,
+                options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                ptr::null(),
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(nt_error(status));
+        }
+        // SAFETY: a new handle that nothing else owns.
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        if short_name_shaped(&wide) && !long_name_is(handle.as_handle(), &wide)? {
+            // Opened through another entry's 8.3 short name: the entry
+            // named so is gone.
+            return Err(not_found());
+        }
+        Ok(handle)
+    }
+
+    /// True when `name` can be a short name Windows made for another entry
+    /// (`ABCDEF~1.TXT` for `abcdefgh.txt`), which a lookup by name also
+    /// finds: an 8.3 shape (at most 8 characters, then at most a dot and 3)
+    /// with a `~`, which every short name Windows makes holds. Setting one
+    /// without it needs admin rights (`SetFileShortNameW`), and an agent
+    /// with those can read any file itself.
+    pub(super) fn short_name_shaped(name: &[u16]) -> bool {
+        let dot = u16::from(b'.');
+        if !name.contains(&u16::from(b'~')) {
+            return false;
+        }
+        let (base, ext) = match name.iter().position(|&c| c == dot) {
+            Some(at) => (&name[..at], &name[at + 1..]),
+            None => (name, &[][..]),
+        };
+        (1..=8).contains(&base.len()) && ext.len() <= 3 && !ext.contains(&dot)
+    }
+
+    /// True when the long name of the entry `handle` opened is exactly
+    /// `name` (as normalized by the system, `FILE_NAME_NORMALIZED`).
+    fn long_name_is(handle: BorrowedHandle<'_>, name: &[u16]) -> io::Result<bool> {
+        let mut buffer = vec![0u16; 1024];
+        loop {
+            // SAFETY: an open handle and a buffer of that many UTF-16 units.
+            let len = unsafe {
+                GetFinalPathNameByHandleW(
+                    handle.as_raw_handle(),
+                    buffer.as_mut_ptr(),
+                    buffer.len() as u32,
+                    VOLUME_NAME_NONE,
+                )
+            } as usize;
+            if len == 0 {
+                return Err(last_error());
+            }
+            if len < buffer.len() {
+                let path = &buffer[..len];
+                let sep = u16::from(b'\\');
+                let last = path.rsplit(|&c| c == sep).next().unwrap_or(path);
+                return Ok(last == name);
+            }
+            // Too small: `len` is the room needed.
+            buffer.resize(len + 1, 0);
+        }
+    }
+
+    /// `handle`, only if it is a folder, not a link (a link opened as itself
+    /// is refused with `ERROR_STOPPED_ON_SYMLINK`, which `is_gone` takes as
+    /// nothing there).
+    fn folder_only(handle: OwnedHandle) -> io::Result<OwnedHandle> {
+        // SAFETY: the struct with the class that fills it.
+        let tag =
+            unsafe { info::<FILE_ATTRIBUTE_TAG_INFO>(handle.as_handle(), FileAttributeTagInfo)? };
+        if tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            && tag.ReparseTag & NAME_SURROGATE != 0
+        {
+            return Err(refused_link());
+        }
+        if tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            return Err(io::Error::from_raw_os_error(ERROR_DIRECTORY as i32));
+        }
+        Ok(handle)
+    }
+
+    /// The folder at `path` with `access`: see [`open_worktree`].
+    fn open_root(path: &Path, access: u32) -> io::Result<OwnedHandle> {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        if wide[..wide.len() - 1].contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        // The parts above the last are followed: see `open_worktree`. The
+        // last is opened as itself, and refused if it is a link.
+        // SAFETY: a NUL-terminated UTF-16 path; the result is checked.
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                access,
+                SHARE_ALL,
+                ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(last_error());
+        }
+        // SAFETY: a new handle that nothing else owns.
+        folder_only(unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+
+    /// The folder at the absolute path `path`, opened one part at a time
+    /// from the root folder of its volume (`\\?\C:\`,
+    /// `\\?\UNC\server\share\`), each relative to the one above and
+    /// never following a link: the folders above it for lookups only, itself
+    /// for listing.
+    pub(super) fn open_worktree(path: &Path) -> io::Result<OwnedHandle> {
+        let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+        let mut parts = path.components();
+        let Some(Component::Prefix(prefix)) = parts.next() else {
+            return Err(invalid());
+        };
+        if parts.next() != Some(Component::RootDir) {
+            return Err(invalid());
+        }
+        let mut volume = PathBuf::from(prefix.as_os_str());
+        volume.push(Component::RootDir);
+        let names = parts
+            .map(|part| match part {
+                Component::Normal(name) => Ok(name),
+                _ => Err(invalid()),
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let Some((last, above)) = names.split_last() else {
+            return open_root(&volume, FOLDER_ACCESS);
+        };
+        // No right to list the volume's root is needed, only to look in it.
+        let mut folder = open_root(&volume, ABOVE_ACCESS)?;
+        for name in above {
+            folder =
+                open_at(&folder, name, ABOVE_ACCESS, FILE_DIRECTORY_FILE).and_then(folder_only)?;
+        }
+        open_folder_at(&folder, last)
+    }
+
+    pub(super) fn open_folder_at(parent: &OwnedHandle, name: &OsStr) -> io::Result<OwnedHandle> {
+        open_at(parent, name, FOLDER_ACCESS, FILE_DIRECTORY_FILE).and_then(folder_only)
+    }
+
+    /// The entry `name` in `parent` opened for reading, not followed if a
+    /// link and never a folder: check what it is with [`stat_file`].
+    pub(super) fn open_file_at(parent: &OwnedHandle, name: &OsStr) -> io::Result<File> {
+        open_at(
+            parent,
+            name,
+            FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_NON_DIRECTORY_FILE,
+        )
+        .map(File::from)
+    }
+
+    /// What `name` in `parent` is, not followed if a link. Opening for
+    /// attributes only never conflicts with how others opened it.
+    pub(super) fn stat_at(parent: &OwnedHandle, name: &OsStr) -> io::Result<Stat> {
+        let handle = open_at(parent, name, FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0)?;
+        stat_handle(handle.as_handle())
+    }
+
+    /// What the open `file` is.
+    pub(super) fn stat_file(file: &File) -> io::Result<Stat> {
+        stat_handle(file.as_handle())
+    }
+
+    /// One `T` of information about `handle`.
+    ///
+    /// # Safety
+    ///
+    /// `T` must be the struct that `class` fills.
+    unsafe fn info<T>(
+        handle: BorrowedHandle<'_>,
+        class: FILE_INFO_BY_HANDLE_CLASS,
+    ) -> io::Result<T> {
+        let mut out = MaybeUninit::<T>::uninit();
+        // SAFETY: an open handle and room for one `T`, which the caller
+        // guarantees `class` fills; read only on success.
+        unsafe {
+            if GetFileInformationByHandleEx(
+                handle.as_raw_handle(),
+                class,
+                out.as_mut_ptr().cast(),
+                size_of::<T>() as u32,
+            ) == 0
+            {
+                return Err(last_error());
+            }
+            Ok(out.assume_init())
+        }
+    }
+
+    fn stat_handle(handle: BorrowedHandle<'_>) -> io::Result<Stat> {
+        // SAFETY: each struct with the class that fills it.
+        let (tag, standard) = unsafe {
+            (
+                info::<FILE_ATTRIBUTE_TAG_INFO>(handle, FileAttributeTagInfo)?,
+                info::<FILE_STANDARD_INFO>(handle, FileStandardInfo)?,
+            )
+        };
+        let reparse = tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        let kind = if reparse && tag.ReparseTag & NAME_SURROGATE != 0 {
+            Kind::Symlink
+        } else if reparse && tag.ReparseTag == IO_REPARSE_TAG_AF_UNIX {
+            Kind::Other
+        } else if standard.Directory {
+            Kind::Folder
+        } else {
+            Kind::File
+        };
+        Ok(Stat {
+            kind,
+            len: u64::try_from(standard.EndOfFile).unwrap_or(0),
+            executable: false,
+            links: u64::from(standard.NumberOfLinks),
+            id: file_id(handle)?,
+        })
+    }
+
+    /// The volume serial number and file id; only where the file system
+    /// doesn't answer the 128-bit query or has no 128-bit id for the file
+    /// (FAT, older SMB servers), the 64-bit ones, marked as such: on FAT
+    /// they name a folder entry's place and can come back for another file,
+    /// but FAT has no links of any kind. Any other failure is an error.
+    fn file_id(handle: BorrowedHandle<'_>) -> io::Result<FileId> {
+        // SAFETY: the struct with the class that fills it.
+        match unsafe { info::<FILE_ID_INFO>(handle, FileIdInfo) } {
+            // All zeroes: the file system has no such id for it.
+            Ok(id) if id.FileId.Identifier == [0; 16] => {}
+            Ok(id) => {
+                return Ok(FileId {
+                    volume: id.VolumeSerialNumber,
+                    file: id.FileId.Identifier,
+                    legacy: false,
+                });
+            }
+            Err(e)
+                if e.raw_os_error().is_some_and(|code| {
+                    [
+                        ERROR_INVALID_PARAMETER,
+                        ERROR_INVALID_FUNCTION,
+                        ERROR_NOT_SUPPORTED,
+                    ]
+                    .contains(&(code as u32))
+                }) => {}
+            Err(e) => return Err(e),
+        }
+        let mut out = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+        // SAFETY: an open handle and room for the result, read only on
+        // success.
+        let out = unsafe {
+            if GetFileInformationByHandle(handle.as_raw_handle(), out.as_mut_ptr()) == 0 {
+                return Err(last_error());
+            }
+            out.assume_init()
+        };
+        let index = (u64::from(out.nFileIndexHigh) << 32) | u64::from(out.nFileIndexLow);
+        // 0: no id; all ones: ReFS's id doesn't fit in 64 bits. Neither
+        // tells files apart.
+        if index == 0 || index == u64::MAX {
+            return Err(io::Error::other("the file system gives no file id"));
+        }
+        let mut file = [0; 16];
+        file[..8].copy_from_slice(&index.to_le_bytes());
+        Ok(FileId {
+            volume: u64::from(out.dwVolumeSerialNumber),
+            file,
+            legacy: true,
+        })
+    }
+
+    /// `words` as the bytes they hold (a buffer of `u64` is 8-byte aligned,
+    /// as the system's records need).
+    fn bytes(words: &[u64]) -> &[u8] {
+        // SAFETY: the same memory, any byte pattern is a valid `u8`, and
+        // the length is in bytes.
+        unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len() * 8) }
+    }
+
+    fn bad_record() -> io::Error {
+        io::ErrorKind::InvalidData.into()
+    }
+
+    /// `bytes[at..at + len]`, if it is there.
+    fn range(bytes: &[u8], at: usize, len: usize) -> io::Result<&[u8]> {
+        at.checked_add(len)
+            .and_then(|end| bytes.get(at..end))
+            .ok_or_else(bad_record)
+    }
+
+    fn u16_at(bytes: &[u8], at: usize) -> io::Result<u16> {
+        range(bytes, at, 2).map(|b| u16::from_le_bytes([b[0], b[1]]))
+    }
+
+    fn u32_at(bytes: &[u8], at: usize) -> io::Result<u32> {
+        range(bytes, at, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    /// UTF-16 text of `len` bytes at `at`, both even.
+    fn wide_at(bytes: &[u8], at: usize, len: usize) -> io::Result<Vec<u16>> {
+        range(bytes, at, len)
+            .ok()
+            .filter(|_| at.is_multiple_of(2) && len.is_multiple_of(2))
+            .map(|b| {
+                b.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&c| u16::from_le_bytes(c))
+                    .collect()
+            })
+            .ok_or_else(|| io::ErrorKind::InvalidData.into())
+    }
+
+    /// The names in the open folder `folder`, without `.` and `..`; `None`
+    /// as soon as there are more than `at_most`. Each listing starts from
+    /// the top (`FileFullDirectoryRestartInfo`): a held folder is listed
+    /// again on each call.
+    pub(super) fn list(folder: &OwnedHandle, at_most: usize) -> io::Result<Option<Vec<OsString>>> {
+        let name_at = std::mem::offset_of!(FILE_FULL_DIR_INFO, FileName);
+        let length_at = std::mem::offset_of!(FILE_FULL_DIR_INFO, FileNameLength);
+        let mut buffer = vec![0u64; 8 * 1024];
+        let mut class = FileFullDirectoryRestartInfo;
+        let mut names = Vec::new();
+        loop {
+            // Cleared, so a record can never read what an earlier batch left.
+            buffer.fill(0);
+            // SAFETY: an open folder handle and a buffer of that many bytes.
+            let ok = unsafe {
+                GetFileInformationByHandleEx(
+                    folder.as_raw_handle(),
+                    class,
+                    buffer.as_mut_ptr().cast(),
+                    (buffer.len() * 8) as u32,
+                )
+            };
+            if ok == 0 {
+                let e = last_error();
+                return match e.raw_os_error() {
+                    Some(code) if code == ERROR_NO_MORE_FILES as i32 => Ok(Some(names)),
+                    _ => Err(e),
+                };
+            }
+            class = FileFullDirectoryInfo;
+            let all = bytes(&buffer);
+            let mut at = 0;
+            loop {
+                // Each record must hold its own name; the next one starts
+                // after it (`next`, 0 for the last).
+                let next = u32_at(all, at)? as usize;
+                if next != 0 && next < name_at {
+                    return Err(bad_record());
+                }
+                let record = match next {
+                    0 => all.get(at..).ok_or_else(bad_record)?,
+                    _ => range(all, at, next)?,
+                };
+                let len = u32_at(record, length_at)? as usize;
+                let name = wide_at(record, name_at, len)?;
+                let dot = u16::from(b'.');
+                if name != [dot] && name != [dot, dot] {
+                    if names.len() == at_most {
+                        return Ok(None);
+                    }
+                    names.push(OsString::from_wide(&name));
+                }
+                if next == 0 {
+                    break;
+                }
+                at = at.checked_add(next).ok_or_else(bad_record)?;
+            }
+        }
+    }
+
+    /// The target of the symlink or junction `name` in `parent`, read from
+    /// the link itself (`FSCTL_GET_REPARSE_POINT`), as std's `read_link`
+    /// gives it; `None` when what that name opens is not the link `expected`
+    /// (with one name), checked on the very handle the target is read from.
+    pub(super) fn read_link_at(
+        parent: &OwnedHandle,
+        name: &OsStr,
+        expected: &Stat,
+    ) -> io::Result<Option<OsString>> {
+        let link = open_at(parent, name, FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0)?;
+        let found = stat_handle(link.as_handle())?;
+        if found.kind != Kind::Symlink || found.links != 1 || !found.same_file(expected) {
+            return Ok(None);
+        }
+        let mut buffer = vec![0u64; MAXIMUM_REPARSE_DATA_BUFFER_SIZE as usize / 8];
+        let mut returned = 0u32;
+        // SAFETY: an open handle and an output buffer of that many bytes;
+        // `returned` says how many were written.
+        let ok = unsafe {
+            DeviceIoControl(
+                link.as_raw_handle(),
+                FSCTL_GET_REPARSE_POINT,
+                ptr::null(),
+                0,
+                buffer.as_mut_ptr().cast(),
+                MAXIMUM_REPARSE_DATA_BUFFER_SIZE,
+                &mut returned,
+                ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(last_error());
+        }
+        let data = bytes(&buffer)
+            .get(..returned as usize)
+            .ok_or_else(bad_record)?;
+        // `REPARSE_DATA_BUFFER`: the tag, the length of the data after this
+        // 8-byte header, then the names' offsets and lengths, (for a
+        // symlink) its flags, and the names. An agent can write a junction's
+        // data itself, so every offset is checked to stay in it.
+        let declared = usize::from(u16_at(data, 4)?);
+        let data = range(data, 0, 8 + declared)?;
+        let (names_at, relative) = match u32_at(data, 0)? {
+            IO_REPARSE_TAG_SYMLINK => (20, u32_at(data, 16)? & SYMLINK_FLAG_RELATIVE != 0),
+            IO_REPARSE_TAG_MOUNT_POINT => (16, false),
+            _ => return Err(io::Error::other("not a symlink or junction")),
+        };
+        let offset = usize::from(u16_at(data, 8)?);
+        let len = usize::from(u16_at(data, 10)?);
+        let names = data.get(names_at..).ok_or_else(bad_record)?;
+        let target = wide_at(names, offset, len)?;
+        Ok(Some(OsString::from_wide(&user_path(target, relative)?)))
+    }
+
+    /// A link's target as std's `read_link` gives it: an absolute target's
+    /// `\??\` becomes `\\?\`, which is then dropped from `\\?\C:\…` and
+    /// `\\?\UNC\…` (as `\\…`) only when the path is at most 260 characters
+    /// (with its NUL) and `GetFullPathNameW` leaves it as it is. A volume
+    /// path (`\\?\Volume{…}\`) or a long one keeps its prefix.
+    fn user_path(mut target: Vec<u16>, relative: bool) -> io::Result<Vec<u16>> {
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        if relative || !target.starts_with(&wide(r"\??\")) {
+            return Ok(target);
+        }
+        target[1] = u16::from(b'\\');
+        if target.len() + 1 > 260 {
+            return Ok(target);
+        }
+        let shorter = if target.starts_with(&wide(r"\\?\UNC\")) {
+            [wide(r"\\").as_slice(), &target[8..]].concat()
+        } else if target.len() >= 7 && target[5] == u16::from(b':') && target[6] == u16::from(b'\\')
+        {
+            target[4..].to_vec()
+        } else {
+            return Ok(target);
+        };
+        Ok(if full_path(&shorter)? == shorter {
+            shorter
+        } else {
+            target
+        })
+    }
+
+    /// `path` made absolute and normalized by `GetFullPathNameW`.
+    fn full_path(path: &[u16]) -> io::Result<Vec<u16>> {
+        let mut input = path.to_vec();
+        input.push(0);
+        let mut buffer = vec![0u16; 300];
+        loop {
+            // SAFETY: a NUL-terminated input and a buffer of that many
+            // UTF-16 units; no file part is asked for.
+            let len = unsafe {
+                GetFullPathNameW(
+                    input.as_ptr(),
+                    buffer.len() as u32,
+                    buffer.as_mut_ptr(),
+                    ptr::null_mut(),
+                )
+            } as usize;
+            if len == 0 {
+                return Err(last_error());
+            }
+            if len < buffer.len() {
+                buffer.truncate(len);
+                return Ok(buffer);
+            }
+            buffer.resize(len, 0);
+        }
+    }
+}
+
+/// Windows: what only the handle-level calls show.
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use crate::git::temp::TempDir;
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::os::windows::ffi::OsStrExt;
+    use std::process::Command;
+
+    /// A junction at `link` to the folder `target` (no admin rights needed).
+    fn junction(target: &Path, link: &Path) {
+        let plain = |path: &Path| {
+            let text = path.to_str().unwrap();
+            text.strip_prefix(r"\\?\").unwrap_or(text).to_owned()
+        };
+        let out = Command::new("cmd")
+            .args(["/C", "mklink", "/J", &plain(link), &plain(target)])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mklink failed");
+    }
+
+    /// A link's target is read only through a handle that is the link
+    /// expected: another link under that name gives `None`, before its
+    /// target is read (review of PR #48).
+    #[test]
+    fn a_link_is_read_only_through_the_handle_expected() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let dir = base.join("worktree");
+        for folder in [&dir, &base.join("first"), &base.join("second")] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        junction(&base.join("first"), &dir.join("a"));
+        junction(&base.join("second"), &dir.join("b"));
+        let root = sys::open_worktree(&dir).unwrap();
+        let a = sys::stat_at(&root, OsStr::new("a")).unwrap();
+        let b = sys::stat_at(&root, OsStr::new("b")).unwrap();
+        assert_eq!((a.kind, b.kind), (Kind::Symlink, Kind::Symlink));
+        assert!(!a.same_file(&b));
+        assert!(
+            sys::read_link_at(&root, OsStr::new("a"), &a)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(sys::read_link_at(&root, OsStr::new("b"), &a).unwrap(), None);
+    }
+
+    /// Which names are checked for being another entry's short name: an
+    /// 8.3 shape with a `~`, as every short name Windows makes.
+    #[test]
+    fn short_name_shapes() {
+        let shaped = |name: &str| {
+            let wide: Vec<u16> = OsStr::new(name).encode_wide().collect();
+            sys::short_name_shaped(&wide)
+        };
+        for name in ["ABCDEF~1.TXT", "abcdef~1.txt", "LONGFO~1", "A~1.C"] {
+            assert!(shaped(name), "{name}");
+        }
+        for name in [
+            "a.txt",
+            "README.md",
+            "ABCDEFGHI~1.TXT",
+            "ABC~1.TEXT",
+            "A~1.B.C",
+        ] {
+            assert!(!shaped(name), "{name}");
         }
     }
 }
