@@ -231,14 +231,24 @@ impl Comparison {
         let sizes = self.tree_sizes(&oids).map_err(explain)?;
         // The trees read so far: a group of `oids`, from the one at `start`.
         let mut batch: Option<(usize, TreeBatch)> = None;
-        let changed = self.changed_in_b();
+        // B's changed files by folder, so an entry is checked by its name,
+        // without building its path.
+        let mut changed: HashMap<&[u8], HashSet<&[u8]>> = HashMap::new();
+        for path in self.changed_in_b() {
+            let (dir, name) = split_path(path);
+            changed.entry(dir).or_default().insert(name);
+        }
+        let none = HashSet::new();
         // What the call can still return, and whether a folder already
         // used some of it (then one that doesn't fit waits for a later call).
-        // Every listing's own JSON (its folder's id echoed) comes first.
+        // Every listing's own JSON (its folder's id echoed) comes first; the
+        // first folder listed gets the bytes it would have alone, so it is
+        // never cut short by the others' ids (the answer then passes the
+        // limit by those ids, at most about 6 MiB).
         let mut entries_left = limits.per_call;
-        let mut bytes_left = limits
-            .bytes
-            .saturating_sub(ids.iter().map(|id| LISTING_JSON + json_len(id)).sum());
+        let listing_bytes = |id: &str| LISTING_JSON + json_len(id);
+        let all_listings: usize = ids.iter().map(|id| listing_bytes(id)).sum();
+        let mut spent = 0;
         let mut used = false;
         let mut full = false;
         let mut next_tree = 0;
@@ -292,6 +302,12 @@ impl Comparison {
                 .tree(k - start)
                 .ok_or("git cat-file answered too few trees")?;
             let dir = path_of_id(id).unwrap_or_default();
+            let changed_here = changed.get(dir.as_slice()).unwrap_or(&none);
+            let bytes_allowed = limits.bytes.saturating_sub(if used {
+                all_listings
+            } else {
+                listing_bytes(id)
+            });
             let mut bytes = 0;
             let mut call_limit = false;
             for (n, record) in records.enumerate() {
@@ -299,23 +315,35 @@ impl Comparison {
                     request::check()?;
                 }
                 let record = record.map_err(explain)?;
-                let path = join(&dir, record.name);
-                let kind = entry_kind(record.mode, &path)?;
-                if kind != EntryKind::Folder && changed.contains(path.as_slice()) {
+                let kind = entry_kind(record.mode)
+                    .ok_or_else(|| unknown_mode(record.mode, &join(&dir, record.name)))?;
+                if kind != EntryKind::Folder && changed_here.contains(record.name) {
                     continue;
                 }
-                let cost = entry_bytes(&path);
                 if listing.entries.len() == limits.per_folder {
                     listing.cut_short = true;
                     break;
                 }
-                if listing.entries.len() == entries_left || bytes + cost > bytes_left {
+                // Each byte of the path is at least one in its id and one
+                // in its label: checked before the path is built, so a
+                // huge name or a deep folder never costs more than the
+                // budget allows.
+                let parts = if dir.is_empty() { 0 } else { dir.len() + 1 };
+                let least = 2 * (parts + record.name.len());
+                let call_full =
+                    listing.entries.len() == entries_left || spent + bytes + least > bytes_allowed;
+                let path = (!call_full).then(|| join(&dir, record.name));
+                let cost = path.as_deref().map_or(0, entry_bytes);
+                if call_full || spent + bytes + cost > bytes_allowed {
                     listing.cut_short = true;
                     call_limit = true;
                     break;
                 }
                 bytes += cost;
-                listing.entries.push(FolderEntry { kind, path });
+                listing.entries.push(FolderEntry {
+                    kind,
+                    path: path.unwrap_or_default(),
+                });
             }
             if call_limit && used {
                 // Listed whole by a later call, never cut short by others.
@@ -325,9 +353,10 @@ impl Comparison {
                 full = true;
             } else {
                 entries_left -= listing.entries.len();
-                bytes_left -= bytes;
+                spent += bytes;
                 used = true;
-                full = call_limit;
+                // No entries left: the folders after wait, unread.
+                full = call_limit || entries_left == 0;
             }
             listings.push(listing);
         }
@@ -336,7 +365,14 @@ impl Comparison {
 
     /// [`unchanged_file`](Self::unchanged_file), inside its request.
     fn read_unchanged(&self, id: &str) -> Result<FileContent, String> {
-        let refused = || format!("{id:?} is not an unchanged file of this comparison");
+        // Never longer than the listing's budget lets an id be; a refusal
+        // says at most the start of it.
+        let shown: String = id.chars().take(200).collect();
+        let more = if shown.len() < id.len() { "…" } else { "" };
+        let refused = || format!("{shown:?}{more} is not an unchanged file of this comparison");
+        if id.len() > MAX_BYTES_PER_CALL {
+            return Err(refused());
+        }
         let path = path_of_id(id)
             .filter(|p| !p.is_empty())
             .ok_or_else(refused)?;
@@ -348,10 +384,7 @@ impl Comparison {
             .map_err(|_| super::snapshot_gone())?;
         self.trees.keep()?;
         self.b.keep_snapshot()?;
-        let (dir, name) = match path.iter().rposition(|b| *b == b'/') {
-            Some(cut) => (&path[..cut], &path[cut + 1..]),
-            None => (&path[..0], &path[..]),
-        };
+        let (dir, name) = split_path(&path);
         let explain_trees = |e| self.explain_trees(e);
         let folders = self.folders().map_err(explain_trees)?;
         let tree = folders.trees.get(dir).ok_or_else(refused)?;
@@ -370,7 +403,8 @@ impl Comparison {
             }
         }
         let record = record.ok_or_else(refused)?;
-        match entry_kind(record.mode, &path)? {
+        let kind = entry_kind(record.mode).ok_or_else(|| unknown_mode(record.mode, &path))?;
+        match kind {
             EntryKind::Folder => Err(refused()),
             // A worktree's submodule whose checked-out commit couldn't be
             // read safely has a made-up id on both sides of a worktree
@@ -623,6 +657,14 @@ pub(crate) fn path_of_id(id: &str) -> Option<Vec<u8>> {
     (valid && escape(&path, true) == id).then_some(path)
 }
 
+/// A path's folder and name (`""` for the top folder).
+fn split_path(path: &[u8]) -> (&[u8], &[u8]) {
+    match path.iter().rposition(|b| *b == b'/') {
+        Some(cut) => (&path[..cut], &path[cut + 1..]),
+        None => (&path[..0], path),
+    }
+}
+
 /// `dir/name`, or `name` at the top.
 fn join(dir: &[u8], name: &[u8]) -> Vec<u8> {
     if dir.is_empty() {
@@ -636,14 +678,19 @@ fn join(dir: &[u8], name: &[u8]) -> Vec<u8> {
 }
 
 /// What a tree record with git mode `mode` is.
-fn entry_kind(mode: &str, path: &[u8]) -> Result<EntryKind, String> {
+fn entry_kind(mode: &str) -> Option<EntryKind> {
     match mode {
-        "40000" | "040000" => Ok(EntryKind::Folder),
-        "100644" | "100755" => Ok(EntryKind::File),
-        "120000" => Ok(EntryKind::Symlink),
-        "160000" => Ok(EntryKind::Submodule),
-        _ => Err(format!("unexpected git mode {mode:?} for {}", label(path))),
+        "40000" | "040000" => Some(EntryKind::Folder),
+        "100644" | "100755" => Some(EntryKind::File),
+        "120000" => Some(EntryKind::Symlink),
+        "160000" => Some(EntryKind::Submodule),
+        _ => None,
     }
+}
+
+/// The error for a tree record at `path` whose git mode is unknown.
+fn unknown_mode(mode: &str, path: &[u8]) -> String {
+    format!("unexpected git mode {mode:?} for {}", label(path))
 }
 
 /// The content of the tree `oid` at the start of `out` (`git cat-file
@@ -791,10 +838,7 @@ mod tests {
             later: false,
         };
         let empty = serde_json::to_string(&listing).unwrap();
-        assert!(
-            empty.len() < LISTING_JSON + json_len(&folder),
-            "{empty}"
-        );
+        assert!(empty.len() < LISTING_JSON + json_len(&folder), "{empty}");
     }
 
     #[test]

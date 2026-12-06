@@ -8447,10 +8447,25 @@ fn a_browsed_listing_is_cut_short_at_its_limits() {
         sizes(&ids, bytes(listings + top_bytes)),
         [(7, false, false), (0, false, true)]
     );
+    // The first folder listed gets the bytes it would have alone: the
+    // other folders' ids never cut it short, so it is listed the same
+    // alone and with them.
+    let top_alone = 96 + json_len(&ids[0]);
+    let top_only = [ids[0].clone()];
     assert_eq!(
         sizes(&ids, bytes(listings + top_bytes - 1)),
-        [(6, true, false), (0, false, true)]
+        [(7, false, false), (0, false, true)]
     );
+    assert_eq!(
+        sizes(&top_only, bytes(top_alone + top_bytes)),
+        [(7, false, false)]
+    );
+    for (asked, expected) in [
+        (&top_only[..], &[(6, true, false)][..]),
+        (&ids[..], &[(6, true, false), (0, false, true)][..]),
+    ] {
+        assert_eq!(sizes(asked, bytes(top_alone + top_bytes - 1)), expected);
+    }
     // A control character counts as JSON writes it.
     assert_eq!(json_len("a\u{1}\"\\"), 1 + 6 + 2 + 2);
     // Asked first, `docs` fits, and the top waits.
@@ -8478,6 +8493,20 @@ fn a_browsed_listing_is_cut_short_at_its_limits() {
     assert_eq!(reads(big), 1);
     assert_eq!(reads(read(top_tree + docs_tree)), 1);
     assert_eq!(reads(read(top_tree)), 2);
+    // Once the call has no entries left, the folders after wait, unread.
+    let before = TREE_READS.with(|r| r.get());
+    assert_eq!(
+        sizes(
+            &ids,
+            Limits {
+                per_call: 7,
+                read: top_tree,
+                ..big
+            }
+        ),
+        [(7, false, false), (0, false, true)]
+    );
+    assert_eq!(TREE_READS.with(|r| r.get()) - before, 1);
     assert_eq!(
         sizes(&ids, read(top_tree - 1)),
         [(0, true, false), (1, false, false)]
@@ -8595,6 +8624,23 @@ fn a_browsed_hard_link_shows_the_index_content() {
     assert_eq!(unchanged(&c, "a.txt"), Ok(text("alpha\n")));
     let err = unchanged(&c, "stolen.txt").unwrap_err();
     assert!(err.contains("not an unchanged file"), "{err}");
+}
+
+/// A preview's id is never longer than a listing could make it, and a
+/// refusal says only its start.
+#[test]
+fn a_long_preview_id_is_refused_briefly() {
+    let s = sample();
+    let dir = browse_sample(&s);
+    let c = compare(&s.repo, &rev("main"), &wt(&dir)).unwrap();
+    for id in [
+        "x".repeat(super::browse::MAX_BYTES_PER_CALL + 1),
+        format!("{}.txt", "y".repeat(5_000)),
+    ] {
+        let err = c.unchanged_file(&id).unwrap_err();
+        assert!(err.contains("not an unchanged file"), "{err}");
+        assert!(err.len() < 300, "{} bytes", err.len());
+    }
 }
 
 /// Time to browse B on a large generated repository: listing its folders
