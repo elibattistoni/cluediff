@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useRef } from "react";
 import { classes } from "./Button";
-import { nextIndex, tabStopIndex } from "./keyboard";
+import { radioIndex, tabStopIndex } from "./keyboard";
 
 export interface Segment<K extends string> {
   key: K;
@@ -20,7 +20,7 @@ interface SegmentedProps<K extends string> {
 /**
  * A switch of a few joined options, one of them on (e.g. "Changed | All"):
  * a WAI-ARIA radio group, one Tab stop on the option that is on.
- * Left/Right (wrapping at the ends), Home and End move to another option
+ * Left/Right and Up/Down (wrapping at the ends), Home and End move to another option
  * and turn it on; a click turns one on.
  */
 export function Segmented<K extends string>({ label, options, value, onChange }: SegmentedProps<K>) {
@@ -30,7 +30,7 @@ export function Segmented<K extends string>({ label, options, value, onChange }:
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const focused = buttons.current.indexOf(event.target as HTMLButtonElement);
-    const to = nextIndex(event.key, focused, options.length, "horizontal", true);
+    const to = radioIndex(event.key, focused, options.length);
     if (to === null) return;
     event.preventDefault();
     onChange(options[to].key);

@@ -46,6 +46,15 @@ export function nextIndex(
 }
 
 /**
+ * The option a key moves to in a radio group (WAI-ARIA): Left and Up go
+ * back, Right and Down forward, wrapping at the ends; Home and End.
+ */
+export function radioIndex(key: string, current: number, count: number): number | null {
+  const horizontal = key === "ArrowUp" ? "ArrowLeft" : key === "ArrowDown" ? "ArrowRight" : key;
+  return nextIndex(horizontal, current, count, "horizontal", true);
+}
+
+/**
  * The item that gets the group's Tab stop (`tabIndex` 0): the selected one,
  * else the first, so the group is always reachable with Tab.
  */
