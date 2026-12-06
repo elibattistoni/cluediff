@@ -122,6 +122,14 @@ export function VirtualList<T>({
       aria-busy={busy || undefined}
       tabIndex={count > 0 ? 0 : -1}
       onKeyDown={onKeyDown}
+      onFocus={(event) => {
+        // Reached with Tab, the selected row comes into view, so the focus
+        // ring isn't on a row scrolled away (Codex review of PR #50). Not on
+        // a click: the list would move under the pointer.
+        const element = event.currentTarget;
+        if (event.target !== element || selected < 0 || !element.matches(":focus-visible")) return;
+        element.scrollTop = scrollToRow(selected, element.scrollTop, element.clientHeight, rowHeight);
+      }}
       onScroll={(event) => {
         const top = event.currentTarget.scrollTop;
         // Hidden, a list reads 0: keep the position it had.

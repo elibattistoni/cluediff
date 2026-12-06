@@ -605,7 +605,10 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   one Tab stop and `aria-activedescendant`, since rows out of view aren't in the page.
   The selected row is always drawn, so the active descendant exists. Up/Down, Page Up/Down,
   Home and End move the selection and scroll it into view; each move compares that
-  commit, like the tree selects files as the keys reach them. While more may come,
+  commit, like the tree selects files as the keys reach them. Reaching the list with Tab
+  scrolls the selected row into view too (not a click, which would move the list under
+  the pointer). With nothing selected, Tab doesn't select the first row, since that
+  would change A and B: the list's own focus ring shows instead (Codex review of PR #50). While more may come,
   `aria-setsize` is -1. Measured in the demo (5,002 commits): 25 rows in the page, and
   200 jumps to random places each drawn within the next frame (33 ms for the two frames
   the measure waits).
