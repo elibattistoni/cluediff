@@ -333,9 +333,8 @@ mod tests {
         assert!(compare_options(Some(true)).ignored_names);
     }
 
-    /// The window may call exactly these commands. Granting one more (e.g.
-    /// `list_commits`, which the UI doesn't use yet) must be a deliberate
-    /// change to this list.
+    /// The window may call exactly these commands. Granting one more must
+    /// be a deliberate change to this list.
     #[test]
     fn grants_only_the_commands_the_ui_uses() {
         let capability: serde_json::Value =
@@ -345,6 +344,7 @@ mod tests {
             serde_json::json!([
                 "allow-git-version",
                 "allow-list-branches",
+                "allow-list-commits",
                 "allow-list-worktrees",
                 "allow-changed-files",
                 "allow-file-contents",

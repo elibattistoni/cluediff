@@ -745,8 +745,7 @@ Decisions:
   window may call only what `capabilities/default.json` grants: the app's own commands,
   no core permissions. No shell, filesystem or opener plugin. To add a command: register
   it in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the
-  capability. Grant only commands the UI calls: `list_commits` is registered but not
-  granted until the UI uses it. The only command that isn't read-only git is `pick_repo`:
+  capability. Grant only commands the UI calls. The only command that isn't read-only git is `pick_repo`:
   it opens the system folder picker (the `rfd` crate) and returns only an id and the
   picked path. It replaces
   `tauri-plugin-dialog`, which would add `tauri-plugin-fs` and a dialog API whose options
