@@ -6475,6 +6475,10 @@ fn windows_a_folder_above_the_worktree_swapped_for_a_junction_is_never_followed(
         wt.read(Path::new("f.txt"), &checked, 100).unwrap(),
         b"inside\n"
     );
+    // While ClueDiff holds the worktree open, Windows refuses to rename a
+    // folder above it (access denied): the swap can only happen between
+    // two opens, e.g. before a preview opens the worktree again.
+    drop(wt);
 
     fs::rename(base.join("above"), base.join("above-moved")).unwrap();
     junction(&base.join("elsewhere"), &base.join("above"));
