@@ -25,10 +25,10 @@ describe("mapLine", () => {
     expect(mapLine(file, after, 5)).toBe(3);
   });
 
-  it("goes to the start of the change when the line itself changed", () => {
+  it("goes to the line that replaced it when the line itself changed", () => {
     const after = lines("zero", "one", "two", "three", "four", "FIVE", "SIX", "seven", "eight");
     expect(mapLine(file, after, 5)).toBe(6);
-    expect(mapLine(file, after, 6)).toBe(6);
+    expect(mapLine(file, after, 6)).toBe(7);
     expect(mapLine(file, after, 7)).toBe(8);
   });
 
@@ -55,27 +55,41 @@ describe("mapLine", () => {
 });
 
 describe("mapLine with sparse edits", () => {
-  // One line in 25 changed, under the view's own diff limits: CodeMirror's
-  // chunks merge all of it into one change past their scan limit.
-  const config = { scanLimit: 500, timeout: 2000 };
-  const before = Array.from({ length: 1_000 }, (_, i) => `const value_${i} = "static contents";`);
-  const after = before.map((line, i) => (i % 25 === 2 ? line.replace("static", "UPDATE") : line));
+  // One line in 25 changed: a diff with the view's limits gave up on these
+  // and called the whole range one change (line 500 → 3, line 2,050 → 3).
+  const sparse = (length: number) => {
+    const before = Array.from({ length }, (_, i) => `const value_${i} = "static contents";`);
+    const after = before.map((line, i) => (i % 25 === 2 ? line.replace("static", "UPDATE") : line));
+    return { before: before.join("\n"), after };
+  };
 
   it("keeps an unchanged line where it is", () => {
-    expect(mapLine(before.join("\n"), after.join("\n"), 500, config)).toBe(500);
+    const { before, after } = sparse(1_000);
+    expect(mapLine(before, after.join("\n"), 500)).toBe(500);
+    const large = sparse(4_100);
+    expect(mapLine(large.before, large.after.join("\n"), 2_050)).toBe(2_050);
   });
 
   it("follows it when lines were added far above", () => {
-    const added = ["// one", "// two", ...after];
-    expect(mapLine(before.join("\n"), added.join("\n"), 500, config)).toBe(502);
+    const { before, after } = sparse(4_100);
+    expect(mapLine(before, ["// one", "// two", ...after].join("\n"), 2_050)).toBe(2_052);
   });
 });
 
-describe("mapLine with more distinct lines than symbols", () => {
-  it("still follows the line, through CodeMirror's chunks", () => {
-    const many = Array.from({ length: 70_000 }, (_, i) => `line ${i}`);
-    const after = ["new first line", ...many];
-    expect(mapLine(many.join("\n"), after.join("\n"), 40_000)).toBe(40_001);
+describe("mapLine in a large repetitive file", () => {
+  // 120,000 identical lines with both ends edited: a full diff took 2.7 s.
+  const repeated = Array.from({ length: 120_000 }, () => "repeated imported module entry");
+  const before = ["old start", ...repeated, "old end"].join("\n");
+  const after = ["new start", "one more", ...repeated, "new end"].join("\n");
+
+  it("maps a line inside the repeated block, quickly", () => {
+    const started = performance.now();
+    const map = lineMapper(before, after);
+    // Any line of the block looks the same: one near its old place.
+    const mapped = map(60_000);
+    expect(mapped.same).toBe(true);
+    expect(Math.abs(mapped.line - 60_001)).toBeLessThanOrEqual(1);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 
@@ -86,6 +100,7 @@ describe("lineMapper", () => {
     expect(map(4)).toEqual({ line: 5, same: true });
     expect(map(5)).toEqual({ line: 6, same: false });
     expect(map(6)).toEqual({ line: 7, same: true });
+    expect(map(7)).toEqual({ line: 8, same: true });
   });
 
   it("maps every line of an unchanged text to itself", () => {

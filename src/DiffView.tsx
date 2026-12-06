@@ -30,7 +30,7 @@ import {
   visibleText,
 } from "./compare";
 import { styleNonce } from "./cspNonce";
-import { readAnchor, restoreAnchor, type ViewAnchor } from "./scrollAnchor";
+import { readFocus, readTop, restoreAnchor, type ViewAnchor } from "./scrollAnchor";
 import {
   diffLanguages,
   initialLanguage,
@@ -489,10 +489,24 @@ function TextDiff({
     const kept = anchor.current;
     anchor.current = null;
     const cancel =
-      kept?.paths === paths ? restoreAnchor(merge, kept, texts, DIFF_CONFIG) : () => {};
+      kept?.paths === paths ? restoreAnchor(merge, kept, texts) : () => {};
+    // The line at the top, kept up to date as the view scrolls (at most once
+    // a frame); scroll events are caught on the way down to the scroller.
+    const scroller = parent.current;
+    let top: ViewAnchor["top"] = null;
+    let frame = 0;
+    const onScroll = () => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        top = readTop(merge);
+      });
+    };
+    scroller.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       cancel();
-      anchor.current = readAnchor(merge, paths, texts);
+      cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", onScroll, { capture: true });
+      anchor.current = { paths, texts, top, focus: readFocus(merge) };
       view.current = null;
       merge.destroy();
     };

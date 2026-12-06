@@ -10,8 +10,8 @@
  * stays at the top. A line that was changed or deleted maps to where its
  * change starts in the new text.
  */
-import { Chunk, type DiffConfig, diff, type MergeView } from "@codemirror/merge";
-import { EditorSelection, Text } from "@codemirror/state";
+import type { MergeView } from "@codemirror/merge";
+import { EditorSelection, type Line } from "@codemirror/state";
 import { BlockType, EditorView } from "@codemirror/view";
 
 /** CodeMirror's own line breaks: `\n`, `\r\n` and a lone `\r`. */
@@ -26,91 +26,81 @@ export interface Mapped {
   same: boolean;
 }
 
-/** UTF-16 code units that stand alone, i.e. not surrogate halves. */
-const SYMBOLS = 0x10000 - 0x800;
-const symbol = (n: number) => String.fromCharCode(n < 0xd800 ? n : n + 0x800);
+/** Lines around a line that also have to match, to tell repeated lines apart. */
+const CONTEXT = 3;
 
 /**
- * The two texts with each distinct line as one character, so a character
- * diff of them is a line diff: small (one step per line), and never thrown
- * off by long lines. `null` when there are too many distinct lines for that.
+ * Maps line numbers (from 1) of `before` to `after`, by content, without a
+ * full diff: a few passes over the lines, however large or repetitive the
+ * file (a diff can take seconds, or give up and call a whole range changed).
+ *
+ * Lines both texts share at the start and the end map exactly. In between,
+ * a line goes to the same line of text in the new middle whose neighbours
+ * match best, the nearest to its expected place on a tie. A line that
+ * changed goes after its nearest unchanged line above (or before the one
+ * below), within the new middle; else to the same relative place in it.
  */
-function asSymbols(a: string[], b: string[]): [string, string] | null {
-  const ids = new Map<string, string>();
-  const encode = (lines: string[]) => {
-    let out = "";
-    for (const line of lines) {
-      let id = ids.get(line);
-      if (id === undefined) {
-        if (ids.size >= SYMBOLS) return null;
-        id = symbol(ids.size);
-        ids.set(line, id);
-      }
-      out += id;
-    }
-    return out;
-  };
-  const sa = encode(a);
-  const sb = sa === null ? null : encode(b);
-  return sa === null || sb === null ? null : [sa, sb];
-}
-
-/** Changes between two texts, as ranges of line indexes (from 0). */
-type LineChange = { fromA: number; toA: number; fromB: number; toB: number };
-
-/** The line changes, or `null` when the texts must be compared the slow way. */
-function lineChanges(a: string[], b: string[], config?: DiffConfig): LineChange[] | null {
-  const symbols = asSymbols(a, b);
-  return symbols ? [...diff(symbols[0], symbols[1], config)] : null;
-}
-
-/**
- * The same through CodeMirror's chunks, for texts with too many distinct
- * lines. Rougher: past its scan limit, a chunk can cover unchanged lines.
- */
-function chunkChanges(a: string[], b: string[], config?: DiffConfig): LineChange[] {
-  const ta = Text.of(a);
-  const tb = Text.of(b);
-  const line = (text: Text, pos: number) => (pos >= text.length + 1 ? text.lines : text.lineAt(pos).number - 1);
-  return Chunk.build(ta, tb, config).map((c) => ({
-    fromA: line(ta, c.fromA),
-    toA: line(ta, c.toA),
-    fromB: line(tb, c.fromB),
-    toB: line(tb, c.toB),
-  }));
-}
-
-/**
- * Maps line numbers (from 1) of `before` to `after`, by content. Builds the
- * comparison once, for any number of lines.
- */
-export function lineMapper(before: string, after: string, config?: DiffConfig): (line: number) => Mapped {
+export function lineMapper(before: string, after: string): (line: number) => Mapped {
   if (before === after) return (line) => ({ line, same: true });
   const a = splitLines(before);
   const b = splitLines(after);
-  const changes = lineChanges(a, b, config) ?? chunkChanges(a, b, config);
+  const shortest = Math.min(a.length, b.length);
+  let prefix = 0;
+  while (prefix < shortest && a[prefix] === b[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < shortest - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+  // The middles that differ: a[prefix, endA) and b[prefix, endB).
+  const endA = a.length - suffix;
+  const endB = b.length - suffix;
+
+  const expected = (i: number) =>
+    endA === prefix ? prefix : prefix + Math.round(((i - prefix) * (endB - prefix)) / (endA - prefix));
+  const neighbours = (i: number, j: number) => {
+    let score = 0;
+    for (let k = 1; k <= CONTEXT; k++) {
+      if (i - k >= 0 && j - k >= 0 && a[i - k] === b[j - k]) score++;
+      if (i + k < a.length && j + k < b.length && a[i + k] === b[j + k]) score++;
+    }
+    return score;
+  };
+  /** Where line index `i` of `a` is in `b`, or -1 if its text isn't there. */
+  const locate = (i: number): number => {
+    if (i < prefix) return i;
+    if (i >= endA) return i + (endB - endA);
+    const near = expected(i);
+    let best = -1;
+    let bestScore = -1;
+    let bestDistance = Infinity;
+    for (let j = prefix; j < endB; j++) {
+      if (b[j] !== a[i]) continue;
+      const score = neighbours(i, j);
+      const distance = Math.abs(j - near);
+      if (score > bestScore || (score === bestScore && distance < bestDistance)) {
+        [best, bestScore, bestDistance] = [j, score, distance];
+      }
+    }
+    return best;
+  };
+  // A changed line stays within the new middle (or on the line after it).
+  const within = (j: number) => Math.min(Math.max(j, prefix), endB, b.length - 1);
+
   return (line) => {
     const index = Math.min(Math.max(line, 1), a.length) - 1;
-    // Before the first change, a line stays; after a change, it moves by what
-    // that change added or removed.
-    let to = index;
-    let same = true;
-    for (const change of changes) {
-      if (index < change.fromA) break;
-      if (index < change.toA) {
-        to = change.fromB;
-        same = false;
-        break;
-      }
-      to = index + (change.toB - change.toA);
+    const found = locate(index);
+    if (found >= 0) return { line: found + 1, same: true };
+    for (let k = 1; k <= CONTEXT; k++) {
+      const above = index - k >= 0 ? locate(index - k) : -1;
+      if (above >= 0) return { line: within(above + k) + 1, same: false };
+      const below = index + k < a.length ? locate(index + k) : -1;
+      if (below >= 0) return { line: within(below - k) + 1, same: false };
     }
-    return { line: Math.min(Math.max(to, 0), b.length - 1) + 1, same };
+    return { line: within(expected(index)) + 1, same: false };
   };
 }
 
 /** Where line `line` (from 1) of `before` is in `after`; see `lineMapper`. */
-export function mapLine(before: string, after: string, line: number, config?: DiffConfig): number {
-  return lineMapper(before, after, config)(line).line;
+export function mapLine(before: string, after: string, line: number): number {
+  return lineMapper(before, after)(line).line;
 }
 
 export type Side = "a" | "b";
@@ -119,6 +109,15 @@ export type Side = "a" | "b";
 interface SideTop {
   line: number;
   offset: number;
+  /** The line's drawn height, to scale `offset` if it wraps differently later. */
+  height: number;
+}
+
+/** The drawn height of a line's text (all its wrapped rows), if it is drawn. */
+function textHeight(view: EditorView, line: Line): number | null {
+  const top = view.coordsAtPos(line.from, 1)?.top;
+  const bottom = view.coordsAtPos(line.to, -1)?.bottom;
+  return top === undefined || bottom === undefined ? null : bottom - top;
 }
 
 /** What a rebuild needs to show the same place again. */
@@ -156,32 +155,36 @@ function sideTop(view: EditorView, visibleTop: number, textOnly: boolean): SideT
   // The cursor's top, as `scrollIntoView` measures it on the way back; the
   // block's top when the line isn't drawn (folded away).
   const lineTop = view.coordsAtPos(line.from, 1)?.top ?? view.documentTop + view.lineBlockAt(line.from).top;
-  return { line: line.number, offset: Math.max(0, visibleTop - lineTop) };
+  const offset = Math.max(0, visibleTop - lineTop);
+  return { line: line.number, offset, height: textHeight(view, line) ?? 0 };
 }
 
-/** Reads where `merge` is scrolled to and which side has the focus, before it's destroyed. */
-export function readAnchor(
-  merge: MergeView,
-  paths: string,
-  texts: { a: string; b: string },
-): ViewAnchor {
+/**
+ * Each side's line at the top of `merge`, as the user sees it. Read while
+ * they scroll, not when the view is destroyed: by then React has already
+ * applied the new layout (e.g. A wider once B lost the file), and the lines
+ * have wrapped again.
+ */
+export function readTop(merge: MergeView): ViewAnchor["top"] {
   const scroller = scrolled(merge.dom);
-  let top: ViewAnchor["top"] = null;
-  if (scroller) {
-    const visibleTop = scroller.getBoundingClientRect().top;
-    top = { a: sideTop(merge.a, visibleTop, true), b: sideTop(merge.b, visibleTop, true) };
-    // Folded lines on both sides: the line where the fold starts.
-    if (!top.a && !top.b) top.b = sideTop(merge.b, visibleTop, false);
-  }
-  let focus: ViewAnchor["focus"] = null;
+  if (!scroller) return null;
+  const visibleTop = scroller.getBoundingClientRect().top;
+  const top = { a: sideTop(merge.a, visibleTop, true), b: sideTop(merge.b, visibleTop, true) };
+  // Folded lines on both sides: the line where the fold starts.
+  if (!top.a && !top.b) top.b = sideTop(merge.b, visibleTop, false);
+  return top;
+}
+
+/** The side with the keyboard focus, and its cursor's line and column; read before the view is destroyed. */
+export function readFocus(merge: MergeView): ViewAnchor["focus"] {
   for (const side of ["a", "b"] as const) {
     const editor = merge[side];
     if (!editor.hasFocus) continue;
     const head = editor.state.selection.main.head;
     const line = editor.state.doc.lineAt(head);
-    focus = { side, line: line.number, column: head - line.from };
+    return { side, line: line.number, column: head - line.from };
   }
-  return { paths, texts, top, focus };
+  return null;
 }
 
 /**
@@ -208,12 +211,11 @@ export function restoreAnchor(
   merge: MergeView,
   anchor: ViewAnchor,
   texts: { a: string; b: string },
-  config?: DiffConfig,
 ): () => void {
   // One comparison per side, shared by the focus and the scroll.
   const mappers: Partial<Record<Side, (line: number) => Mapped>> = {};
   const mapped = (side: Side, line: number) => {
-    mappers[side] ??= lineMapper(anchor.texts[side], texts[side], config);
+    mappers[side] ??= lineMapper(anchor.texts[side], texts[side]);
     const doc = merge[side].state.doc;
     const result = mappers[side](line);
     return { line: doc.line(Math.min(result.line, doc.lines)), same: result.same };
@@ -235,9 +237,20 @@ export function restoreAnchor(
   // Into a line that changed, the old offset means nothing (a wrapped line
   // may be shorter now): its top.
   const offset = same ? top.offset : 0;
-  const frame = requestAnimationFrame(() => {
-    merge[side].dispatch({
-      effects: EditorView.scrollIntoView(line.from, { y: "start", x: "nearest", yMargin: -offset }),
+  const view = merge[side];
+  const scrollTo = (into: number) =>
+    view.dispatch({
+      effects: EditorView.scrollIntoView(line.from, { y: "start", x: "nearest", yMargin: -into }),
+    });
+  let frame = requestAnimationFrame(() => {
+    scrollTo(offset);
+    if (offset === 0 || top.height <= 0) return;
+    // The line may wrap into fewer or more rows now (e.g. A got wider when B
+    // lost the file): once it is drawn, scale the offset to its new height.
+    frame = requestAnimationFrame(() => {
+      const height = textHeight(view, line);
+      if (height === null || Math.abs(height - top.height) < 1) return;
+      scrollTo(Math.min(Math.round((offset * height) / top.height), Math.max(0, height - 1)));
     });
   });
   return () => cancelAnimationFrame(frame);

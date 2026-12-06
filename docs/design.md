@@ -447,23 +447,25 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
   disabled one would drop the focus.
 - **Unchanged file:** `TextDiff` rebuilds only when a text differs, so the view, its
   scroll (both ways), its unfolded lines and the focus stay as they are.
-- **Changed file (`src/scrollAnchor.ts`):** before the rebuild, the first line at the top
-  of each side and the px scrolled into it are read; after it, that line is found in the
-  new text by content (Elisa's choice, over the line number or the px offset). The old
-  and new text of the side are diffed **line by line**: each distinct line becomes one
-  character, so the diff is one step per line. CodeMirror's own chunks (`Chunk.build`)
-  are only the fallback past 63,488 distinct lines: past their scan limit they merge
-  sparse edits into one change (the Codex review of PR #47 found a line 500 mapped to
-  line 3). Lines added or removed above it move it; a changed or deleted line goes to the
-  start of its change, at its top (its old offset could be past a shorter wrapped line).
-  B's line is used, unless B shows a spacer at the top (A's lines deleted there) or has
-  no text any more (the file was deleted): then A's. The scroll waits one frame, for the
-  merge view to line the sides up, then uses `scrollIntoView` with `y: "start"` and a
-  negative margin, as CodeMirror's own `scrollSnapshot` does. A focused editor gets the
-  focus back, its cursor on the same line and column, but only if nothing else took the
-  focus. Lines the user unfolded fold up again (Elisa's choice: acceptable for now). The
-  view scrolls in `.merge`, not in `.cm-mergeView`: the anchor reads the nearest
-  scrolled element.
+- **Changed file (`src/scrollAnchor.ts`):** the first line at the top of each side, the
+  px scrolled into it and its drawn height are read **as the view scrolls** (at most once
+  a frame). Not when the old view is destroyed: by then React has applied the new layout
+  (e.g. A wider once B lost the file) and the lines have wrapped again. After the
+  rebuild, that line is found in the new text by content (Elisa's choice, over the line
+  number or the px offset), **without a full diff**: a diff can take seconds on a large
+  repetitive file, or give up past its scan limit and call a whole range changed (both
+  found in the Codex reviews of PR #47). Lines both texts share at the start and the end
+  map exactly; in between, a line goes to the same line of text whose ±3 neighbours
+  match best, the nearest to its expected place on a tie. A changed line goes after its
+  nearest unchanged line above (or before the one below), at its top. B's line is used,
+  unless B shows a spacer at the top (A's lines deleted there) or has no text any more
+  (the file was deleted): then A's. The scroll waits one frame, for the merge view to line
+  the sides up, then uses `scrollIntoView` with `y: "start"` and a negative margin, as
+  CodeMirror's own `scrollSnapshot` does; if the line now wraps into another height, a
+  second frame scales the offset to it. A focused editor gets the focus back, its cursor
+  on the same line and column, but only if nothing else took the focus. Lines the user
+  unfolded fold up again (Elisa's choice: acceptable for now). The view scrolls in
+  `.merge`, not in `.cm-mergeView`.
 - **Busy diff:** the diff also gets `aria-busy` while its file loads, e.g. when a Refresh
   removed the open file and the next one opens.
 
