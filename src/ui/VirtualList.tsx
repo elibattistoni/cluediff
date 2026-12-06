@@ -67,11 +67,21 @@ export function VirtualList<T>({
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(0);
 
+  /** The last scroll position, to put back when the list is shown again after being hidden. */
+  const lastScroll = useRef(0);
+
   useLayoutEffect(() => {
     const element = list.current;
     if (!element) return;
-    setHeight(element.clientHeight);
-    const observer = new ResizeObserver(() => setHeight(element.clientHeight));
+    const measure = () => {
+      setHeight(element.clientHeight);
+      // A hidden list (another view of the panel) can lose its scroll position.
+      if (element.clientHeight > 0 && element.scrollTop !== lastScroll.current) {
+        element.scrollTop = lastScroll.current;
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -112,7 +122,13 @@ export function VirtualList<T>({
       aria-busy={busy || undefined}
       tabIndex={count > 0 ? 0 : -1}
       onKeyDown={onKeyDown}
-      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+      onScroll={(event) => {
+        const top = event.currentTarget.scrollTop;
+        // Hidden, a list reads 0: keep the position it had.
+        if (event.currentTarget.clientHeight === 0) return;
+        lastScroll.current = top;
+        setScrollTop(top);
+      }}
     >
       <div className="virtual-list-space" style={{ height: rows * rowHeight }}>
         {drawn.map((index) => {
