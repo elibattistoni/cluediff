@@ -45,9 +45,16 @@ export function visibleText(text: string): string {
   });
 }
 
-/** Key of a side: `wt:<path>` or `rev:<rev>`. */
+/** Key of a side: `wt:<path>`, `rev:<rev>` or `empty`. */
 export function sideKey(side: Side): string {
-  return side.kind === "worktree" ? `wt:${side.path}` : `rev:${side.rev}`;
+  switch (side.kind) {
+    case "worktree":
+      return `wt:${side.path}`;
+    case "rev":
+      return `rev:${side.rev}`;
+    case "empty":
+      return "empty";
+  }
 }
 
 /** Worktrees first (main first), then local, then remote branches. */

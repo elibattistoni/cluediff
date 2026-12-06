@@ -396,9 +396,11 @@ Decisions:
   most 32 at once, so repeated Refreshes against a hung drive can't pile up threads; when
   none is free, the check is an error, never a shorter list.
 - **Comparison: A and B are both git trees.** A side is a revision (branch, tag, commit;
-  use a branch's full ref, e.g. `refs/heads/main`) or a worktree, with its uncommitted
+  use a branch's full ref, e.g. `refs/heads/main`), a worktree, with its uncommitted
   and untracked files (ignored files are left out, like `git status`; on request only
-  their names are listed, see below). A worktree
+  their names are listed, see below), or empty: git's empty tree, whose id git knows
+  without storing it (in SHA-1 and SHA-256), as A of a first commit, which has no
+  parent. A worktree
   becomes a tree without touching the repository. Git never opens a worktree file: git
   would hash a file by its path, following a symlink (or a folder swapped for one) that
   an agent puts there mid-way. ClueDiff computes each file's git id itself (`blob <size>`,

@@ -141,10 +141,14 @@ export interface Worktree {
 }
 
 /**
- * One side of a comparison: a branch, tag or commit, or a worktree with its
- * uncommitted and untracked files.
+ * One side of a comparison: a branch, tag or commit, a worktree with its
+ * uncommitted and untracked files, or no files at all (A of a first commit,
+ * which has no parent).
  */
-export type Side = { kind: "rev"; rev: string } | { kind: "worktree"; path: string };
+export type Side =
+  | { kind: "rev"; rev: string }
+  | { kind: "worktree"; path: string }
+  | { kind: "empty" };
 
 export type ChangeKind =
   | "added"

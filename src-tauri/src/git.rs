@@ -185,6 +185,8 @@ pub enum Side {
     Rev { rev: String },
     /// A worktree of the repository, with uncommitted and untracked files.
     Worktree { path: String },
+    /// No files: the side A of a first (root) commit, which has no parent.
+    Empty,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1706,6 +1708,16 @@ fn resolve(
                 disk: None,
             })
         }
+        Side::Empty => Ok(Resolved {
+            tree: empty_tree(view.object_format()).to_string(),
+            snapshot: None,
+            nested: Vec::new(),
+            linked: Vec::new(),
+            ignored: Vec::new(),
+            ignored_cut_short: None,
+            unreadable: HashMap::new(),
+            disk: None,
+        }),
         Side::Worktree { path } => match worktree {
             Some(worktree) => snapshot(
                 view,
@@ -1714,6 +1726,16 @@ fn resolve(
             ),
             None => Err(format!("{path}: worktree not checked")),
         },
+    }
+}
+
+/// Id of the empty tree in object format `format` (`sha1` or `sha256`).
+/// Git knows this tree without storing it, so it needs no object.
+fn empty_tree(format: &str) -> &'static str {
+    if format == "sha256" {
+        "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+    } else {
+        "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     }
 }
 

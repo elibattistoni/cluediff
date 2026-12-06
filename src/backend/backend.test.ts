@@ -64,6 +64,15 @@ describe("demo backend", () => {
     expect(worktrees.map((w) => w.main)).toEqual([true, false]);
   });
 
+  it("compares a first commit with the empty side: every file added", async () => {
+    const { files } = await backend.changedFiles(DEMO_REPO_ID, { kind: "empty" }, main);
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.every((f) => f.kind === "added")).toBe(true);
+    const back = await backend.changedFiles(DEMO_REPO_ID, main, { kind: "empty" });
+    expect(back.files.every((f) => f.kind === "deleted")).toBe(true);
+    expect(back.files).toHaveLength(files.length);
+  });
+
   it("compares two branches, with a rename, a copy, a deletion and a type change", async () => {
     const { files } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
     expect(

@@ -190,6 +190,7 @@ function withoutKeys(snapshot: Snapshot, keys: string[]): Snapshot {
 }
 
 function snapshotOf(side: Side): Snapshot {
+  if (side.kind === "empty") return {};
   if (side.kind === "worktree") {
     if (side.path === DEMO_REPO) return MAIN;
     if (side.path === AGENT_WORKTREE) return AGENT_WORKTREE_FILES;

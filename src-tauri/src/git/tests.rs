@@ -327,6 +327,40 @@ fn commits_name_their_parents_and_page() {
     assert_eq!(paged, all);
 }
 
+/// A first commit has no parent: compared with the empty side, every file
+/// it holds is added.
+#[test]
+fn a_first_commit_compares_with_the_empty_side() {
+    let s = sample();
+    let files = changed_files(&s.repo, &Side::Empty, &rev(&s.base)).unwrap();
+    let mut tracked: Vec<String> = setup_git(&s.repo, &["ls-tree", "-r", "--name-only", &s.base])
+        .lines()
+        .map(|l| format!("Added {l}"))
+        .collect();
+    tracked.sort();
+    assert!(!tracked.is_empty());
+    assert_eq!(summary(&files), tracked);
+}
+
+/// The empty tree's ids are git's own, in both object formats.
+#[test]
+fn empty_tree_ids_are_gits() {
+    for format in ["sha1", "sha256"] {
+        let dir = TempDir::new("cluediff-test").unwrap();
+        setup_git(
+            dir.path(),
+            &["init", "--quiet", &format!("--object-format={format}")],
+        );
+        let empty = dir.path().join("empty");
+        write(&empty, "");
+        let id = setup_git(
+            dir.path(),
+            &["hash-object", "-t", "tree", "--", &git_path(&empty)],
+        );
+        assert_eq!(id.trim(), empty_tree(format), "{format}");
+    }
+}
+
 /// Paths of the worktrees marked as opened when `folder` is opened.
 fn opened_from(folder: &Path) -> Vec<PathBuf> {
     list_worktrees(folder)
