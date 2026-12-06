@@ -653,14 +653,19 @@ Decisions:
   changed file's: from the object store, hashed again, or again from disk through folder
   handles if the snapshot found it there (also in a worktree compared with itself). An
   unchanged submodule whose checked-out commit couldn't be read safely shows the reason.
-  Limits: 500 folders per call; 10,000 entries per folder (then `cutShort`); 50,000
-  entries and 16 MiB of ids and labels per call (a deep folder's paths are long), past
-  which the remaining folders come back `later`, unlisted, and the page asks for them
-  again (a call always lists its first folder, cut short if it alone passes 16 MiB);
-  500,000 folders in B. B's folders are listed once per comparison (`git ls-tree -r -d`),
-  then each call reads the trees it needs in one `git cat-file --batch`, record by record,
-  checking the request's deadline as it goes. An error reading the kept trees asks for a
-  Refresh. Measured on a generated repository of
+  Limits: 500 folders and 1 MiB of folder ids per call (more is an error); 10,000
+  entries per folder (then `cutShort`); 50,000 entries and 16 MiB of JSON per call,
+  counted as JSON writes it (each listing's echoed id, then each entry's id and label: a
+  deep folder's paths are long), past which the remaining folders come back `later`,
+  unlisted, and the page asks for them again (a call always lists its first folder, cut
+  short if it alone passes 16 MiB); 500,000 folders in B. B's folders are listed once per
+  comparison (`git ls-tree -r -d`). Each call then asks git for the sizes of the trees it
+  needs (`git cat-file --batch-check`) and reads them in groups of at most 32 MiB (`git
+  cat-file --batch`, whose answer is limited to that much), only while it can still
+  return entries; a folder whose tree alone is larger is `cutShort`, unlisted. Records are
+  read one at a time, checking the request's deadline as it goes. An error reading the
+  kept trees asks for a Refresh. The page makes one call at a time per comparison, so
+  open folders never fill the backend's request workers. Measured on a generated repository of
   65,000 files in 5,000 folders plus a folder of 10,000 files (release build, M3,
   `browse_cost`): first call 39 ms, then about 10 ms; the 10,000-file folder 11 ms
   (603 KiB of JSON); 200 folders in one call 20 ms; one unchanged file 67 ms.

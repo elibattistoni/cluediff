@@ -502,8 +502,9 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   one folder only once its listing is complete. While a folder loads, or when its listing
   was cut short or failed, a muted note row closes it ("Loading…", "Some entries aren't
   shown: this folder has too many to list.", or the error); notes get the focus but are
-  never selected. A folder the call's limits left for later stays "Loading…" and is asked
-  for again in the next call. Folder counts stay changed files only.
+  never selected. One call goes at a time; a folder the call's limits left for later stays
+  "Loading…" and is asked for again in the next call. Opening a folder again after its
+  listing failed asks for it again. Folder counts stay changed files only.
 - **An unchanged file** opens in one read-only pane (Elisa's choice), full width: a
   header with its path and "Unchanged: same in A and B" at the end, then B's content
   with syntax colours and no diff colours (`FileView` in `DiffView.tsx`). Binary or too
