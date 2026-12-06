@@ -493,3 +493,24 @@
 .history-more-error {
   flex-shrink: 0;
 }
+
+/*
+ * "Back to main → agent/fix-login": under the Files header after a History
+ * click replaced A and B, as wide as the panel, the label cut with "…" (in
+ * full in the tooltip).
+ */
+.back-row {
+  display: flex;
+  padding: 0 var(--space-16) var(--space-8);
+}
+
+.back-row .button {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.back-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

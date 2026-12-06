@@ -219,3 +219,11 @@ export const PullRequestIcon = ({ size }: IconProps) => (
     <line x1="6" x2="6" y1="9" y2="21" />
   </Icon>
 );
+
+/** Back to the A/B pair a History click replaced (Lucide "undo-2"). */
+export const BackIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />
+  </Icon>
+);

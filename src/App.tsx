@@ -30,7 +30,7 @@ import {
   visibleText,
 } from "./compare";
 import { DiffView, FileView } from "./DiffView";
-import { commitOptions, historyRevs } from "./history";
+import { backLabel, commitOptions, historyRevs } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
 import {
   type FolderNode,
@@ -59,6 +59,7 @@ import {
 } from "./fileTree";
 import {
   ArrowIcon,
+  BackIcon,
   BranchIcon,
   Button,
   CommitIcon,
@@ -142,6 +143,12 @@ function App() {
   const [commitA, setCommitA] = useState<SideOption | null>(null);
   const [commitB, setCommitB] = useState<SideOption | null>(null);
   const [pickedCommit, setPickedCommit] = useState<Commit | null>(null);
+  /**
+   * The A/B pair the first History click replaced, for the "Back to …"
+   * button (Elisa's choice): kept through more clicks, forgotten when a
+   * dropdown is used or a repository opened.
+   */
+  const [back, setBack] = useState<BackTo | null>(null);
   const [wrap, setWrap] = useState(loadWrap);
   const toggleWrap = (on: boolean) => {
     setWrap(on);
@@ -171,6 +178,7 @@ function App() {
       setCommitA(null);
       setCommitB(null);
       setPickedCommit(null);
+      setBack(null);
     } catch (error) {
       setPickError(errorMessage(error));
     } finally {
@@ -292,8 +300,20 @@ function App() {
 
   // A commit of the History tab: A = its first parent, B = the commit
   // (Elisa's choice). Picking a branch in a dropdown replaces its side.
+  // What the next History click would replace, for "Back to …".
+  const current: BackTo = {
+    chosenA,
+    chosenB,
+    commitA,
+    commitB,
+    pickedCommit,
+    label: backLabel(optionA, optionB),
+  };
+  const currentRef = useRef(current);
+  currentRef.current = current;
   const pickCommit = useCallback((commit: Commit, parent: Commit | undefined) => {
     const { a, b } = commitOptions(commit, parent);
+    setBack((before) => before ?? currentRef.current);
     setCommitA(a);
     setCommitB(b);
     setChosenA(a.key);
@@ -303,10 +323,21 @@ function App() {
   const chooseA = (key: string) => {
     setChosenA(key);
     if (key !== commitA?.key) setCommitA(null);
+    setBack(null);
   };
   const chooseB = (key: string) => {
     setChosenB(key);
     if (key !== commitB?.key) setCommitB(null);
+    setBack(null);
+  };
+  const goBack = () => {
+    if (!back) return;
+    setChosenA(back.chosenA);
+    setChosenB(back.chosenB);
+    setCommitA(back.commitA);
+    setCommitB(back.commitB);
+    setPickedCommit(back.pickedCommit);
+    setBack(null);
   };
   // The list shows the commit B is, while B is still the clicked one.
   const commitShown = pickedCommit && commitB && optionB?.key === commitB.key ? pickedCommit : null;
@@ -444,6 +475,13 @@ function App() {
                     />
                   )}
                 </h2>
+                {back && (
+                  <div className="back-row">
+                    <Button icon={<BackIcon />} title={back.label} onClick={goBack}>
+                      <span className="back-label">{back.label}</span>
+                    </Button>
+                  </div>
+                )}
                 {a && b && (
                   <div className="files-controls">
                     <Segmented
@@ -852,6 +890,17 @@ function gitSplit(path: string): { name: string; dir: string } {
 const NO_FILES: ChangedFile[] = [];
 /** No folder listed yet (a new comparison under "All"); keeps its identity, like `NO_FILES`. */
 const NO_LISTINGS: ReadonlyMap<FolderId, FolderState> = new Map();
+
+/** An A/B pair as the dropdowns had it, to bring back with "Back to …". */
+interface BackTo {
+  chosenA: string | null;
+  chosenB: string | null;
+  commitA: SideOption | null;
+  commitB: SideOption | null;
+  pickedCommit: Commit | null;
+  /** "Back to main → agent/fix-login". */
+  label: string;
+}
 
 /** The left panel's views (Elisa's choice: icons only, the name in a tooltip). */
 type View = "files" | "history";

@@ -58,6 +58,15 @@ export function commitOptions(
   };
 }
 
+/**
+ * The text of the button that brings back the A/B pair a History click
+ * replaced: "Back to main → agent/fix-login". A side that had no choice
+ * yet reads "—".
+ */
+export function backLabel(a: SideOption | undefined, b: SideOption | undefined): string {
+  return `Back to ${a?.label ?? "—"} → ${b?.label ?? "—"}`;
+}
+
 /** One entry of the History tab's branch picker. */
 export interface HistoryRev {
   /** Unique key; also the `rev` passed to `listCommits`. */

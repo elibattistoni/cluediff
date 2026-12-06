@@ -620,6 +620,12 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   its parent the same way (only the short id when the parent isn't listed yet), or
   "Nothing (first commit)", the `empty` side. Picking anything else in a dropdown replaces
   its commit option. The list highlights the commit while B is still it.
+- **Back to the pair before** (Elisa's choice, 6 Dec 2026): the first commit clicked
+  remembers the A/B pair it replaced; a button "Back to main → agent/fix-login" (Lucide
+  "undo-2") under the Files header, in both views, brings it back exactly (commit options
+  included). Further clicks keep the first pair; picking anything in a dropdown, or
+  opening a repository, forgets it and hides the button. Cut with "…", in full in its
+  tooltip.
 - **Shallow clone:** comparing a cut commit (`shallow`) with a parent the clone lacks
   shows "Parent not in this shallow clone: this commit can't be compared with it." instead
   of git's error.

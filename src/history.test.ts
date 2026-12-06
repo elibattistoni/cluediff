@@ -4,6 +4,7 @@ import {
   HISTORY_PAGE,
   NOTHING_LABEL,
   addPage,
+  backLabel,
   commitOptions,
   commitSides,
   fullDate,
@@ -58,6 +59,16 @@ describe("commitOptions", () => {
 
   it("shows hidden characters of a summary", () => {
     expect(commitOptions(commit("b2", [], "a‮b"), undefined).b.label).toBe("b200000 a⟨U+202E⟩b");
+  });
+});
+
+describe("backLabel", () => {
+  it("names the pair the button brings back", () => {
+    const side = (label: string) => ({ key: label, label, group: "Local branches" as const, side: { kind: "empty" as const }, tags: [] });
+    expect(backLabel(side("main"), side("agent/fix-login · cluediff-agent"))).toBe(
+      "Back to main → agent/fix-login · cluediff-agent",
+    );
+    expect(backLabel(undefined, side("main"))).toBe("Back to — → main");
   });
 });
 
