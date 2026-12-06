@@ -1,14 +1,22 @@
 import { describe, expect, it } from "vitest";
-import type { Branch, Commit, Worktree } from "./backend";
+import type { Branch, BranchBase, Commit, MergedBranch, Worktree } from "./backend";
 import {
   HISTORY_PAGE,
   NOTHING_LABEL,
   addPage,
   backLabel,
+  branchLabel,
+  branchNote,
   commitOptions,
   commitSides,
+  forkWords,
   fullDate,
   historyRevs,
+  isTrunk,
+  noteText,
+  onlyText,
+  readBases,
+  withBase,
   keepsLaterPages,
   nextPage,
   shownOption,
@@ -134,6 +142,94 @@ describe("historyRevs", () => {
 
   it("has no HEAD to list in a repository without commits", () => {
     expect(historyRevs([worktree({ head: null, branch: "main" })], [])).toEqual([]);
+  });
+
+  it("tags merged branches, the opened worktree's too", () => {
+    const merged = new Map<string, MergedBranch>([
+      ["refs/heads/feat", { refname: "refs/heads/feat", into: "refs/heads/main", squashed: true }],
+    ]);
+    const revs = historyRevs([worktree({ branch: "feat", opened: true })], branches, merged);
+    expect(revs.map((r) => [r.key, r.tags])).toEqual([
+      ["refs/heads/feat", ["opened", "merged"]],
+      ["refs/heads/main", ["current"]],
+      ["refs/remotes/origin/main", []],
+    ]);
+  });
+});
+
+describe("branch names and notes", () => {
+  it("names a branch without its ref prefix", () => {
+    expect(branchLabel("refs/heads/feat/x")).toBe("feat/x");
+    expect(branchLabel("refs/remotes/origin/main")).toBe("origin/main");
+  });
+
+  it("knows the trunks", () => {
+    expect(isTrunk("refs/heads/main")).toBe(true);
+    expect(isTrunk("refs/remotes/origin/master")).toBe(true);
+    expect(isTrunk("refs/heads/feat/main")).toBe(false);
+    expect(isTrunk("refs/remotes/origin/team/main")).toBe(false);
+    expect(isTrunk("c".repeat(40))).toBe(false);
+  });
+
+  const rev = (key: string, commit: string, group: "Worktrees" | "Local branches" = "Local branches") => ({
+    key,
+    label: branchLabel(key),
+    group,
+    tags: [],
+    commit,
+  });
+  const revs = [rev("refs/heads/feat", "a"), rev("refs/heads/main", "a"), rev("refs/heads/old", "b")];
+
+  it("notes a merged branch, and one with no commits of its own", () => {
+    const merged = new Map<string, MergedBranch>([
+      ["refs/heads/old", { refname: "refs/heads/old", into: "refs/remotes/origin/main", squashed: false }],
+    ]);
+    const note = (r: (typeof revs)[number]) => {
+      const found = branchNote(r, revs, merged);
+      return found && noteText(found);
+    };
+    expect(note(revs[2])).toBe("Merged into origin/main: all its commits are there.");
+    expect(note(revs[0])).toBe("No commits of its own yet: at the tip of main.");
+    expect(note(revs[1])).toBeNull();
+    // A worktree entry isn't a trunk to be even with.
+    expect(branchNote(rev("refs/heads/x", "w"), [rev("refs/heads/main", "w", "Worktrees")], merged)).toBeNull();
+    expect(
+      noteText({ kind: "merged", into: "refs/heads/main", squashed: true }),
+    ).toBe("Squash-merged into main: all its changes are there.");
+  });
+
+  it("words the fork point and the commits only on the branch", () => {
+    const base = (only: number, more = false, synced = false): BranchBase => ({
+      base: "refs/heads/main",
+      fork: "f",
+      synced,
+      only: Array.from({ length: only }, (_, i) => String(i)),
+      more,
+    });
+    expect(forkWords(base(1))).toBe("Branched from");
+    expect(forkWords(base(1, false, true))).toBe("Last synced with");
+    expect(onlyText(base(1))).toBe("1 commit only on this branch");
+    expect(onlyText(base(3))).toBe("3 commits only on this branch");
+    expect(onlyText(base(10_000, true))).toBe("10,000+ commits only on this branch");
+  });
+});
+
+describe("bases chosen by hand", () => {
+  it("reads only what is well formed", () => {
+    expect(readBases(null)).toEqual({});
+    expect(readBases("not json")).toEqual({});
+    expect(readBases("[1]")).toEqual({});
+    expect(readBases('{"/r": {"refs/heads/a": "refs/heads/b", "x": 1}, "/s": 2}')).toEqual({
+      "/r": { "refs/heads/a": "refs/heads/b" },
+    });
+  });
+
+  it("sets a base, and goes back to automatic", () => {
+    const one = withBase({}, "/r", "refs/heads/a", "refs/heads/b");
+    expect(one).toEqual({ "/r": { "refs/heads/a": "refs/heads/b" } });
+    const two = withBase(one, "/r", "refs/heads/c", "refs/heads/main");
+    expect(Object.keys(two["/r"])).toEqual(["refs/heads/a", "refs/heads/c"]);
+    expect(withBase(withBase(two, "/r", "refs/heads/a", null), "/r", "refs/heads/c", null)).toEqual({});
   });
 });
 

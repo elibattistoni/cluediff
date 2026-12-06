@@ -25,6 +25,8 @@ interface VirtualListProps<T> {
   renderRow: (item: T, selected: boolean) => ReactNode;
   /** The row's tooltip. */
   rowTitle?: (item: T) => string;
+  /** Extra class names for the row (e.g. a marker drawn on its edge); its height stays `rowHeight`. */
+  rowClass?: (item: T) => string | undefined;
   /**
    * One more row after the items, never selected: "Loading…". For the eye
    * only (a listbox holds only options): screen readers hear `busy`, and
@@ -57,6 +59,7 @@ export function VirtualList<T>({
   onSelect,
   renderRow,
   rowTitle,
+  rowClass,
   footer,
   more = false,
   busy = false,
@@ -169,7 +172,13 @@ export function VirtualList<T>({
               aria-selected={isSelected}
               aria-setsize={more ? -1 : count}
               aria-posinset={index + 1}
-              className={classes("list-row", "virtual-row", isSelected && "selected", isActive && "active")}
+              className={classes(
+                "list-row",
+                "virtual-row",
+                rowClass?.(item),
+                isSelected && "selected",
+                isActive && "active",
+              )}
               style={{ top: index * rowHeight, height: rowHeight }}
               title={rowTitle?.(item)}
               onClick={() => onSelect(item)}

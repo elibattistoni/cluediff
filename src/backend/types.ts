@@ -32,6 +32,22 @@ export interface Backend {
    * like `a..b`.
    */
   listCommits(repo: RepoId, rev: string, page?: { skip?: number; limit?: number }): Promise<Commit[]>;
+  /**
+   * Where the branch `rev` (a branch's full ref, or a commit) split off
+   * from its base: from `base` (a branch's full ref) when given, else from
+   * the base the backend picks (the branch sharing the newest commit with
+   * it; ties to `main`/`master`, then local before remote). `null` when
+   * there is none: `rev` is `main`/`master`, `main` already holds all of it
+   * (no `base` given), or they share no commit.
+   */
+  branchBase(repo: RepoId, rev: string, base?: string): Promise<BranchBase | null>;
+  /**
+   * The branches merged into `main` or `master` (local or remote): all
+   * their commits are there, or (a squash merge) the trunk has their version
+   * of every file they changed. A branch at a trunk's tip isn't listed (no
+   * commits of its own yet), nor are the trunks.
+   */
+  mergedBranches(repo: RepoId): Promise<MergedBranch[]>;
   /** Worktrees of the repository, main worktree first. */
   listWorktrees(repo: RepoId): Promise<Worktree[]>;
   /**
@@ -146,6 +162,30 @@ export interface Commit {
    * and is never shallow.
    */
   shallow: boolean;
+}
+
+/** Where a branch split off from its base (`branchBase`). */
+export interface BranchBase {
+  /** The base branch's full ref, e.g. "refs/heads/main". */
+  base: string;
+  /** The newest commit the branch shares with its base: where it split off, or the last base commit merged in. */
+  fork: string;
+  /** The base was merged into the branch since: `fork` is "last synced with", not where it split. */
+  synced: boolean;
+  /** The commits only on this branch, newest first: at most 10,000. */
+  only: string[];
+  /** `only` was cut at 10,000. */
+  more: boolean;
+}
+
+/** A branch merged into a trunk (`mergedBranches`). */
+export interface MergedBranch {
+  /** The branch's full ref. */
+  refname: string;
+  /** The trunk's full ref, e.g. "refs/remotes/origin/main". */
+  into: string;
+  /** Found as a squash merge: the trunk has its changes, not its commits. */
+  squashed: boolean;
 }
 
 export interface Worktree {

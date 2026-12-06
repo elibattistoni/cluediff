@@ -1,4 +1,4 @@
-import type { Branch, Commit, Side, Worktree } from "./backend";
+import type { Branch, BranchBase, Commit, MergedBranch, Side, Worktree } from "./backend";
 import { type SideOption, sideKey, visibleText } from "./compare";
 
 /**
@@ -90,25 +90,40 @@ export interface HistoryRev {
   label: string;
   group: "Worktrees" | "Local branches" | "Remote branches";
   tags: string[];
+  /** The commit it is at. */
+  commit: string;
 }
+
+/** The branches merged into a trunk, by full ref (see `Backend.mergedBranches`). */
+export type MergedMap = ReadonlyMap<string, MergedBranch>;
+
+/** No branch merged, or not known yet. */
+export const NO_MERGED: MergedMap = new Map();
+
+/** The tag a merged branch gets in the History and A/B pickers. */
+export const MERGED_TAG = "merged";
 
 /**
  * What the History tab can list: the opened worktree's HEAD (the default,
  * Elisa's choice), then local and remote branches. A worktree's HEAD is
  * listed by its branch's ref when it has one, else by its commit; a
- * repository with no commits has nothing to list.
+ * repository with no commits has nothing to list. A branch in `merged` is
+ * tagged "merged".
  */
-export function historyRevs(worktrees: Worktree[], branches: Branch[]): HistoryRev[] {
+export function historyRevs(worktrees: Worktree[], branches: Branch[], merged: MergedMap = NO_MERGED): HistoryRev[] {
   const opened = worktrees.find((w) => w.opened) ?? worktrees.find((w) => w.main);
   const revs: HistoryRev[] = [];
   const branchRef = (name: string) => branches.find((b) => !b.remote && b.name === name)?.refname;
+  const mergedTag = (key: string) => (merged.has(key) ? [MERGED_TAG] : []);
   if (opened?.head) {
     const ref = opened.branch === null ? undefined : branchRef(opened.branch);
+    const key = ref ?? opened.head;
     revs.push({
-      key: ref ?? opened.head,
+      key,
       label: visibleText(opened.branch ?? `detached at ${opened.head.slice(0, 7)}`),
       group: "Worktrees",
-      tags: ["opened"],
+      tags: ["opened", ...mergedTag(key)],
+      commit: opened.head,
     });
   }
   for (const remote of [false, true]) {
@@ -118,11 +133,105 @@ export function historyRevs(worktrees: Worktree[], branches: Branch[]): HistoryR
         key: b.refname,
         label: visibleText(b.name),
         group: remote ? "Remote branches" : "Local branches",
-        tags: b.current && !remote ? ["current"] : [],
+        tags: [...(b.current && !remote ? ["current"] : []), ...mergedTag(b.refname)],
+        commit: b.commit,
       });
     }
   }
   return revs;
+}
+
+/** Branch names other branches are merged into, as the backend's. */
+const TRUNKS = ["main", "master"];
+
+/** A branch's name for display, from its full ref: "main", "origin/main". */
+export function branchLabel(refname: string): string {
+  return visibleText(refname.replace(/^refs\/(heads|remotes)\//, ""));
+}
+
+/** Whether `refname` is `main` or `master`, local or of a remote. */
+export function isTrunk(refname: string): boolean {
+  const local = refname.match(/^refs\/heads\/(.*)$/);
+  const remote = refname.match(/^refs\/remotes\/[^/]+\/(.*)$/);
+  const name = local?.[1] ?? remote?.[1];
+  return name !== undefined && TRUNKS.includes(name);
+}
+
+/**
+ * What the History tab says instead of where the branch split off: it is
+ * merged into a trunk (all its commits there, or all its changes for a
+ * squash merge), or it sits at a trunk's tip with no commits of its own yet
+ * (Elisa's choice, 6 Dec 2026). `null` otherwise.
+ */
+export type BranchNote =
+  | { kind: "merged"; into: string; squashed: boolean }
+  | { kind: "even"; trunk: string };
+
+export function branchNote(rev: HistoryRev, revs: readonly HistoryRev[], merged: MergedMap): BranchNote | null {
+  const found = merged.get(rev.key);
+  if (found) return { kind: "merged", into: found.into, squashed: found.squashed };
+  if (isTrunk(rev.key)) return null;
+  const trunk = revs.find((r) => r.group !== "Worktrees" && isTrunk(r.key) && r.commit === rev.commit);
+  return trunk ? { kind: "even", trunk: trunk.key } : null;
+}
+
+/** The sentence of a `BranchNote`, e.g. "Merged into main: all its commits are there." */
+export function noteText(note: BranchNote): string {
+  switch (note.kind) {
+    case "merged":
+      return note.squashed
+        ? `Squash-merged into ${branchLabel(note.into)}: all its changes are there.`
+        : `Merged into ${branchLabel(note.into)}: all its commits are there.`;
+    case "even":
+      return `No commits of its own yet: at the tip of ${branchLabel(note.trunk)}.`;
+  }
+}
+
+/** "Branched from" or, after the base was merged in, "Last synced with". */
+export function forkWords(base: BranchBase): string {
+  return base.synced ? "Last synced with" : "Branched from";
+}
+
+/** How many commits are only on the branch: "3", "10,000+" when cut. */
+export function onlyCount(base: BranchBase): string {
+  return `${base.only.length.toLocaleString("en-US")}${base.more ? "+" : ""}`;
+}
+
+/** "3 commits only on this branch", "10,000+ commits …" when cut. */
+export function onlyText(base: BranchBase): string {
+  return `${onlyCount(base)} ${base.only.length === 1 && !base.more ? "commit" : "commits"} only on this branch`;
+}
+
+/** Where the bases chosen by hand are kept (Elisa's choice: across restarts). */
+export const BASES_KEY = "cluediff.historyBases";
+
+/** Bases chosen by hand: per repository (its main worktree's path), per branch. */
+export type ChosenBases = Readonly<Record<string, Readonly<Record<string, string>>>>;
+
+/** The kept bases; nothing when there are none or they don't read as such. */
+export function readBases(text: string | null): ChosenBases {
+  if (text === null) return {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const bases: Record<string, Record<string, string>> = {};
+    for (const [repo, chosen] of Object.entries(parsed)) {
+      if (typeof chosen !== "object" || chosen === null || Array.isArray(chosen)) continue;
+      const kept = Object.entries(chosen).filter((e): e is [string, string] => typeof e[1] === "string");
+      if (kept.length > 0) bases[repo] = Object.fromEntries(kept);
+    }
+    return bases;
+  } catch {
+    return {};
+  }
+}
+
+/** `bases` with `rev`'s base in `repo` set to `base`, or back to automatic with `null`. */
+export function withBase(bases: ChosenBases, repo: string, rev: string, base: string | null): ChosenBases {
+  const { [rev]: _, ...others } = bases[repo] ?? {};
+  const chosen = base === null ? others : { ...others, [rev]: base };
+  const { [repo]: __, ...rest } = bases;
+  return Object.keys(chosen).length > 0 ? { ...rest, [repo]: chosen } : rest;
 }
 
 /**

@@ -31,7 +31,7 @@ import {
   visibleText,
 } from "./compare";
 import { DiffView, FileView } from "./DiffView";
-import { backLabel, commitOptions, historyRevs, shownOption } from "./history";
+import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
 import {
   type FolderNode,
@@ -196,14 +196,25 @@ function App() {
     [backend, repo],
     refresh,
   );
+  // Branches merged into `main` or `master`: tagged in the pickers, noted in
+  // History. Without them (an error) the tags just don't show.
+  const mergedInfo = useAsync(repo ? () => backend.mergedBranches(repo) : null, [backend, repo], refresh);
+  const merged = useMemo(
+    () => (mergedInfo.status === "ok" ? new Map(mergedInfo.data.map((m) => [m.refname, m])) : NO_MERGED),
+    [mergedInfo],
+  );
   const options = useMemo(
-    () => (repoInfo.status === "ok" ? sideOptions(...repoInfo.data) : []),
-    [repoInfo],
+    () => (repoInfo.status === "ok" ? sideOptions(...repoInfo.data, merged) : []),
+    [repoInfo, merged],
   );
   const revs = useMemo(
-    () => (repoInfo.status === "ok" ? historyRevs(...repoInfo.data) : []),
-    [repoInfo],
+    () => (repoInfo.status === "ok" ? historyRevs(...repoInfo.data, merged) : []),
+    [repoInfo, merged],
   );
+  // The bases chosen by hand in History belong to the repository, whichever
+  // of its worktrees is opened.
+  const repoKey =
+    (repoInfo.status === "ok" ? repoInfo.data[0].find((w) => w.main)?.path : undefined) ?? picked?.path ?? "";
   const defaults =
     repoInfo.status === "ok" ? defaultSides(...repoInfo.data) : { a: null, b: null };
   // A clicked commit (or its parent) heads its side's dropdown, in a "Commits" group.
@@ -485,6 +496,8 @@ function App() {
                     refresh={refresh}
                     selectedId={commitShown?.id}
                     onPick={pickCommit}
+                    merged={merged}
+                    repoKey={repoKey}
                   />
                 </section>
               )}
