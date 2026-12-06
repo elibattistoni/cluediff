@@ -9332,3 +9332,53 @@ fn line_counts_refuse_other_ids_and_long_lists() {
         vec![lines(1, 1)]
     );
 }
+
+/// Times `line_counts` after a comparison of `CLUEDIFF_BENCH_A` (default
+/// `HEAD~50`) and `CLUEDIFF_BENCH_B` (default `HEAD`) in the repository
+/// `CLUEDIFF_BENCH_REPO`: the comparison, then the counts of the first 25
+/// files (the page's first call), then of the first 300 (its limit), 25 at a
+/// time.
+/// Run with `CLUEDIFF_BENCH_REPO=<path> cargo test --release --lib --
+/// --ignored --nocapture line_counts_cost`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn line_counts_cost() {
+    let repo = PathBuf::from(
+        std::env::var_os("CLUEDIFF_BENCH_REPO")
+            .expect("CLUEDIFF_BENCH_REPO names a large repository"),
+    );
+    let side =
+        |var: &str, default: &str| rev(&std::env::var(var).unwrap_or_else(|_| default.to_string()));
+    let start = Instant::now();
+    let c = compare(
+        &repo,
+        &side("CLUEDIFF_BENCH_A", "HEAD~50"),
+        &side("CLUEDIFF_BENCH_B", "HEAD"),
+    )
+    .unwrap();
+    println!(
+        "comparison: {} ms, {} changed files",
+        start.elapsed().as_millis(),
+        c.files.len()
+    );
+    let ids: Vec<String> = c.files.iter().map(ChangedFile::id).collect();
+    let all = &ids[..ids.len().min(300)];
+    let mut batches = all.chunks(25);
+    let start = Instant::now();
+    let first = batches.next().expect("a changed file");
+    let counted = c.line_counts(first).unwrap().iter().flatten().count();
+    println!(
+        "first {} files: {} ms ({counted} counted)",
+        first.len(),
+        start.elapsed().as_millis()
+    );
+    for batch in batches {
+        c.line_counts(batch).unwrap();
+    }
+    println!(
+        "{} files in {} calls: {} ms",
+        all.len(),
+        all.chunks(25).count(),
+        start.elapsed().as_millis()
+    );
+}
