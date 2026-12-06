@@ -407,7 +407,11 @@
 .files.history-view {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  /*
+   * The two halves scroll on their own: the panel doesn't, so it doesn't
+   * clip the branch picker's menu, which can be wider than the panel.
+   */
+  overflow: visible;
 }
 
 .history {
