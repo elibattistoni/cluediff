@@ -22,6 +22,28 @@
   max-width: 34ch;
 }
 
+/*
+ * A Refresh keeps the list and the diff on screen while they load again: the
+ * Refresh icon turns meanwhile, so the wait is visible. Without motion, it
+ * dims instead.
+ */
+.refreshing .icon {
+  animation: refreshing 900ms linear infinite;
+}
+
+@keyframes refreshing {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .refreshing .icon {
+    animation: none;
+    opacity: 0.5;
+  }
+}
+
 .demo-badge {
   margin-left: auto;
   font-size: 12px;

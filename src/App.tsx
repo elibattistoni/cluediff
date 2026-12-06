@@ -39,12 +39,16 @@ import {
   buildTree,
   findUnchanged,
   finishListing,
+  keptToRelist,
   firstFile,
   foldersToList,
   ID_TOO_LONG,
   listingPending,
   nextBatch,
+  openedFor,
+  outermostFirst,
   retryListing,
+  shownListings,
   startListing,
   toggleClosed,
   toggleOpened,
@@ -88,7 +92,11 @@ function App() {
   // button: that would drop the keyboard focus to the page while the dialog
   // is open, and it wouldn't come back when the dialog closes.
   const picking = useRef(false);
-  /** Bumped by "Refresh": every list and the open diff load again. */
+  /**
+   * Bumped by "Refresh": every list and the open diff load again. What they
+   * show stays on screen meanwhile (`useAsync`'s `reload`), so the tree keeps
+   * its focus and an unchanged diff its scroll position.
+   */
   const [refresh, setRefresh] = useState(0);
   /** The user's A/B choice; `null` means the default. */
   const [chosenA, setChosenA] = useState<string | null>(null);
@@ -134,6 +142,8 @@ function App() {
       setShowIgnored(false);
       setAllFiles(false);
       setOpened(new Set());
+      // Listings of another repository never show, even for the same branch names.
+      setListed({ comparison: null, folders: new Map() });
     } catch (error) {
       setPickError(errorMessage(error));
     } finally {
@@ -146,7 +156,8 @@ function App() {
     repo
       ? () => Promise.all([backend.listWorktrees(repo), backend.listBranches(repo)])
       : null,
-    [backend, repo, refresh],
+    [backend, repo],
+    refresh,
   );
   const options = repoInfo.status === "ok" ? sideOptions(...repoInfo.data) : [];
   const defaults =
@@ -162,32 +173,41 @@ function App() {
   const askIgnored = showIgnored && hasWorktree;
   const files = useAsync(
     repo && a && b ? () => backend.changedFiles(repo, a, b, { showIgnored: askIgnored }) : null,
-    [backend, repo, optionA?.key, optionB?.key, refresh, askIgnored],
+    [backend, repo, optionA?.key, optionB?.key, askIgnored],
+    refresh,
   );
   const fileList = files.status === "ok" ? files.data.files : NO_FILES;
   const ignored = files.status === "ok" ? files.data.ignored : undefined;
   // Previews read from this comparison, so they match the list.
   const comparison = files.status === "ok" ? files.data.comparison : null;
-  // Under "All", the folders listed so far for this comparison.
+  // What is compared: a Refresh compares the same again, so under "All" the
+  // last comparison's folder listings show until they are listed again.
+  const sides = [repo, optionA?.key, optionB?.key, askIgnored].join("\0");
+  // Under "All", the folders listed so far for this comparison (what to ask
+  // for next), and what the tree shows meanwhile.
   const listings =
     allFiles && comparison !== null
       ? listed.comparison === comparison
         ? listed.folders
         : NO_LISTINGS
       : undefined;
-  const tree = useMemo(() => buildTree(fileList, ignored, listings), [fileList, ignored, listings]);
+  const shown = useMemo(
+    () => (allFiles && comparison !== null ? shownListings(listed, comparison, sides, fileList) : undefined),
+    [allFiles, comparison, listed, sides, fileList],
+  );
+  const tree = useMemo(() => buildTree(fileList, ignored, shown), [fileList, ignored, shown]);
   // The chosen file: a changed one, or under "All" an unchanged one once its
   // folder is listed; else the tree's first changed file (also after a
   // refresh removed it).
   const chosenChanged = fileList.find((f) => f.id === chosenFile);
   const unchanged = useMemo(
-    () => (!chosenChanged && listings && chosenFile !== null ? findUnchanged(tree, chosenFile) : undefined),
-    [chosenChanged, listings, chosenFile, tree],
+    () => (!chosenChanged && shown && chosenFile !== null ? findUnchanged(tree, chosenFile) : undefined),
+    [chosenChanged, shown, chosenFile, tree],
   );
   const selected = unchanged ? undefined : (chosenChanged ?? firstFile(tree));
   const rows = useMemo(
-    () => visibleRows(tree, closed, allFiles ? opened : undefined),
-    [tree, closed, allFiles, opened],
+    () => visibleRows(tree, closed, allFiles ? openedFor(opened, unchanged?.path) : undefined),
+    [tree, closed, allFiles, opened, unchanged?.path],
   );
   // Stable handlers, so the memoized file list doesn't draw again while the
   // panel is dragged wider (only the width changes then).
@@ -205,30 +225,50 @@ function App() {
   // time: the next goes when the answer comes.
   useEffect(() => {
     if (!listings || comparison === null || listingPending(listings)) return;
-    const { batch: wanted, tooLong } = nextBatch(foldersToList(rows).filter((id) => !listings.has(id)));
+    // After a Refresh, every folder shown from the last comparison is listed
+    // again too (closed ones and a compact row's outer ones included),
+    // outermost first; then the open ones not asked for yet.
+    const { batch: wanted, tooLong } = nextBatch(
+      outermostFirst([
+        ...keptToRelist(listed, comparison, sides),
+        ...foldersToList(rows).filter((id) => !listings.has(id)),
+      ]),
+    );
     const finish = (answer: ListingAnswer) => setListed((before) => finishListing(before, comparison, answer));
     if (tooLong.length > 0) {
       setListed((before) =>
-        finishListing(startListing(before, comparison, tooLong), comparison, { ids: tooLong, error: ID_TOO_LONG }),
+        finishListing(startListing(before, comparison, tooLong, sides), comparison, {
+          ids: tooLong,
+          error: ID_TOO_LONG,
+        }),
       );
     }
     if (wanted.length === 0) return;
-    setListed((before) => startListing(before, comparison, wanted));
+    setListed((before) => startListing(before, comparison, wanted, sides));
     backend.folderEntries(comparison, wanted).then(
       (listings) => finish({ ids: wanted, listings }),
       (error: unknown) => finish({ error: errorMessage(error), ids: wanted }),
     );
-  }, [backend, comparison, listings, rows]);
+  }, [backend, comparison, listings, listed, rows, sides]);
 
   const sidebar = useSidebarWidth();
 
+  // A new comparison of the same sides (a Refresh) keeps the open diff on
+  // screen until the file is read again: unchanged, it isn't rebuilt at all.
   const contents = useAsync(
     comparison && selected ? () => backend.fileContents(comparison, selected.id) : null,
-    [backend, comparison, selected?.id],
+    [backend, optionA?.key, optionB?.key, selected?.id],
+    comparison,
   );
+  // Like the diff: a Refresh keeps the unchanged file on screen until it is
+  // read again, and an unchanged text isn't drawn again.
   const unchangedContent = useAsync(
     comparison && unchanged ? () => backend.unchangedFile(comparison, unchanged.id) : null,
-    [backend, comparison, unchanged?.id],
+    [backend, optionA?.key, optionB?.key, unchanged?.id],
+    comparison,
+  );
+  const reloading = [repoInfo, files, contents, unchangedContent].some(
+    (s) => s.status === "ok" && s.reloading,
   );
 
   return (
@@ -270,6 +310,7 @@ function App() {
             <IconButton
               icon={<RefreshIcon />}
               label="Refresh"
+              className={reloading ? "refreshing" : undefined}
               onClick={() => setRefresh((n) => n + 1)}
             />
           </>
@@ -299,6 +340,7 @@ function App() {
             className="files"
             id={sidebar.id}
             aria-labelledby="files-heading"
+            aria-busy={reloading || (listings !== undefined && listingPending(listings))}
             style={{ width: sidebar.width }}
           >
             <h2 className="files-header" id="files-heading">
@@ -346,7 +388,13 @@ function App() {
             />
           </aside>
           {sidebar.splitter}
-          <section className="viewer" aria-label="Diff">
+          <section
+            className="viewer"
+            aria-label="Diff"
+            aria-busy={
+              reloading || contents.status === "loading" || unchangedContent.status === "loading"
+            }
+          >
             {unchanged ? (
               <UnchangedViewer node={unchanged} state={unchangedContent} wrap={wrap} />
             ) : !selected ? null : contents.status === "loading" ? (

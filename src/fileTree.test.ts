@@ -10,6 +10,7 @@ import {
   buildTree,
   findUnchanged,
   finishListing,
+  keptToRelist,
   firstFile,
   folderIdsOf,
   foldersToList,
@@ -18,7 +19,10 @@ import {
   MAX_FOLDERS_PER_CALL,
   MAX_ID_BYTES_PER_CALL,
   nextBatch,
+  openedFor,
+  outermostFirst,
   retryListing,
+  shownListings,
   startListing,
   toggleClosed,
   toggleOpened,
@@ -507,6 +511,127 @@ describe("startListing and finishListing", () => {
   });
 });
 
+describe("shownListings across a Refresh (T150)", () => {
+  const one = "comparison-1" as ComparisonId;
+  const two = "comparison-2" as ComparisonId;
+  const id = (path: string) => path as FolderId;
+  const listing = (folder: string): FolderListing => ({
+    folder: id(folder),
+    entries: [],
+    cutShort: false,
+    missing: false,
+    later: false,
+  });
+  const none: Listed = { comparison: null, folders: new Map() };
+  const shown = (listings: ReturnType<typeof shownListings>) =>
+    [...listings].map(([folder, state]) => `${folder}:${state.status}`).sort();
+  // Comparison one of sides "x", with the top and src listed.
+  const listedOne = finishListing(startListing(none, one, [id(""), id("src")], "x"), one, {
+    ids: [id(""), id("src")],
+    listings: [listing(""), listing("src")],
+  });
+
+  it("shows the last listings for a new comparison of the same sides, before and while it lists", () => {
+    expect(shown(shownListings(listedOne, two, "x"))).toEqual([":ok", "src:ok"]);
+    const relisting = startListing(listedOne, two, [id(""), id("src")], "x");
+    expect(shown(shownListings(relisting, two, "x"))).toEqual([":ok", "src:ok"]);
+    // The requests follow only the new comparison's own state.
+    expect([...relisting.folders.values()].map((state) => state.status)).toEqual(["loading", "loading"]);
+  });
+
+  it("replaces a kept listing once the folder is listed again, and shows a new failure", () => {
+    let listed = startListing(listedOne, two, [id(""), id("src")], "x");
+    // The answer covers both, but leaves src out: src failed this time.
+    listed = finishListing(listed, two, { ids: [id(""), id("src")], listings: [listing("")] });
+    expect(listed.folders.get(id(""))?.status).toBe("ok");
+    expect(shown(shownListings(listed, two, "x"))).toEqual([":ok", "src:error"]);
+  });
+
+  it("starts from none for other sides", () => {
+    expect(shown(shownListings(listedOne, two, "y"))).toEqual([]);
+    expect(shownListings(startListing(listedOne, two, [id("")], "y"), two, "y").get(id("src"))).toBeUndefined();
+  });
+
+  it("keeps only listings that loaded", () => {
+    const failed = finishListing(startListing(none, one, [id("docs")], "x"), one, { error: "boom", ids: [id("docs")] });
+    expect(shown(shownListings(failed, two, "x"))).toEqual([]);
+  });
+
+  it("never brings an older listing back after a failed relist (retry, or another Refresh)", () => {
+    let listed = startListing(listedOne, two, [id("src")], "x");
+    listed = finishListing(listed, two, { error: "boom", ids: [id("src")] });
+    expect(shownListings(listed, two, "x").get(id("src"))?.status).toBe("error");
+    // Retry: the error is forgotten so the folder is asked for again; nothing old shows meanwhile.
+    expect(shownListings(retryListing(listed, id("src")), two, "x").get(id("src"))).toBeUndefined();
+    // Another Refresh: only the top's kept listing comes along.
+    const three = "comparison-3" as ComparisonId;
+    expect(shown(shownListings(listed, three, "x"))).toEqual([":ok"]);
+  });
+
+  it("keeps a kept listing for a folder the answer defers (`later`)", () => {
+    let listed = startListing(listedOne, two, [id(""), id("src")], "x");
+    listed = finishListing(listed, two, {
+      ids: [id(""), id("src")],
+      listings: [listing(""), { ...listing("src"), later: true }],
+    });
+    expect(shown(shownListings(listed, two, "x"))).toEqual([":ok", "src:ok"]);
+    expect(listed.folders.has(id("src"))).toBe(false);
+  });
+
+  it("leaves out of a kept listing the files the new comparison lists as changed", () => {
+    const withFiles = (folder: string, ...files: string[]): FolderListing => ({
+      ...listing(folder),
+      entries: files.map((path) => ({ kind: "file" as const, id: path as FileId, path })),
+    });
+    const one2 = finishListing(startListing(none, one, [id("docs")], "x"), one, {
+      ids: [id("docs")],
+      listings: [withFiles("docs", "docs/guide.md", "docs/intro.md", "docs/new.md")],
+    });
+    const changed = [file("docs/guide.md"), file("docs/new.md", "renamed", "docs/old.md")];
+    const state = shownListings(one2, two, "x", changed).get(id("docs"));
+    expect(state?.status === "ok" && state.listing.entries.map((e) => e.path)).toEqual(["docs/intro.md"]);
+  });
+
+  it("lists again every kept folder after a Refresh, outermost first, until each is answered", () => {
+    // Comparison one: the top, docs and docs/api (a compact `docs/api` row: docs holds only api).
+    const nested = finishListing(startListing(none, one, [id(""), id("docs"), id("docs/api")], "x"), one, {
+      ids: [id(""), id("docs"), id("docs/api")],
+      listings: [listing(""), listing("docs"), listing("docs/api")],
+    });
+    // The first render of comparison two, before its first call: the open row asks only for docs/api.
+    const first = outermostFirst([...keptToRelist(nested, two, "x"), id("docs/api")]);
+    expect(first).toEqual(["", "docs", "docs/api"]);
+    let listed = startListing(nested, two, first, "x");
+    expect(keptToRelist(listed, two, "x")).toEqual([]);
+    // docs gained an unchanged file: it shows once docs is answered.
+    const docs: FolderListing = { ...listing("docs"), entries: [{ kind: "file", id: "docs/new.md" as FileId, path: "docs/new.md" }] };
+    listed = finishListing(listed, two, { ids: first, listings: [listing(""), docs, listing("docs/api")] });
+    const state = shownListings(listed, two, "x").get(id("docs"));
+    expect(state?.status === "ok" && state.listing.entries.map((entry) => entry.path)).toEqual(["docs/new.md"]);
+    expect(keptToRelist(listed, two, "x")).toEqual([]);
+    expect(listed.kept?.size).toBe(0);
+    // Other sides: nothing to list again.
+    expect(keptToRelist(nested, two, "y")).toEqual([]);
+  });
+
+  it("drops what is kept inside a folder B no longer has", () => {
+    const nested = finishListing(startListing(none, one, [id("docs"), id("docs/api"), id("docsy")], "x"), one, {
+      ids: [id("docs"), id("docs/api"), id("docsy")],
+      listings: [listing("docs"), listing("docs/api"), listing("docsy")],
+    });
+    let listed = startListing(nested, two, [id("docs")], "x");
+    listed = finishListing(listed, two, { ids: [id("docs")], listings: [{ ...listing("docs"), missing: true }] });
+    expect([...(listed.kept?.keys() ?? [])]).toEqual(["docsy"]);
+    expect(shownListings(listed, two, "x").has(id("docs/api"))).toBe(false);
+  });
+
+  it("keeps the kept listings through a second Refresh before they were listed again", () => {
+    const relisting = startListing(listedOne, two, [id("")], "x");
+    const three = "comparison-3" as ComparisonId;
+    expect(shown(shownListings(relisting, three, "x"))).toEqual([":ok", "src:ok"]);
+  });
+});
+
 describe("nextBatch", () => {
   const ids = (...list: string[]) => list as FolderId[];
 
@@ -529,5 +654,25 @@ describe("nextBatch", () => {
     const huge = "a".repeat(MAX_ID_BYTES_PER_CALL + 1);
     expect(nextBatch(ids("", huge, "src"))).toEqual({ batch: ids("", "src"), tooLong: ids(huge) });
     expect(ID_TOO_LONG).toContain("too long");
+  });
+});
+
+describe("openedFor", () => {
+  it("adds the folders of the file shown, so they stay open without changed files", () => {
+    expect([...openedFor(new Set(["src"]), "docs/api/guide.md")]).toEqual(["src", "docs", "docs/api"]);
+    const same = new Set(["docs"]);
+    expect(openedFor(same, "docs/guide.md")).toBe(same);
+    expect(openedFor(same, undefined)).toBe(same);
+    expect(openedFor(same, "top.md")).toBe(same);
+  });
+
+  it("never opens a folder the user closed", () => {
+    const tree = buildTree([], undefined, new Map([
+      ["" as FolderId, { status: "ok", listing: { folder: "" as FolderId, entries: [{ kind: "folder", id: "docs" as FolderId, path: "docs" }], cutShort: false, missing: false, later: false } }],
+      ["docs" as FolderId, { status: "ok", listing: { folder: "docs" as FolderId, entries: [{ kind: "file", id: "docs/guide.md" as FileId, path: "docs/guide.md" }], cutShort: false, missing: false, later: false } }],
+    ]));
+    const opened = openedFor(new Set(), "docs/guide.md");
+    expect(visibleRows(tree, new Set(), opened).map((row) => row.key)).toContain("u:docs/guide.md");
+    expect(visibleRows(tree, new Set(["docs"]), opened).map((row) => row.key)).not.toContain("u:docs/guide.md");
   });
 });

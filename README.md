@@ -61,7 +61,10 @@ row, e.g. `src-tauri/src`), each folder with its file count. Click a folder, or 
 Left/Right, to close and open it; Up/Down move through the rows and open each file. Drag
 the panel's right edge to widen it (200 px to half the window; remembered); double-click
 it or press Enter on it for the default 272 px.
-**Refresh** reloads the branches, the file list and the open diff. **Wrap lines** wraps
+**Refresh** reloads the branches, the file list and the open diff; they stay on screen
+while it runs (the Refresh icon turns). An unchanged diff keeps its place; a changed one
+shows the same lines at the top again, found by their content, though folded unchanged
+lines fold up again. **Wrap lines** wraps
 long lines instead of scrolling each side sideways; the app remembers the choice. Drag
 the line between A and B to give one side more room (or focus it with Tab and use the
 arrow keys); double-click it or press Enter to put it back. Every file opens at 50/50;
@@ -202,13 +205,14 @@ none.
 src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
+  scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
   fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, SelectList…), see docs/design.md
   styles/             Design tokens, fonts and page defaults
   compare.ts          A/B options, defaults and labels (no React; tested)
   cspNonce.ts         Style nonce for CodeMirror under the strict CSP
-  useAsync.ts         Loading/error state of backend calls
+  useAsync.ts         Loading/error state of backend calls; keeps the last result during a Refresh
   backend/            The only way the UI reaches git
     types.ts          Backend interface
     tauri.ts          Tauri adapter: calls Rust commands
@@ -884,7 +888,6 @@ The diff viewer is a first version:
 - Syntax colours cover TypeScript, JavaScript (with JSX), Rust, Python, JSON, CSS and
   Markdown, chosen by the file extension; other files, code blocks inside Markdown and
   diffs with a side over 512 Ki characters show plain text.
-- Refresh rebuilds the open diff, so its scroll position resets.
 - A defaults to the local `main` branch, which may be behind `origin/main` if it was
   never pulled; pick `origin/main` in A to compare with the remote.
 - The list and the diff show the worktree as it was when the list was made: press

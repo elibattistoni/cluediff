@@ -433,6 +433,69 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
 - **Stacking:** CodeMirror's gutters use `z-index: 200`, so the diff area is
   `isolation: isolate` and menus sit at `z-index: 300`.
 
+## In code (T150, Refresh)
+
+- **Nothing blanks on Refresh:** `useAsync` takes a `reload` value (the Refresh counter,
+  or the comparison for the open file). When only it changes, the last result stays on
+  screen with `reloading: true` until the new one arrives; changing A, B, the
+  repository or the Ignored toggle still shows "Comparing…". An error replaces the kept
+  result, and an older result never comes back after one. The file tree stays mounted,
+  so its focused row keeps the focus (or the tree's Tab stop takes it if the row went
+  away, as `Tree` already does).
+- **Under "All" (T180):** folder listings belong to one comparison, and a Refresh makes a
+  new one. `Listed` remembers what was compared (`sides`: A, B, the Ignored toggle); for
+  a new comparison of the same sides, `shownListings` shows the last comparison's
+  listings for each folder until it is listed again, while the requests follow only the
+  new comparison's own state. So the rows, the selection, the focus and an open
+  unchanged file stay; its contents are kept like the diff's (`reload` = the
+  comparison). Other sides start from none; `sides` includes the repository, and
+  opening a repository clears the listings (branch names repeat across repositories).
+  A kept listing is dropped as soon as its folder is answered again, even with an
+  error, so it never comes back on a retry or a later Refresh; a folder deferred
+  (`later`) keeps it. It leaves out files the new comparison lists as changed (B's
+  side of a rename or copy), so none shows twice. A Refresh lists again every kept
+  folder, open or closed, outermost first (`keptToRelist`): a compact row
+  (`docs/api`) asks only for its innermost folder, but its outer ones decide its
+  shape, and a closed folder may hold the selected file. A folder answered as
+  missing drops what is kept inside it. The folders of the unchanged file shown
+  stay open (`openedFor`) even when they no longer hold changed files, unless the
+  user closed one. The list is `aria-busy` while any folder listing loads.
+- **Busy state:** the list and the diff get `aria-busy`, and the Refresh icon turns
+  (`.refreshing`; dimmed instead with reduced motion). The button stays enabled: a
+  disabled one would drop the focus.
+- **Unchanged file:** `TextDiff` rebuilds only when a text differs, so the view, its
+  scroll (both ways), its unfolded lines and the focus stay as they are.
+- **Changed file (`src/scrollAnchor.ts`):** the first line at the top of each side, the
+  px scrolled into it and its drawn height are read **as the view scrolls** (only the
+  vertical scroller's events, not the editors' sideways ones), and again after the layout
+  changed without a scroll (Wrap lines, the divider, the window size: CodeMirror's
+  `geometryChanged`, read in the next frame, once for both sides: not inside either
+  editor's update, since reading one side can make the merge view update the other). Not when the old view is destroyed: by
+  then React has applied the new layout (e.g. A wider once B lost the file) and the
+  lines have wrapped again. After the
+  rebuild, that line is found in the new text by content (Elisa's choice, over the line
+  number or the px offset), **without a full diff**: a diff can take seconds on a large
+  repetitive file, or give up past its scan limit and call a whole range changed (both
+  found in the Codex reviews of PR #47). Lines both texts share at the start and the end
+  map exactly; in between, a line goes to the same line of text whose ±3 neighbours
+  match best, the nearest to its expected place on a tie. The expected place follows the
+  nearest line (within 500) that appears once in each version, so a duplicated block
+  isn't confused with its copy when lines are added elsewhere. A changed line goes after its
+  nearest unchanged line above (or before the one below), at its top. B's line is used,
+  unless B shows a spacer at the top (A's lines deleted there) or has no text any more
+  (the file was deleted): then A's. The scroll waits one frame, for the merge view to line
+  the sides up, then uses `scrollIntoView` with `y: "start"` and a negative margin, as
+  CodeMirror's own `scrollSnapshot` does. The first step goes at most as far into the
+  line as CodeMirror thinks its text is tall (a spacer above it in the same line block
+  doesn't count; if the text's part can't be told apart, to the line's top), so the
+  line stays drawn; a second frame measures
+  it and applies the offset, scaled if it now wraps into another height. A focused editor gets the focus back, its cursor
+  on the same line and column, but only if nothing else took the focus. Lines the user
+  unfolded fold up again (Elisa's choice: acceptable for now). The view scrolls in
+  `.merge`, not in `.cm-mergeView`.
+- **Busy diff:** the diff also gets `aria-busy` while its file loads, e.g. when a Refresh
+  removed the open file and the next one opens.
+
 ## In code (T180, Files tab)
 
 Elisa's choices of 5 Dec 2026 (Notion T180):

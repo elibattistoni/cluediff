@@ -30,6 +30,7 @@ import {
   visibleText,
 } from "./compare";
 import { styleNonce } from "./cspNonce";
+import { readFocus, readTop, restoreAnchor, type ViewAnchor } from "./scrollAnchor";
 import {
   diffLanguages,
   initialLanguage,
@@ -436,7 +437,9 @@ function TextDiffWithNote(props: TextDiffProps) {
 
 /**
  * The CodeMirror merge view: rebuilt when the texts change; the wrap toggle
- * and the languages only reconfigure it, so the scroll position stays.
+ * and the languages only reconfigure it, so the scroll position stays. A
+ * rebuild of the same file (a Refresh that found it changed) shows the same
+ * lines again and gives the focus back (`scrollAnchor.ts`).
  */
 function TextDiff({
   oldText,
@@ -450,6 +453,9 @@ function TextDiff({
 }: TextDiffProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<MergeView | null>(null);
+  /** Where the last view was, read as it was destroyed. */
+  const anchor = useRef<ViewAnchor | null>(null);
+  const paths = `${oldPath}\0${newPath}`;
   // Read when the view is built; later changes go through the effects below.
   const wrapNow = useRef(wrap);
   wrapNow.current = wrap;
@@ -459,6 +465,23 @@ function TextDiff({
 
   useEffect(() => {
     if (!parent.current) return;
+    const scroller = parent.current;
+    // The line at the top, as the user sees it (see `readTop`). Read again
+    // after every scroll of the view (browsers send at most one a frame), and
+    // in the next frame after the layout changed without one (Wrap lines, the
+    // divider, the window's size): once for both sides, and outside either
+    // editor's update, since reading one side can make the merge view update
+    // the other.
+    let top: ViewAnchor["top"] = null;
+    let read: () => void = () => {};
+    let relayout = 0;
+    const relaid = EditorView.updateListener.of((update) => {
+      if (!update.geometryChanged || relayout) return;
+      relayout = requestAnimationFrame(() => {
+        relayout = 0;
+        read();
+      });
+    });
     // A parser loaded earlier colours the text from the start; otherwise the
     // effect below adds it once loaded.
     const extensions = (description: LanguageDescription | null) => [
@@ -466,6 +489,7 @@ function TextDiff({
       colorScheme(),
       wrapping.of(wrapExtension(wrapNow.current)),
       initialLanguage(description),
+      relaid,
     ];
     const merge = new MergeView({
       a: { doc: oldText, extensions: extensions(languagesNow.current.a) },
@@ -479,7 +503,26 @@ function TextDiff({
     });
     merge.a.dom.id = paneA;
     view.current = merge;
+    const texts = { a: oldText, b: newText };
+    const kept = anchor.current;
+    anchor.current = null;
+    const cancel =
+      kept?.paths === paths ? restoreAnchor(merge, kept, texts) : () => {};
+    read = () => {
+      top = readTop(merge);
+    };
+    // Scroll events are caught on the way down to the element that scrolls:
+    // only its own, not the editors' sideways scrolling.
+    const onScroll = (event: Event) => {
+      if (event.target === scroller || event.target === merge.dom) read();
+    };
+    scroller.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
+      cancel();
+      cancelAnimationFrame(relayout);
+      read = () => {};
+      scroller.removeEventListener("scroll", onScroll, { capture: true });
+      anchor.current = { paths, texts, top, focus: readFocus(merge) };
       view.current = null;
       merge.destroy();
     };
