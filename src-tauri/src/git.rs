@@ -63,6 +63,9 @@ pub const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
 /// check, without the repository's attributes (see [`classify`]).
 const BINARY_CHECK_BYTES: usize = 8000;
 const MAX_COMMITS: u32 = 1000;
+/// Largest `skip` for [`list_commits`]: git reads it as a signed 32-bit
+/// number and refuses a larger one.
+pub const MAX_COMMIT_SKIP: u32 = i32::MAX as u32;
 /// Time allowed for checking all of a repository's listed worktrees (two
 /// git calls each), so a repository listing thousands of fake ones can't
 /// stall the app. Running out is an error, never a partial list.
@@ -156,6 +159,15 @@ pub struct Commit {
     /// Author date, ISO 8601.
     pub date: String,
     pub summary: String,
+    /// Full ids of the parents, first parent first: none for a first
+    /// (root) commit, two or more for a merge.
+    pub parents: Vec<String>,
+    /// A shallow clone cut the history here: git hides this commit's
+    /// parents, but the commit names them, so `parents` holds them all the
+    /// same. Their trees may not be in the clone: comparing with the first
+    /// parent then fails. (A first commit has no parents and isn't shallow,
+    /// even when the clone's depth stops at it.)
+    pub shallow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -182,6 +194,8 @@ pub enum Side {
     Rev { rev: String },
     /// A worktree of the repository, with uncommitted and untracked files.
     Worktree { path: String },
+    /// No files: the side A of a first (root) commit, which has no parent.
+    Empty,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -370,15 +384,22 @@ fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
     Ok(branches)
 }
 
-/// The most recent commits reachable from `rev`, newest first.
-pub fn list_commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
-    request::scoped(Request::Listing, || commits(repo, rev, limit))
+/// Commits reachable from `rev`, newest first: at most `limit`, after
+/// leaving out the `skip` newest (at most [`MAX_COMMIT_SKIP`]). To page
+/// through a branch's history while it may grow, pass the first page's
+/// newest commit id as `rev`. That works only for a `rev` naming one commit
+/// (a branch, tag or commit), not for a range like `a..b` or `HEAD^!`.
+pub fn list_commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>, String> {
+    request::scoped(Request::Listing, || commits(repo, rev, skip, limit))
 }
 
 /// [`list_commits`], inside its request.
-fn commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
+fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>, String> {
     ensure_supported_git()?;
     check_rev(rev)?;
+    if skip > MAX_COMMIT_SKIP {
+        return Err(format!("skip {skip} is over {MAX_COMMIT_SKIP}"));
+    }
     let limit = limit.clamp(1, MAX_COMMITS);
     let (_, view) = open(repo)?;
     // NUL between fields and between commits: no field can contain a NUL,
@@ -389,8 +410,9 @@ fn commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
             "log",
             "--no-show-signature",
             "-z",
+            &format!("--skip={skip}"),
             &format!("--max-count={limit}"),
-            "--format=format:%H%x00%h%x00%an%x00%aI%x00%s",
+            "--format=format:%H%x00%h%x00%an%x00%aI%x00%s%x00%P",
             "--end-of-options",
             rev,
             "--",
@@ -403,23 +425,136 @@ fn commits(repo: &Path, rev: &str, limit: u32) -> Result<Vec<Commit>, String> {
         .split(|b| *b == 0)
         .map(|f| String::from_utf8_lossy(f).into_owned())
         .collect();
-    let (commits, rest) = fields.as_chunks::<5>();
+    let (commits, rest) = fields.as_chunks::<6>();
     if !rest.is_empty() {
         return Err(format!(
             "unexpected git log output: {} fields",
             fields.len()
         ));
     }
-    Ok(commits
+    let mut commits: Vec<Commit> = commits
         .iter()
-        .map(|[id, short_id, author, date, summary]| Commit {
+        .map(|[id, short_id, author, date, summary, parents]| Commit {
             id: id.clone(),
             short_id: short_id.clone(),
             author: author.clone(),
             date: date.clone(),
             summary: summary.clone(),
+            parents: parents
+                .split(' ')
+                .filter(|p| !p.is_empty())
+                .map(String::from)
+                .collect(),
+            shallow: false,
         })
-        .collect())
+        .collect();
+    // Git hides the parents of a commit where a shallow clone cut the
+    // history, as if it were a first commit: the commit itself still
+    // names them. Outside a shallow clone, a commit without parents is a
+    // first commit: no need to read it.
+    if !is_shallow(&view)? {
+        return Ok(commits);
+    }
+    let parentless: Vec<&str> = commits
+        .iter()
+        .filter(|c| c.parents.is_empty())
+        .map(|c| c.id.as_str())
+        .collect();
+    if parentless.is_empty() {
+        return Ok(commits);
+    }
+    let named = named_parents(&view, &parentless)?;
+    for (commit, parents) in commits
+        .iter_mut()
+        .filter(|c| c.parents.is_empty())
+        .zip(named)
+    {
+        commit.shallow = !parents.is_empty();
+        commit.parents = parents;
+    }
+    Ok(commits)
+}
+
+/// Whether the repository is a shallow clone (`git rev-parse
+/// --is-shallow-repository`, in the view: its copy of the `shallow` file).
+fn is_shallow(view: &View) -> Result<bool, String> {
+    let out = view
+        .git()
+        .args(["rev-parse", "--is-shallow-repository"])
+        .run()?;
+    match output_line(&out).as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(format!("unexpected git rev-parse output: {other:?}")),
+    }
+}
+
+/// The parents each commit of `ids` names in its own header, in order:
+/// what git shows without a shallow clone's cut. One `cat-file --batch`
+/// call; its output stays under the runner's cap.
+fn named_parents(view: &View, ids: &[&str]) -> Result<Vec<Vec<String>>, String> {
+    let mut input = ids.join("\n");
+    input.push('\n');
+    let out = view
+        .git()
+        .args(["cat-file", "--batch"])
+        .stdin(input.into_bytes())
+        .run()?;
+    let hex_len = if view.object_format() == "sha256" {
+        64
+    } else {
+        40
+    };
+    let mut rest = &out[..];
+    ids.iter()
+        .map(|id| {
+            let (parents, after) = parse_commit_parents(rest, id, hex_len)
+                .ok_or_else(|| format!("unexpected git cat-file output for {id}"))?;
+            rest = after;
+            Ok(parents)
+        })
+        .collect()
+}
+
+/// Parses one `cat-file --batch` answer for commit `id` at the start of
+/// `out` ("<id> commit <size>\n", the content, "\n"): the parent ids its
+/// header names, and the rest of `out`. `None` for anything else (another
+/// id or type, a cut answer, a malformed parent line).
+fn parse_commit_parents<'a>(
+    out: &'a [u8],
+    id: &str,
+    hex_len: usize,
+) -> Option<(Vec<String>, &'a [u8])> {
+    let newline = out.iter().position(|b| *b == b'\n')?;
+    let header = std::str::from_utf8(&out[..newline]).ok()?;
+    let size = match header.split(' ').collect::<Vec<_>>()[..] {
+        [found, "commit", size] if found == id => size.parse::<usize>().ok()?,
+        _ => return None,
+    };
+    let start = newline + 1;
+    let end = start.checked_add(size)?;
+    let content = out.get(start..end)?;
+    let rest = out.get(end..)?.strip_prefix(b"\n")?;
+    // The header ends at the first empty line; "tree" comes first, then
+    // one "parent" line per parent.
+    let head_end = content
+        .windows(2)
+        .position(|w| w == b"\n\n")
+        .unwrap_or(content.len());
+    let mut parents = Vec::new();
+    for line in content[..head_end].split(|b| *b == b'\n').skip(1) {
+        let Some(parent) = line.strip_prefix(b"parent ") else {
+            break;
+        };
+        let parent = std::str::from_utf8(parent).ok()?;
+        // Git accepts either case in a commit it reads; `%H` and `%P` print
+        // lowercase.
+        if parent.len() != hex_len || !parent.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        parents.push(parent.to_ascii_lowercase());
+    }
+    Some((parents, rest))
 }
 
 /// The repository that holds the folder `dir`, found by ClueDiff itself,
@@ -1695,6 +1830,16 @@ fn resolve(
                 disk: None,
             })
         }
+        Side::Empty => Ok(Resolved {
+            tree: empty_tree(view.object_format()).to_string(),
+            snapshot: None,
+            nested: Vec::new(),
+            linked: Vec::new(),
+            ignored: Vec::new(),
+            ignored_cut_short: None,
+            unreadable: HashMap::new(),
+            disk: None,
+        }),
         Side::Worktree { path } => match worktree {
             Some(worktree) => snapshot(
                 view,
@@ -1703,6 +1848,16 @@ fn resolve(
             ),
             None => Err(format!("{path}: worktree not checked")),
         },
+    }
+}
+
+/// Id of the empty tree in object format `format` (`sha1` or `sha256`).
+/// Git knows this tree without storing it, so it needs no object.
+fn empty_tree(format: &str) -> &'static str {
+    if format == "sha256" {
+        "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+    } else {
+        "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     }
 }
 

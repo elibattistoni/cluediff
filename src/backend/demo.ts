@@ -15,6 +15,7 @@ import type {
   Side,
   Worktree,
 } from "./types";
+import { MAX_COMMIT_SKIP } from "./types";
 
 /** Path of the fake repository's main worktree. */
 export const DEMO_REPO = "/demo/cluediff";
@@ -134,6 +135,8 @@ const COMMITS: Record<string, Commit> = {
     author: "Elisa",
     date: "2026-11-30T10:00:00+01:00",
     summary: "Add login",
+    parents: [],
+    shallow: false,
   },
   agent: {
     id: "7b2e4d6f8a0c1e3579bdf2468ace0246813579bd",
@@ -141,6 +144,8 @@ const COMMITS: Record<string, Commit> = {
     author: "Coding agent",
     date: "2026-12-01T09:30:00+01:00",
     summary: "Fix login error handling",
+    parents: ["1f3a9c0e5b7d2468ace13579bdf02468ace13579"],
+    shallow: false,
   },
 };
 
@@ -188,6 +193,7 @@ function withoutKeys(snapshot: Snapshot, keys: string[]): Snapshot {
 }
 
 function snapshotOf(side: Side): Snapshot {
+  if (side.kind === "empty") return {};
   if (side.kind === "worktree") {
     if (side.path === DEMO_REPO) return MAIN;
     if (side.path === AGENT_WORKTREE) return AGENT_WORKTREE_FILES;
@@ -348,12 +354,16 @@ export function createDemoBackend(): Backend {
       pickedPath(repo);
       return BRANCHES;
     },
-    listCommits: async (repo, rev, limit = 100) => {
+    listCommits: async (repo, rev, page) => {
       pickedPath(repo);
+      // Same limits as the desktop app.
+      const skip = Math.max(0, page?.skip ?? 0);
+      if (skip > MAX_COMMIT_SKIP) throw new Error(`skip ${skip} is over ${MAX_COMMIT_SKIP}`);
+      const limit = Math.min(1000, Math.max(1, page?.limit ?? 100));
       const history = snapshotOf({ kind: "rev", rev }) === MAIN
         ? [COMMITS.base]
         : [COMMITS.agent, COMMITS.base];
-      return history.slice(0, Math.max(1, limit));
+      return history.slice(skip, skip + limit);
     },
     listWorktrees: async (repo) => {
       const opened = pickedPath(repo);

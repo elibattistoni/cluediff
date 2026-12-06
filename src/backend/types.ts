@@ -23,8 +23,15 @@ export interface Backend {
   gitVersion(): Promise<string>;
   /** Local and remote-tracking branches. */
   listBranches(repo: RepoId): Promise<Branch[]>;
-  /** Recent commits reachable from `rev`, newest first (default 100). */
-  listCommits(repo: RepoId, rev: string, limit?: number): Promise<Commit[]>;
+  /**
+   * Commits reachable from `rev`, newest first: at most `limit` (default
+   * 100, at most 1,000) after leaving out the `skip` newest (default 0, at
+   * most `MAX_COMMIT_SKIP`). To page through a branch's history while it may
+   * grow, pass the first page's newest commit id as `rev`. That works only
+   * for a `rev` naming one commit (a branch, tag or commit), not for a range
+   * like `a..b`.
+   */
+  listCommits(repo: RepoId, rev: string, page?: { skip?: number; limit?: number }): Promise<Commit[]>;
   /** Worktrees of the repository, main worktree first. */
   listWorktrees(repo: RepoId): Promise<Worktree[]>;
   /**
@@ -62,6 +69,9 @@ export interface Backend {
 }
 
 export type BackendKind = "tauri" | "demo";
+
+/** Largest `skip` for `listCommits`: git reads it as a signed 32-bit number. */
+export const MAX_COMMIT_SKIP = 2 ** 31 - 1;
 
 /** Opaque handle for a picked repository, e.g. "repo-1". */
 export type RepoId = string & { readonly __brand: "RepoId" };
@@ -116,6 +126,18 @@ export interface Commit {
   /** Author date, ISO 8601. */
   date: string;
   summary: string;
+  /**
+   * Full ids of the parents, first parent first: none for a first (root)
+   * commit, two or more for a merge.
+   */
+  parents: string[];
+  /**
+   * A shallow clone cut the history here: `parents` still holds the
+   * parents the commit names, but their trees may not be in the clone, so
+   * comparing with the first parent can fail. A first commit has no parents
+   * and is never shallow.
+   */
+  shallow: boolean;
 }
 
 export interface Worktree {
@@ -131,10 +153,14 @@ export interface Worktree {
 }
 
 /**
- * One side of a comparison: a branch, tag or commit, or a worktree with its
- * uncommitted and untracked files.
+ * One side of a comparison: a branch, tag or commit, a worktree with its
+ * uncommitted and untracked files, or no files at all (A of a first commit,
+ * which has no parent).
  */
-export type Side = { kind: "rev"; rev: string } | { kind: "worktree"; path: string };
+export type Side =
+  | { kind: "rev"; rev: string }
+  | { kind: "worktree"; path: string }
+  | { kind: "empty" };
 
 export type ChangeKind =
   | "added"

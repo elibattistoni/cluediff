@@ -21,8 +21,8 @@ export function createTauriBackend(): Backend {
     pickRepo: () => invoke<PickedRepo | null>("pick_repo"),
     gitVersion: () => invoke<string>("git_version"),
     listBranches: (repo) => invoke<Branch[]>("list_branches", { repo }),
-    listCommits: (repo, rev, limit) =>
-      invoke<Commit[]>("list_commits", { repo, rev, limit }),
+    listCommits: (repo, rev, page) =>
+      invoke<Commit[]>("list_commits", { repo, rev, skip: page?.skip, limit: page?.limit }),
     listWorktrees: (repo) => invoke<Worktree[]>("list_worktrees", { repo }),
     changedFiles: (repo, a, b, options) =>
       invoke<ChangedFiles>("changed_files", {

@@ -280,12 +280,12 @@ fn lists_branches_commits_and_worktrees() {
         [("agent", false), ("feature", false), ("main", true)]
     );
 
-    let commits = list_commits(&s.repo, "feature", 10).unwrap();
+    let commits = list_commits(&s.repo, "feature", 0, 10).unwrap();
     let summaries: Vec<&str> = commits.iter().map(|c| c.summary.as_str()).collect();
     assert_eq!(summaries, ["feature work", "first commit"]);
     assert_eq!(commits[1].id, s.base);
     assert_eq!(commits[0].author, "Test");
-    assert_eq!(list_commits(&s.repo, "feature", 1).unwrap().len(), 1);
+    assert_eq!(list_commits(&s.repo, "feature", 0, 1).unwrap().len(), 1);
 
     let worktrees = list_worktrees(&s.repo).unwrap();
     assert_eq!(worktrees.len(), 2);
@@ -295,6 +295,199 @@ fn lists_branches_commits_and_worktrees() {
     assert_eq!(worktrees[1].branch.as_deref(), Some("agent"));
     assert_eq!(fs::canonicalize(&worktrees[1].path).unwrap(), s.agent);
     assert_eq!(worktrees[1].head.as_deref(), Some(s.base.as_str()));
+}
+
+/// Each commit names its parents, first parent first; `skip` pages through
+/// a history pinned to its newest commit.
+#[test]
+fn commits_name_their_parents_and_page() {
+    let s = sample();
+    let feature = list_commits(&s.repo, "feature", 0, 10).unwrap();
+    assert_eq!(feature[0].parents, std::slice::from_ref(&s.base));
+    assert!(feature[1].parents.is_empty(), "first commit");
+
+    // A merge of `feature` into `main`: `main`'s commit is the first parent.
+    setup_git(
+        &s.repo,
+        &["merge", "-q", "--no-ff", "-m", "merge feature", "feature"],
+    );
+    let main = list_commits(&s.repo, "main", 0, 10).unwrap();
+    assert_eq!(main.len(), 3);
+    assert_eq!(main[0].summary, "merge feature");
+    assert_eq!(main[0].parents, [s.base.clone(), feature[0].id.clone()]);
+
+    // One commit per page, from the newest commit's id: the same commits,
+    // and nothing past the end.
+    let newest = main[0].id.clone();
+    let paged: Vec<String> = (0..4)
+        .flat_map(|skip| list_commits(&s.repo, &newest, skip, 1).unwrap())
+        .map(|c| c.id)
+        .collect();
+    let all: Vec<String> = main.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(paged, all);
+}
+
+/// In a shallow clone, git hides the parents of a commit where the history
+/// was cut: the listing still names them, from the commit itself, and marks
+/// the commit `shallow`. A real first commit at the clone's depth has no
+/// parents and isn't marked.
+#[test]
+fn a_shallow_clone_keeps_the_parents_commits_name() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    let clone = |name: &str, args: &[&str]| {
+        let url = file_url(&s.repo);
+        let mut all = vec!["clone", "-q", "--depth=1"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&[url.as_str(), name]);
+        setup_git(root, &all);
+        root.join(name)
+    };
+
+    // Only a shallow clone needs the commits read again.
+    let (_, view) = open(&s.repo).unwrap();
+    assert!(!is_shallow(&view).unwrap());
+
+    // Only `feature`, one commit deep: its parent isn't in the clone.
+    let cut = clone("cut", &["--branch=feature"]);
+    let (_, view) = open(&cut).unwrap();
+    assert!(is_shallow(&view).unwrap());
+    let commits = list_commits(&cut, "HEAD", 0, 10).unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].summary, "feature work");
+    assert_eq!(commits[0].parents, std::slice::from_ref(&s.base));
+    assert!(commits[0].shallow);
+    assert!(changed_files(&cut, &rev(&s.base), &rev("HEAD")).is_err());
+
+    // `main` (one commit, a first commit), one commit deep.
+    let first = clone("first", &["--branch=main"]);
+    let commits = list_commits(&first, "HEAD", 0, 10).unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].id, s.base);
+    assert!(commits[0].parents.is_empty());
+    assert!(!commits[0].shallow);
+
+    // Every branch one commit deep: `feature`'s parent is `main`'s tip, so
+    // it is in the clone and the commit compares with it.
+    let both = clone("both", &["--no-single-branch", "--branch=feature"]);
+    let commits = list_commits(&both, "HEAD", 0, 10).unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].parents, std::slice::from_ref(&s.base));
+    assert!(commits[0].shallow);
+    let files = changed_files(&both, &rev(&s.base), &rev("HEAD")).unwrap();
+    let expected = changed_files(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert_eq!(summary(&files), summary(&expected));
+
+    // Nothing is marked in the full repository.
+    let full = list_commits(&s.repo, "feature", 0, 10).unwrap();
+    assert!(full.iter().all(|c| !c.shallow));
+}
+
+/// The parents a commit names are read from its own header, and only from
+/// a well-formed answer for that commit.
+#[test]
+fn parses_the_parents_a_commit_names() {
+    let id = "a".repeat(40);
+    let p1 = "b".repeat(40);
+    let p2 = "c".repeat(40);
+    let content = format!(
+        "tree {}\nparent {p1}\nparent {p2}\nauthor x\n\nparent {}\n",
+        "d".repeat(40),
+        "e".repeat(40)
+    );
+    let answer = format!("{id} commit {}\n{content}\nrest", content.len());
+    let (parents, rest) = parse_commit_parents(answer.as_bytes(), &id, 40).unwrap();
+    assert_eq!(parents, [p1.clone(), p2]);
+    assert_eq!(rest, b"rest");
+
+    let root = format!("tree {}\nauthor x\n\nmsg\n", "d".repeat(40));
+    let answer = format!("{id} commit {}\n{root}\n", root.len());
+    assert_eq!(
+        parse_commit_parents(answer.as_bytes(), &id, 40),
+        Some((vec![], &b""[..]))
+    );
+
+    for bad in [
+        format!("{p1} commit {}\n{content}\n", content.len()),
+        format!("{id} blob {}\n{content}\n", content.len()),
+        format!("{id} commit {}\n{content}", content.len() + 5),
+        format!("{id} missing\n"),
+    ] {
+        assert_eq!(
+            parse_commit_parents(bad.as_bytes(), &id, 40),
+            None,
+            "{bad:?}"
+        );
+    }
+    // Git accepts an id in either case: it comes back lowercase, like `%P`.
+    let content = format!(
+        "tree {}\nparent {}\n\nmsg\n",
+        "d".repeat(40),
+        "B".repeat(40)
+    );
+    let upper = format!("{id} commit {}\n{content}\n", content.len());
+    assert_eq!(
+        parse_commit_parents(upper.as_bytes(), &id, 40),
+        Some((vec!["b".repeat(40)], &b""[..]))
+    );
+    // A parent line that isn't an id of the right length.
+    for parent in ["g".repeat(40), "b".repeat(39), "b".repeat(64)] {
+        let content = format!("tree {}\nparent {parent}\n\nmsg\n", "d".repeat(40));
+        let bad = format!("{id} commit {}\n{content}\n", content.len());
+        assert_eq!(
+            parse_commit_parents(bad.as_bytes(), &id, 40),
+            None,
+            "{bad:?}"
+        );
+    }
+    assert_eq!(parse_commit_parents(b"", &id, 40), None, "no answer");
+}
+
+/// Git reads `skip` as a signed 32-bit number: the largest one gives an
+/// empty page, a larger one is refused before git runs.
+#[test]
+fn skip_stays_within_gits_range() {
+    let s = sample();
+    assert_eq!(
+        list_commits(&s.repo, "feature", MAX_COMMIT_SKIP, 10).unwrap(),
+        []
+    );
+    let err = list_commits(&s.repo, "feature", MAX_COMMIT_SKIP + 1, 10).unwrap_err();
+    assert!(err.contains("skip"), "{err}");
+}
+
+/// A first commit has no parent: compared with the empty side, every file
+/// it holds is added.
+#[test]
+fn a_first_commit_compares_with_the_empty_side() {
+    let s = sample();
+    let files = changed_files(&s.repo, &Side::Empty, &rev(&s.base)).unwrap();
+    let mut tracked: Vec<String> = setup_git(&s.repo, &["ls-tree", "-r", "--name-only", &s.base])
+        .lines()
+        .map(|l| format!("Added {l}"))
+        .collect();
+    tracked.sort();
+    assert!(!tracked.is_empty());
+    assert_eq!(summary(&files), tracked);
+}
+
+/// The empty tree's ids are git's own, in both object formats.
+#[test]
+fn empty_tree_ids_are_gits() {
+    for format in ["sha1", "sha256"] {
+        let dir = TempDir::new("cluediff-test").unwrap();
+        setup_git(
+            dir.path(),
+            &["init", "--quiet", &format!("--object-format={format}")],
+        );
+        let empty = dir.path().join("empty");
+        write(&empty, "");
+        let id = setup_git(
+            dir.path(),
+            &["hash-object", "-t", "tree", "--", &git_path(&empty)],
+        );
+        assert_eq!(id.trim(), empty_tree(format), "{format}");
+    }
 }
 
 /// Paths of the worktrees marked as opened when `folder` is opened.
@@ -812,7 +1005,7 @@ fn rejects_option_like_revisions_and_unknown_worktrees() {
             changed_files(&s.repo, &rev(bad), &rev("main")).is_err(),
             "{bad:?}"
         );
-        assert!(list_commits(&s.repo, bad, 10).is_err(), "{bad:?}");
+        assert!(list_commits(&s.repo, bad, 0, 10).is_err(), "{bad:?}");
     }
     assert!(changed_files(&s.repo, &rev("no-such-branch"), &rev("main")).is_err());
 
@@ -940,7 +1133,7 @@ fn tree_state(dir: &Path) -> BTreeMap<PathBuf, (u64, SystemTime, Vec<u8>)> {
 fn run_everything(s: &Sample) {
     let sides = [rev("main"), rev("feature"), wt(&s.repo), wt(&s.agent)];
     list_branches(&s.repo).unwrap();
-    list_commits(&s.repo, "feature", 10).unwrap();
+    list_commits(&s.repo, "feature", 0, 10).unwrap();
     list_worktrees(&s.repo).unwrap();
     for a in &sides {
         for b in &sides {
@@ -1829,7 +2022,7 @@ fn branches_keep_their_full_ref() {
     );
     assert!(!refs.contains(&"refs/remotes/origin/HEAD"), "{refs:?}");
 
-    let summary = |r: &str| list_commits(&s.repo, r, 1).unwrap()[0].summary.clone();
+    let summary = |r: &str| list_commits(&s.repo, r, 0, 1).unwrap()[0].summary.clone();
     assert_eq!(summary("refs/heads/origin/topic"), "feature work");
     assert_eq!(summary("refs/remotes/origin/topic"), "first commit");
 }
@@ -1853,7 +2046,7 @@ fn commit_fields_stay_in_place() {
             "",
         ],
     );
-    let commits = list_commits(&s.repo, "main", 3).unwrap();
+    let commits = list_commits(&s.repo, "main", 0, 3).unwrap();
     let summaries: Vec<&str> = commits.iter().map(|c| c.summary.as_str()).collect();
     assert_eq!(summaries, ["", "odd author", "first commit"]);
     assert_eq!(commits[1].author, "Evil\u{1f}Name");
@@ -4787,7 +4980,7 @@ fn refuses_a_repository_that_borrows_objects() {
 
     let errors = [
         list_branches(&s.repo).err(),
-        list_commits(&s.repo, "main", 10).err(),
+        list_commits(&s.repo, "main", 0, 10).err(),
         list_worktrees(&s.repo).err(),
         compare(&s.repo, &rev("main"), &rev("feature")).err(),
         compare(&s.repo, &rev("main"), &wt(&s.agent)).err(),
@@ -6100,7 +6293,7 @@ fn reflog_revisions_resolve() {
     setup_git(&s.agent, &["checkout", "-q", "--detach"]);
     for (dir, rev_text) in [(&s.repo, "HEAD@{1}"), (&s.agent, "HEAD@{1}")] {
         let expected = setup_git(dir, &["rev-parse", rev_text]);
-        let commits = list_commits(dir, rev_text, 1).unwrap();
+        let commits = list_commits(dir, rev_text, 0, 1).unwrap();
         assert_eq!(commits[0].id, expected, "{rev_text} in {}", dir.display());
     }
     let feature = setup_git(&s.repo, &["rev-parse", "feature"]);

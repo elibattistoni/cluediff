@@ -10,6 +10,7 @@ import {
   type Side,
 } from "./index";
 import { SYNTAX_SIZE_LIMIT } from "../syntax";
+import { MAX_COMMIT_SKIP } from "./types";
 
 /** A file id as the page would send it (for files the list didn't give). */
 const id = (file: string) => file as FileId;
@@ -51,10 +52,32 @@ describe("demo backend", () => {
       "agent/fix-login",
       "main",
     ]);
-    expect(await backend.listCommits(DEMO_REPO_ID, "agent/fix-login")).toHaveLength(2);
-    expect(await backend.listCommits(DEMO_REPO_ID, "agent/fix-login", 1)).toHaveLength(1);
+    const commits = await backend.listCommits(DEMO_REPO_ID, "agent/fix-login");
+    expect(commits.map((c) => c.parents)).toEqual([[commits[1].id], []]);
+    expect(await backend.listCommits(DEMO_REPO_ID, "agent/fix-login", { limit: 1 })).toEqual([
+      commits[0],
+    ]);
+    expect(await backend.listCommits(DEMO_REPO_ID, commits[0].id, { skip: 1 })).toEqual([
+      commits[1],
+    ]);
+    expect(await backend.listCommits(DEMO_REPO_ID, "main", { skip: 1 })).toEqual([]);
+    expect(
+      await backend.listCommits(DEMO_REPO_ID, "main", { skip: MAX_COMMIT_SKIP }),
+    ).toEqual([]);
+    await expect(
+      backend.listCommits(DEMO_REPO_ID, "main", { skip: MAX_COMMIT_SKIP + 1 }),
+    ).rejects.toThrow(/skip/);
     const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
     expect(worktrees.map((w) => w.main)).toEqual([true, false]);
+  });
+
+  it("compares a first commit with the empty side: every file added", async () => {
+    const { files } = await backend.changedFiles(DEMO_REPO_ID, { kind: "empty" }, main);
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.every((f) => f.kind === "added")).toBe(true);
+    const back = await backend.changedFiles(DEMO_REPO_ID, main, { kind: "empty" });
+    expect(back.files.every((f) => f.kind === "deleted")).toBe(true);
+    expect(back.files).toHaveLength(files.length);
   });
 
   it("compares two branches, with a rename, a copy, a deletion and a type change", async () => {
