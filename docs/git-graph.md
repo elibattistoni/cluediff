@@ -49,8 +49,9 @@ Apache-2.0, none with an install script; `npm audit` finds nothing.
 They were installed only in the prototype's folder, for these measurements, and removed
 again once the decision was made (Elisa, 6 Dec 2026: no third-party package on `main` for
 a comparison that is over). To repeat the library measurements, take the prototype as it
-was in T200's pull request, commits `0bd787d` (the prototype's own `package.json`),
-`dc424b8` (`src/LibraryViews.tsx`) and `a5710b7` (the size builds).
+was in [pull request #51](https://github.com/elibattistoni/cluediff/pull/51), commits
+`0bd787d` (the prototype's own `package.json`), `dc424b8` (`src/LibraryViews.tsx`) and
+`a5710b7` (the size builds).
 
 **Neither library offers its lane layout as a function.** Each exports only React
 components, so the graph can't be drawn as a column of the app's own list: the library

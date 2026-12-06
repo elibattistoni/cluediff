@@ -6,7 +6,8 @@ drawn by our own lane layout. It is not part of the app: nothing in `src/` impor
 it needs no package of its own.
 
 The two libraries it was compared with (`commit-graph`, `@tomplum/react-git-log`) were
-removed after the decision; the document says in which commits to find them.
+removed after the decision; the document says in which commits of pull request #51 to
+find them.
 
 ## Files
 
