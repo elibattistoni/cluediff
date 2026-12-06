@@ -85,7 +85,6 @@ import {
   Tree,
   WorktreeIcon,
   WrapIcon,
-  classes,
   iconTabId,
 } from "./ui";
 import { clampShare } from "./ui/splitterState";
@@ -443,7 +442,7 @@ function App() {
           />
           <div className="body" ref={sidebar.body}>
             <aside
-              className={classes("files", view === "history" && "history-view")}
+              className="files"
               id={sidebar.id}
               role="tabpanel"
               aria-labelledby={iconTabId(viewIds, view)}

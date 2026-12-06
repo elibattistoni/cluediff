@@ -110,13 +110,27 @@
  * default), border included, so the border is the splitter's line (on the
  * panel's last pixel) and the edge stays 1 px.
  */
+/*
+ * The panel itself doesn't scroll: its Files part does, in both views, so
+ * switching between Files and History keeps the tree's scroll (Codex review
+ * of PR #50), and nothing clips the History branch picker's menu, which can
+ * be wider than the panel.
+ */
 .files {
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   width: var(--sidebar-width);
   background: var(--panel);
   flex-shrink: 0;
-  overflow: auto;
+  overflow: visible;
   border-right: 1px solid var(--border);
+}
+
+.files-section {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
 }
 
 /*
@@ -404,16 +418,6 @@
  * files below, half the panel each (Elisa's choice, for now). Only the two
  * halves scroll, each on its own.
  */
-.files.history-view {
-  display: flex;
-  flex-direction: column;
-  /*
-   * The two halves scroll on their own: the panel doesn't, so it doesn't
-   * clip the branch picker's menu, which can be wider than the panel.
-   */
-  overflow: visible;
-}
-
 .history {
   display: flex;
   flex: 1 1 0;
@@ -428,12 +432,6 @@
 
 .history .virtual-list {
   flex: 1;
-}
-
-.history-view .files-section {
-  flex: 1 1 0;
-  min-height: 0;
-  overflow: auto;
 }
 
 /* "History" and its branch picker, as tall as the "Files" header. */

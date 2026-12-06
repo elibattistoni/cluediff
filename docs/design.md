@@ -589,8 +589,8 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
 - **History view:** the panel splits in two halves, each scrolling on its own: the
   commits on top, the Files part (header, Changed | All, Ignored, tree) below. Half and
   half for now; Elisa decides on a top-to-bottom splitter after trying it. The Files part
-  is the same element in both views, so switching keeps the tree's focus, folders and
-  scroll; the History half is drawn the first time it is shown, then only hidden, so its
+  is the same element in both views, and the one that scrolls in both (the panel never
+  does), so switching keeps the tree's focus, folders and scroll; the History half is drawn the first time it is shown, then only hidden, so its
   list and scroll stay too.
 - **Branch picker** above the list ("History" and a dropdown, as tall as the Files
   header): the opened worktree's branch (or its detached commit) first, tagged
