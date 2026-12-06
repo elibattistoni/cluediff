@@ -508,6 +508,47 @@
   outline-offset: -2px;
 }
 
+/*
+ * A switch of joined options (Segmented.tsx), e.g. "Changed | All": the
+ * button's frame around them; the option that is on has the pressed
+ * toggle's look (accent text on the selected tint).
+ */
+.segmented {
+  display: inline-flex;
+  height: var(--control-height);
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.segmented-option {
+  padding: 0 10px;
+  font: var(--text-body);
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.segmented-option + .segmented-option {
+  border-left: 1px solid var(--border);
+}
+
+.segmented-option:hover {
+  color: var(--text);
+}
+
+.segmented-option.selected {
+  color: var(--accent);
+  background: var(--selected);
+}
+
+.segmented-option:focus-visible {
+  outline-offset: -2px;
+}
+
 /* Toolbar: also the window's title bar. */
 .toolbar {
   display: flex;
