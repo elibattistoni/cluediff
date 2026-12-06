@@ -14,6 +14,7 @@ import {
   DotIcon,
   Dropdown,
   IconButton,
+  IconTabs,
   KindBadge,
   MinusIcon,
   PlusIcon,
@@ -26,6 +27,7 @@ import {
   Tabs,
   Tree,
   type TreeItem,
+  VirtualList,
 } from ".";
 
 const html = (node: React.ReactNode) => renderToStaticMarkup(node);
@@ -325,6 +327,119 @@ describe("Tabs", () => {
   });
 });
 
+describe("IconTabs", () => {
+  const tabs = [
+    { id: "files", icon: <PlusIcon />, name: "Files" },
+    { id: "history", icon: <MinusIcon />, name: "History" },
+    { id: "prs", icon: <DotIcon />, name: "Pull requests", disabled: true, disabledNote: "coming later" },
+  ];
+  const render = (selectedId = "history") =>
+    html(
+      <IconTabs
+        label="Views"
+        tabs={tabs}
+        selectedId={selectedId}
+        onSelect={() => {}}
+        controls="panel"
+        idPrefix="v"
+      />,
+    );
+
+  it("is a vertical tab list with one Tab stop, on the selected tab", () => {
+    const markup = render();
+    expect(markup).toMatch(/role="tablist" aria-label="Views" aria-orientation="vertical"/);
+    expect(tabIndexes(markup, "tab")).toEqual(["-1", "0", "-1"]);
+    expect(markup.match(/aria-selected="(true|false)"/g)).toEqual([
+      'aria-selected="false"',
+      'aria-selected="true"',
+      'aria-selected="false"',
+    ]);
+  });
+
+  it("names each tab for screen readers and in its tooltip, and links the enabled ones to the panel", () => {
+    const markup = render();
+    expect(markup).toMatch(/id="v-tab-files" aria-label="Files" title="Files"/);
+    expect(markup).toContain('aria-label="Pull requests (coming later)"');
+    expect(markup.match(/aria-controls="panel"/g)).toHaveLength(2);
+    expect(markup).not.toMatch(/id="v-tab-prs"[^>]*aria-controls/);
+  });
+
+  it("shows a disabled tab, never selected", () => {
+    const markup = render("prs");
+    expect(markup).toMatch(/aria-selected="false" aria-disabled="true"/);
+    // Nothing selected: the first tab keeps the Tab stop.
+    expect(tabIndexes(markup, "tab")).toEqual(["0", "-1", "-1"]);
+  });
+});
+
+describe("VirtualList", () => {
+  const items = Array.from({ length: 5_000 }, (_, i) => `item ${i}`);
+  const render = (selectedKey: string | undefined, more = false, footer?: string) =>
+    html(
+      <VirtualList
+        label="Commits"
+        items={items}
+        rowHeight={48}
+        itemKey={(item) => item}
+        selectedKey={selectedKey}
+        onSelect={() => {}}
+        renderRow={(item) => item}
+        footer={footer}
+        more={more}
+      />,
+    );
+  const options = (markup: string) => [...markup.matchAll(/<div[^>]*role="option"[^>]*>/g)].map((m) => m[0]);
+
+  it("draws only a few rows of thousands, placed by their index", () => {
+    const markup = render(undefined);
+    // Not measured yet (no layout here): the first row and the extra ones.
+    expect(options(markup)).toHaveLength(9);
+    expect(markup).toContain('style="height:240000px"');
+    expect(markup).toContain('style="top:96px;height:48px"');
+    expect(markup).toMatch(/role="listbox" aria-label="Commits" tabindex="0"/);
+  });
+
+  it("names the selected row, drawn even when out of view", () => {
+    const markup = render("item 4000");
+    const row = options(markup).find((o) => o.includes('aria-selected="true"'));
+    expect(row).toContain('aria-posinset="4001"');
+    expect(row).toContain('style="top:192000px;height:48px"');
+    const rowId = /id="([^"]+)"/.exec(row ?? "")?.[1];
+    expect(markup).toContain(`aria-activedescendant="${rowId}"`);
+    expect(row).toContain("selected active");
+    expect(markup).toContain('class="virtual-list has-active"');
+    expect(options(markup)).toHaveLength(10);
+  });
+
+  it("has no active row before a selection or a Tab into it", () => {
+    const markup = render(undefined);
+    expect(markup).not.toContain("aria-activedescendant");
+    expect(markup).not.toContain("has-active");
+  });
+
+  it("says the size is unknown while more may come", () => {
+    expect(options(render(undefined))[0]).toContain('aria-setsize="5000"');
+    expect(options(render(undefined, true))[0]).toContain('aria-setsize="-1"');
+  });
+
+  it("has no Tab stop when empty", () => {
+    expect(
+      html(
+        <VirtualList
+          label="Commits"
+          items={[]}
+          rowHeight={48}
+          itemKey={(item: string) => item}
+          selectedKey={undefined}
+          onSelect={() => {}}
+          renderRow={(item) => item}
+          footer="Loading…"
+        />,
+      ),
+    ).toMatch(/tabindex="-1"[^>]*>.*aria-hidden="true"[^>]*>Loading…/);
+  });
+});
+
 describe("Segmented", () => {
   const options = [
     { key: "changed", label: "Changed" },
@@ -367,6 +482,24 @@ describe("Splitter", () => {
     expect(markup).toContain('aria-label="Width of A and B"');
     expect(markup).toContain('aria-controls="pane-a"');
     expect(tabIndexes(markup, "separator")).toEqual(["0"]);
+  });
+
+  it("can split panes one above the other", () => {
+    const markup = html(
+      <Splitter
+        share={0.25}
+        limits={{ width: 400, minPane: 100 }}
+        onReset={() => {}}
+        onChange={() => {}}
+        label="Height of the commit list"
+        controls="history"
+        orientation="horizontal"
+      />,
+    );
+    expect(markup).toContain('aria-orientation="horizontal"');
+    expect(markup).toContain('class="splitter splitter-horizontal"');
+    // Centred on the line at 100 px: 8 px tall, from 96 px.
+    expect(markup).toContain("top:96px;height:8px");
   });
 
   it("gives its value as the first pane's percent, within the minimum widths", () => {

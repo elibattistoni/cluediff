@@ -12,10 +12,12 @@ import {
   type Drag,
   grabArea,
   type SplitLimits,
+  type SplitOrientation,
   shareAt,
   shareRange,
   splitKey,
 } from "./splitterState";
+import { classes } from "./Button";
 
 /** How wide the grab area is, around the 1 px line, in px. */
 const GRAB = 8;
@@ -35,6 +37,12 @@ interface Props {
   controls: string;
   /** The value as screen readers say it, from the first pane's percent. */
   valueText?: (percent: number) => string;
+  /**
+   * `vertical` (the default): a line between panes side by side, sharing
+   * the width. `horizontal`: between panes one above the other, sharing the
+   * height; `limits.width` is then the height.
+   */
+  orientation?: SplitOrientation;
 }
 
 const animationFrames = {
@@ -43,11 +51,21 @@ const animationFrames = {
 };
 
 /**
- * A vertical line between two panes that a person drags, or moves with the
- * keyboard (see `splitKey`), to share the width between them. Placed over
- * the panes: its parent must be positioned, with the panes' left edge.
+ * A line between two panes that a person drags, or moves with the keyboard
+ * (see `splitKey`), to share the width (or height) between them. Placed over
+ * the panes: its parent must be positioned, with the panes' left (top) edge.
  */
-export function Splitter({ share, limits, onChange, onReset, label, controls, valueText }: Props) {
+export function Splitter({
+  share,
+  limits,
+  onChange,
+  onReset,
+  label,
+  controls,
+  valueText,
+  orientation = "vertical",
+}: Props) {
+  const across = orientation === "horizontal";
   const [dragging, setDragging] = useState(false);
   // Read when a drag applies a position: the width and handler of the latest
   // committed render, not of the render the pointer moved in.
@@ -75,15 +93,21 @@ export function Splitter({ share, limits, onChange, onReset, label, controls, va
     setDragging(true);
   };
 
+  /** How far the pointer is from the panes' left (top) edge, in px. */
+  const offset = (event: PointerEvent<HTMLDivElement>, parent: HTMLElement) => {
+    const box = parent.getBoundingClientRect();
+    return across ? event.clientY - box.top : event.clientX - box.left;
+  };
+
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const parent = event.currentTarget.parentElement;
     if (!parent || !drag.current?.active) return;
-    drag.current.move(event.pointerId, event.clientX - parent.getBoundingClientRect().left);
+    drag.current.move(event.pointerId, offset(event, parent));
   };
 
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     const parent = event.currentTarget.parentElement;
-    const x = parent ? event.clientX - parent.getBoundingClientRect().left : undefined;
+    const x = parent ? offset(event, parent) : undefined;
     if (drag.current?.end(event.pointerId, x)) setDragging(false);
   };
 
@@ -99,21 +123,22 @@ export function Splitter({ share, limits, onChange, onReset, label, controls, va
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const next = splitKey(event, share, limits);
+    const next = splitKey(event, share, limits, orientation);
     if (next === null) return;
     event.preventDefault();
     if (next === "reset") reset();
     else onChange(next);
   };
 
-  const style = { left, width: GRAB, "--splitter-line": `${line}px` } as CSSProperties;
+  const place: CSSProperties = across ? { top: left, height: GRAB } : { left, width: GRAB };
+  const style = { ...place, "--splitter-line": `${line}px` } as CSSProperties;
 
   return (
     // A focusable separator is a widget in WAI-ARIA (it has a value), so it
     // takes the focus and keys like a slider; an <hr> can't.
     <div
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={orientation}
       aria-label={label}
       aria-controls={controls}
       aria-valuenow={percent}
@@ -121,7 +146,7 @@ export function Splitter({ share, limits, onChange, onReset, label, controls, va
       aria-valuemax={Math.round(hi * 100)}
       aria-valuetext={valueText?.(percent)}
       tabIndex={0}
-      className={dragging ? "splitter splitter-dragging" : "splitter"}
+      className={classes("splitter", across && "splitter-horizontal", dragging && "splitter-dragging")}
       style={style}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

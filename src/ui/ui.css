@@ -441,6 +441,49 @@
 }
 
 /*
+ * A list that draws only the rows in view (VirtualList.tsx): the list's
+ * rows, placed by their index over a space as tall as all of them. The
+ * focus stays on the list: its ring goes on the selected row, or on the
+ * list when none is selected.
+ */
+.virtual-list {
+  position: relative;
+  overflow: auto;
+  min-height: 0;
+}
+
+.virtual-list-space {
+  position: relative;
+}
+
+.virtual-row {
+  position: absolute;
+  left: var(--space-8);
+  right: var(--space-8);
+  box-sizing: border-box;
+}
+
+.virtual-list:focus-visible {
+  outline-offset: -2px;
+}
+
+.virtual-list.has-active:focus-visible {
+  outline: none;
+}
+
+.virtual-list.has-active:focus-visible .virtual-row.active {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.virtual-list-footer {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-8);
+  color: var(--muted);
+}
+
+/*
  * Splitter: a 1 px border line inside a wider grab area (Splitter.tsx sets
  * its place and width); the accent, 2 px, on hover, focus and drag.
  */
@@ -468,6 +511,30 @@
 .splitter-dragging::before {
   width: 2px;
   background: var(--accent);
+}
+
+/* Between panes one above the other: History's commits and files. */
+.splitter-horizontal {
+  bottom: auto;
+  left: 0;
+  right: 0;
+  cursor: row-resize;
+}
+
+.splitter-horizontal::before {
+  top: var(--splitter-line);
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 1px;
+}
+
+.splitter-horizontal:hover::before,
+.splitter-horizontal:focus-visible::before,
+.splitter-horizontal.splitter-dragging::before {
+  width: auto;
+  height: 2px;
 }
 
 .splitter:focus-visible {
@@ -510,6 +577,62 @@
 }
 
 .tab-panel:focus-visible {
+  outline-offset: -2px;
+}
+
+/*
+ * A column of icon-only tabs (IconTabs.tsx), the left edge's Files, History
+ * and PRs: 40 px wide, 40 px tabs. The selected one has the accent on the
+ * selected tint and a 2 px accent bar on its left edge; a disabled one is
+ * faint and never highlighted.
+ */
+.icon-tabs {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 40px;
+  box-sizing: border-box;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+.icon-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 39px;
+  height: 40px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.icon-tab:hover:not([aria-disabled="true"]) {
+  color: var(--text);
+}
+
+.icon-tab.selected {
+  color: var(--accent);
+  background: var(--selected);
+}
+
+.icon-tab.selected::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--accent);
+}
+
+.icon-tab[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.icon-tab:focus-visible {
   outline-offset: -2px;
 }
 

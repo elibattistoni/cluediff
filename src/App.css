@@ -90,6 +90,13 @@
   letter-spacing: -0.01em;
 }
 
+/* The icon column (Files, History, PRs), then the panel and the diff. */
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .body {
   /* The left panel's splitter is placed over it. */
   position: relative;
@@ -103,13 +110,29 @@
  * default), border included, so the border is the splitter's line (on the
  * panel's last pixel) and the edge stays 1 px.
  */
+/*
+ * The panel itself doesn't scroll: its Files part does, in both views, so
+ * switching between Files and History keeps the tree's scroll (Codex review
+ * of PR #50), and nothing clips the History branch picker's menu, which can
+ * be wider than the panel.
+ */
 .files {
   box-sizing: border-box;
+  /* History's splitter is placed over it. */
+  position: relative;
+  display: flex;
+  flex-direction: column;
   width: var(--sidebar-width);
   background: var(--panel);
   flex-shrink: 0;
-  overflow: auto;
+  overflow: visible;
   border-right: 1px solid var(--border);
+}
+
+.files-section {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
 }
 
 /*
@@ -390,4 +413,105 @@
   padding-left: var(--space-8);
   font: var(--text-label);
   color: var(--muted);
+}
+
+/*
+ * The History view (T190): the commits on top and the clicked commit's
+ * files below, half the panel each until the splitter between them is
+ * dragged (`useHistorySplit` in App.tsx sets the commits' height). Only the
+ * two halves scroll, each on its own.
+ */
+.history {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.history[hidden] {
+  display: none;
+}
+
+.history .virtual-list {
+  flex: 1;
+}
+
+/* "History" and its branch picker, as tall as the "Files" header. */
+.history-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--diff-header-height);
+  padding: 0 var(--space-8) 0 var(--space-16);
+}
+
+.history-title {
+  margin: 0;
+  font: var(--text-label);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.history-rev {
+  flex: 1;
+  min-width: 0;
+}
+
+/*
+ * A commit row, two lines (Elisa's choice): the summary, then the short
+ * id, the author and how long ago, in muted text. Both cut with "…"; the
+ * row's tooltip has them in full.
+ */
+.commit-row {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.commit-summary,
+.commit-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-meta {
+  font: var(--text-label);
+  color: var(--muted);
+}
+
+.list-row.selected .commit-meta {
+  font-weight: 400;
+}
+
+.commit-id {
+  font-family: var(--mono);
+}
+
+.history-more-error {
+  flex-shrink: 0;
+}
+
+/*
+ * "Back to main → agent/fix-login": under the Files header after a History
+ * click replaced A and B, as wide as the panel, the label cut with "…" (in
+ * full in the tooltip).
+ */
+.back-row {
+  display: flex;
+  padding: 0 var(--space-16) var(--space-8);
+}
+
+.back-row .button {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.back-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

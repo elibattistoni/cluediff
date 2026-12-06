@@ -49,7 +49,7 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | Command | What it does |
 | --- | --- |
 | `npm run tauri dev` | Desktop app with hot reload, real git. |
-| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. |
+| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. `main` has 5,000 generated older commits, to try the History tab's scrolling. |
 | `npm run tauri build` | Builds the macOS app and disk image (see "Build the macOS app"). |
 
 In the app: **Open repository…** picks a folder (any worktree of the repository). A
@@ -207,8 +207,10 @@ src/                  React + TypeScript UI (Vite)
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
   scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
   fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
+  HistoryPanel.tsx    History tab: its branch picker and the commit list, 200 commits a page
+  history.ts          History tab: what a commit compares, picker options, pages, dates (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
-  ui/                 Base components (Button, Dropdown, SelectList…), see docs/design.md
+  ui/                 Base components (Button, Dropdown, VirtualList…), see docs/design.md
   styles/             Design tokens, fonts and page defaults
   compare.ts          A/B options, defaults and labels (no React; tested)
   cspNonce.ts         Style nonce for CodeMirror under the strict CSP
@@ -745,8 +747,7 @@ Decisions:
   window may call only what `capabilities/default.json` grants: the app's own commands,
   no core permissions. No shell, filesystem or opener plugin. To add a command: register
   it in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the
-  capability. Grant only commands the UI calls: `list_commits` is registered but not
-  granted until the UI uses it. The only command that isn't read-only git is `pick_repo`:
+  capability. Grant only commands the UI calls. The only command that isn't read-only git is `pick_repo`:
   it opens the system folder picker (the `rfd` crate) and returns only an id and the
   picked path. It replaces
   `tauri-plugin-dialog`, which would add `tauri-plugin-fs` and a dialog API whose options

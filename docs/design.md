@@ -500,9 +500,9 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
 
 Elisa's choices of 5 Dec 2026 (Notion T180):
 
-- **No icon column yet:** the Files, History and PRs column comes with T190 (History);
-  one icon alone looks like a stray button. The panel's header says "Files" with the
-  count of changed files.
+- **No icon column yet:** the Files, History and PRs column comes with T190 (History,
+  see below); one icon alone looks like a stray button. The panel's header says "Files"
+  with the count of changed files.
 - **Folder tree** (`src/fileTree.ts`, drawn by `Tree` in `src/ui/Tree.tsx`): folders
   first, then files, by name (case ignored, numbers by value). A folder that holds only
   one folder shares its row (`src-tauri/src/git`), like VS Code's compact folders. Rows
@@ -572,6 +572,82 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   header with its path and "Unchanged: same in A and B" at the end, then B's content
   with syntax colours and no diff colours (`FileView` in `DiffView.tsx`). Binary or too
   large: a notice, as in the diff.
+
+## In code (T190, History tab)
+
+Elisa's choices of 6 Dec 2026 (Notion T190):
+
+- **Icon column** (`IconTabs`, `src/ui/IconTabs.tsx`): a 40 px strip at the window's left
+  edge, outside the resizable panel (the panel's `Splitter` measures only the panel and
+  the diff). Icons only, 20 px, Lucide "files", "rotate-ccw-clock" (its deprecated name in
+  Lucide 1.86.0 is "history") and "git-pull-request"; the name in a tooltip and as the
+  tab's accessible name. Selected: accent icon on the `selected` tint and a 2 px accent
+  bar on the left edge. PRs is shown but disabled (half opacity, like a disabled button),
+  "Pull requests (coming later)". A WAI-ARIA vertical tab list with one Tab stop:
+  Up/Down (wrapping), Home and End move and switch at once; the disabled tab gets the
+  focus but is never selected, and points to no panel. The panel is the tab panel, one
+  for Files and History, so the Files part stays the same element (Codex review of PR
+  #50 suggested a panel each: declined for that reason).
+- **History view:** the panel splits in two halves, each scrolling on its own: the
+  commits on top, the Files part (header, Changed | All, Ignored, tree) below. Half and
+  half to start; a splitter between them (Elisa's choice, 6 Dec 2026, after trying half
+  and half) is dragged, or moved with Up and Down (Shift: 10 %), Home and End, each half
+  at least 120 px. Enter or a double-click puts it back to half. Remembered across
+  restarts as a share of the panel's height (`cluediff.historyShare`), like the panel's
+  width. It is the same `Splitter`, `orientation="horizontal"`. The Files part
+  is the same element in both views, and the one that scrolls in both (the panel never
+  does), so switching keeps the tree's focus, folders and scroll; the History half is drawn the first time it is shown, then only hidden, so its
+  list and scroll stay too.
+- **Branch picker** above the list ("History" and a dropdown, as tall as the Files
+  header): the opened worktree's branch (or its detached commit) first, tagged
+  "opened", then local and remote branches. Clicking a commit changes A and B, never the
+  list.
+- **Rows** (`VirtualList`, `src/ui/VirtualList.tsx`): two lines, 48 px: the summary; then
+  the short id (mono), the author and a relative date ("3 h ago", `relativeDate` in
+  `src/history.ts`), muted, `text-label`. Both lines are cut with "…"; the row's tooltip
+  has the summary, id, author and the full date ("6 Dec 2026, 12:23", this computer's time
+  zone). The selected row has the list's selected tint.
+- **Only the rows in view are drawn** (plus 8 above and below): a WAI-ARIA listbox with
+  one Tab stop and `aria-activedescendant`, since rows out of view aren't in the page.
+  The selected row is always drawn, so the active descendant exists. Up/Down, Page Up/Down,
+  Home and End move the selection and scroll it into view; each move compares that
+  commit, like the tree selects files as the keys reach them. Reaching the list with Tab
+  scrolls the selected row into view too (not a click, which would move the list under
+  the pointer). With nothing selected, Tab makes the first row in view the active one
+  (announced through `aria-activedescendant`, ringed) without selecting it, since that
+  would change A and B; a key then moves and selects as usual, Enter or Space selects it
+  (Codex review of PR #50, round 2). While more may come,
+  `aria-setsize` is -1. Measured in the demo (5,002 commits): 25 rows in the page, and
+  200 jumps to random places each drawn within the next frame (33 ms for the two frames
+  the measure waits).
+- **Pages:** 200 commits, the next 200 asked for when the drawn rows come within 50 of
+  the end, with a "Loading…" row (hidden from screen readers: the list is `aria-busy`).
+  Later pages pass the first page's newest commit as `rev` with `skip`, so new commits
+  don't shift them. A failed page shows the error under the list with "Try again"; it is
+  not retried on its own. Refresh loads the first page again and keeps the later ones
+  when it lists the same commits of the same repository and branch (else the list starts
+  over from 200), and when one small request (the last loaded commit and the one after)
+  shows the list still ends the same way: a shallow clone fetched deeper or cut shorter,
+  or a rewritten history, starts over (Codex review of PR #50, rounds 1 and 2). A late
+  answer for another repository or branch is dropped.
+- **A click** sets A = the first parent (also for a merge) and B = the commit. Each
+  dropdown then starts with a "Commits" group (commit icon): B `<short id> <summary>`, A
+  its parent the same way (only the short id when the parent isn't listed yet), or
+  "Nothing (first commit)", the `empty` side. Picking anything else in a dropdown replaces
+  its commit option. The list highlights the commit while B is still it.
+- **Back to the pair before** (Elisa's choice, 6 Dec 2026): the first commit clicked
+  remembers the A/B pair it replaced; a button "Back to main → agent/fix-login" (Lucide
+  "undo-2") under the Files header, in both views, brings it back exactly: the options the
+  dropdowns showed (commit options included), not "the default", which a Refresh can
+  change (Codex review of PR #50). An option gone by then falls back to the default, and
+  the label says so before the click: it is worked out from the options as they are now
+  (`shownOption`, round 2). Further clicks keep the first pair; picking anything in a dropdown, or
+  opening a repository, forgets it and hides the button. Cut with "…", in full in its
+  tooltip.
+- **Shallow clone:** when comparing a cut commit (`shallow`) with its parent fails, a
+  notice says "This commit is where a shallow clone was cut: its parent may not be in the
+  clone.", above git's error. Not instead of it: the failure can have another cause (a
+  timeout), and only the backend could tell for sure (Codex review of PR #50).
 
 ## Not decided here
 
