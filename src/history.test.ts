@@ -268,6 +268,13 @@ describe("samePage", () => {
     expect(samePage(page, [commit("b"), commit("a")])).toBe(false);
     expect(samePage(page, [commit("c"), commit("a"), commit("b")])).toBe(false);
   });
+
+  it("is another page when a shallow clone's cut moved, at the end of the first page", () => {
+    // Codex review of PR #54: the same ids, but "b" is no longer where the clone was cut.
+    const cut = [commit("a"), { ...commit("b"), shallow: true }];
+    expect(samePage(cut, [commit("a"), commit("b")])).toBe(false);
+    expect(samePage(cut, [commit("a"), { ...commit("b"), shallow: true }])).toBe(true);
+  });
 });
 
 describe("keepsLaterPages", () => {
@@ -311,6 +318,14 @@ describe("tailRequest and tailMatches", () => {
     expect(tailMatches(pages(["a", "b", "c"], false), [commit("c"), commit("d")])).toBe(false);
     // Rewritten: another commit at that place.
     expect(tailMatches(pages(["a", "b", "c"], true), [commit("x"), commit("y")])).toBe(false);
+  });
+
+  it("refuses a list whose last kept commit is no longer where a shallow clone was cut", () => {
+    // Codex review of PR #54: a full kept page ending at the cut ("more" is true), fetched deeper.
+    const kept = pages(["a", "b", "c"], true);
+    kept.commits[2] = { ...kept.commits[2], shallow: true };
+    expect(tailMatches(kept, [commit("c"), commit("d")])).toBe(false);
+    expect(tailMatches(kept, [{ ...commit("c"), shallow: true }])).toBe(true);
   });
 });
 

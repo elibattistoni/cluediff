@@ -295,10 +295,12 @@ export function addPage(pages: CommitPages, page: Commit[]): CommitPages {
 
 /**
  * Whether two first pages list the same commits, in the same order: after a
- * Refresh that found nothing new, the later pages still follow and stay.
+ * Refresh that found nothing new, the later pages still follow and stay. A
+ * commit whose `shallow` mark changed (a shallow clone fetched deeper) makes
+ * it another page (Codex review of PR #54).
  */
 export function samePage(a: readonly Commit[], b: readonly Commit[]): boolean {
-  return a.length === b.length && a.every((c, i) => c.id === b[i].id);
+  return a.length === b.length && a.every((c, i) => c.id === b[i].id && c.shallow === b[i].shallow);
 }
 
 /** Later pages, with what they were listed for. */
@@ -331,14 +333,15 @@ export function tailRequest(pages: CommitPages): { rev: string; skip: number; li
 
 /**
  * Whether git's answer to `tailRequest` shows the loaded list still ends
- * the same way: the last loaded commit is where it was, and nothing follows
- * a list that had ended. A shallow clone cut shorter or fetched deeper, or a
- * rewritten history, fails it (Codex review of PR #50, rounds 1 and 2).
+ * the same way: the last loaded commit is where it was, with the same
+ * `shallow` mark, and nothing follows a list that had ended. A shallow
+ * clone cut shorter or fetched deeper, or a rewritten history, fails it
+ * (Codex review of PR #50, rounds 1 and 2; the mark: PR #54).
  */
 export function tailMatches(pages: CommitPages, tail: readonly Commit[]): boolean {
   const last = pages.commits[pages.commits.length - 1] as Commit | undefined;
   if (!last) return tail.length === 0;
-  return tail[0]?.id === last.id && (pages.more || tail.length === 1);
+  return tail[0]?.id === last.id && tail[0].shallow === last.shallow && (pages.more || tail.length === 1);
 }
 
 const MINUTE = 60_000;
