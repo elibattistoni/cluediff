@@ -799,7 +799,7 @@ const FileList = memo(function FileList({
               <span className="badge kind-badge unchanged-badge">
                 <span className="visually-hidden">{unchangedLabel(row.node)}</span>
               </span>
-              <span className="file-name">{visibleText(row.node.name)}</span>
+              <span className="file-name unchanged-name">{visibleText(row.node.name)}</span>
             </>
           ) : row.node.type === "note" ? (
             <span className={row.node.error ? "tree-note error-text" : "tree-note"}>{row.node.text}</span>

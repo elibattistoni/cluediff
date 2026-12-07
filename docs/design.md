@@ -42,6 +42,7 @@ background it sits on, the diff tints included.
 | `border` | Hairlines between areas, control outlines | `#232838` | `#E1E4EC` |
 | `text` | Main text and code | `#E8EAF0` | `#121521` |
 | `muted` | Secondary text, line numbers, folder names, icons | `#9AA1B3` | `#585F73` |
+| `unchanged-text` | Names of unchanged files under "All" (between `text` and `muted`) | `#BDC2CE` | `#383E4E` |
 | `accent` | Focus ring, checkboxes, links | `#7AA2FF` | `#3B5BDB` |
 | `accent-text` | Text on an `accent` background | `#0B0D12` | `#FFFFFF` |
 | `selected` | Selected row (e.g. the open file) | `#1C2540` | `#E8EDFD` |
@@ -563,7 +564,9 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
 - **Under "All"** the tree adds B's folders and unchanged files, listed from the
   comparison's snapshot as folders open: the top and every open folder, in one call.
   Unchanged files sit among the changed ones by name, with an empty slot in the kind
-  badge's place (screen readers hear "unchanged"). A folder with changed files starts
+  badge's place (screen readers hear "unchanged") and their name in `unchanged-text`, in
+  `text` when selected (T182, Elisa's choice of 7 Dec 2026: quieter than a changed
+  file, still apart from an ignored one). A folder with changed files starts
   open; any other starts closed, and opening it lists it. A folder shares a row with its
   one folder only once its listing is complete. While a folder loads, or when its listing
   was cut short or failed, a muted note row closes it ("Loading…", "Some entries aren't
