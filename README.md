@@ -991,8 +991,12 @@ Decisions:
     The answer is only ever split into pieces of text, which React puts on the page
     as text inside `code`, `pre`, `strong` and `em`: never as HTML, and with no links,
     images or headings. A mark without its closing mark on the same line (within 400
-    characters, so a long answer made of opening marks reads fast), and a `*` inside a
-    word or between spaces (`x**2`, `a * b`), stay as written. No Markdown package:
+    characters, so a long answer made of opening marks reads fast) stays as written.
+    So does a `*` that isn't formatting (review round 4): stars open only at the start
+    of the text, after a space or after an opening bracket or quote, and close only
+    before the end, a space or punctuation, which leaves file patterns (`src/**/*.ts`),
+    `x**2` and `a * b` alone. Code is found first, so a star inside it never closes
+    the bold or italic around it. No Markdown package:
     one more dependency for four marks, and a full parser would read far more of an
     untrusted answer than the card should show.
   - **The process helpers are shared, the runners are not.** `process.rs` holds the
