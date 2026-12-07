@@ -3,6 +3,7 @@ import {
   AGENT_NAME,
   type AskPhase,
   cannotAsk,
+  cardTakesFocus,
   linesLabel,
   MAX_QUESTION_CHARS,
   sentNote,
@@ -48,12 +49,13 @@ export function AskCard({
 
   // The focus follows the card: to the question while it can be edited (its
   // text selected, so typing replaces the suggested one), else to the card
-  // itself, since the button that had the focus is gone.
+  // itself when the control that had the focus is gone. Not when the answer
+  // arrives while the user is elsewhere: the live region announces it.
   useEffect(() => {
     if (phase.kind === "compose") {
       field.current?.focus();
       field.current?.select();
-    } else {
+    } else if (cardTakesFocus(document.activeElement, document.body, card.current)) {
       card.current?.focus();
     }
   }, [phase.kind]);

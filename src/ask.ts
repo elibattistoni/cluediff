@@ -90,6 +90,27 @@ export type AskPhase =
   | { kind: "answer"; answer: AskAnswer }
   | { kind: "error"; error: string };
 
+/** What `cardTakesFocus` needs of an element. */
+interface Holder {
+  contains(other: never): boolean;
+}
+
+/**
+ * Whether the card takes the keyboard focus when what it shows changes (the
+ * wait, the answer, an error). `active` is the element that has the focus
+ * now, `body` the page's body, where the focus falls back to when the
+ * control that had it is removed. The card takes it then, and keeps it if
+ * it was inside the card. An answer that arrives while the user is
+ * elsewhere, back in the diff, leaves the focus there.
+ */
+export function cardTakesFocus<E extends Holder>(
+  active: E | null,
+  body: E,
+  card: Holder | null,
+): boolean {
+  return active === null || active === body || (card?.contains(active as never) ?? false);
+}
+
 let lastTicket = 0;
 
 /** A number for a new ask: the backend stops an ask by it. */
@@ -105,7 +126,9 @@ const askedLine = Decoration.line({ class: "wl-askedLine" });
 
 /**
  * The mark on the asked lines: they stay marked while the card is open, when
- * the focus (and with it the selection's highlight) is in the card.
+ * the focus (and with it the selection's highlight) is in the card. More
+ * lines than can be asked about get no marks: the card only says so, and a
+ * whole large file selected would mean a mark for each of its lines.
  */
 export const askedLines = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -114,7 +137,7 @@ export const askedLines = StateField.define<DecorationSet>({
     for (const effect of transaction.effects) {
       if (!effect.is(setAskedLines)) continue;
       const builder = new RangeSetBuilder<Decoration>();
-      if (effect.value) {
+      if (effect.value && lineCount(effect.value) <= MAX_ASK_LINES) {
         const doc = transaction.state.doc;
         const last = Math.min(effect.value.lastLine, doc.lines);
         for (let n = Math.max(1, effect.value.firstLine); n <= last; n++) {

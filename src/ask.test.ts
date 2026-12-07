@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   askedLines,
   cannotAsk,
+  cardTakesFocus,
   linesLabel,
   MAX_ASK_LINES,
   MAX_QUESTION_CHARS,
@@ -128,8 +129,48 @@ describe("askedLines", () => {
     expect(marked(moved.update({ effects: setAskedLines.of(null) }).state)).toEqual([]);
   });
 
+  it("marks nothing for more lines than can be asked about", () => {
+    const long = EditorState.create({
+      doc: "line\n".repeat(MAX_ASK_LINES + 1),
+      extensions: askedLines,
+    });
+    const most = long.update({
+      effects: setAskedLines.of({ firstLine: 1, lastLine: MAX_ASK_LINES }),
+    }).state;
+    expect(marked(most)).toHaveLength(MAX_ASK_LINES);
+    const over = most.update({
+      effects: setAskedLines.of({ firstLine: 1, lastLine: MAX_ASK_LINES + 1 }),
+    }).state;
+    expect(marked(over)).toEqual([]);
+  });
+
   it("stays within the text", () => {
     const asked = start.update({ effects: setAskedLines.of({ firstLine: 0, lastLine: 99 }) }).state;
     expect(marked(asked)).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe("cardTakesFocus", () => {
+  /** A stand-in for an element that holds `inside`. */
+  const holding = (...inside: object[]) => ({ contains: (other: object) => inside.includes(other) });
+  const question = holding();
+  const diff = holding();
+  const card = holding(question);
+  const body = holding(card, question, diff);
+
+  it("takes the focus when the control that had it is gone", () => {
+    // The question was sent: its field is removed, the focus is on the body.
+    expect(cardTakesFocus(body, body, card)).toBe(true);
+    expect(cardTakesFocus(null, body, card)).toBe(true);
+  });
+
+  it("keeps the focus that is inside the card", () => {
+    expect(cardTakesFocus(question, body, card)).toBe(true);
+  });
+
+  it("leaves the focus where the user went meanwhile", () => {
+    // Back in the diff while waiting: a late answer doesn't pull it away.
+    expect(cardTakesFocus(diff, body, card)).toBe(false);
+    expect(cardTakesFocus(diff, body, null)).toBe(false);
   });
 });
