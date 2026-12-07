@@ -16,6 +16,7 @@ const DATASETS: [string, string][] = [
   ["gen-12k-default", "Generated, 12,000 commits, plain git log (the app today)"],
   ["gen-12k-all-date", "Generated, all 11 branches, --date-order"],
   ["gen-100k-default", "Generated, 100,000 commits, plain git log"],
+  ["gen-100k-topo", "Generated, 100,000 commits, --topo-order (the app since T210)"],
   ["git-date", "git/git, 83,187 commits, --date-order"],
   ["git-topo", "git/git, 83,187 commits, --topo-order"],
   ["git-default", "git/git, 83,187 commits, plain git log"],
