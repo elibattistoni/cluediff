@@ -279,6 +279,7 @@ async fn ask_why(
         last: last_line,
     };
     let stop = asks.start(ticket);
+    let running = std::sync::Arc::clone(&stop);
     let answer = async {
         let context = request(Request::Preview, move || {
             comparison.ask_context(&file, selection)
@@ -289,7 +290,7 @@ async fn ask_why(
         blocking(move || ask::ask(&context, &question, &stop)).await
     }
     .await;
-    asks.finish(ticket);
+    asks.finish(&running);
     answer
 }
 

@@ -23,6 +23,9 @@ use std::sync::{Arc, Mutex};
 pub const MAX_QUESTION_CHARS: usize = 2_000;
 /// Most bytes of an answer shown; a longer one is cut and says so.
 pub const MAX_ANSWER_BYTES: usize = 64 * 1024;
+/// Most bytes of each of the file's names in the prompt: names come from
+/// git trees, which don't limit their length.
+const MAX_NAME_BYTES: usize = 2 * 1024;
 
 /// What the agent is told about its job. Fixed text: nothing of the
 /// repository or the question is part of the command line.
@@ -79,10 +82,13 @@ impl Asks {
         }
     }
 
-    /// Ask `ticket` ended: forgets it, unless a newer one took its place.
-    pub fn finish(&self, ticket: u32) {
+    /// The ask that [`start`](Self::start) gave `stop` to ended: forgets
+    /// it, unless a newer one took its place. Told apart by the flag, not
+    /// the ticket: a page that was loaded again numbers its asks from the
+    /// start, so a newer ask can carry the ticket of one still ending.
+    pub fn finish(&self, stop: &Arc<AtomicBool>) {
         let mut running = self.lock();
-        if running.as_ref().is_some_and(|r| r.ticket == ticket) {
+        if running.as_ref().is_some_and(|r| Arc::ptr_eq(&r.stop, stop)) {
             *running = None;
         }
     }
@@ -146,6 +152,18 @@ fn answer(mut text: String, cap: usize) -> Answer {
     Answer { text, cut_short }
 }
 
+/// `text`, or its start up to `cap` bytes, never cut inside a character.
+fn start_of(text: &str, cap: usize) -> &str {
+    if text.len() <= cap {
+        return text;
+    }
+    let mut end = cap;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 /// 128 random bits as hex, new for each ask: the marker of the prompt's
 /// data blocks (see [`prompt`]). The repository can't guess it, so its text
 /// can't hold a line that ends a block.
@@ -175,9 +193,18 @@ fn prompt(context: &AskContext, question: &str, nonce: &str) -> String {
         ));
     };
 
-    let names = match &context.old_path {
-        Some(old) => format!("{old}\n{}", context.path),
-        None => context.path.clone(),
+    // A name can be as long as a git tree allows: only its start is sent.
+    let path = start_of(&context.path, MAX_NAME_BYTES);
+    let old_path = context.old_path.as_deref();
+    let old_start = old_path.map(|old| start_of(old, MAX_NAME_BYTES));
+    let names = match old_start {
+        Some(old) => format!("{old}\n{path}"),
+        None => path.to_owned(),
+    };
+    let cut = path.len() < context.path.len() || old_start.map(str::len) < old_path.map(str::len);
+    let cut = match cut {
+        true => format!("; a name longer than {MAX_NAME_BYTES} bytes is cut to its start"),
+        false => String::new(),
     };
     let kind = match context.kind {
         ChangeKind::Added => "added: side A doesn't have it",
@@ -189,7 +216,7 @@ fn prompt(context: &AskContext, question: &str, nonce: &str) -> String {
     };
     block(
         &mut out,
-        &format!("The file (side A is the old version, side B the new one; {kind}):"),
+        &format!("The file (side A is the old version, side B the new one; {kind}{cut}):"),
         &names,
     );
 
@@ -447,17 +474,48 @@ mod tests {
         let second = asks.start(2);
         assert!(first.load(Ordering::Relaxed));
         // The first ask ends late: the second stays the running one.
-        asks.finish(1);
+        asks.finish(&first);
         asks.stop(1);
         assert!(!second.load(Ordering::Relaxed));
         asks.stop(2);
         assert!(second.load(Ordering::Relaxed));
 
-        asks.finish(2);
+        asks.finish(&second);
         let third = asks.start(3);
-        asks.finish(3);
+        asks.finish(&third);
         asks.stop(3);
         assert!(!third.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn an_ask_that_ends_late_leaves_a_newer_one_with_its_ticket_running() {
+        // A page loaded again numbers its asks from the start.
+        let asks = Asks::default();
+        let old = asks.start(1);
+        let new = asks.start(1);
+        assert!(old.load(Ordering::Relaxed));
+        asks.finish(&old);
+        asks.stop(1);
+        assert!(new.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn long_file_names_are_cut_in_the_prompt() {
+        let mut long = context();
+        // One byte, then 2 bytes a character: the cap falls inside one.
+        long.path = format!("a{}", "é".repeat(512 * 1024));
+        long.old_path = Some("x".repeat(1024 * 1024));
+        let text = prompt(&long, "Why?", "n0nce");
+        let names = blocks(&text, "n0nce")[0];
+        let (old, new) = names.split_once('\n').unwrap();
+        assert_eq!(old, "x".repeat(MAX_NAME_BYTES));
+        assert_eq!(new, format!("a{}", "é".repeat(MAX_NAME_BYTES / 2 - 1)));
+        assert!(text.contains("bytes is cut to its start"), "{text}");
+        // The prompt stays small whatever the names' length.
+        assert!(text.len() < 4 * MAX_NAME_BYTES, "{}", text.len());
+
+        let short = prompt(&context(), "Why?", "n0nce");
+        assert!(!short.contains("is cut to its start"));
     }
 
     #[test]
