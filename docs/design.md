@@ -689,6 +689,43 @@ Elisa's choices of 6 Dec 2026 (Notion T191):
 - **"merged" tag** (`Tag`) on merged branches in the A/B dropdowns and the History
   picker, and on a worktree whose branch is merged.
 
+## In code (T330, Ask why)
+
+First slice; the look is deliberately plain until the later slices (drag, resize, pin).
+
+- **The button**: selecting text in either side shows a small "Ask why" `Button`
+  (26 px high, accent border, the floating shadow) under the last selected line, at the
+  start of that side's text. It appears when the pointer is released, not while
+  dragging, and scrolls with the lines. It covers the start of the next line; the
+  selected lines stay clear. Its tooltip names the lines ("Ask why about lines 12–18
+  of B").
+- **The card** (`.ask-card`, `AskCard.tsx`) takes the button's place: at most 520 px
+  wide, `raised` background, 1 px `border`, `radius`, the floating shadow of
+  "Elevation". It sits in the scrolling area, so it moves with the lines, below them,
+  and stays open while the diff is scrolled or the selection changes. One card at a
+  time.
+  - Header: "Ask why" (600), the lines in `muted` ("lines 12–18 of B"), a close icon
+    button (Lucide "x").
+  - Question: a two-row text field with "Why was this changed?" selected, so typing
+    replaces it. Enter asks, Shift+Enter starts a new line. Under it, in `text-label`
+    and `muted`, what will be sent and where; a problem (too many lines, no question)
+    in `error`, with the primary button "Ask Claude Code" disabled.
+  - Waiting: the question in 600, "Asking Claude Code…", and "Stop", which goes back to
+    the question.
+  - Answer: plain text with its line breaks (`pre-wrap`), at most 320 px high, then
+    scrolling; under it, in `text-label` and `muted`, that it is a reconstruction, not
+    the memory of the agent that wrote the change. "Ask again" goes back to the
+    question. An error shows in `error` with "Back to the question".
+- **The asked lines** keep a 3 px accent line at their left edge while the card is open
+  (`.wl-askedLine`, an inset shadow, so the diff's tints and the `+`/`−` markers stay):
+  the selection's own highlight fades when the focus moves to the card.
+- **Keyboard and screen readers**: the card is a `dialog` that doesn't block the page,
+  named "Ask why: lines 12–18 of B". Opening it moves the focus to the question; while
+  it waits or shows the answer, the focus is on the card itself (no ring around the
+  whole card; its controls show their own), and the wait and the answer are an
+  `aria-live` region. Esc closes it from the card or the diff and returns the focus to
+  the side it was about.
+
 ## Not decided here
 
 - Navigation beyond the comparison screen: R0.4.
