@@ -1,5 +1,6 @@
 mod comparisons;
 mod git;
+mod process;
 mod repos;
 
 use comparisons::{ComparisonId, Comparisons};
