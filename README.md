@@ -894,14 +894,17 @@ Decisions:
   - **Finding the program without a shell:** an app started from Finder has only the
     system `PATH`, so `Agent::find` looks in `~/.local/bin`, `~/.claude/local`,
     `/opt/homebrew/bin` and `/usr/local/bin`, then the absolute folders of the `PATH`,
-    for an executable file named `claude`. It takes only one that nobody else on the
-    computer could replace (`look`, `resolve` and `guarded` in `agent.rs`). The path is
+    for an executable file named `claude`. It takes only one whose owners and permission
+    bits let nobody else on the computer replace it (`look`, `resolve` and `guarded`
+    in `agent.rs`). The path is
     walked from `/` one name at a time, following each symlink where it stands, in a
     folder's name as in the file's (installers make `claude` a link): every folder
     really passed through, every link and the file itself must be owned by the user or
     root, and not writable by others or by a group. The program is then started by
     that real path, so nothing in between is read again, and only if the system lets
-    the user execute it (a root-only `claude` is passed over for the next place).
+    the user execute it (a root-only `claude` is passed over for the next place). A folder or file on a
+    macOS volume that ignores ownership (usual for external disks: every user sees
+    every file as their own) is refused, unless the volume is read-only.
     Two exceptions: a folder with the sticky bit (like `/tmp`, where only a file's
     owner can replace it), and a folder writable by an administrators' group (root's,
     and `admin` on macOS: Homebrew's `bin` is, and its members can become root). A
@@ -1077,9 +1080,11 @@ Ask why (first slice):
   was started with. A `PATH` folder inside a checkout the user owns (an activated
   `.venv/bin`, say) is the user's own, so a program an agent put there would be
   started. From Finder or the Dock the `PATH` is the system's only.
-- The check of who could replace `claude` reads owners and permission bits, not macOS
-  access-control lists: an ACL that the owner (or root) added to grant another account
-  write access to the program or a folder above it isn't seen.
+- The check of who could replace `claude` reads owners, permission bits and whether
+  the volume ignores ownership. It doesn't read macOS access-control lists: an ACL
+  entry that gives another account write access to the program or a folder on the way
+  to it, set there directly or inherited from a folder above, isn't seen, so such a
+  `claude` is still started.
 - On Linux, a `claude` in a folder writable by the user's own group (the default on
   systems with a umask of 002) is refused: only root's group counts as administrators
   there.
