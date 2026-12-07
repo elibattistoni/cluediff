@@ -895,9 +895,13 @@ Decisions:
     system `PATH`, so `Agent::find` looks in `~/.local/bin`, `~/.claude/local`,
     `/opt/homebrew/bin` and `/usr/local/bin`, then the absolute folders of the `PATH`,
     for an executable file named `claude`. It takes only one that nobody else on the
-    computer could replace (`look` and `guarded` in `agent.rs`): the file, every
-    symlink on the way to it (installers make `claude` a link) and every folder above
-    them must be owned by the user or root, and not writable by others or by a group.
+    computer could replace (`look`, `resolve` and `guarded` in `agent.rs`). The path is
+    walked from `/` one name at a time, following each symlink where it stands, in a
+    folder's name as in the file's (installers make `claude` a link): every folder
+    really passed through, every link and the file itself must be owned by the user or
+    root, and not writable by others or by a group. The program is then started by
+    that real path, so nothing in between is read again, and only if the system lets
+    the user execute it (a root-only `claude` is passed over for the next place).
     Two exceptions: a folder with the sticky bit (like `/tmp`, where only a file's
     owner can replace it), and a folder writable by an administrators' group (root's,
     and `admin` on macOS: Homebrew's `bin` is, and its members can become root). A
@@ -906,7 +910,8 @@ Decisions:
     limits"), which holds for `git` too.
   - **Limits per ask:** 120 s, then the process group is killed (also when the agent
     itself has exited and only a child of it still holds its output open; Stop does
-    the same); output read up to
+    the same, and a Stop that comes before the agent starts means it never starts).
+    After a whole answer, whatever the agent left running in its group is killed too; output read up to
     1 MiB; the answer shown up to 64 KiB (then marked as cut short); the question up to
     2,000 characters. One ask at a time: the page numbers its asks, a new ask stops the
     one before, and `stop_ask` stops only the ask it names. The backend tells its asks
@@ -1072,6 +1077,9 @@ Ask why (first slice):
   was started with. A `PATH` folder inside a checkout the user owns (an activated
   `.venv/bin`, say) is the user's own, so a program an agent put there would be
   started. From Finder or the Dock the `PATH` is the system's only.
+- The check of who could replace `claude` reads owners and permission bits, not macOS
+  access-control lists: an ACL that the owner (or root) added to grant another account
+  write access to the program or a folder above it isn't seen.
 - On Linux, a `claude` in a folder writable by the user's own group (the default on
   systems with a umask of 002) is refused: only root's group counts as administrators
   there.
