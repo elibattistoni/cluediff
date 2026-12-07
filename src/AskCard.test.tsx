@@ -83,6 +83,18 @@ describe("AskCard", () => {
     expect(cut).toContain("The answer was too long and is cut short.");
   });
 
+  it("shows the answer's code, bold and italic, and nothing else, as elements", () => {
+    const text =
+      "**Why:** `count` *writes* <i>the</i> [total](https://example.com).\n\n" +
+      "```\nlet a = <b>1</b>;\n```";
+    const markup = card({ kind: "answer", answer: { text, cutShort: false } });
+    expect(markup).toContain(
+      "<p><strong>Why:</strong> <code>count</code> <em>writes</em> &lt;i&gt;the&lt;/i&gt; " +
+        "[total](https://example.com).</p><pre>let a = &lt;b&gt;1&lt;/b&gt;;</pre>",
+    );
+    expect(markup).not.toContain("<a ");
+  });
+
   it("shows what went wrong, with a way back to the question", () => {
     const markup = card({ kind: "error", error: "Claude Code: Not logged in" });
     expect(markup).toContain("Claude Code: Not logged in");

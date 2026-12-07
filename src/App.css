@@ -523,13 +523,43 @@
   font: var(--text-label);
 }
 
-/* The answer: plain text as the agent wrote it, line breaks kept. */
+/*
+ * The answer: the agent's text with its line breaks kept, and its code, bold
+ * and italic shown as such (`askAnswer.ts`).
+ */
 .ask-card-answer {
   max-height: 320px;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+/* Paragraphs and code blocks, a line apart. */
+.ask-card-answer > :not(:first-child) {
+  margin-top: var(--space-8);
+}
+
+.ask-card-answer strong {
+  font-weight: 600;
+}
+
+/* Code in a line of text: the code font at the text's own line height. */
+.ask-card-answer code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+/* A code block keeps its lines: it scrolls sideways instead of wrapping. */
+.ask-card-answer pre {
+  margin: 0;
+  padding: var(--space-6) var(--space-8);
+  overflow-x: auto;
+  white-space: pre;
+  font: var(--text-code);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
 }
 
 .ask-card-problem {

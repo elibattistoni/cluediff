@@ -1,4 +1,4 @@
-import { type CSSProperties, type KeyboardEvent, useEffect, useRef } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 import {
   AGENT_NAME,
   type AskPhase,
@@ -8,6 +8,7 @@ import {
   MAX_QUESTION_CHARS,
   sentNote,
 } from "./ask";
+import { answerBlocks, type Inline } from "./askAnswer";
 import type { AskLines } from "./backend";
 import { Button, CloseIcon, IconButton } from "./ui";
 
@@ -120,7 +121,16 @@ export function AskCard({
             {phase.kind === "asking" && <p className="ask-card-wait muted">Asking {AGENT_NAME}…</p>}
             {phase.kind === "answer" && (
               <>
-                <div className="ask-card-answer">{phase.answer.text}</div>
+                <div className="ask-card-answer">
+                  {answerBlocks(phase.answer.text).map((block, n) =>
+                    // The index is the key: an answer's blocks never change.
+                    block.kind === "code" ? (
+                      <pre key={n}>{block.text}</pre>
+                    ) : (
+                      <p key={n}>{formatted(block.parts)}</p>
+                    ),
+                  )}
+                </div>
                 <p className="ask-card-note muted">
                   {AGENT_NAME}'s reconstruction from the diff and the commit message, not the
                   memory of the agent that wrote the change.
@@ -143,4 +153,17 @@ export function AskCard({
       )}
     </section>
   );
+}
+
+/**
+ * A line of the answer with its code, bold and italic (see `askAnswer.ts`).
+ * Every piece goes on the page as text: nothing in an answer is ever HTML.
+ */
+function formatted(parts: Inline[]): ReactNode[] {
+  return parts.map((part, n) => {
+    if (part.kind === "text") return part.text;
+    if (part.kind === "code") return <code key={n}>{part.text}</code>;
+    if (part.kind === "bold") return <strong key={n}>{formatted(part.parts)}</strong>;
+    return <em key={n}>{formatted(part.parts)}</em>;
+  });
 }
