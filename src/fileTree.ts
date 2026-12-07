@@ -569,6 +569,8 @@ export interface TreeRow {
   open: boolean | null;
   /** An ignored name or a note: shown, never chosen. */
   disabled: boolean;
+  /** For a folder: the key of each folder it stands for (see `focusHeir`). */
+  aliases?: string[];
 }
 
 /**
@@ -601,6 +603,7 @@ export function visibleRows(
         siblings: nodes.length,
         open,
         disabled: node.type === "ignored" || node.type === "note",
+        ...(node.type === "folder" && { aliases: node.paths.map((path) => `d:${path}`) }),
       });
       if (node.type === "folder" && open) walk(node.children, depth + 1, node.key);
     });

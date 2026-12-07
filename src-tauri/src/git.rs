@@ -400,7 +400,13 @@ fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
 }
 
 /// Commits reachable from `rev`, newest first: at most `limit`, after
-/// leaving out the `skip` newest (at most [`MAX_COMMIT_SKIP`]). To page
+/// leaving out the `skip` newest (at most [`MAX_COMMIT_SKIP`]). In
+/// `--topo-order`, for the History graph (T210): a commit always comes
+/// before its parents, even with wrong clocks, and a branch's commits stay
+/// together. The view turns off git's commit-graph file (`commitGraph =
+/// false`), so that walks the whole history for each page: about 400 ms at
+/// 83,000 commits (docs/git-graph.md; accepted for now, T211 would walk
+/// once per tip). To page
 /// through a branch's history while it may grow, pass the first page's
 /// newest commit id as `rev`. That works only for a `rev` naming one commit
 /// (a branch, tag or commit), not for a range like `a..b` or `HEAD^!`.
@@ -424,6 +430,7 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
         .args([
             "log",
             "--no-show-signature",
+            "--topo-order",
             "-z",
             &format!("--skip={skip}"),
             &format!("--max-count={limit}"),
@@ -596,6 +603,133 @@ pub fn list_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
     request::scoped(Request::Listing, || {
         ensure_supported_git()?;
         own_worktrees(repo, WORKTREE_CHECK_BUDGET)
+    })
+}
+
+/// What to watch while the page compares sides of a repository (see
+/// `watch.rs`). Canonical paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchTargets {
+    /// The worktrees of the worktree sides.
+    pub worktrees: Vec<PathBuf>,
+    /// The git folder all worktrees share: the refs, and each worktree's
+    /// `HEAD` and index.
+    pub common: PathBuf,
+}
+
+/// Most sides one watch may name: the page compares two.
+const MAX_WATCHED_SIDES: usize = 2;
+
+/// Whether `path` is a folder now, looked up inside the one of the watched
+/// folders `roots` (canonical, from [`watch_targets`]) that holds it: the
+/// root is opened as a comparison opens a worktree, from the top of its
+/// disk one part at a time, and so is each folder below it, never following
+/// a link ([`disk::OpenWorktree`]); never by the path itself, which an
+/// agent could meanwhile lead elsewhere through a swapped folder. Nothing
+/// stays open after. `false` when `path` is in none of them, is gone or a
+/// symlink, or can't be looked at.
+pub fn is_watched_folder(roots: &[PathBuf], path: &Path) -> bool {
+    let Some(root) = roots
+        .iter()
+        .filter(|root| path.starts_with(root))
+        .max_by_key(|root| root.as_os_str().len())
+    else {
+        return false;
+    };
+    let Ok(inside) = path.strip_prefix(root) else {
+        return false;
+    };
+    if inside.as_os_str().is_empty() {
+        return true;
+    }
+    let Ok(mut open) = disk::OpenWorktree::open(root) else {
+        return false;
+    };
+    matches!(open.stat(inside), Ok(Some(stat)) if stat.kind == disk::Kind::Folder)
+}
+
+/// The folders in the watched folders `roots`, each root included, found
+/// as [`is_watched_folder`] finds them; an error past `max_folders` folders
+/// or `max_entries` entries in all, or past the request's deadline. A
+/// folder that can't be opened or listed counts once, without what it
+/// holds.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn count_watched_folders(
+    roots: &[PathBuf],
+    max_folders: usize,
+    max_entries: usize,
+) -> Result<usize, String> {
+    let too_many = || format!("more than {max_folders} folders or {max_entries} files and folders");
+    let (mut folders, mut entries) = (0, 0);
+    for root in roots {
+        folders += 1;
+        if folders > max_folders {
+            return Err(too_many());
+        }
+        let Ok(mut walk) = disk::OpenWorktree::open(root) else {
+            continue;
+        };
+        let mut left = vec![PathBuf::new()];
+        while let Some(dir) = left.pop() {
+            request::check()?;
+            // At most the entries still allowed, plus one to know.
+            let names = match walk.list_at_most(&dir, max_entries - entries + 1) {
+                Ok(Some(Some(names))) => names,
+                Ok(Some(None)) => return Err(too_many()),
+                // Gone, not a folder any more, or can't be listed.
+                Ok(None) | Err(_) => continue,
+            };
+            entries += names.len();
+            if entries > max_entries {
+                return Err(too_many());
+            }
+            for name in names {
+                let path = dir.join(name);
+                if matches!(walk.stat(&path)?, Some(stat) if stat.kind == disk::Kind::Folder) {
+                    folders += 1;
+                    if folders > max_folders {
+                        return Err(too_many());
+                    }
+                    left.push(path);
+                }
+            }
+        }
+    }
+    Ok(folders)
+}
+
+/// Fails once the current request's deadline has passed.
+pub fn check_deadline() -> Result<(), String> {
+    request::check()
+}
+
+/// What to watch while the page compares `sides` of the repository at
+/// `repo`. Each worktree side is checked as a comparison checks it: one of
+/// the repository's own worktrees, not holding ClueDiff's private folder
+/// (its snapshots would start the next refresh), and so is the repository.
+/// Nothing is read from the worktrees.
+pub fn watch_targets(repo: &Path, sides: &[Side]) -> Result<WatchTargets, String> {
+    if sides.len() > MAX_WATCHED_SIDES {
+        return Err(format!("at most {MAX_WATCHED_SIDES} sides can be watched"));
+    }
+    request::scoped(Request::Listing, || {
+        let (repo, _) = locate(repo)?;
+        view::outside_repository(&private_dir()?, &repo.location)?;
+        let mut worktrees = Vec::new();
+        for side in sides {
+            let Some(found) = side_worktree(&repo, side)? else {
+                continue;
+            };
+            if let Some(path) = found.location.worktree
+                && !worktrees.contains(&path)
+            {
+                worktrees.push(path);
+            }
+        }
+        Ok(WatchTargets {
+            worktrees,
+            common: repo.location.common.clone(),
+        })
     })
 }
 

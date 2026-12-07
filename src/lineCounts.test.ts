@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { countChangedLines, countsLabel } from "./lineCounts";
+import type { FileId } from "./backend/types";
+import { countChangedLines, countsLabel, keptCounts } from "./lineCounts";
 
 describe("countChangedLines", () => {
   it("counts a new file's lines as added, a deleted file's as removed", () => {
@@ -39,5 +40,29 @@ describe("countsLabel", () => {
   it("says it in words, with the right plural", () => {
     expect(countsLabel({ added: 1, removed: 0 })).toBe("1 line added, 0 removed");
     expect(countsLabel({ added: 12, removed: 3 })).toBe("12 lines added, 3 removed");
+  });
+});
+
+describe("keptCounts", () => {
+  const id = (path: string) => path as FileId;
+  const last = {
+    sides: "main..work",
+    counts: new Map([
+      [id("a.ts"), { added: 1, removed: 2 }],
+      [id("logo.png"), null],
+      [id("gone.ts"), { added: 3, removed: 0 }],
+    ]),
+  };
+
+  it("keeps the last counts of the files counted again", () => {
+    expect([...keptCounts(last, "main..work", [id("a.ts"), id("logo.png"), id("new.ts")])]).toEqual([
+      ["a.ts", { added: 1, removed: 2 }],
+      ["logo.png", null],
+    ]);
+  });
+
+  it("keeps nothing for other sides, or before any count", () => {
+    expect(keptCounts(last, "main..other", [id("a.ts")]).size).toBe(0);
+    expect(keptCounts(null, "main..work", [id("a.ts")]).size).toBe(0);
   });
 });

@@ -1,12 +1,20 @@
 import type { GraphRow } from "./lanes";
 
-/** The width of one lane, in px. */
-export const LANE_WIDTH = 14;
-/** How many lane colours the stylesheet has (proto.css: `.graph-line-0` …). */
-export const LANE_COLORS = 8;
+/** The width of one lane, in px (Elisa's choice, 7 Dec 2026). */
+export const LANE_WIDTH = 12;
+/**
+ * The colours a line can have (Elisa's choice, 7 Dec 2026): 0, the branch
+ * shown (the layout's first colour: the tip's first-parent line), in
+ * accent; 1 to 4, the other lines, in turn, in the graph's own soft hues.
+ * `--graph-0` … in tokens.css; `.graph-line-0` … in App.css.
+ */
+export const LANE_COLORS = 5;
 
-/** The radius of the corner where a line bends into another lane. */
-const BEND = 7;
+/** The colour class of a layout colour (a counter): 0 stays 0, the others cycle through 1 to 4. */
+const tone = (color: number) => (color === 0 ? 0 : 1 + ((color - 1) % (LANE_COLORS - 1)));
+
+/** The radius of the corner where a line bends into another lane: half a lane. */
+const BEND = LANE_WIDTH / 2;
 
 /**
  * The graph of one row: an SVG as tall as the row, with the lines that
@@ -25,7 +33,7 @@ export function GraphCell({ row, lanes, height }: { row: GraphRow; lanes: number
   // One path per colour, however many lines the row has.
   const paths: string[] = Array.from({ length: LANE_COLORS }, () => "");
   const draw = (color: number, d: string) => {
-    paths[color % LANE_COLORS] += d;
+    paths[tone(color)] += d;
   };
 
   for (let k = 0; k < row.through.length; k += 2) {
@@ -58,14 +66,17 @@ export function GraphCell({ row, lanes, height }: { row: GraphRow; lanes: number
     const at = x(row.cuts[k]);
     draw(row.cuts[k + 1], `M${at} 0V${mid - 6}M${at - 3} ${mid - 10}L${at} ${mid - 6}L${at + 3} ${mid - 10}`);
   }
-  // The commit a cut line led to: a short stub with an arrowhead pointing up.
+  // The commit a cut line led to: a short stub with an arrowhead pointing up,
+  // in the cut line's colour. Beside a line from above: on its right, or on
+  // its left in the last lane, so the arrowhead stays inside the cell.
   if (row.resumes) {
-    const at = fromAbove ? dot + 5 : dot;
-    draw(row.color, `M${at} ${mid - 6}V${mid - 15}M${at - 3} ${mid - 11}L${at} ${mid - 15}L${at + 3} ${mid - 11}`);
+    const side = dot + 5 + 3 <= lanes * LANE_WIDTH ? 5 : -5;
+    const at = fromAbove ? dot + side : dot;
+    draw(row.resumeColor, `M${at} ${mid - 6}V${mid - 15}M${at - 3} ${mid - 11}L${at} ${mid - 15}L${at + 3} ${mid - 11}`);
   }
 
-  const merge = row.forks.length > 2;
-  const dotColor = row.color % LANE_COLORS;
+  const merge = row.merge;
+  const dotColor = tone(row.color);
   return (
     <svg className="graph-cell" width={lanes * LANE_WIDTH} height={height} aria-hidden="true">
       {paths.map((d, color) => (d ? <path key={color} className={`graph-line graph-line-${color}`} d={d} /> : null))}

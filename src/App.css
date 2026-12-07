@@ -44,6 +44,33 @@
   }
 }
 
+/* Beside the Files heading while line counts are still arriving. Shown only
+   after a moment, so a short count doesn't flash it. */
+.counting-lines {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid var(--border);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+  opacity: 0;
+  animation:
+    refreshing 900ms linear infinite,
+    appear 0s 300ms forwards;
+}
+
+@keyframes appear {
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .counting-lines {
+    animation: appear 0s 300ms forwards;
+  }
+}
+
 .demo-badge {
   margin-left: auto;
   font-size: 12px;
@@ -267,6 +294,29 @@
 }
 
 /*
+ * Over a file kept on screen after the folders changed (T160): what
+ * happened, and "Reload" to show the new state. A row like the line-endings
+ * note.
+ */
+.notice.stale-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+}
+
+/* Under the toolbar: the folders aren't watched, so the page polls. */
+.notice.watch-problem {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+/*
  * The merge view and the divider over it. The divider stays put while the
  * merge view scrolls under it.
  */
@@ -372,6 +422,11 @@
 /* An ignored name in the Files tab: grey, never opened. */
 .ignored-name {
   color: var(--muted);
+}
+
+/* An unchanged file under "All": a little quieter than a changed one, not as grey as an ignored one. */
+.tree-row:not(.selected) .unchanged-name {
+  color: var(--unchanged-text);
 }
 
 /* A changed file's added and removed lines, at the row's end (green and red, like the diff). */
@@ -510,6 +565,103 @@
 
 .history-more-error {
   flex-shrink: 0;
+}
+
+/*
+ * The git graph (T210): an SVG per row, left of the commit, as tall as the
+ * row so the lines of two rows meet. The branch shown in accent, the other
+ * lines in the graph's own soft hues (`--graph-0` … `--graph-4`); classes,
+ * not inline styles, for the content security policy.
+ */
+.graph-cell {
+  flex-shrink: 0;
+  align-self: stretch;
+  overflow: hidden;
+}
+
+.graph-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The dot: filled, with a ring in the panel's colour so lines don't touch it. */
+.graph-dot {
+  stroke: var(--panel);
+  stroke-width: 1.5;
+}
+
+/* A merge: a ring in its line's colour. */
+.graph-dot.merge {
+  fill: var(--panel);
+  stroke-width: 2;
+}
+
+.graph-line-0 {
+  stroke: var(--graph-0);
+}
+
+.graph-dot-0 {
+  fill: var(--graph-0);
+}
+
+.graph-dot-0.merge {
+  stroke: var(--graph-0);
+}
+
+.graph-line-1 {
+  stroke: var(--graph-1);
+}
+
+.graph-dot-1 {
+  fill: var(--graph-1);
+}
+
+.graph-dot-1.merge {
+  stroke: var(--graph-1);
+}
+
+.graph-line-2 {
+  stroke: var(--graph-2);
+}
+
+.graph-dot-2 {
+  fill: var(--graph-2);
+}
+
+.graph-dot-2.merge {
+  stroke: var(--graph-2);
+}
+
+.graph-line-3 {
+  stroke: var(--graph-3);
+}
+
+.graph-dot-3 {
+  fill: var(--graph-3);
+}
+
+.graph-dot-3.merge {
+  stroke: var(--graph-3);
+}
+
+.graph-line-4 {
+  stroke: var(--graph-4);
+}
+
+.graph-dot-4 {
+  fill: var(--graph-4);
+}
+
+.graph-dot-4.merge {
+  stroke: var(--graph-4);
+}
+
+/* A commit listed after its parent: can't happen in --topo-order; marked if it ever does. */
+.graph-dot.odd {
+  stroke: var(--error);
+  stroke-width: 2;
 }
 
 /*

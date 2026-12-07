@@ -16,6 +16,7 @@ fn main() {
             "folder_entries",
             "unchanged_file",
             "pick_repo",
+            "watch_sides",
         ]),
     ))
     .expect("failed to run tauri-build");

@@ -10,6 +10,8 @@ import {
   type Side,
 } from "./index";
 import { SYNTAX_SIZE_LIMIT } from "../syntax";
+import { GRAPH_OPTIONS } from "../history";
+import { LaneLayout } from "../graph/lanes";
 import { MAX_COMMIT_SKIP } from "./types";
 
 /** A file id as the page would send it (for files the list didn't give). */
@@ -110,19 +112,40 @@ describe("demo backend", () => {
   it("has a long history of small, varied commits", async () => {
     const page = await backend.listCommits(DEMO_REPO_ID, "main", { skip: 1_000, limit: 1_000 });
     expect(page).toHaveLength(1_000);
-    expect(page.filter((c) => c.parents.length > 1)).toHaveLength(4);
+    expect(page.filter((c) => c.parents.length > 1)).toHaveLength(53);
     expect(new Set(page.map((c) => c.id)).size).toBe(1_000);
     expect(new Set(page.map((c) => c.summary)).size).toBeGreaterThan(100);
-    // Each commit, compared with its first parent: 1 to 3 files; all kinds seen.
+    // Each commit, compared with its first parent: 1 to 3 files when the
+    // parent is the commit before it, more on a topic branch; all kinds seen.
     const kinds = new Set<string>();
-    for (const commit of page.slice(0, 120)) {
+    for (const [i, commit] of page.slice(0, 120).entries()) {
       const parent: Side = { kind: "rev", rev: commit.parents[0] };
       const { files } = await backend.changedFiles(DEMO_REPO_ID, parent, { kind: "rev", rev: commit.id });
       expect(files.length, commit.summary).toBeGreaterThanOrEqual(1);
-      expect(files.length, commit.summary).toBeLessThanOrEqual(3);
+      if (page[i + 1].id === commit.parents[0]) expect(files.length, commit.summary).toBeLessThanOrEqual(3);
       for (const f of files) kinds.add(f.kind);
     }
     expect([...kinds].sort()).toEqual(["added", "deleted", "modified", "renamed"]);
+  });
+
+  it("has topic branches for the git graph, listed as --topo-order would", async () => {
+    const all = await backend.listCommits(DEMO_REPO_ID, "main", { limit: 1_000 });
+    for (let skip = 1_000; skip <= DEMO_HISTORY_LENGTH; skip += 1_000) {
+      all.push(...(await backend.listCommits(DEMO_REPO_ID, all[0].id, { skip, limit: 1_000 })));
+    }
+    expect(all).toHaveLength(DEMO_HISTORY_LENGTH + 1);
+    // Every parent comes after its child, and every commit is reachable.
+    const at = new Map(all.map((c, i) => [c.id, i]));
+    for (const [i, c] of all.entries()) {
+      for (const p of c.parents) expect(at.get(p), c.summary).toBeGreaterThan(i);
+    }
+    // Up to four lanes at once (the long topic beside two short ones), and long lines the graph cuts.
+    const layout = new LaneLayout(GRAPH_OPTIONS);
+    layout.add(all);
+    expect(layout.maxWidth).toBe(4);
+    expect(layout.rows.some((r) => r.cuts.length > 0)).toBe(true);
+    expect(layout.rows.some((r) => r.resumes)).toBe(true);
+    expect(layout.parentsAbove).toBe(0);
   });
 
   it("adds only the login file in \"Add login\", the app's other files earlier", async () => {

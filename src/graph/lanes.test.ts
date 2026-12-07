@@ -134,10 +134,37 @@ describe("LaneLayout", () => {
     expect(maxWidth).toBe(2);
   });
 
-  it("goes over `maxLanes` only for a merge with more parents than lanes", () => {
+  it("gives a merge's parents past `maxLanes` no line, and marks them when they come", () => {
+    // Codex review of PR #54: an octopus merge used to put dots outside the column.
     const { rows, maxWidth } = layoutWith({ maxLanes: 2 }, "M: A B C", "A: R", "B: R", "C: R", "R");
-    expect(rows[0].forks).toEqual([0, 0, 1, 1, 2, 2]);
-    expect(maxWidth).toBe(3);
+    expect(rows[0]).toMatchObject({ forks: [0, 0, 1, 1], merge: true });
+    expect(rows[3]).toMatchObject({ lane: 1, color: 2, resumes: true, joins: [] });
+    expect(rows.every((r) => r.lane < 2)).toBe(true);
+    expect(maxWidth).toBe(2);
+  });
+
+  it("keeps every dot of a merge of 8 parents within 6 lanes", () => {
+    const sides = ["P1", "P2", "P3", "P4", "P5", "P6", "P7"];
+    const { rows, maxWidth } = layoutWith(
+      { maxLanes: 6, cutAfter: 40 },
+      `M: A ${sides.join(" ")}`,
+      "A: R",
+      ...sides.map((p) => `${p}: R`),
+      "R",
+    );
+    expect(rows.every((r) => r.lane < 6)).toBe(true);
+    expect(maxWidth).toBe(6);
+    expect(rows.filter((r) => r.resumes)).toHaveLength(2);
+  });
+
+  it("makes a merge a ring from its parents, also where a shallow clone cut it", () => {
+    const made = new LaneLayout();
+    made.add([
+      { id: "B", parents: ["M"] },
+      { id: "M", parents: ["gone1", "gone2"], shallow: true },
+    ]);
+    expect(made.rows[1]).toMatchObject({ forks: [], merge: true });
+    expect(made.rows[0].merge).toBe(false);
   });
 
   it("lays out page after page like the whole list at once", () => {
@@ -171,5 +198,18 @@ describe("layoutOf", () => {
     expect(other.rows).toHaveLength(3);
     // Shorter than what was laid out: another list too.
     expect(layoutOf(first, all.slice(0, 1))).not.toBe(first);
+  });
+
+  it("starts again when a shallow clone was fetched deeper: the same ids, the cut moved", () => {
+    // Codex review of PR #54: the old layout kept the cut commit without its line down.
+    const cut = [{ id: "B", parents: ["A"] }, { id: "A", parents: ["R"], shallow: true }];
+    const first = layoutOf(null, cut);
+    expect(first.rows[1].forks).toEqual([]);
+    const deeper = [{ id: "B", parents: ["A"] }, { id: "A", parents: ["R"] }];
+    const again = layoutOf(first, deeper);
+    expect(again).not.toBe(first);
+    expect(again.rows[1].forks).toEqual([0, 0]);
+    // Equal commits that are other objects (a Refresh): the layout stays.
+    expect(layoutOf(again, deeper.map((c) => ({ ...c })))).toBe(again);
   });
 });

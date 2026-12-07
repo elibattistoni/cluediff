@@ -49,7 +49,7 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | Command | What it does |
 | --- | --- |
 | `npm run tauri dev` | Desktop app with hot reload, real git. |
-| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. `main` has 5,000 generated older commits, to try the History tab's scrolling. |
+| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. `main` has 5,000 generated older commits, with topic branches merged back, to try the History tab's scrolling and git graph. |
 | `npm run tauri build` | Builds the macOS app and disk image (see "Build the macOS app"). |
 
 In the app: **Open repository…** picks a folder (any worktree of the repository). A
@@ -64,7 +64,12 @@ it or press Enter on it for the default 272 px.
 **Refresh** reloads the branches, the file list and the open diff; they stay on screen
 while it runs (the Refresh icon turns). An unchanged diff keeps its place; a changed one
 shows the same lines at the top again, found by their content, though folded unchanged
-lines fold up again. **Wrap lines** wraps
+lines fold up again. The app also **refreshes on its own** while agents work: about 1.5 s
+after the compared worktrees (or the branches) stop changing, and at least every 10 s
+while they keep changing. The lists update; the open file stays as it is, with a note
+when it changed ("This file changed since it was shown") or left the changed files, and
+**Reload** shows the new state. If the folders can't be watched, a note under the
+toolbar says why and the app refreshes every 10 s instead. **Wrap lines** wraps
 long lines instead of scrolling each side sideways; the app remembers the choice. Drag
 the line between A and B to give one side more room (or focus it with Tab and use the
 arrow keys); double-click it or press Enter to put it back. Every file opens at 50/50;
@@ -203,8 +208,9 @@ none.
 
 The Files tree shows `+added −removed` next to each changed file (T181). The page asks for
 them after the list is shown, 25 files at a time, for the first 300 files of the list
-(`src/lineCounts.ts`), so the list never waits. Each file costs about 7 git calls: the
-preview's reads (size, content, and a hash check of the content against its object id, per
+(`src/lineCounts.ts`), so the list never waits; a Refresh shows the last numbers until the
+new ones arrive, and a spinner by the Files heading shows that counting is running. Each
+file costs about 7 git calls: the preview's reads (size, content, and a hash check of the content against its object id, per
 side) and `git diff --no-index --numstat` on two private copies of the content. A file that
 is binary, too large (over 5 MiB) or unreadable has no counts.
 
@@ -256,7 +262,8 @@ src/                  React + TypeScript UI (Vite)
   scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
   lineCounts.ts       "+/−" counts per changed file: asks for them after the list (and the demo's line diff)
   fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
-  HistoryPanel.tsx    History tab: its branch picker, where the branch split off, the commit list, 200 commits a page
+  HistoryPanel.tsx    History tab: its branch picker, where the branch split off, the commit list with its git graph, 200 commits a page
+  graph/              Git graph of the History tab: the lane layout (no React; tested) and one row's SVG, see docs/git-graph.md
   history.ts          History tab: what a commit compares, picker options, pages, dates, merged notes (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, VirtualList…), see docs/design.md
@@ -264,6 +271,7 @@ src/                  React + TypeScript UI (Vite)
   compare.ts          A/B options, defaults and labels (no React; tested)
   cspNonce.ts         Style nonce for CodeMirror under the strict CSP
   useAsync.ts         Loading/error state of backend calls; keeps the last result during a Refresh
+  autoRefresh.ts      Refreshing on its own: one at a time, the open file held until Reload (no React; tested)
   backend/            The only way the UI reaches git
     types.ts          Backend interface
     tauri.ts          Tauri adapter: calls Rust commands
@@ -279,11 +287,12 @@ src-tauri/            Tauri 2 app (Rust)
   src/git/tests.rs    Tests on a sample repo with two worktrees
   src/repos.rs        Picked repositories behind opaque ids
   src/comparisons.rs  The latest comparisons behind opaque ids, for the previews
+  src/watch.rs        Watches the compared worktrees and the git folder; which changes count, and when to tell
   src/lib.rs          Tauri commands, including the folder picker
   build.rs            Allow-list of app commands
   capabilities/       What the window may call
 site/                 The product page (cluediff.com), see docs/site.md
-prototypes/git-graph/ The git graph prototype (T200), not part of the app, see docs/git-graph.md
+prototypes/git-graph/ The git graph prototype (T200) and its benchmarks, on the app's src/graph, see docs/git-graph.md
 ```
 
 Decisions:
@@ -807,12 +816,64 @@ Decisions:
   window may call only what `capabilities/default.json` grants: the app's own commands,
   no core permissions. No shell, filesystem or opener plugin. To add a command: register
   it in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the
-  capability. Grant only commands the UI calls. The only command that isn't read-only git is `pick_repo`:
-  it opens the system folder picker (the `rfd` crate) and returns only an id and the
+  capability. Grant only commands the UI calls. Two commands aren't read-only git:
+  `watch_sides` watches folders (see "Refreshing on its own") and reports through a channel
+  the page passes in, so the window needs no event permission; `pick_repo`
+  opens the system folder picker (the `rfd` crate) and returns only an id and the
   picked path. It replaces
   `tauri-plugin-dialog`, which would add `tauri-plugin-fs` and a dialog API whose options
   the page controls. Add individual core permissions (e.g. `core:event:allow-listen`) only when
   the UI needs them, never `core:default`.
+- **Refreshing on its own** (T160, `src-tauri/src/watch.rs`, `src/autoRefresh.ts`). The
+  app stays open while agents work, so it watches what it compares: the worktrees of the
+  worktree sides, checked as a comparison checks them, and the repository's shared git
+  folder, for moved branches (the git folder alone while there are no sides yet, e.g. a
+  repository with no commit). `watch_sides` starts one watch per call and replaces the
+  last (a slow call that finishes after a newer one is dropped). Decisions and why:
+  - **`notify` 8.2** (FSEvents on macOS, inotify on Linux, ReadDirectoryChangesW on
+    Windows), not 9.0, released two weeks before (21 Nov 2026) and adding one more crate;
+    our own debounce, not `notify-debouncer-full`. Checked on 7 Dec 2026: 219 M downloads,
+    CC0-1.0, 4 new crates in the lock file, none compiled with a build script on our
+    platforms, `cargo audit` with no new finding.
+  - **Only a signal.** An event is never read: the page compares again, as Refresh does.
+  - **ClueDiff's own reads never count.** On Linux inotify reports every open, and each
+    comparison opens every file it hashes; counted, each refresh would start the next.
+    Access events don't count, and in the git folder only what a comparison or a listing
+    reads: `HEAD`, `index`, `packed-refs`, `refs/`, `reftable/`, `config`, `shallow`,
+    `info/exclude` and `worktrees/<id>` (all but its reflogs); not objects (the view
+    hard-links them, changing their link count), reflogs or git's `.lock` files (git
+    renames them into place, and the rename counts). On Windows a folder "modified"
+    doesn't count either: Windows says so when a file in it is read (its access time).
+    Whether the path is a folder is looked up through the watched folder, opened for that
+    lookup as a comparison opens a worktree and closed again (a watch holds no handle of
+    its own), never by the path the event names (an agent could have swapped a folder on
+    it for a link leading elsewhere). The git folder itself created, moved or removed
+    counts.
+    Tested with real comparisons of watched worktrees: no signal; a commit in one: one.
+  - **Symlinks aren't followed**: a link to `/` in a worktree would make inotify add a
+    watch for every folder of the disk. **On Linux, at most 20,000 folders** are watched
+    (counted first, through the same safe reader, looking at no more than 200,000
+    entries in all the watched folders together, and within the request's time): each takes one of the inotify watches the
+    user's other tools share; past that the page polls. A watched folder moved or
+    removed (e.g. the git folder) makes the page poll too.
+  - **Debounce in Rust**: 1.5 s after the last change, at least every 10 s while changes
+    go on, so a build or an agent writing many files doesn't flood the page (tested:
+    50 files every 10 ms for 2 s, with a 1 s maximum wait, give 2 to 4 signals). However
+    many events come, the watcher keeps one small state, not a queue.
+    **One automatic refresh at a time in the page**: signals while one runs make one
+    more after it; while the window is hidden, none
+    runs, and one runs when it is shown again.
+  - **The open file doesn't change under the reader.** The lists reload; the viewer keeps
+    what it shows until the new content has loaded. The same content lets go silently; a
+    different one, a file no longer in the list, a refresh that failed, or a file that
+    can't be read again, shows a note with **Reload** (which, after a failure, compares
+    again). Picking another file or other sides, switching All / Changed, or
+    pressing Refresh, lets go too.
+  - **A channel, not events**: `watch_sides` takes a Tauri `Channel`, so the window
+    still has no core permission (an event listener would need `core:event`).
+  - **Polling as the fallback**: if the watch can't start (e.g. Linux's watch limit, a
+    network drive, too many folders on Linux), or the system reports an error or dropped
+    events later, the page refreshes every 10 s and says why under the toolbar.
 - **Commands don't block the main thread.** Tauri runs a command without `async` on the
   main thread, so commands are `async` and run git in `spawn_blocking`.
 - **Strict CSP**, set in `tauri.conf.json`: the built app allows only its own files and
@@ -853,14 +914,19 @@ specified in [docs/design.md](docs/design.md). New UI follows it.
 The product page (cluediff.com) lives in `site/`. How to run, build and deploy it, and its
 design decisions, are in [docs/site.md](docs/site.md).
 
-The git graph of the History tab (R0.5) will be drawn by a lane layout of our own, not a
-library: the comparison, its measurements and the open points for building it are in
-[docs/git-graph.md](docs/git-graph.md); the prototype is in `prototypes/git-graph/`.
+The git graph of the History tab (R0.5, T210) is drawn by a lane layout of our own, not a
+library (`src/graph/`): why, the measurements and the choices made (commit order, lane
+limit, colours) are in [docs/git-graph.md](docs/git-graph.md); its look is in
+docs/design.md. The prototype and its benchmarks are in `prototypes/git-graph/`.
 
 ## Known limits
 
 The git core is a prototype:
 
+- The History tab lists commits in `--topo-order` (the git graph needs it), and the app
+  never uses git's commit-graph file, so each page of 200 walks the whole history: about
+  50 ms at 12,000 commits, 400 ms at 83,000, several seconds at a million (T211 would walk
+  once per branch tip).
 - Each comparison reads and hashes every file of a worktree side, where `git status`
   trusts the times its index records (which an agent can fake): about 2.7 s for
   `rust-lang/rust` on an M3 (see "Speed on a large repository").
@@ -871,6 +937,18 @@ The git core is a prototype:
   Ignored names are labels only, so two of them with matching labels share one row too,
   and an ignored name whose label matches a changed file's isn't shown. Under "All" such
   a shared folder row lists only the first folder's contents.
+- Refreshing on its own counts changes in ignored folders too (`node_modules`, `target`):
+  a build in the worktree refreshes at most every 10 s. Filtering them would need the
+  ignore rules (see `git/ignore.rs`) for every change; not done until measured to matter.
+  Whether WebKit (the Mac app) reports a hidden window when it is only covered by
+  another one, and not minimised, was not checked: then it keeps refreshing.
+  On Linux, `notify` adds each folder's watch by its path: a folder an agent swaps for a
+  symlink at that moment can be watched outside the worktree. Only refreshes come from
+  it (nothing there is read), within the 20,000-folder budget. A watcher holding folder
+  handles would close it (planned for the Linux build). A change made while the watch is
+  still starting (on Linux, counting the folders can take a few seconds in a large
+  repository) shows at the next change or Refresh. On Windows a watch the system stops
+  silently isn't noticed, nor a folder whose permissions alone change.
 - Line counts in the Files tab are shown for the first 300 changed files only (see "Line
   counts"); a file past that, a binary or a too large file shows none.
 - Content is compared without clean filters: Git LFS files compare as their real

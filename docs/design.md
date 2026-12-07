@@ -42,6 +42,7 @@ background it sits on, the diff tints included.
 | `border` | Hairlines between areas, control outlines | `#232838` | `#E1E4EC` |
 | `text` | Main text and code | `#E8EAF0` | `#121521` |
 | `muted` | Secondary text, line numbers, folder names, icons | `#9AA1B3` | `#585F73` |
+| `unchanged-text` | Names of unchanged files under "All" (between `text` and `muted`) | `#BDC2CE` | `#383E4E` |
 | `accent` | Focus ring, checkboxes, links | `#7AA2FF` | `#3B5BDB` |
 | `accent-text` | Text on an `accent` background | `#0B0D12` | `#FFFFFF` |
 | `selected` | Selected row (e.g. the open file) | `#1C2540` | `#E8EDFD` |
@@ -520,7 +521,10 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   file when it is shown, else on the first row; the row last focused is forgotten when
   the focus leaves. Rows are flat with `aria-level`, `aria-setsize` and `aria-posinset`
   (as VS Code's tree), not nested in `group`s (Codex review of PR #37: declined, one
-  list keeps the keyboard simple; to check with VoiceOver).
+  list keeps the keyboard simple; to check with VoiceOver). When the focused row goes
+  away, the focus moves without scrolling to the row that now stands for it (a folder
+  merged with its only folder once listed), else to the Tab stop: before T182, opening
+  such a folder jumped to the selected file.
 - **No redraw while resizing:** the file list is memoized with stable handlers, so a
   drag of the panel's edge redraws no row (measured: 34 row draws before, 0 after, for
   a 2-step drag of 17 rows in the demo).
@@ -560,7 +564,9 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
 - **Under "All"** the tree adds B's folders and unchanged files, listed from the
   comparison's snapshot as folders open: the top and every open folder, in one call.
   Unchanged files sit among the changed ones by name, with an empty slot in the kind
-  badge's place (screen readers hear "unchanged"). A folder with changed files starts
+  badge's place (screen readers hear "unchanged") and their name in `unchanged-text`, in
+  `text` when selected (T182, Elisa's choice of 7 Dec 2026: quieter than a changed
+  file, still apart from an ignored one). A folder with changed files starts
   open; any other starts closed, and opening it lists it. A folder shares a row with its
   one folder only once its listing is complete. While a folder loads, or when its listing
   was cut short or failed, a muted note row closes it ("Loading…", "Some entries aren't
@@ -660,6 +666,11 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
 - Nothing is shown while a file's counts load, and for a file with none (binary, too large,
   unreadable, or past the first 300): no placeholder, so rows don't jump. Folder rows have
   no totals.
+- **While counting** (T182, Elisa's choice of 7 Dec 2026, over a loader on each row): one
+  12 px spinner after the file count in the Files heading (`.counting-lines`), after 300 ms,
+  tooltip "Counting lines…", still with reduced motion, hidden from screen readers. A
+  Refresh keeps the old numbers until the new ones replace them (`keptCounts`); before,
+  every row emptied and filled again.
 
 ## In code (T191, where a branch split off)
 
@@ -688,6 +699,34 @@ Elisa's choices of 6 Dec 2026 (Notion T191):
   in can sit among them.
 - **"merged" tag** (`Tag`) on merged branches in the A/B dropdowns and the History
   picker, and on a worktree whose branch is merged.
+
+## In code (T210, git graph)
+
+Elisa's choices of 7 Dec 2026 (Notion T210):
+
+- **Where:** left of each History row's two lines, inside the row (`GraphCell`,
+  `src/graph/GraphCell.tsx`): one SVG per row, 48 px tall, so the lines of two rows meet
+  at the row's edge. Lanes are 12 px; the column is as wide as the widest row laid out so
+  far, 1 to 6 lanes (12 to 72 px), then the row's usual 8 px gap.
+- **Colours:** the branch shown (its first-parent line) in `--graph-0` = accent; the other
+  lines take `--graph-1` to `--graph-4` in turn, a soft palette of the graph's own, used
+  nowhere else: teal, violet, amber, rose (light `#167f86`, `#8352c4`, `#9a6200`,
+  `#bf4677`; dark `#5fc4c4`, `#b39cf0`, `#d9a95c`, `#ee8db0`). No line takes the diff's
+  green and red or the A/B colours. Each reaches 3 : 1 (4 : 1 or more in fact) on the
+  panel, a hovered and a selected row, in both themes (`tokens.test.ts`). Elisa first
+  tried accent and muted grey only, and chose this palette after seeing it.
+- **Marks:** lines 2 px, round ends. A commit is a 4 px dot with a 1.5 px ring in the
+  panel's colour; a merge (two parents or more, even where a shallow clone cut its lines)
+  is a ring (3.5 px, 2 px stroke) in its line's colour. A line cut
+  after 40 rows ends with a small arrowhead pointing down; the commit it led to has a short
+  stub with an arrowhead pointing up, in the cut line's colour (gitk does the same). When a
+  line also comes down into that dot, the stub sits beside it: on its right, or on its left
+  in the column's last lane.
+- **Classes only** (`.graph-line-0`, `.graph-dot-1.merge`, … in `App.css`), no inline
+  styles: the content security policy allows them.
+- **Screen readers:** the SVG is `aria-hidden`; the row's tooltip adds "Merge of 2
+  parents" for a merge. T191's accent bar (only on this branch) and dashed fork line stay
+  as they were, on the row's edge and top.
 
 ## Not decided here
 
