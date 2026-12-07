@@ -74,10 +74,10 @@ describe.each(Object.entries(themes))("%s theme", (_, vars) => {
   });
 
   // Lines and dots are graphics: 3 : 1 against every row they cross (WCAG 1.4.11).
-  it.each([0, 1, 2, 3, 4, 5, 6, 7])("git graph lane %i reaches 3 : 1 in every row", (lane) => {
+  it.each([0, 1])("git graph colour %i reaches 3 : 1 in every row", (lane) => {
     const line = color(vars, `graph-${lane}`);
     for (const [row, bg] of Object.entries(rows)) {
-      expect(contrast(line, bg), `lane ${lane} on ${row}`).toBeGreaterThanOrEqual(3);
+      expect(contrast(line, bg), `colour ${lane} on ${row}`).toBeGreaterThanOrEqual(3);
     }
   });
 

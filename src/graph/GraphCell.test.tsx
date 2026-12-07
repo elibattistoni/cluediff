@@ -1,0 +1,50 @@
+/**
+ * What one row of the git graph draws, rendered to HTML without a browser:
+ * the colours, the width, and nothing the content security policy blocks.
+ */
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { GraphCell, LANE_WIDTH } from "./GraphCell";
+import { LaneLayout } from "./lanes";
+
+/** `"M: A S"` reads: commit M with the parents A and S. */
+function rows(...lines: string[]) {
+  const layout = new LaneLayout({ maxLanes: 6, cutAfter: 40 });
+  layout.add(
+    lines.map((line) => {
+      const [id, parents = ""] = line.split(":");
+      return { id: id.trim(), parents: parents.split(" ").filter(Boolean) };
+    }),
+  );
+  return layout.rows;
+}
+
+const draw = (row: ReturnType<typeof rows>[number], lanes = 2) =>
+  renderToStaticMarkup(<GraphCell row={row} lanes={lanes} height={48} />);
+
+describe("GraphCell", () => {
+  // M merges S into the branch shown; S and its line are another branch.
+  const [merge, side, main, base] = rows("M: B S", "S: A", "B: A", "A");
+
+  it("draws the branch shown in accent and every other line muted", () => {
+    const html = draw(merge);
+    expect(html).toContain('class="graph-line graph-line-0"');
+    expect(html).toContain('class="graph-line graph-line-1"');
+    expect(html).toContain("graph-dot graph-dot-0 merge");
+    expect(draw(side)).toContain("graph-dot graph-dot-1");
+    expect(draw(main)).toContain("graph-dot graph-dot-0");
+    // Two lines end at A: the branch shown's and the merged branch's.
+    expect(draw(base)).toMatch(/graph-line-0.*graph-line-1/);
+  });
+
+  it("is as wide as the graph column and hidden from screen readers", () => {
+    const html = draw(main, 3);
+    expect(html).toContain(`width="${3 * LANE_WIDTH}"`);
+    expect(html).toContain('height="48"');
+    expect(html).toContain('aria-hidden="true"');
+  });
+
+  it("uses no inline style, which the content security policy would block", () => {
+    for (const row of [merge, side, main, base]) expect(draw(row)).not.toContain("style");
+  });
+});

@@ -53,18 +53,12 @@
   --syntax-comment: #555b6e;
 
   /*
-   * Git graph lanes (T210): eight colours from hues the tokens already have,
-   * at least 3 : 1 on every row they cross. Lane 0, the branch shown, is
-   * the accent.
+   * Git graph lanes (T210, Elisa's choice of 7 Dec 2026): the branch shown
+   * in accent, every other line muted, so no line takes a colour that means
+   * something else here (added, deleted, side A or B).
    */
   --graph-0: var(--accent);
-  --graph-1: var(--added);
-  --graph-2: var(--side-a-text);
-  --graph-3: var(--syntax-keyword);
-  --graph-4: var(--side-b-text);
-  --graph-5: var(--deleted);
-  --graph-6: var(--syntax-type);
-  --graph-7: var(--muted);
+  --graph-1: var(--muted);
 
   /* Shadow of floating things (menus, popovers) */
   --shadow-float: 0 1px 2px rgb(0 0 0 / 0.06), 0 16px 40px rgb(0 0 0 / 0.12);
@@ -149,9 +143,6 @@
     --syntax-function: #8fb0ff;
     --syntax-type: #ffb38a;
     --syntax-comment: #9aa1b5;
-
-    /* In dark, the syntax type colour is close to side A's orange: the yellow instead. */
-    --graph-6: var(--modified);
 
     --shadow-float: 0 1px 2px rgb(0 0 0 / 0.4), 0 16px 40px rgb(0 0 0 / 0.5);
 

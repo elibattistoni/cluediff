@@ -2,8 +2,16 @@ import type { GraphRow } from "./lanes";
 
 /** The width of one lane, in px (Elisa's choice, 7 Dec 2026). */
 export const LANE_WIDTH = 12;
-/** How many lane colours there are (`--graph-0` … in tokens.css, `.graph-line-0` … in App.css). */
-export const LANE_COLORS = 8;
+/**
+ * The two colours a line can have (Elisa's choice, 7 Dec 2026): 0, the
+ * branch shown (the layout's first colour: the tip's first-parent line),
+ * in accent; 1, every other line, muted. `--graph-0`, `--graph-1` in
+ * tokens.css; `.graph-line-0`, `.graph-line-1` in App.css.
+ */
+export const LANE_COLORS = 2;
+
+/** The colour class of a layout colour (a counter): 0 stays 0, the rest are 1. */
+const tone = (color: number) => (color === 0 ? 0 : 1);
 
 /** The radius of the corner where a line bends into another lane: half a lane. */
 const BEND = LANE_WIDTH / 2;
@@ -25,7 +33,7 @@ export function GraphCell({ row, lanes, height }: { row: GraphRow; lanes: number
   // One path per colour, however many lines the row has.
   const paths: string[] = Array.from({ length: LANE_COLORS }, () => "");
   const draw = (color: number, d: string) => {
-    paths[color % LANE_COLORS] += d;
+    paths[tone(color)] += d;
   };
 
   for (let k = 0; k < row.through.length; k += 2) {
@@ -65,7 +73,7 @@ export function GraphCell({ row, lanes, height }: { row: GraphRow; lanes: number
   }
 
   const merge = row.forks.length > 2;
-  const dotColor = row.color % LANE_COLORS;
+  const dotColor = tone(row.color);
   return (
     <svg className="graph-cell" width={lanes * LANE_WIDTH} height={height} aria-hidden="true">
       {paths.map((d, color) => (d ? <path key={color} className={`graph-line graph-line-${color}`} d={d} /> : null))}
