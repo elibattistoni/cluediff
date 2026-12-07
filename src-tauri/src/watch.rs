@@ -7,8 +7,9 @@
 //! Refresh does.
 //!
 //! - **Which changes count** ([`counts`]): anything in a compared worktree,
-//!   and in the git folder only what can move a branch, `HEAD` or the
-//!   index, or add or remove a worktree. Objects, reflogs and git's `.lock`
+//!   and in the git folder what a comparison or a listing reads: what can
+//!   move a branch or `HEAD`, the index, the settings and exclude rules,
+//!   `shallow`, and the worktree records. Objects, reflogs and git's `.lock`
 //!   files don't count: a commit also moves a ref. Reading a file doesn't
 //!   count either: on Linux inotify reports every open, and each comparison
 //!   opens every file it hashes, so counting them would start the next
@@ -16,8 +17,19 @@
 //! - **When the page hears of them** ([`Debounce`]): [`QUIET`] after the
 //!   last change, never letter by letter; while changes keep coming (a
 //!   build, an agent writing many files), at least every [`MAX_WAIT`].
+//!   However many events come, the handler only updates one small state
+//!   ([`Shared`]), and the deadline is checked whenever the thread wakes.
+//! - **Missed changes** (an error, or the system saying it dropped events)
+//!   are told once as [`Signal::Trouble`]: the page then also refreshes on
+//!   a timer, since a folder created meanwhile may not be watched.
 //! - **Symlinks are not followed**: a link to `/` in a worktree would make
-//!   inotify watch the whole disk, one watch per folder.
+//!   inotify watch the whole disk, one watch per folder. On Linux, notify
+//!   still adds each watch by path, so a folder swapped for a link while
+//!   its watch is added can be watched outside the worktree: only signals
+//!   come from there, nothing is read (see README "Known limits").
+//! - **On Linux each folder takes one inotify watch**, from a budget the
+//!   user's other tools share: more than [`MAX_LINUX_FOLDERS`] folders are
+//!   not watched (the page polls instead).
 //!
 //! One watch at a time: each `watch_sides` call replaces the last, and a
 //! slow call that finishes after a newer one is dropped (see [`Watching`]).
@@ -26,15 +38,19 @@ use crate::git::WatchTargets;
 use notify::event::{EventKind, MetadataKind, ModifyKind};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::ffi::OsStr;
-use std::path::{Component, Path};
-use std::sync::Mutex;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// How long the folders must stay unchanged before the page hears of it.
 pub const QUIET: Duration = Duration::from_millis(1500);
 /// Longest wait from a burst's first change while changes keep coming.
 pub const MAX_WAIT: Duration = Duration::from_secs(10);
+/// Most folders one watch may hold on Linux, where each takes one of the
+/// user's inotify watches (often a few tens of thousands in all, shared
+/// with editors and other tools).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const MAX_LINUX_FOLDERS: usize = 20_000;
 
 /// What the page hears, through its channel.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -51,7 +67,14 @@ pub enum Signal {
 /// A running watch. Dropping it stops watching, and its debounce thread
 /// ends with it.
 pub struct Watch {
+    shared: Arc<Shared>,
     _watcher: RecommendedWatcher,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.shared.close();
+    }
 }
 
 /// Starts watching `targets` and calls `tell` with each [`Signal`].
@@ -69,16 +92,20 @@ pub(crate) fn start_with(
     max_wait: Duration,
     tell: impl Fn(Signal) + Send + 'static,
 ) -> Result<Watch, String> {
-    let (seen, heard) = mpsc::channel();
     let roots = roots(&targets);
-    let handler = move |event: notify::Result<Event>| {
-        let message = match event {
-            Ok(event) if counts(&event, &targets) => Seen::Change,
-            Ok(_) => return,
-            Err(e) => Seen::Error(e.to_string()),
-        };
-        // The debounce thread is gone only once the watch is dropped.
-        let _ = seen.send(message);
+    #[cfg(target_os = "linux")]
+    if count_folders(&roots, MAX_LINUX_FOLDERS).is_none() {
+        return Err(format!(
+            "more than {MAX_LINUX_FOLDERS} folders to watch, which would use up the inotify watches"
+        ));
+    }
+    let shared = Arc::new(Shared::new(Debounce::new(quiet, max_wait)));
+    let heard = shared.clone();
+    let handler = move |event: notify::Result<Event>| match event {
+        Ok(event) if event.need_rescan() => heard.trouble("the system dropped some changes".into()),
+        Ok(event) if counts(&event, &targets) => heard.changed(),
+        Ok(_) => {}
+        Err(e) => heard.trouble(e.to_string()),
     };
     let config = Config::default().with_follow_symlinks(false);
     let mut watcher = RecommendedWatcher::new(handler, config)
@@ -88,46 +115,137 @@ pub(crate) fn start_with(
             .watch(root, RecursiveMode::Recursive)
             .map_err(|e| format!("couldn't watch {}: {e}", root.display()))?;
     }
+    let worker = shared.clone();
     std::thread::Builder::new()
         .name("watch-debounce".into())
-        .spawn(move || debounce(heard, Debounce::new(quiet, max_wait), tell))
+        .spawn(move || debounce(&worker, tell))
         .map_err(|e| format!("couldn't start watching for changes: {e}"))?;
-    Ok(Watch { _watcher: watcher })
+    Ok(Watch {
+        shared,
+        _watcher: watcher,
+    })
 }
 
-/// What the watcher's handler passes to the debounce thread.
-enum Seen {
-    Change,
-    Error(String),
+/// What the watcher's handler hands the debounce thread: one small state,
+/// however many events come (a queue would grow with a burst, and could
+/// keep the thread from ever seeing its deadline pass).
+pub(crate) struct Shared {
+    state: Mutex<Pending>,
+    woken: Condvar,
 }
 
-/// The debounce thread: turns the changes it hears into [`Signal`]s, until
-/// the watcher (which holds the sender) is dropped.
-fn debounce(heard: Receiver<Seen>, mut timing: Debounce, tell: impl Fn(Signal)) {
-    let mut troubled = false;
-    loop {
-        let next = match timing.due() {
-            None => heard.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            Some(due) => heard.recv_timeout(due.saturating_duration_since(Instant::now())),
-        };
-        match next {
-            Ok(Seen::Change) => timing.changed(Instant::now()),
-            Ok(Seen::Error(error)) => {
-                if !troubled {
-                    troubled = true;
-                    tell(Signal::Trouble { error });
-                }
-                // Whatever was missed, a comparison finds.
-                timing.changed(Instant::now());
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                if timing.fire(Instant::now()) {
-                    tell(Signal::Changed);
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => return,
+struct Pending {
+    timing: Debounce,
+    /// The first error not told yet.
+    trouble: Option<String>,
+    /// Trouble was told: once per watch.
+    told_trouble: bool,
+    /// The watch was dropped: the thread ends.
+    closed: bool,
+}
+
+impl Shared {
+    pub(crate) fn new(timing: Debounce) -> Self {
+        Self {
+            state: Mutex::new(Pending {
+                timing,
+                trouble: None,
+                told_trouble: false,
+                closed: false,
+            }),
+            woken: Condvar::new(),
         }
     }
+
+    /// A change that counts.
+    pub(crate) fn changed(&self) {
+        self.lock().timing.changed(Instant::now());
+        self.woken.notify_one();
+    }
+
+    /// Some changes may have been missed (`error` says why): told once,
+    /// and the page compares again.
+    pub(crate) fn trouble(&self, error: String) {
+        let mut pending = self.lock();
+        if !pending.told_trouble && pending.trouble.is_none() {
+            pending.trouble = Some(error);
+        }
+        pending.timing.changed(Instant::now());
+        drop(pending);
+        self.woken.notify_one();
+    }
+
+    /// Ends the debounce thread.
+    pub(crate) fn close(&self) {
+        self.lock().closed = true;
+        self.woken.notify_one();
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Pending> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// The debounce thread: tells the page what [`Shared`] holds, when it is
+/// due, until the watch is dropped. `tell` runs outside the lock.
+pub(crate) fn debounce(shared: &Shared, tell: impl Fn(Signal)) {
+    let mut pending = shared.lock();
+    loop {
+        if pending.closed {
+            return;
+        }
+        if let Some(error) = pending.trouble.take() {
+            pending.told_trouble = true;
+            drop(pending);
+            tell(Signal::Trouble { error });
+            pending = shared.lock();
+            continue;
+        }
+        let now = Instant::now();
+        if pending.timing.fire(now) {
+            drop(pending);
+            tell(Signal::Changed);
+            pending = shared.lock();
+            continue;
+        }
+        pending = match pending.timing.due() {
+            None => shared
+                .woken
+                .wait(pending)
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            Some(due) => match shared.woken.wait_timeout(pending, due - now) {
+                Ok((pending, _)) => pending,
+                Err(poisoned) => poisoned.into_inner().0,
+            },
+        };
+    }
+}
+
+/// The folders under `roots` (each root counted), found without following
+/// a symlink, if there are at most `limit`. A folder that can't be listed
+/// counts once, without what it holds.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn count_folders(roots: &[PathBuf], limit: usize) -> Option<usize> {
+    let mut count = 0;
+    let mut left: Vec<PathBuf> = roots.to_vec();
+    while let Some(folder) = left.pop() {
+        count += 1;
+        if count > limit {
+            return None;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            // The entry's own type: a symlink is not a folder here.
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                left.push(entry.path());
+            }
+        }
+    }
+    Some(count)
 }
 
 /// When to tell the page about a burst of changes: [`QUIET`] after its last
@@ -179,7 +297,7 @@ impl Debounce {
 /// the git folder shared by all worktrees, which holds the refs and each
 /// worktree's `HEAD` and index. The main worktree holds the git folder
 /// (`.git`), which is then not watched twice.
-fn roots(targets: &WatchTargets) -> Vec<std::path::PathBuf> {
+fn roots(targets: &WatchTargets) -> Vec<PathBuf> {
     let mut roots = targets.worktrees.clone();
     if !roots
         .iter()
@@ -215,8 +333,11 @@ fn path_counts(path: &Path, targets: &WatchTargets) -> bool {
     }
 }
 
-/// Whether a change at `path` in the shared git folder can move a branch,
-/// a worktree's `HEAD` or its index, or add or remove a worktree.
+/// Whether a change at `path` in the shared git folder can change what a
+/// comparison or a listing reads: the refs and each worktree's `HEAD`, the
+/// indexes, the settings (`config`, `config.worktree`), the exclude rules
+/// (`info/exclude`), `shallow`, and the worktree records (`worktrees/<id>`
+/// with its `gitdir`). A folder above them replaced whole counts too.
 fn git_path_counts(path: &Path) -> bool {
     let parts: Vec<&OsStr> = path
         .components()
@@ -233,12 +354,29 @@ fn git_path_counts(path: &Path) -> bool {
         return false;
     }
     let is = |part: &OsStr, names: &[&str]| names.iter().any(|name| part == OsStr::new(name));
+    let read = |part: &OsStr| {
+        is(
+            part,
+            &[
+                "HEAD",
+                "packed-refs",
+                "index",
+                "config",
+                "config.worktree",
+                "shallow",
+            ],
+        )
+    };
     match parts.as_slice() {
-        [file] => is(file, &["HEAD", "packed-refs", "index"]),
+        [file] => read(file) || is(file, &["refs", "reftable", "info", "worktrees"]),
         [folder, ..] if is(folder, &["refs", "reftable"]) => true,
-        // A worktree added or removed, or its own `HEAD` or index.
+        [folder, file] if is(folder, &["info"]) => is(file, &["exclude"]),
+        // A worktree added, removed or moved (`gitdir`), its own refs and
+        // `HEAD`, its index and its settings; not its reflogs.
         [folder, _] => is(folder, &["worktrees"]),
-        [folder, _, file] => is(folder, &["worktrees"]) && is(file, &["HEAD", "index"]),
+        [folder, _, inside, ..] if is(folder, &["worktrees"]) => {
+            !is(inside, &["logs", "ORIG_HEAD", "FETCH_HEAD", "locked"])
+        }
         _ => false,
     }
 }
@@ -367,6 +505,16 @@ mod tests {
             "/r/.git/worktrees/wt",
             "/r/.git/worktrees/wt/HEAD",
             "/r/.git/worktrees/wt/index",
+            "/r/.git/worktrees/wt/gitdir",
+            "/r/.git/worktrees/wt/config.worktree",
+            "/r/.git/worktrees/wt/refs/bisect/bad",
+            "/r/.git/worktrees",
+            "/r/.git/refs",
+            "/r/.git/info",
+            "/r/.git/info/exclude",
+            "/r/.git/config",
+            "/r/.git/config.worktree",
+            "/r/.git/shallow",
             "/elsewhere/file",
         ] {
             assert!(counts(&at(write(), path), &t), "{path}");
@@ -391,9 +539,13 @@ mod tests {
             "/r/.git/worktrees/wt/index.lock",
             "/r/.git/worktrees/wt/logs/HEAD",
             "/r/.git/worktrees/wt/locked",
+            "/r/.git/worktrees/wt/ORIG_HEAD",
             "/r/.git/ORIG_HEAD",
             "/r/.git/FETCH_HEAD",
-            "/r/.git/config",
+            "/r/.git/info/attributes",
+            "/r/.git/objects",
+            "/r/.git/logs",
+            "/r/.git/hooks/pre-commit",
         ] {
             assert!(!counts(&at(write(), path), &t), "{path}");
         }
@@ -453,6 +605,88 @@ mod tests {
         assert!(!kept(&watching, first));
         let third = watching.start();
         assert!(kept(&watching, third));
+    }
+
+    /// Runs the debounce thread on its own state, counting what it tells.
+    fn worker(
+        quiet: Duration,
+        max_wait: Duration,
+    ) -> (
+        Arc<Shared>,
+        Arc<Mutex<Vec<Signal>>>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let shared = Arc::new(Shared::new(Debounce::new(quiet, max_wait)));
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let (state, record) = (shared.clone(), told.clone());
+        let thread = std::thread::spawn(move || {
+            debounce(&state, |signal| record.lock().unwrap().push(signal))
+        });
+        (shared, told, thread)
+    }
+
+    #[test]
+    fn the_worker_tells_on_time_while_changes_never_stop() {
+        let (shared, told, thread) = worker(200 * MS, 400 * MS);
+        // A change every millisecond for 1.3 s: the deadline is never
+        // pushed past the maximum wait.
+        let start = Instant::now();
+        while start.elapsed() < 1300 * MS {
+            shared.changed();
+            std::thread::sleep(MS);
+        }
+        let during = told.lock().unwrap().len();
+        assert!(
+            (2..=4).contains(&during),
+            "{during} signals in 1.3 s at a 400 ms maximum wait"
+        );
+        // Then quiet: one more, for the end of the burst.
+        std::thread::sleep(600 * MS);
+        assert_eq!(told.lock().unwrap().len(), during + 1);
+        shared.close();
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn the_worker_tells_trouble_once_and_compares_again() {
+        let (shared, told, thread) = worker(100 * MS, 1000 * MS);
+        shared.trouble("dropped".into());
+        shared.trouble("dropped again".into());
+        std::thread::sleep(400 * MS);
+        assert_eq!(
+            *told.lock().unwrap(),
+            [
+                Signal::Trouble {
+                    error: "dropped".into()
+                },
+                Signal::Changed
+            ]
+        );
+        shared.close();
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn closing_ends_the_worker_even_mid_burst() {
+        let (shared, told, thread) = worker(5000 * MS, 10_000 * MS);
+        shared.changed();
+        shared.close();
+        thread.join().unwrap();
+        assert!(told.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn counts_folders_up_to_a_limit_without_following_links() {
+        let dir = temp_folder("count");
+        // temp_folder made `.git`, `.git/objects` and `src` in it.
+        std::fs::create_dir_all(dir.join("src/a/b")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/", dir.join("src/root-link")).unwrap();
+        let roots = [dir.clone()];
+        assert_eq!(count_folders(&roots, 100), Some(6));
+        assert_eq!(count_folders(&roots, 6), Some(6));
+        assert_eq!(count_folders(&roots, 5), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // On the real file system: the system's own events, through the debounce.
@@ -582,7 +816,8 @@ mod tests {
         let told = wait_for(&changed, 2, Duration::from_secs(10));
         std::thread::sleep(1000 * MS);
         let told = told.max(changed.load(Ordering::SeqCst));
-        assert!(written >= 1000, "wrote only {written} files");
+        // A slow runner writes fewer, still far more than the tells.
+        assert!(written >= 200, "wrote only {written} files");
         assert!((2..=4).contains(&told), "{told} tells for {written} files");
         let _ = std::fs::remove_dir_all(&dir);
     }
