@@ -833,11 +833,16 @@ Decisions:
     hard-links them, changing their link count), reflogs or git's `.lock` files (git
     renames them into place, and the rename counts). On Windows a folder "modified"
     doesn't count either: Windows says so when a file in it is read (its access time).
+    Whether the path is a folder is looked up through the watched folder, opened once as
+    a comparison opens a worktree, never by the path the event names (an agent could
+    have swapped a folder on it for a link leading elsewhere).
     Tested with real comparisons of watched worktrees: no signal; a commit in one: one.
   - **Symlinks aren't followed**: a link to `/` in a worktree would make inotify add a
     watch for every folder of the disk. **On Linux, at most 20,000 folders** are watched
-    (counted first, without following links): each takes one of the inotify watches the
-    user's other tools share; past that the page polls.
+    (counted first, through the same safe reader, looking at no more than 200,000
+    entries and within the request's time): each takes one of the inotify watches the
+    user's other tools share; past that the page polls. A watched folder moved or
+    removed (e.g. the git folder) makes the page poll too.
   - **Debounce in Rust**: 1.5 s after the last change, at least every 10 s while changes
     go on, so a build or an agent writing many files doesn't flood the page (tested:
     50 files every 10 ms for 2 s, with a 1 s maximum wait, give 2 to 4 signals). However
@@ -922,8 +927,9 @@ The git core is a prototype:
   symlink at that moment can be watched outside the worktree. Only refreshes come from
   it (nothing there is read), within the 20,000-folder budget. A watcher holding folder
   handles would close it (planned for the Linux build). A change made while the watch is
-  still starting (milliseconds after opening a repository) shows at the next change or
-  Refresh. On Windows a watch the system stops silently isn't noticed.
+  still starting (on Linux, counting the folders can take a few seconds in a large
+  repository) shows at the next change or Refresh. On Windows a watch the system stops
+  silently isn't noticed, nor a folder whose permissions alone change.
 - Line counts in the Files tab are shown for the first 300 changed files only (see "Line
   counts"); a file past that, a binary or a too large file shows none.
 - Content is compared without clean filters: Git LFS files compare as their real
