@@ -26,8 +26,12 @@
 //!   be simpler, but it accepts only an API key.) A proxy set in the
 //!   environment isn't passed on either;
 //! - has **one deadline**, [`ASK_LIMIT`], and can be stopped: then the
-//!   process (on Unix its whole process group) is killed;
+//!   process (on Unix its whole process group) is killed, also when only a
+//!   child of the agent is left holding its output open;
 //! - has its output capped.
+//!
+//! The program itself is the user's: [`Agent::find`] takes only a `claude`
+//! that nobody else on the computer could replace (see [`look`]).
 //!
 //! Policy settings and hooks an organization manages still apply: they are
 //! the administrator's, not the repository's.
@@ -43,7 +47,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -87,7 +91,9 @@ impl Agent {
     /// The user's Claude Code, or an error that says where ClueDiff looked.
     /// Never through a shell: an app started from Finder gets the system's
     /// `PATH`, without the folders a shell profile adds, so the usual
-    /// install folders are tried first, then the `PATH`.
+    /// install folders are tried first, then the `PATH`. A `claude` that
+    /// someone else on the computer could replace is passed over (see
+    /// [`look`]).
     #[cfg(unix)]
     pub(crate) fn find() -> Result<Self, String> {
         let home = std::env::var_os("HOME")
@@ -95,12 +101,29 @@ impl Agent {
             .filter(|home| home.is_absolute())
             .ok_or("ask why needs the HOME folder, which isn't set")?;
         let places = candidates(&home, std::env::var_os("PATH"));
-        match places.iter().find(|place| is_program(place)) {
-            Some(program) => Ok(Self {
-                program: program.clone(),
-                home,
-            }),
-            None => Err(format!(
+        let mut unguarded = None;
+        for place in &places {
+            match look(place) {
+                Found::Program => {
+                    return Ok(Self {
+                        program: place.clone(),
+                        home,
+                    });
+                }
+                Found::Unguarded => {
+                    unguarded.get_or_insert(place);
+                }
+                Found::Nothing => {}
+            }
+        }
+        Err(match unguarded {
+            Some(place) => format!(
+                "ClueDiff doesn't start the Claude Code at {}: someone else on this computer \
+                 could replace it (the file, or a folder on the way to it, isn't owned by you \
+                 or root, or others can write to it).",
+                place.display()
+            ),
+            None => format!(
                 "Claude Code not found. ClueDiff looked for `claude` in {} and in the PATH. \
                  Install Claude Code and sign in, then ask again.",
                 places[..INSTALL_FOLDERS]
@@ -108,8 +131,8 @@ impl Agent {
                     .map(|p| p.parent().unwrap_or(p).display().to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
-            )),
-        }
+            ),
+        })
     }
 
     /// Not on Windows yet: where Claude Code installs and which variables
@@ -145,13 +168,94 @@ fn candidates(home: &Path, path: Option<OsString>) -> Vec<PathBuf> {
     places
 }
 
-/// True for a file (also through a symlink, as installers make) that may
-/// be executed.
+/// What [`look`] finds at a place where `claude` may be.
 #[cfg(unix)]
-fn is_program(path: &Path) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    /// A file that may be executed and that only the user or an
+    /// administrator can replace.
+    Program,
+    /// No file that may be executed.
+    Nothing,
+    /// A file that may be executed, but that someone else on this computer
+    /// could replace: never started.
+    Unguarded,
+}
+
+/// Most symlinks followed from a place to its file.
+#[cfg(unix)]
+const MAX_LINKS: usize = 8;
+
+/// Groups whose members administer the computer (they can become root): a
+/// folder they can write to is still guarded. Homebrew's `bin` is writable
+/// by macOS's `admin` group (80).
+#[cfg(target_os = "macos")]
+const ADMIN_GROUPS: &[u32] = &[0, 80];
+#[cfg(all(unix, not(target_os = "macos")))]
+const ADMIN_GROUPS: &[u32] = &[0];
+
+/// Looks for a program at `path`. Installers make `claude` a symlink, so
+/// links are followed one at a time, and at each step [`guarded`] must hold:
+/// for the place of the link as for the file it leads to.
+#[cfg(unix)]
+fn look(path: &Path) -> Found {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    let runs = |meta: &std::fs::Metadata| meta.is_file() && meta.permissions().mode() & 0o111 != 0;
+    // Through every link at once: is there a program at all?
+    if !std::fs::metadata(path).is_ok_and(|meta| runs(&meta)) {
+        return Found::Nothing;
+    }
+    let mut at = path.to_owned();
+    for _ in 0..MAX_LINKS {
+        if !guarded(&at) {
+            return Found::Unguarded;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&at) else {
+            return Found::Nothing;
+        };
+        if !meta.file_type().is_symlink() {
+            return match runs(&meta) {
+                true => Found::Program,
+                false => Found::Nothing,
+            };
+        }
+        let Ok(target) = std::fs::read_link(&at) else {
+            return Found::Nothing;
+        };
+        // A relative target starts at the link's folder; `join` keeps an
+        // absolute one as it is.
+        at = match at.parent() {
+            Some(folder) => folder.join(target),
+            None => target,
+        };
+    }
+    Found::Nothing
+}
+
+/// True when only the user or an administrator can change what `path`
+/// names: `path` and every folder on the way to it are owned by the user or
+/// root, and nobody else can write to them. In a folder with the sticky bit
+/// (like `/tmp`) only a file's owner can replace it, so such a folder
+/// counts as guarded, and what it holds is checked by its own owner.
+#[cfg(unix)]
+fn guarded(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no failure case and touches no memory.
+    let me = unsafe { libc::geteuid() };
+    path.ancestors()
+        .filter(|part| !part.as_os_str().is_empty())
+        .all(|part| {
+            std::fs::symlink_metadata(part).is_ok_and(|meta| {
+                let mode = meta.mode();
+                let sticky = meta.is_dir() && mode & 0o1000 != 0;
+                let others_write =
+                    mode & 0o002 != 0 || (mode & 0o020 != 0 && !ADMIN_GROUPS.contains(&meta.gid()));
+                // A link's own mode means nothing: its owner decides where
+                // it leads, and its folder who may replace it.
+                (meta.uid() == me || meta.uid() == 0)
+                    && (meta.file_type().is_symlink() || sticky || !others_write)
+            })
+        })
 }
 
 /// Runs the agent with `prompt` on its standard input and returns its
@@ -234,12 +338,35 @@ pub(crate) fn run(
     }
 
     // A child of the agent could keep the pipes open after it exits: the
-    // same deadline applies to collecting the output.
-    let collect =
-        |rx: &Receiver<Output>| rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
-    let (Ok(stdout), Ok(stderr)) = (collect(&stdout), collect(&stderr)) else {
-        kill(child);
-        return Err(too_long());
+    // stop flag and the deadline still apply while collecting the output.
+    let collect = |rx: &Receiver<Output>| -> Result<Output, String> {
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return Err(STOPPED.to_owned());
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(too_long());
+            }
+            match rx.recv_timeout(left.min(Duration::from_millis(50))) {
+                Ok(output) => return Ok(output),
+                Err(RecvTimeoutError::Timeout) => {}
+                // The reading thread always sends; without it nothing can come.
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("Claude Code's answer could not be read".to_owned());
+                }
+            }
+        }
+    };
+    let collected = collect(&stdout).and_then(|out| Ok((out, collect(&stderr)?)));
+    let (stdout, stderr) = match collected {
+        Ok(outputs) => outputs,
+        Err(e) => {
+            // The agent has exited but isn't reaped yet, so its group is
+            // still its own: this ends whatever is left of it.
+            kill(child);
+            return Err(e);
+        }
     };
     // The agent has exited: this only collects its status.
     let status = child.wait().map_err(|e| format!("Claude Code: {e}"))?;
@@ -518,15 +645,101 @@ mod tests {
             assert_eq!(candidates(home, None).len(), INSTALL_FOLDERS);
         }
 
+        /// The agent itself exits at once; a child of it lives on, holding
+        /// the agent's output open.
+        const LEFT_BEHIND: &str = "sleep 30 &\nexit 0";
+
+        #[test]
+        fn a_stop_also_ends_what_an_agent_left_behind() {
+            let fake = fake(LEFT_BEHIND);
+            let stop = AtomicBool::new(false);
+            let started = Instant::now();
+            let err = thread::scope(|scope| {
+                scope.spawn(|| {
+                    thread::sleep(Duration::from_millis(300));
+                    stop.store(true, Ordering::Relaxed);
+                });
+                fake.run("why?", Duration::from_secs(30), &stop)
+                    .unwrap_err()
+            });
+            assert_eq!(err, STOPPED);
+            assert!(started.elapsed() < Duration::from_secs(10));
+        }
+
+        #[test]
+        fn the_time_limit_also_ends_what_an_agent_left_behind() {
+            let fake = fake(LEFT_BEHIND);
+            let started = Instant::now();
+            let err = fake
+                .run("why?", Duration::from_millis(300), &AtomicBool::new(false))
+                .unwrap_err();
+            assert!(err.contains("didn't answer within"), "{err}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+        }
+
         #[test]
         fn a_program_is_an_executable_file() {
             let fake = fake(ANSWER);
-            assert!(is_program(&fake.agent.program));
-            assert!(!is_program(fake.dir.path()));
-            assert!(!is_program(&fake.dir.path().join("seen/none")));
+            assert_eq!(look(&fake.agent.program), Found::Program);
+            assert_eq!(look(fake.dir.path()), Found::Nothing);
+            assert_eq!(look(&fake.dir.path().join("seen/none")), Found::Nothing);
             let plain = fake.dir.path().join("plain");
             fs::write(&plain, "text").unwrap();
-            assert!(!is_program(&plain));
+            assert_eq!(look(&plain), Found::Nothing);
+        }
+
+        #[test]
+        fn a_program_others_could_replace_is_not_used() {
+            use std::os::unix::fs::{MetadataExt, symlink};
+            let fake = fake(ANSWER);
+            let mode = |path: &Path, mode: u32| {
+                fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
+            };
+
+            // Through a link, relative or absolute, as installers make it.
+            let links = fake.dir.path().join("links");
+            fs::create_dir(&links).unwrap();
+            mode(&links, 0o755);
+            symlink("../claude", links.join("relative")).unwrap();
+            symlink(&fake.agent.program, links.join("absolute")).unwrap();
+            assert_eq!(look(&links.join("relative")), Found::Program);
+            assert_eq!(look(&links.join("absolute")), Found::Program);
+
+            // A folder anyone can write to: the program in it, and a link
+            // to that program from a folder that is fine.
+            let shared = fake.dir.path().join("shared");
+            fs::create_dir(&shared).unwrap();
+            let program = shared.join("claude");
+            fs::copy(&fake.agent.program, &program).unwrap();
+            mode(&program, 0o755);
+            symlink(&program, links.join("to-shared")).unwrap();
+            mode(&shared, 0o755);
+            assert_eq!(look(&program), Found::Program);
+            mode(&shared, 0o777);
+            assert_eq!(look(&program), Found::Unguarded);
+            assert_eq!(look(&links.join("to-shared")), Found::Unguarded);
+            // With the sticky bit (like /tmp) only its owner can replace it.
+            mode(&shared, 0o1777);
+            assert_eq!(look(&program), Found::Program);
+            // Writable by a group that doesn't administer the computer.
+            if !ADMIN_GROUPS.contains(&fs::metadata(&shared).unwrap().gid()) {
+                mode(&shared, 0o775);
+                assert_eq!(look(&program), Found::Unguarded);
+            }
+            mode(&shared, 0o755);
+
+            // A file anyone can write to.
+            mode(&program, 0o757);
+            assert_eq!(look(&program), Found::Unguarded);
+            assert_eq!(look(&links.join("to-shared")), Found::Unguarded);
+            mode(&program, 0o755);
+            assert_eq!(look(&links.join("to-shared")), Found::Program);
+
+            // A link that leads nowhere, or back to itself.
+            symlink("missing", links.join("dangling")).unwrap();
+            symlink("loop", links.join("loop")).unwrap();
+            assert_eq!(look(&links.join("dangling")), Found::Nothing);
+            assert_eq!(look(&links.join("loop")), Found::Nothing);
         }
     }
 }
