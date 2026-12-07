@@ -9736,17 +9736,53 @@ fn synced_through_another_branch() {
     assert!(t.synced);
 }
 
+/// A history of its own that merged `main` in: synced, though its own line
+/// never meets `main` (Codex review of PR #53, round 2).
+#[test]
+fn synced_into_a_history_of_its_own() {
+    let l = lineage();
+    l.git(&["checkout", "-q", "--orphan", "feat/own"]);
+    l.git(&["rm", "-rfq", "."]);
+    l.commit("o1", "own.txt");
+    l.git(&[
+        "merge",
+        "-q",
+        "--allow-unrelated-histories",
+        "-m",
+        "merge main",
+        "main",
+    ]);
+    let own = branch_base(&l.repo, "refs/heads/feat/own", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(own.base, "refs/heads/main");
+    assert_eq!(own.fork, l.id("main"));
+    assert!(own.synced);
+}
+
 /// The squash check sees what a branch changed inside a merge, not only in
 /// its own commits (Codex review of PR #53).
 #[test]
 fn a_change_made_in_a_merge_counts() {
     let l = lineage();
-    for name in ["feat/clean", "feat/edited"] {
+    for name in ["feat/clean", "feat/edited", "feat/kept"] {
         l.git(&["checkout", "-q", "-b", name, "main"]);
         l.commit(&format!("{name} 1"), &format!("{}.txt", &name[5..]));
     }
     l.git(&["checkout", "-q", "main"]);
     l.commit("m4", "main.txt");
+    // `feat/kept` merges `main` keeping its own `main.txt` (as when a
+    // conflict is resolved its way): squashing it would undo m4.
+    l.git(&["checkout", "-q", "feat/kept"]);
+    l.git(&[
+        "merge",
+        "-q",
+        "-s",
+        "ours",
+        "-m",
+        "merge main, keep ours",
+        "main",
+    ]);
     // Both merge `main` in; `feat/edited` also adds a file in that merge.
     l.git(&["checkout", "-q", "feat/clean"]);
     l.git(&["merge", "-q", "--no-ff", "-m", "merge main", "main"]);
@@ -9760,10 +9796,12 @@ fn a_change_made_in_a_merge_counts() {
     l.git(&["merge", "-q", "--squash", "feat/clean"]);
     l.git(&["commit", "-q", "-m", "squash feat/clean"]);
     l.git(&["cherry-pick", &l.id("feat/edited^1")]);
+    l.git(&["cherry-pick", &l.id("feat/kept^1")]);
     let merged = merged_branches(&l.repo).unwrap();
     let names: Vec<&str> = merged.iter().map(|m| m.refname.as_str()).collect();
     assert!(names.contains(&"refs/heads/feat/clean"), "{names:?}");
     assert!(!names.contains(&"refs/heads/feat/edited"), "{names:?}");
+    assert!(!names.contains(&"refs/heads/feat/kept"), "{names:?}");
 }
 
 /// A file made executable is a change the trunk must have too (Codex

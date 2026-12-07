@@ -224,8 +224,9 @@ fn fork_from(
 /// merged in, directly or through another branch) rather than by the branch
 /// splitting off there. The branch's own line is its first parents: `n`
 /// steps down that line from the tip leave the commits `fork` doesn't hold,
-/// and land on `fork` only if the branch split off there. Two git calls,
-/// however long the branch.
+/// and land on `fork` only if the branch split off there. They land on
+/// nothing when that line has its own root (a history of its own that
+/// merged the base in). Two git calls, however long the branch.
 fn came_through_a_merge(view: &View, tip: &str, fork: &str) -> Result<bool, String> {
     let out = view
         .git()
@@ -242,7 +243,25 @@ fn came_through_a_merge(view: &View, tip: &str, fork: &str) -> Result<bool, Stri
     let steps: u64 = line
         .parse()
         .map_err(|_| format!("unexpected git rev-list output: {line:?}"))?;
-    Ok(steps > 0 && commit_of(view, &format!("{tip}~{steps}"))? != fork)
+    if steps == 0 {
+        return Ok(false);
+    }
+    let out = view
+        .git()
+        .args([
+            "rev-list",
+            "--first-parent",
+            &format!("--skip={steps}"),
+            "--max-count=1",
+            tip,
+            "--",
+        ])
+        .run()?;
+    let next = output_line(&out);
+    if !next.is_empty() && !is_oid(&next) {
+        return Err(format!("unexpected git rev-list output: {next:?}"));
+    }
+    Ok(next != fork)
 }
 
 /// The branches merged into a trunk, as the module comment says. Trunks
@@ -374,9 +393,12 @@ fn squashed<'a>(
             "--no-abbrev",
             "--no-renames",
             "-z",
-            // A merge's files against its first parent (the branch's own
-            // line): what it brought in, and what it changed itself.
-            "--diff-merges=first-parent",
+            // A merge's files against each parent: against the first (the
+            // branch's own line), what it brought in and changed itself;
+            // against the others, the branch's changes, including a file
+            // it kept its own version of. Git lists the merge once per
+            // parent.
+            "--diff-merges=separate",
             "--stdin",
             "--",
         ])
@@ -550,7 +572,8 @@ fn own_files(commits: &HashMap<String, Logged>, tip: &str, own: u64) -> Option<B
 /// commit, a field "\x01<id> <tree> <parents>", then per file a field
 /// ":<modes> <ids> <status>" and the path. The path is always the field
 /// after one starting with ":", so no path can pass for a commit. Git puts
-/// a newline before a commit's first file.
+/// a newline before a commit's first file. A merge comes once per parent:
+/// its files add up.
 fn parse_log(out: &[u8]) -> Result<HashMap<String, Logged>, String> {
     let bad = |what: &[u8]| {
         format!(
@@ -558,8 +581,8 @@ fn parse_log(out: &[u8]) -> Result<HashMap<String, Logged>, String> {
             String::from_utf8_lossy(&what[..what.len().min(100)])
         )
     };
-    let mut commits = HashMap::new();
-    let mut current: Option<(String, Logged)> = None;
+    let mut commits: HashMap<String, Logged> = HashMap::new();
+    let mut current: Option<String> = None;
     let mut fields = out.split(|b| *b == 0);
     while let Some(field) = fields.next() {
         let field = field.strip_prefix(b"\n").unwrap_or(field);
@@ -581,27 +604,22 @@ fn parse_log(out: &[u8]) -> Result<HashMap<String, Logged>, String> {
             if !parents.iter().all(|p| is_oid(p)) {
                 return Err(bad(field));
             }
-            if let Some((id, logged)) = current.take() {
-                commits.insert(id, logged);
-            }
-            current = Some((
-                id.to_string(),
-                Logged {
-                    tree: tree.to_string(),
-                    parents,
-                    files: Vec::new(),
-                },
-            ));
+            commits.entry(id.to_string()).or_insert_with(|| Logged {
+                tree: tree.to_string(),
+                parents,
+                files: Vec::new(),
+            });
+            current = Some(id.to_string());
         } else if field.starts_with(b":") {
             let path = fields.next().ok_or_else(|| bad(field))?;
-            let (_, logged) = current.as_mut().ok_or_else(|| bad(field))?;
+            let logged = current
+                .as_ref()
+                .and_then(|id| commits.get_mut(id))
+                .ok_or_else(|| bad(field))?;
             logged.files.push(path.to_vec());
         } else {
             return Err(bad(field));
         }
-    }
-    if let Some((id, logged)) = current {
-        commits.insert(id, logged);
     }
     Ok(commits)
 }
@@ -824,6 +842,13 @@ mod tests {
             parse_log(format!("\x01{a}\0").as_bytes()).is_err(),
             "no tree"
         );
+        // A merge once per parent: its files add up.
+        let m = "d".repeat(40);
+        let out =
+            format!("\x01{m} {t} {a} {b}\0\n{meta}\0x.txt\0\x01{m} {t} {a} {b}\0\n{meta}\0y.txt\0");
+        let commits = parse_log(out.as_bytes()).unwrap();
+        assert_eq!(commits[&m].files, [b"x.txt".to_vec(), b"y.txt".to_vec()]);
+        assert_eq!(commits[&m].parents, [a.clone(), b.clone()]);
     }
 
     #[test]
