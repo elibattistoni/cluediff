@@ -319,8 +319,24 @@ pub(crate) fn counts(event: &Event, targets: &WatchTargets) -> bool {
         | EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime)) => false,
         // Without a path the change could be anywhere.
         _ if event.paths.is_empty() => true,
+        _ if cfg!(windows) && folder_touched(event) => false,
         _ => event.paths.iter().any(|path| path_counts(path, targets)),
     }
+}
+
+/// Whether `event` only says that a folder was modified. Windows says so
+/// when an entry in it changes, e.g. a file's access time when ClueDiff
+/// reads it; what really changes in a folder (a file written, added,
+/// removed or renamed) comes as an event of its own. Only the folder's own
+/// entry is looked at, never followed through a symlink.
+fn folder_touched(event: &Event) -> bool {
+    matches!(
+        event.kind,
+        EventKind::Modify(ModifyKind::Any | ModifyKind::Metadata(_))
+    ) && event
+        .paths
+        .iter()
+        .all(|path| std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir()))
 }
 
 /// Whether a change at `path` can change what the page shows.
@@ -673,6 +689,21 @@ mod tests {
         shared.close();
         thread.join().unwrap();
         assert!(told.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_folder_modified_is_only_touched() {
+        let dir = temp_folder("touched");
+        let modified =
+            |path: PathBuf| Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path);
+        assert!(folder_touched(&modified(dir.join("src"))));
+        // A file modified, a folder created, or a path gone: real changes.
+        assert!(!folder_touched(&modified(dir.join("src/file.txt"))));
+        assert!(!folder_touched(
+            &Event::new(EventKind::Create(CreateKind::Folder)).add_path(dir.join("src"))
+        ));
+        assert!(!folder_touched(&modified(dir.join("src/gone"))));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

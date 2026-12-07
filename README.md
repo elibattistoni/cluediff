@@ -831,7 +831,8 @@ Decisions:
     reads: `HEAD`, `index`, `packed-refs`, `refs/`, `reftable/`, `config`, `shallow`,
     `info/exclude` and `worktrees/<id>` (all but its reflogs); not objects (the view
     hard-links them, changing their link count), reflogs or git's `.lock` files (git
-    renames them into place, and the rename counts).
+    renames them into place, and the rename counts). On Windows a folder "modified"
+    doesn't count either: Windows says so when a file in it is read (its access time).
     Tested with real comparisons of watched worktrees: no signal; a commit in one: one.
   - **Symlinks aren't followed**: a link to `/` in a worktree would make inotify add a
     watch for every folder of the disk. **On Linux, at most 20,000 folders** are watched
