@@ -9233,3 +9233,206 @@ fn browse_cost() {
     c.unchanged_file("wide/f9999.txt").unwrap();
     println!("one unchanged file: {} ms", start.elapsed().as_millis());
 }
+
+// --- Line counts ------------------------------------------------------------
+
+/// `git diff --numstat` of two revisions in the repository, by path:
+/// (added, removed), or `None` for a binary file.
+fn numstat(repo: &Path, a: &str, b: &str) -> BTreeMap<String, Option<LineCounts>> {
+    setup_git(repo, &["diff", "--numstat", "--no-renames", a, b])
+        .lines()
+        .map(|line| {
+            let mut fields = line.split('\t');
+            let (added, removed, path) = (
+                fields.next().unwrap(),
+                fields.next().unwrap(),
+                fields.next().unwrap(),
+            );
+            let counts = added.parse().ok().zip(removed.parse().ok());
+            (
+                path.to_string(),
+                counts.map(|(added, removed)| LineCounts { added, removed }),
+            )
+        })
+        .collect()
+}
+
+/// Counts of every file of a comparison, by id.
+fn line_counts(c: &Comparison) -> BTreeMap<String, Option<LineCounts>> {
+    let ids: Vec<String> = c.files.iter().map(ChangedFile::id).collect();
+    let counts = c.line_counts(&ids).unwrap();
+    ids.into_iter().zip(counts).collect()
+}
+
+fn lines(added: u64, removed: u64) -> Option<LineCounts> {
+    Some(LineCounts { added, removed })
+}
+
+#[test]
+fn line_counts_match_git_numstat() {
+    let s = sample();
+    let long: String = (1..=40).map(|i| format!("row {i}\n")).collect();
+    write(&s.repo.join("long.txt"), &long);
+    write(&s.repo.join("empty.txt"), "");
+    write(&s.repo.join("crlf.txt"), "one\r\ntwo\r\nthree\r\n");
+    write(&s.repo.join("tail.txt"), "no newline at the end");
+    write(&s.repo.join("eol.txt"), "x\ny\n");
+    setup_git(&s.repo, &["add", "."]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "more files"]);
+    setup_git(&s.repo, &["checkout", "-q", "-b", "counts"]);
+    let edited = long
+        .replace("row 3\n", "row 3 changed\n")
+        .replace("row 20\n", "");
+    write(&s.repo.join("long.txt"), format!("top\n{edited}bottom\n"));
+    write(&s.repo.join("empty.txt"), "now has\ntwo lines\n");
+    write(&s.repo.join("crlf.txt"), "one\r\nTWO\r\nthree\r\n");
+    write(&s.repo.join("tail.txt"), "no newline at the end, changed");
+    // Only the line endings change: `+2 −2`, whatever `core.autocrlf` says.
+    write(&s.repo.join("eol.txt"), "x\r\ny\r\n");
+    write(&s.repo.join("img.bin"), [0u8, 7, 7, 0]);
+    fs::remove_file(s.repo.join("a.txt")).unwrap();
+    write(&s.repo.join("added.txt"), "x\ny\nz\n");
+    setup_git(&s.repo, &["add", "-A"]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "edits"]);
+
+    let expected = numstat(&s.repo, "main", "counts");
+    assert_eq!(expected.len(), 8, "{expected:?}");
+    let c = compare(&s.repo, &rev("main"), &rev("counts")).unwrap();
+    assert_eq!(line_counts(&c), expected);
+    // Spot checks, so the comparison above can't pass with both sides wrong.
+    assert_eq!(expected["added.txt"], lines(3, 0));
+    assert_eq!(expected["a.txt"], lines(0, 1));
+    assert_eq!(expected["img.bin"], None);
+    assert_eq!(expected["eol.txt"], lines(2, 2));
+}
+
+#[test]
+fn line_counts_of_a_rename_and_a_worktree() {
+    let s = sample();
+    write(
+        &s.agent.join("moved.txt"),
+        "line one\nline 2\nline three\nline four\nline five\nsix\n",
+    );
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let counts = line_counts(&c);
+    // The rename's counts are of its two sides, as `git diff -M --numstat`.
+    assert_eq!(counts["old.txt\0moved.txt"], lines(2, 1));
+    assert_eq!(counts["untracked.txt"], lines(1, 0));
+    assert_eq!(counts["staged.txt"], lines(1, 0));
+    assert_eq!(counts["b.txt"], lines(0, 1));
+    assert_eq!(counts["a.txt"], lines(1, 1));
+}
+
+#[test]
+fn line_counts_refuse_other_ids_and_long_lists() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    assert!(c.line_counts(&["README.md".to_string()]).is_err());
+    assert_eq!(c.line_counts(&[]).unwrap(), vec![]);
+    let many = vec!["a.txt".to_string(); MAX_COUNTED_FILES + 1];
+    assert!(c.line_counts(&many).is_err());
+    assert_eq!(
+        c.line_counts(&["a.txt".to_string()]).unwrap(),
+        vec![lines(1, 1)]
+    );
+}
+
+/// Times `line_counts` after a comparison of `CLUEDIFF_BENCH_A` (default
+/// `HEAD~50`) and `CLUEDIFF_BENCH_B` (default `HEAD`) in the repository
+/// `CLUEDIFF_BENCH_REPO`: the comparison, then the counts of the first 25
+/// files (the page's first call), then of the first 300 (its limit), 25 at a
+/// time.
+/// Run with `CLUEDIFF_BENCH_REPO=<path> cargo test --release --lib --
+/// --ignored --nocapture line_counts_cost`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn line_counts_cost() {
+    let repo = PathBuf::from(
+        std::env::var_os("CLUEDIFF_BENCH_REPO")
+            .expect("CLUEDIFF_BENCH_REPO names a large repository"),
+    );
+    let side =
+        |var: &str, default: &str| rev(&std::env::var(var).unwrap_or_else(|_| default.to_string()));
+    let start = Instant::now();
+    let c = compare(
+        &repo,
+        &side("CLUEDIFF_BENCH_A", "HEAD~50"),
+        &side("CLUEDIFF_BENCH_B", "HEAD"),
+    )
+    .unwrap();
+    println!(
+        "comparison: {} ms, {} changed files",
+        start.elapsed().as_millis(),
+        c.files.len()
+    );
+    let ids: Vec<String> = c.files.iter().map(ChangedFile::id).collect();
+    let all = &ids[..ids.len().min(300)];
+    let mut batches = all.chunks(25);
+    let start = Instant::now();
+    let first = batches.next().expect("a changed file");
+    let counted = c.line_counts(first).unwrap().iter().flatten().count();
+    println!(
+        "first {} files: {} ms ({counted} counted)",
+        first.len(),
+        start.elapsed().as_millis()
+    );
+    for batch in batches {
+        c.line_counts(batch).unwrap();
+    }
+    println!(
+        "{} files in {} calls: {} ms",
+        all.len(),
+        all.chunks(25).count(),
+        start.elapsed().as_millis()
+    );
+}
+
+#[test]
+fn line_counts_skip_text_that_is_not_utf8() {
+    // `x\xff` and `x\xfe` both show as `x\u{FFFD}`: counting the shown text
+    // would call the change `+0 −0`, where git says `+1 −1`.
+    let s = sample();
+    write(&s.repo.join("latin.txt"), b"x\xff\n");
+    setup_git(&s.repo, &["add", "."]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "latin"]);
+    setup_git(&s.repo, &["checkout", "-q", "-b", "latin2"]);
+    write(&s.repo.join("latin.txt"), b"x\xfe\n");
+    write(&s.repo.join("a.txt"), "alpha 2\n");
+    setup_git(&s.repo, &["add", "-A"]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "latin2"]);
+    let c = compare(&s.repo, &rev("main"), &rev("latin2")).unwrap();
+    let counts = line_counts(&c);
+    assert_eq!(counts["latin.txt"], None);
+    assert_eq!(counts["a.txt"], lines(1, 1));
+}
+
+#[test]
+fn numstat_answers_are_read_as_git_gives_them() {
+    assert_eq!(parse_numstat(b""), Ok(lines(0, 0)));
+    assert_eq!(parse_numstat(b"3\t1\ta => b\n"), Ok(lines(3, 1)));
+    // Git takes the file for binary (e.g. a `-diff` attribute): no counts.
+    assert_eq!(parse_numstat(b"-\t-\ta => b\n"), Ok(None));
+    assert!(parse_numstat(b"x\ty\tz\n").is_err());
+}
+
+#[test]
+fn line_counts_fail_when_a_copy_cannot_be_written() {
+    // (`git diff --no-index` also exits with 1 and an empty answer when it
+    // can't read a file; ClueDiff then fails on git's stderr, which a test
+    // can't provoke without breaking git itself.)
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let git_dir = private_git_dir("sha1", tmp.path(), "git").unwrap();
+    let contents = FileContents {
+        old: text("one\n"),
+        new: text("two\n"),
+    };
+    assert_eq!(
+        count_lines(tmp.path(), &git_dir, &contents),
+        Ok(lines(1, 1))
+    );
+    // A folder where a file belongs: the write fails first, so the error
+    // comes from our own write, never from an empty answer.
+    fs::remove_file(tmp.path().join("a")).unwrap();
+    fs::create_dir(tmp.path().join("a")).unwrap();
+    assert!(count_lines(tmp.path(), &git_dir, &contents).is_err());
+}

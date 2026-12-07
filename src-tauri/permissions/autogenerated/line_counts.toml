@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-line-counts"
+description = "Enables the line_counts command without any pre-configured scope."
+commands.allow = ["line_counts"]
+
+[[permission]]
+identifier = "deny-line-counts"
+description = "Denies the line_counts command without any pre-configured scope."
+commands.deny = ["line_counts"]

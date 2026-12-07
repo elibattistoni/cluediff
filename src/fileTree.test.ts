@@ -11,6 +11,7 @@ import {
   findUnchanged,
   finishListing,
   keptToRelist,
+  filesInOrder,
   firstFile,
   folderIdsOf,
   foldersToList,
@@ -288,6 +289,18 @@ describe("closed folders across a Refresh that merges or splits rows", () => {
       ["d:a", true],
       ["d:a/b", false],
       ["f:a/other.txt", null],
+    ]);
+  });
+});
+
+describe("filesInOrder", () => {
+  it("lists folders' files before the files beside them, as the tree shows them", () => {
+    const tree = buildTree([file("a001.txt"), file("a002.txt"), file("z/report.txt"), file("m/n/x.txt")]);
+    expect(filesInOrder(tree).map((f) => f.path)).toEqual([
+      "m/n/x.txt",
+      "z/report.txt",
+      "a001.txt",
+      "a002.txt",
     ]);
   });
 });

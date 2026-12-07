@@ -5,7 +5,7 @@ mod repos;
 use comparisons::{ComparisonId, Comparisons};
 use git::{
     Branch, ChangedFile, Commit, Comparison, FileContent, FileContents, FolderListing,
-    IgnoredCutShort, PerSide, Request, Side, Worktree,
+    IgnoredCutShort, LineCounts, PerSide, Request, Side, Worktree,
 };
 use repos::{PickedRepo, RepoId, Repos};
 use serde::Serialize;
@@ -178,6 +178,20 @@ async fn file_contents(
     request(Request::Preview, move || comparison.file_contents(&file)).await
 }
 
+/// Added and removed lines of the files `files` (ids from `changed_files`'s
+/// list; at most `git::MAX_COUNTED_FILES`) of `comparison`, in the same
+/// order. `null` for a binary or too large file, or one that can't be read.
+/// The page asks for the rows it shows, after the list.
+#[tauri::command]
+async fn line_counts(
+    comparisons: tauri::State<'_, Comparisons<Comparison>>,
+    comparison: ComparisonId,
+    files: Vec<String>,
+) -> Result<Vec<Option<LineCounts>>, String> {
+    let comparison = comparisons.get(&comparison)?;
+    request(Request::Preview, move || comparison.line_counts(&files)).await
+}
+
 /// B's folders `folders` in `comparison` (each by its id, `""` for the
 /// top): their folders and the files the comparison didn't list as
 /// changed, as the comparison saw them. For the Files tab's "All".
@@ -302,6 +316,7 @@ pub fn run() {
             list_worktrees,
             changed_files,
             file_contents,
+            line_counts,
             folder_entries,
             unchanged_file,
             pick_repo,
@@ -348,6 +363,7 @@ mod tests {
                 "allow-list-worktrees",
                 "allow-changed-files",
                 "allow-file-contents",
+                "allow-line-counts",
                 "allow-folder-entries",
                 "allow-unchanged-file",
                 "allow-pick-repo",

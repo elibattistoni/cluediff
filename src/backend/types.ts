@@ -53,6 +53,14 @@ export interface Backend {
    */
   fileContents(comparison: ComparisonId, file: FileId): Promise<FileContents>;
   /**
+   * Lines added and removed by each of the comparison's files `files`
+   * (ids from its list; at most 50 per call, the page asks 25 at a time), in the order asked, as
+   * `git diff --numstat` counts them. `null` for a binary or too large
+   * file, or one that can't be read. Asked after the list is shown: it
+   * takes a git call per file.
+   */
+  lineCounts(comparison: ComparisonId, files: FileId[]): Promise<(LineCounts | null)[]>;
+  /**
    * B's folders `folders` as the comparison saw them (the Files tab's
    * "All"): each folder's folders and the files the comparison didn't list
    * as changed, in the order asked. At most 500 folders per call; a folder
@@ -257,6 +265,11 @@ export type FileContent =
   | { kind: "text"; text: string }
   | { kind: "binary"; size: number }
   | { kind: "tooLarge"; size: number };
+
+export interface LineCounts {
+  added: number;
+  removed: number;
+}
 
 export interface FileContents {
   old: FileContent;

@@ -609,6 +609,13 @@ export function visibleRows(
   return rows;
 }
 
+/** Every changed file in the tree's order (folders first), closed folders included. */
+export function filesInOrder(tree: readonly TreeNode[]): ChangedFile[] {
+  return tree.flatMap((node) =>
+    node.type === "file" ? [node.file] : node.type === "folder" ? filesInOrder(node.children) : [],
+  );
+}
+
 /** The first file in the tree's order, closed folders included; the default selection. */
 export function firstFile(tree: readonly TreeNode[]): ChangedFile | undefined {
   for (const node of tree) {

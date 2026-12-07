@@ -649,6 +649,18 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   clone.", above git's error. Not instead of it: the failure can have another cause (a
   timeout), and only the backend could tell for sure (Codex review of PR #50).
 
+## In code (T181, line counts)
+
+- A changed file's row ends with `+12 −3`: `.line-counts` in `src/App.css`, label font, the
+  numbers in `--added-text` and `--deleted-text` (the diff's green and red, with the
+  contrast those tokens already have). It is at the row's end, like a folder's file count
+  and the "ignored in one side" badge, and never wraps.
+- Screen readers read "12 lines added, 3 removed" (`countsLabel`) instead of the signs,
+  which are hidden from them; the same text is the tooltip.
+- Nothing is shown while a file's counts load, and for a file with none (binary, too large,
+  unreadable, or past the first 300): no placeholder, so rows don't jump. Folder rows have
+  no totals.
+
 ## Not decided here
 
 - Navigation beyond the comparison screen: R0.4.

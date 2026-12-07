@@ -172,6 +172,22 @@ describe("demo backend", () => {
     expect(contents.new).toEqual({ kind: "text", text: "v2.md" });
   });
 
+  it("counts the lines each changed file adds and removes", async () => {
+    const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
+    const agent: Side = { kind: "worktree", path: worktrees[1].path };
+    const { comparison, files } = await backend.changedFiles(DEMO_REPO_ID, main, agent);
+    const ids = files.map((f) => f.id);
+    const counts = await backend.lineCounts(comparison, ids);
+    expect(counts).toHaveLength(ids.length);
+    const added = files.findIndex((f) => f.kind === "added");
+    expect(counts[added]).toEqual(expect.objectContaining({ removed: 0 }));
+    expect(counts[added]!.added).toBeGreaterThan(0);
+    await expect(backend.lineCounts(comparison, [id("nope.txt")])).rejects.toThrow(
+      "not a changed file",
+    );
+    await expect(backend.lineCounts(comparison, Array(51).fill(ids[0]))).rejects.toThrow("at most 50");
+  });
+
   it("compares a branch with a worktree, uncommitted files included", async () => {
     const worktrees = await backend.listWorktrees(DEMO_REPO_ID);
     const agent: Side = { kind: "worktree", path: worktrees[1].path };
