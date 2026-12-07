@@ -621,9 +621,29 @@ fn walked(step: Step, path: &Path) {
     });
 }
 
-/// `e`, with `path` in its message.
+/// `e`, with `path` in its message. Its kind is kept, which callers use to
+/// tell "nothing there" (`NotFound`) from a failure; the system's code is
+/// not. So on Windows, where Rust also calls a share or drive that doesn't
+/// answer `NotFound` (`ERROR_BAD_NETPATH`, `ERROR_BAD_NET_NAME`,
+/// `ERROR_INVALID_DRIVE`, …), only the codes for a missing entry keep that
+/// kind: a share that drops in the middle of a read is an error, never a
+/// missing config or ref.
 fn with_path(path: &Path, e: io::Error) -> io::Error {
-    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+    #[cfg(unix)]
+    let kind = e.kind();
+    #[cfg(windows)]
+    let kind = {
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
+        let missing =
+            |code: i32| [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND].contains(&(code as u32));
+        match e.raw_os_error() {
+            Some(code) if e.kind() == io::ErrorKind::NotFound && !missing(code) => {
+                io::ErrorKind::Other
+            }
+            _ => e.kind(),
+        }
+    };
+    io::Error::new(kind, format!("{}: {e}", path.display()))
 }
 
 /// Git's id for a blob of `len` bytes read from `content`, in object format
