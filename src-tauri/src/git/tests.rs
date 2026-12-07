@@ -6853,7 +6853,16 @@ fn windows_a_metadata_folder_swapped_for_a_junction_after_its_check_is_never_rea
         let result = run();
         view::BEFORE_OPEN.set(None);
         assert!(swapped.get(), "setup: {} was swapped", target.display());
-        assert!(result.is_err(), "{}: {result:?}", target.display());
+        // Refused by the open relative to the folder handle, which met the
+        // junction (`ERROR_STOPPED_ON_SYMLINK`, the same in every language
+        // of Windows), not by a check of the path: the old check by path ran
+        // after the same hook and failed too (Codex review of PR #56).
+        let err = result.expect_err(&target.display().to_string());
+        assert!(
+            err.contains("(os error 1281)"),
+            "{}: {err}",
+            target.display()
+        );
         // Back to the real folder for the next case.
         fs::remove_dir(&target).unwrap();
         fs::rename(target.with_file_name("swapped-away"), &target).unwrap();
