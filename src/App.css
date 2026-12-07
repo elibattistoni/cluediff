@@ -513,6 +513,66 @@
 }
 
 /*
+ * The git graph (T210): an SVG per row, left of the commit, as tall as the
+ * row so the lines of two rows meet. Lines and dots take the lane colours
+ * (`--graph-0` …); classes, not inline styles, for the content security
+ * policy.
+ */
+.graph-cell {
+  flex-shrink: 0;
+  align-self: stretch;
+  overflow: hidden;
+}
+
+.graph-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.graph-line-0 { stroke: var(--graph-0); }
+.graph-line-1 { stroke: var(--graph-1); }
+.graph-line-2 { stroke: var(--graph-2); }
+.graph-line-3 { stroke: var(--graph-3); }
+.graph-line-4 { stroke: var(--graph-4); }
+.graph-line-5 { stroke: var(--graph-5); }
+.graph-line-6 { stroke: var(--graph-6); }
+.graph-line-7 { stroke: var(--graph-7); }
+
+/* The dot: filled, with a ring in the panel's colour so lines don't touch it. */
+.graph-dot {
+  stroke: var(--panel);
+  stroke-width: 1.5;
+}
+
+.graph-dot-0 { fill: var(--graph-0); }
+.graph-dot-1 { fill: var(--graph-1); }
+.graph-dot-2 { fill: var(--graph-2); }
+.graph-dot-3 { fill: var(--graph-3); }
+.graph-dot-4 { fill: var(--graph-4); }
+.graph-dot-5 { fill: var(--graph-5); }
+.graph-dot-6 { fill: var(--graph-6); }
+.graph-dot-7 { fill: var(--graph-7); }
+
+/* A merge: a ring in the lane's colour. */
+.graph-dot.merge { fill: var(--panel); stroke-width: 2; }
+.graph-dot-0.merge { stroke: var(--graph-0); }
+.graph-dot-1.merge { stroke: var(--graph-1); }
+.graph-dot-2.merge { stroke: var(--graph-2); }
+.graph-dot-3.merge { stroke: var(--graph-3); }
+.graph-dot-4.merge { stroke: var(--graph-4); }
+.graph-dot-5.merge { stroke: var(--graph-5); }
+.graph-dot-6.merge { stroke: var(--graph-6); }
+.graph-dot-7.merge { stroke: var(--graph-7); }
+
+/* A commit listed after its parent: can't happen in --topo-order; marked if it ever does. */
+.graph-dot.odd {
+  stroke: var(--error);
+  stroke-width: 2;
+}
+
+/*
  * Under the History header (T191): where the branch split off, its base in
  * a small dropdown to change it by hand, and how many commits are only on
  * it; or a merged branch's note. One line.

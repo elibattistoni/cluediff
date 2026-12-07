@@ -1,12 +1,12 @@
 import type { GraphRow } from "./lanes";
 
-/** The width of one lane, in px. */
-export const LANE_WIDTH = 14;
-/** How many lane colours the stylesheet has (proto.css: `.graph-line-0` …). */
+/** The width of one lane, in px (Elisa's choice, 7 Dec 2026). */
+export const LANE_WIDTH = 12;
+/** How many lane colours there are (`--graph-0` … in tokens.css, `.graph-line-0` … in App.css). */
 export const LANE_COLORS = 8;
 
-/** The radius of the corner where a line bends into another lane. */
-const BEND = 7;
+/** The radius of the corner where a line bends into another lane: half a lane. */
+const BEND = LANE_WIDTH / 2;
 
 /**
  * The graph of one row: an SVG as tall as the row, with the lines that
