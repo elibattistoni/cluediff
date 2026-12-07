@@ -689,6 +689,28 @@ Elisa's choices of 6 Dec 2026 (Notion T191):
 - **"merged" tag** (`Tag`) on merged branches in the A/B dropdowns and the History
   picker, and on a worktree whose branch is merged.
 
+## In code (T210, git graph)
+
+Elisa's choices of 7 Dec 2026 (Notion T210):
+
+- **Where:** left of each History row's two lines, inside the row (`GraphCell`,
+  `src/graph/GraphCell.tsx`): one SVG per row, 48 px tall, so the lines of two rows meet
+  at the row's edge. Lanes are 12 px; the column is as wide as the widest row laid out so
+  far, 1 to 6 lanes (12 to 72 px), then the row's usual 8 px gap.
+- **Colours:** the branch shown (its first-parent line) in `--graph-0` = accent; every
+  other line in `--graph-1` = muted. No lane takes the diff's green and red or the A/B
+  colours. Both reach 3 : 1 on the panel, a hovered and a selected row, in both themes
+  (`tokens.test.ts`).
+- **Marks:** lines 2 px, round ends. A commit is a 4 px dot with a 1.5 px ring in the
+  panel's colour; a merge is a ring (3.5 px, 2 px stroke) in its line's colour. A line cut
+  after 40 rows ends with a small arrowhead pointing down; the commit it led to has a short
+  stub with an arrowhead pointing up (gitk does the same).
+- **Classes only** (`.graph-line-0`, `.graph-dot-1.merge`, … in `App.css`), no inline
+  styles: the content security policy allows them.
+- **Screen readers:** the SVG is `aria-hidden`; the row's tooltip adds "Merge of 2
+  parents" for a merge. T191's accent bar (only on this branch) and dashed fork line stay
+  as they were, on the row's edge and top.
+
 ## Not decided here
 
 - Navigation beyond the comparison screen: R0.4.

@@ -403,9 +403,10 @@ fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
 /// leaving out the `skip` newest (at most [`MAX_COMMIT_SKIP`]). In
 /// `--topo-order`, for the History graph (T210): a commit always comes
 /// before its parents, even with wrong clocks, and a branch's commits stay
-/// together. Without git's commit-graph file that walks the whole history
-/// for each page (about 400 ms at 83,000 commits, see docs/git-graph.md);
-/// ClueDiff never writes that file. To page
+/// together. The view turns off git's commit-graph file (`commitGraph =
+/// false`), so that walks the whole history for each page: about 400 ms at
+/// 83,000 commits (docs/git-graph.md; accepted for now, T211 would walk
+/// once per tip). To page
 /// through a branch's history while it may grow, pass the first page's
 /// newest commit id as `rev`. That works only for a `rev` naming one commit
 /// (a branch, tag or commit), not for a range like `a..b` or `HEAD^!`.

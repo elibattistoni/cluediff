@@ -4,8 +4,9 @@ How ClueDiff will draw the git graph next to the History list (T210, R0.5). This
 compares two existing libraries with a lane layout of our own, with measurements from a
 prototype (`prototypes/git-graph/`).
 
-**Decided on 6 Dec 2026 (Elisa): our own lane layout.** T210 builds the graph from
-`prototypes/git-graph/src/lanes.ts` and `GraphCell.tsx`.
+**Decided on 6 Dec 2026 (Elisa): our own lane layout.** T210 built the graph into the
+History tab: the layout and the cell are now `src/graph/lanes.ts` and `GraphCell.tsx`
+(the prototype imports them from there). What T210 decided is under "Decided in T210".
 
 **Why:** both libraries are whole components that draw
 every commit they are given, so neither fits the History list (only the rows in view, 200
@@ -206,6 +207,11 @@ whole history for every page: 3 to 5 ms per 1,000 commits (295 ms at 100,000 gen
 commits, 400 ms at git/git's 83,187), so 30 to 50 ms a page at 10,000 commits. ClueDiff is
 read-only and must not write that file itself.
 
+**In the app the file is never used** (found in T210): the private view ClueDiff runs git
+in sets `commitGraph = false` (`src-tauri/src/git/view.rs`), since the repository controls
+that file and it can claim other parents for a commit. So the "without" rows above are what
+the app gets in every repository, and the "with" rows don't apply.
+
 ## Why not a library
 
 1. **They don't fit the list.** Both draw every commit they hold. The History list draws
@@ -225,7 +231,7 @@ and their tests. The prototype already has them, with 16 tests.
 
 ## How our own layout works
 
-`prototypes/git-graph/src/lanes.ts`, in short:
+`src/graph/lanes.ts`, in short:
 
 - It reads the commits in list order and keeps one fact between rows: **which commit each
   lane is waiting for**. So it lays out page after page as they load, each row once, and a
@@ -244,31 +250,36 @@ and their tests. The prototype already has them, with 16 tests.
 - Each row is a few numbers (`lane, colour` pairs), so `GraphCell.tsx` draws it as one
   SVG, with one path per colour and no inline styles.
 
-## Open points for T210
+## Decided in T210
 
-Not decided here; the numbers above are there to decide them.
+Elisa's choices of 7 Dec 2026 (Notion T210):
 
-- **Commit order in the backend.** `list_commits` needs `--topo-order` or `--date-order`.
-  `--topo-order` keeps a branch's commits together and needs half the cuts on git/git
-  (14,614 against 28,417), but the list is then no longer in date order. `--date-order`
-  keeps the dates in order.
-- **Large repositories without a commit-graph file:** about 400 ms a page at 83,000
-  commits. Options: accept it, load larger pages, or let the backend walk the history once
-  and keep the order while the repository is open.
-- **The lane limit and the cut:** which defaults (the prototype offers 4 to 12 lanes and
-  20 to 100 rows), and whether the graph column has a fixed width.
-- **One branch or all branches.** The list shows the history of one branch. The layout
-  also takes several branch tips (tested); the backend would list them together.
-- **`VirtualList`** gives `renderRow` the item, not its index: the layout looks the row
-  up by commit id (`rowOf`).
+- **Commit order:** `list_commits` asks git for `--topo-order`: a branch's commits stay
+  together, and git/git needs half the cuts of `--date-order` (14,614 against 28,417). A
+  Rust test builds a history with a wrong clock and checks that no commit comes after its
+  parent, on one page or many.
+- **Cost on large repositories:** accepted for now. Since the app never uses the
+  commit-graph file (see "Commit order, and what it costs in git"), each page walks the
+  whole history: about 50 ms at 12,000 commits, 400 ms at 83,000, about 6 s (estimated) at
+  1.3 million. Walking once per branch tip and serving pages from memory is the follow-up
+  task T211.
+- **Limits:** at most 6 lanes of 12 px (72 px), lines longer than 40 rows cut with arrows
+  (`GRAPH_OPTIONS` in `src/history.ts`). The column is as wide as the widest row laid out
+  so far, so a history without branches takes one lane; it only grows as pages load.
+- **One branch:** the branch picked in History; the layout can take several tips, but
+  listing all branches together is left for later.
+- **Colours:** the branch shown in accent, every other line muted (`--graph-0`,
+  `--graph-1`), so no line takes a colour that means something else in ClueDiff (added,
+  deleted, side A or B). See docs/design.md, "In code (T210, git graph)".
+
+Still open:
+
 - **Memory:** 0.4 kB a commit (36 MB at 83,000 commits). Enough for now; the pairs could
   go into one typed array if it ever matters.
-- **Look:** the lane colours in `proto.css` are a draft from the tokens' hues; the dot,
-  the merge ring and the cut marks need a design pass, and so do hover, branch labels and
-  what screen readers hear.
-- **Shallow clones:** a commit where the clone cut the history ends its lane (tested); how
-  to show it is open.
-- **WebKit:** measure the scrolling in the Mac app.
+- **Shallow clones:** a commit where the clone cut the history ends its lane (tested); it
+  has no mark of its own yet.
+- **WebKit:** the scrolling in the Mac app is not measured yet (see "Measurements").
+- **Branch labels** on the graph (tips, tags): not part of T210.
 
 ## Running the prototype
 
