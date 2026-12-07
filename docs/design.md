@@ -700,6 +700,34 @@ Elisa's choices of 6 Dec 2026 (Notion T191):
 - **"merged" tag** (`Tag`) on merged branches in the A/B dropdowns and the History
   picker, and on a worktree whose branch is merged.
 
+## In code (T210, git graph)
+
+Elisa's choices of 7 Dec 2026 (Notion T210):
+
+- **Where:** left of each History row's two lines, inside the row (`GraphCell`,
+  `src/graph/GraphCell.tsx`): one SVG per row, 48 px tall, so the lines of two rows meet
+  at the row's edge. Lanes are 12 px; the column is as wide as the widest row laid out so
+  far, 1 to 6 lanes (12 to 72 px), then the row's usual 8 px gap.
+- **Colours:** the branch shown (its first-parent line) in `--graph-0` = accent; the other
+  lines take `--graph-1` to `--graph-4` in turn, a soft palette of the graph's own, used
+  nowhere else: teal, violet, amber, rose (light `#167f86`, `#8352c4`, `#9a6200`,
+  `#bf4677`; dark `#5fc4c4`, `#b39cf0`, `#d9a95c`, `#ee8db0`). No line takes the diff's
+  green and red or the A/B colours. Each reaches 3 : 1 (4 : 1 or more in fact) on the
+  panel, a hovered and a selected row, in both themes (`tokens.test.ts`). Elisa first
+  tried accent and muted grey only, and chose this palette after seeing it.
+- **Marks:** lines 2 px, round ends. A commit is a 4 px dot with a 1.5 px ring in the
+  panel's colour; a merge (two parents or more, even where a shallow clone cut its lines)
+  is a ring (3.5 px, 2 px stroke) in its line's colour. A line cut
+  after 40 rows ends with a small arrowhead pointing down; the commit it led to has a short
+  stub with an arrowhead pointing up, in the cut line's colour (gitk does the same). When a
+  line also comes down into that dot, the stub sits beside it: on its right, or on its left
+  in the column's last lane.
+- **Classes only** (`.graph-line-0`, `.graph-dot-1.merge`, … in `App.css`), no inline
+  styles: the content security policy allows them.
+- **Screen readers:** the SVG is `aria-hidden`; the row's tooltip adds "Merge of 2
+  parents" for a merge. T191's accent bar (only on this branch) and dashed fork line stay
+  as they were, on the row's edge and top.
+
 ## Not decided here
 
 - Navigation beyond the comparison screen: R0.4.

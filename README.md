@@ -49,7 +49,7 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | Command | What it does |
 | --- | --- |
 | `npm run tauri dev` | Desktop app with hot reload, real git. |
-| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. `main` has 5,000 generated older commits, to try the History tab's scrolling. |
+| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. `main` has 5,000 generated older commits, with topic branches merged back, to try the History tab's scrolling and git graph. |
 | `npm run tauri build` | Builds the macOS app and disk image (see "Build the macOS app"). |
 
 In the app: **Open repository…** picks a folder (any worktree of the repository). A
@@ -257,7 +257,8 @@ src/                  React + TypeScript UI (Vite)
   scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
   lineCounts.ts       "+/−" counts per changed file: asks for them after the list (and the demo's line diff)
   fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
-  HistoryPanel.tsx    History tab: its branch picker, where the branch split off, the commit list, 200 commits a page
+  HistoryPanel.tsx    History tab: its branch picker, where the branch split off, the commit list with its git graph, 200 commits a page
+  graph/              Git graph of the History tab: the lane layout (no React; tested) and one row's SVG, see docs/git-graph.md
   history.ts          History tab: what a commit compares, picker options, pages, dates, merged notes (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, VirtualList…), see docs/design.md
@@ -284,7 +285,7 @@ src-tauri/            Tauri 2 app (Rust)
   build.rs            Allow-list of app commands
   capabilities/       What the window may call
 site/                 The product page (cluediff.com), see docs/site.md
-prototypes/git-graph/ The git graph prototype (T200), not part of the app, see docs/git-graph.md
+prototypes/git-graph/ The git graph prototype (T200) and its benchmarks, on the app's src/graph, see docs/git-graph.md
 ```
 
 Decisions:
@@ -845,14 +846,19 @@ specified in [docs/design.md](docs/design.md). New UI follows it.
 The product page (cluediff.com) lives in `site/`. How to run, build and deploy it, and its
 design decisions, are in [docs/site.md](docs/site.md).
 
-The git graph of the History tab (R0.5) will be drawn by a lane layout of our own, not a
-library: the comparison, its measurements and the open points for building it are in
-[docs/git-graph.md](docs/git-graph.md); the prototype is in `prototypes/git-graph/`.
+The git graph of the History tab (R0.5, T210) is drawn by a lane layout of our own, not a
+library (`src/graph/`): why, the measurements and the choices made (commit order, lane
+limit, colours) are in [docs/git-graph.md](docs/git-graph.md); its look is in
+docs/design.md. The prototype and its benchmarks are in `prototypes/git-graph/`.
 
 ## Known limits
 
 The git core is a prototype:
 
+- The History tab lists commits in `--topo-order` (the git graph needs it), and the app
+  never uses git's commit-graph file, so each page of 200 walks the whole history: about
+  50 ms at 12,000 commits, 400 ms at 83,000, several seconds at a million (T211 would walk
+  once per branch tip).
 - Each comparison reads and hashes every file of a worktree side, where `git status`
   trusts the times its index records (which an agent can fake): about 2.7 s for
   `rust-lang/rust` on an M3 (see "Speed on a large repository").

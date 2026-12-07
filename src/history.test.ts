@@ -11,6 +11,7 @@ import {
   commitSides,
   forkWords,
   fullDate,
+  graphLanes,
   historyRevs,
   isBranchRev,
   isTrunk,
@@ -19,6 +20,7 @@ import {
   readBases,
   withBase,
   keepsLaterPages,
+  mergeText,
   nextPage,
   shownOption,
   tailMatches,
@@ -266,11 +268,18 @@ describe("samePage", () => {
     expect(samePage(page, [commit("b"), commit("a")])).toBe(false);
     expect(samePage(page, [commit("c"), commit("a"), commit("b")])).toBe(false);
   });
+
+  it("is another page when a shallow clone's cut moved, at the end of the first page", () => {
+    // Codex review of PR #54: the same ids, but "b" is no longer where the clone was cut.
+    const cut = [commit("a"), { ...commit("b"), shallow: true }];
+    expect(samePage(cut, [commit("a"), commit("b")])).toBe(false);
+    expect(samePage(cut, [commit("a"), { ...commit("b"), shallow: true }])).toBe(true);
+  });
 });
 
 describe("keepsLaterPages", () => {
   const first = [commit("a"), commit("b")];
-  const kept = { repo: "repo-1", rev: "refs/heads/main", base: first };
+  const kept = { repo: "repo-1", rev: "refs/heads/main", base: first, pages: { commits: [...first, commit("c")] } };
 
   it("keeps them for the same repository, branch and first page", () => {
     expect(keepsLaterPages(kept, "repo-1", "refs/heads/main", first)).toBe(true);
@@ -285,6 +294,14 @@ describe("keepsLaterPages", () => {
 
   it("drops them when the first page changed", () => {
     expect(keepsLaterPages(kept, "repo-1", "refs/heads/main", [commit("n"), commit("a")])).toBe(false);
+  });
+
+  it("drops them on a Refresh when a kept commit is where a shallow clone was cut", () => {
+    // Codex review of PR #54, round 2: a cut inside the later pages can move unseen.
+    const cut = { ...kept, pages: { commits: [...first, { ...commit("c"), shallow: true }] } };
+    expect(keepsLaterPages(cut, "repo-1", "refs/heads/main", [commit("a"), commit("b")])).toBe(false);
+    // Until a Refresh, nothing changes.
+    expect(keepsLaterPages(cut, "repo-1", "refs/heads/main", first)).toBe(true);
   });
 });
 
@@ -309,6 +326,27 @@ describe("tailRequest and tailMatches", () => {
     expect(tailMatches(pages(["a", "b", "c"], false), [commit("c"), commit("d")])).toBe(false);
     // Rewritten: another commit at that place.
     expect(tailMatches(pages(["a", "b", "c"], true), [commit("x"), commit("y")])).toBe(false);
+  });
+
+  it("refuses a list whose last kept commit is no longer where a shallow clone was cut", () => {
+    // Codex review of PR #54: a full kept page ending at the cut ("more" is true), fetched deeper.
+    const kept = pages(["a", "b", "c"], true);
+    kept.commits[2] = { ...kept.commits[2], shallow: true };
+    expect(tailMatches(kept, [commit("c"), commit("d")])).toBe(false);
+    expect(tailMatches(kept, [{ ...commit("c"), shallow: true }])).toBe(true);
+  });
+});
+
+describe("git graph", () => {
+  it("is as wide as the widest row, from 1 to 6 lanes", () => {
+    expect([0, 1, 4, 6, 7, 30].map(graphLanes)).toEqual([1, 1, 4, 6, 6, 6]);
+  });
+
+  it("names a merge in the tooltip", () => {
+    expect(mergeText(commit("c", ["a"]))).toBeNull();
+    expect(mergeText(commit("c"))).toBeNull();
+    expect(mergeText(commit("m", ["a", "b"]))).toBe("Merge of 2 parents");
+    expect(mergeText(commit("o", ["a", "b", "c"]))).toBe("Merge of 3 parents");
   });
 });
 

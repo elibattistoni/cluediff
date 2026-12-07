@@ -9,7 +9,7 @@
  * lanes of a row (`cutAfter` and `maxLanes` in src/lanes.ts).
  */
 import { readFileSync } from "node:fs";
-import { LaneLayout } from "../src/lanes.ts";
+import { LaneLayout } from "../../../src/graph/lanes.ts";
 
 const PAGE = 200;
 const RUNS = 5;

@@ -1,5 +1,6 @@
 import type { Branch, BranchBase, Commit, MergedBranch, Side, Worktree } from "./backend";
 import { type SideOption, sideKey, visibleText } from "./compare";
+import type { LaneOptions } from "./graph/lanes";
 
 /**
  * Helpers for the History tab: which commits to list, what a commit
@@ -12,6 +13,30 @@ export const HISTORY_PAGE = 200;
 
 /** One row of the History tab, in px: two lines (Elisa's choice). */
 export const COMMIT_ROW_HEIGHT = 48;
+
+/** The git graph's most lanes (Elisa's choice, 7 Dec 2026): 6 × 12 px = 72 px at most. */
+export const GRAPH_MAX_LANES = 6;
+
+/**
+ * The git graph's limits (Elisa's choice, 7 Dec 2026): at most
+ * `GRAPH_MAX_LANES` lanes, and a line that passes 40 rows without reaching
+ * its commit is cut with an arrow. See docs/git-graph.md.
+ */
+export const GRAPH_OPTIONS: LaneOptions = { maxLanes: GRAPH_MAX_LANES, cutAfter: 40 };
+
+/**
+ * The graph column's width, in lanes: as wide as the widest row laid out
+ * so far (a history without branches takes one lane), at most
+ * `GRAPH_MAX_LANES`; a merge of more parents than that is cut at the edge.
+ */
+export function graphLanes(widest: number): number {
+  return Math.min(Math.max(widest, 1), GRAPH_MAX_LANES);
+}
+
+/** The tooltip's line for a merge, which the graph shows as a ring: "Merge of 2 parents". */
+export function mergeText(commit: Commit): string | null {
+  return commit.parents.length > 1 ? `Merge of ${commit.parents.length} parents` : null;
+}
 
 /**
  * What a commit compares (Elisa's choice): A = its first parent (also for a
@@ -270,10 +295,12 @@ export function addPage(pages: CommitPages, page: Commit[]): CommitPages {
 
 /**
  * Whether two first pages list the same commits, in the same order: after a
- * Refresh that found nothing new, the later pages still follow and stay.
+ * Refresh that found nothing new, the later pages still follow and stay. A
+ * commit whose `shallow` mark changed (a shallow clone fetched deeper) makes
+ * it another page (Codex review of PR #54).
  */
 export function samePage(a: readonly Commit[], b: readonly Commit[]): boolean {
-  return a.length === b.length && a.every((c, i) => c.id === b[i].id);
+  return a.length === b.length && a.every((c, i) => c.id === b[i].id && c.shallow === b[i].shallow);
 }
 
 /** Later pages, with what they were listed for. */
@@ -282,6 +309,8 @@ export interface KeptPages {
   rev: string;
   /** The first page they follow, as it was loaded. */
   base: readonly Commit[];
+  /** The whole list, the first page included. */
+  pages: { commits: readonly Commit[] };
 }
 
 /**
@@ -289,10 +318,16 @@ export interface KeptPages {
  * same repository and branch, and the same first page (a Refresh that found
  * nothing new). After a Refresh, `tailMatches` then confirms what comes
  * after did not change either.
+ *
+ * A Refresh drops them when the list holds a commit where a shallow clone
+ * cut the history: fetching deeper can add lines anywhere below such a cut,
+ * which neither check sees (Codex review of PR #54, round 2). Only there can
+ * the cut move, so other lists keep their pages.
  */
 export function keepsLaterPages(kept: KeptPages, repo: string, rev: string, firstPage: readonly Commit[]): boolean {
   if (kept.repo !== repo || kept.rev !== rev) return false;
-  return kept.base === firstPage || samePage(kept.base, firstPage);
+  if (kept.base === firstPage) return true;
+  return samePage(kept.base, firstPage) && !kept.pages.commits.some((c) => c.shallow);
 }
 
 /**
@@ -306,14 +341,15 @@ export function tailRequest(pages: CommitPages): { rev: string; skip: number; li
 
 /**
  * Whether git's answer to `tailRequest` shows the loaded list still ends
- * the same way: the last loaded commit is where it was, and nothing follows
- * a list that had ended. A shallow clone cut shorter or fetched deeper, or a
- * rewritten history, fails it (Codex review of PR #50, rounds 1 and 2).
+ * the same way: the last loaded commit is where it was, with the same
+ * `shallow` mark, and nothing follows a list that had ended. A shallow
+ * clone cut shorter or fetched deeper, or a rewritten history, fails it
+ * (Codex review of PR #50, rounds 1 and 2; the mark: PR #54).
  */
 export function tailMatches(pages: CommitPages, tail: readonly Commit[]): boolean {
   const last = pages.commits[pages.commits.length - 1] as Commit | undefined;
   if (!last) return tail.length === 0;
-  return tail[0]?.id === last.id && (pages.more || tail.length === 1);
+  return tail[0]?.id === last.id && tail[0].shallow === last.shallow && (pages.more || tail.length === 1);
 }
 
 const MINUTE = 60_000;

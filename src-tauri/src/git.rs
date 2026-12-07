@@ -400,7 +400,13 @@ fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
 }
 
 /// Commits reachable from `rev`, newest first: at most `limit`, after
-/// leaving out the `skip` newest (at most [`MAX_COMMIT_SKIP`]). To page
+/// leaving out the `skip` newest (at most [`MAX_COMMIT_SKIP`]). In
+/// `--topo-order`, for the History graph (T210): a commit always comes
+/// before its parents, even with wrong clocks, and a branch's commits stay
+/// together. The view turns off git's commit-graph file (`commitGraph =
+/// false`), so that walks the whole history for each page: about 400 ms at
+/// 83,000 commits (docs/git-graph.md; accepted for now, T211 would walk
+/// once per tip). To page
 /// through a branch's history while it may grow, pass the first page's
 /// newest commit id as `rev`. That works only for a `rev` naming one commit
 /// (a branch, tag or commit), not for a range like `a..b` or `HEAD^!`.
@@ -424,6 +430,7 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
         .args([
             "log",
             "--no-show-signature",
+            "--topo-order",
             "-z",
             &format!("--skip={skip}"),
             &format!("--max-count={limit}"),

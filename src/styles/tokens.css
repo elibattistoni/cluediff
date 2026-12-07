@@ -54,6 +54,17 @@
   --syntax-type: #8f4200;
   --syntax-comment: #555b6e;
 
+  /*
+   * Git graph lines (T210, Elisa's choice of 7 Dec 2026): the branch shown
+   * in accent; the other lines cycle through four soft hues of the graph's
+   * own, used nowhere else, so none reads as added, deleted, side A or B.
+   */
+  --graph-0: var(--accent);
+  --graph-1: #167f86;
+  --graph-2: #8352c4;
+  --graph-3: #9a6200;
+  --graph-4: #bf4677;
+
   /* Shadow of floating things (menus, popovers) */
   --shadow-float: 0 1px 2px rgb(0 0 0 / 0.06), 0 16px 40px rgb(0 0 0 / 0.12);
 
@@ -138,6 +149,11 @@
     --syntax-function: #8fb0ff;
     --syntax-type: #ffb38a;
     --syntax-comment: #9aa1b5;
+
+    --graph-1: #5fc4c4;
+    --graph-2: #b39cf0;
+    --graph-3: #d9a95c;
+    --graph-4: #ee8db0;
 
     --shadow-float: 0 1px 2px rgb(0 0 0 / 0.4), 0 16px 40px rgb(0 0 0 / 0.5);
 

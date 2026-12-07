@@ -327,6 +327,55 @@ fn commits_name_their_parents_and_page() {
     assert_eq!(paged, all);
 }
 
+/// A commit always comes before its parents, even when a clock was wrong:
+/// by date alone, `P` (reached through `Q` too) would come before its child
+/// `X`, which is dated before it. The pages follow the same order.
+#[test]
+fn commits_come_before_their_parents_with_wrong_clocks() {
+    let s = sample();
+    let commit = |message: &str, date: &str| {
+        let env = [("GIT_AUTHOR_DATE", date), ("GIT_COMMITTER_DATE", date)];
+        setup_git_env(
+            &s.repo,
+            &["commit", "-q", "--allow-empty", "-m", message],
+            &env,
+        );
+        setup_git(&s.repo, &["rev-parse", "HEAD"])
+    };
+    setup_git(&s.repo, &["checkout", "-q", "-b", "clocks", "main"]);
+    let p = commit("P", "2020-06-01T00:00:00Z");
+    let x = commit("X", "2020-02-01T00:00:00Z");
+    setup_git(&s.repo, &["checkout", "-q", "--detach", &p]);
+    let q = commit("Q", "2020-07-01T00:00:00Z");
+    let env = [
+        ("GIT_AUTHOR_DATE", "2020-08-01T00:00:00Z"),
+        ("GIT_COMMITTER_DATE", "2020-08-01T00:00:00Z"),
+    ];
+    setup_git_env(
+        &s.repo,
+        &["merge", "-q", "--no-ff", "-m", "merge X", &x],
+        &env,
+    );
+    let tip = setup_git(&s.repo, &["rev-parse", "HEAD"]);
+    setup_git(&s.repo, &["checkout", "-q", "main"]);
+
+    let commits = list_commits(&s.repo, &tip, 0, 10).unwrap();
+    let ids: Vec<&str> = commits.iter().map(|c| c.id.as_str()).collect();
+    let at = |id: &str| ids.iter().position(|c| *c == id).unwrap();
+    for (i, c) in commits.iter().enumerate() {
+        for parent in &c.parents {
+            assert!(at(parent) > i, "{} listed after its parent", c.summary);
+        }
+    }
+    assert!(at(&x) < at(&p) && at(&q) < at(&p));
+
+    let paged: Vec<String> = (0..ids.len() as u32 + 1)
+        .flat_map(|skip| list_commits(&s.repo, &tip, skip, 1).unwrap())
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(paged, ids);
+}
+
 /// In a shallow clone, git hides the parents of a commit where the history
 /// was cut: the listing still names them, from the commit itself, and marks
 /// the commit `shallow`. A real first commit at the clone's depth has no
