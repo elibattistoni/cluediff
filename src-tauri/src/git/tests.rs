@@ -10005,6 +10005,10 @@ fn watch_targets_are_the_worktree_sides_and_the_git_folder() {
     // Branches only: the git folder, for moved refs.
     let revs = watch_targets(&s.repo, &[rev("main"), rev("feature")]).unwrap();
     assert!(revs.worktrees.is_empty());
+    // No sides yet (no commit, so no `main`): the git folder alone.
+    let none = watch_targets(&s.repo, &[]).unwrap();
+    assert!(none.worktrees.is_empty());
+    assert_eq!(none.common, common);
 }
 
 #[test]

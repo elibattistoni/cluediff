@@ -97,6 +97,7 @@ import {
   type AutoEvent,
   type Held,
   POLL_MS,
+  type Unsettled,
   type Viewed,
   nextAuto,
   staleNote,
@@ -423,7 +424,9 @@ function App() {
   // What the viewer shows for the current choice: on screen (`settled`
   // false, a reloading file counts with its last content), or loaded for
   // the latest comparison (`settled`).
-  const viewedNow = (settled: boolean): Viewed<ChangedFile, UnchangedNode> | "loading" | "error" | null => {
+  const viewedNow = (settled: boolean): Viewed<ChangedFile, UnchangedNode> | Unsettled | null => {
+    // The list couldn't be compared again: the held file is all there is.
+    if (settled && files.status === "error") return "failed";
     if (settled && (files.status !== "ok" || files.reloading)) return "loading";
     const notReady = (state: AsyncState<unknown>) =>
       state.status === "error" ? "error" : state.status !== "ok" || (settled && state.reloading) ? "loading" : null;
@@ -437,8 +440,9 @@ function App() {
     if (contents.status !== "ok" || (settled && contents.reloading)) return notReady(contents);
     return { kind: "diff", key: `f:${selected.id}`, file: selected, contents: contents.data };
   };
-  // A held file belongs to the sides and the file chosen when it was held.
-  const choice = [sides, chosenFile ?? ""].join("\0");
+  // A held file belongs to the sides, the file and the files shown when it
+  // was held ("All" or "Changed").
+  const choice = [sides, chosenFile ?? "", allFiles].join("\0");
   const heldNow = held && held.choice === choice ? held : null;
   const stale = heldNow ? staleness(heldNow.viewed, viewedNow(true)) : null;
   const note = stale ? staleNote(stale) : null;
@@ -460,8 +464,10 @@ function App() {
     setAutoRefresh((n) => n + 1);
   }, []);
   // An automatic refresh is done once the lists have loaded (at once when
-  // there is nothing to load).
-  const listsBusy = [repoInfo, files].some((s) => s.status === "loading" || (s.status === "ok" && s.reloading));
+  // there is nothing to load). History's first page is a quick `git log`.
+  const listsBusy = [repoInfo, mergedInfo, files].some(
+    (s) => s.status === "loading" || (s.status === "ok" && s.reloading),
+  );
   useEffect(() => {
     if (!listsBusy) autoStep("done");
   }, [listsBusy, autoRefresh, autoStep]);
@@ -473,17 +479,20 @@ function App() {
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [autoStep]);
-  // The sides as they are compared, as one key: a refresh builds new side
-  // objects, which mustn't start another watch.
-  const watchKey = a && b ? JSON.stringify([a, b]) : null;
+  // The sides there are, as one key: a refresh builds new side objects,
+  // which mustn't start another watch. The git folder is watched even
+  // without sides (a repository with no commit yet has no `main` for A).
+  const watchKey = JSON.stringify([a, b].filter((side) => side !== undefined));
   useEffect(() => {
-    if (!repo || watchKey === null) return;
+    if (!repo) return;
     const watched = JSON.parse(watchKey) as NonNullable<typeof a>[];
     let live = true;
     let stop: (() => void) | undefined;
     setWatchProblem(null);
     backend
       .watch(repo, watched, (signal) => {
+        // A watch this page has let go of says nothing.
+        if (!live) return;
         if (signal.kind === "trouble") setWatchProblem(signal.error);
         autoStep("signal");
       })

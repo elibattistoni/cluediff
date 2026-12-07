@@ -70,25 +70,29 @@ export interface Held<D, U> {
 }
 
 /**
+ * What the viewer can't show yet: still `loading`; the file can't be read
+ * (`error`); the list couldn't be compared again (`failed`).
+ */
+export type Unsettled = "loading" | "error" | "failed";
+
+/**
  * How what the viewer would show now compares with what it holds:
  * - `waiting`: still loading; keep holding, without a note yet.
  * - `same`: the same file with the same content: let go, nothing to see.
  * - `changed`: the same file with other content ("File changed").
  * - `gone`: the file is no longer the one shown (e.g. no longer changed,
  *   or deleted: the list moved on to another file).
+ * - `failed`: the refresh itself failed; the held file is the last known.
  */
-export type Staleness = "waiting" | "same" | "changed" | "gone";
+export type Staleness = "waiting" | "same" | "changed" | "gone" | "failed";
 
 /**
- * Compares the held view with `latest`, what the viewer would show now:
- * `"loading"` while the list or the file is still loading, `"error"` when
- * the file can't be read, `null` when no file would be shown.
+ * Compares the held view with `latest`, what the viewer would show now
+ * (see `Unsettled`; `null` when no file would be shown).
  */
-export function staleness<D, U>(
-  held: Viewed<D, U>,
-  latest: Viewed<D, U> | "loading" | "error" | null,
-): Staleness {
+export function staleness<D, U>(held: Viewed<D, U>, latest: Viewed<D, U> | Unsettled | null): Staleness {
   if (latest === "loading") return "waiting";
+  if (latest === "failed") return "failed";
   if (latest === null) return "gone";
   if (latest === "error") return "changed";
   if (latest.key !== held.key) return "gone";
@@ -120,5 +124,6 @@ export function sameContent(a: FileContent, b: FileContent): boolean {
 export function staleNote(stale: Staleness): string | null {
   if (stale === "changed") return "This file changed since it was shown.";
   if (stale === "gone") return "This file is no longer in the changed files.";
+  if (stale === "failed") return "Couldn't compare again (see the file list): this file is as it was shown.";
   return null;
 }

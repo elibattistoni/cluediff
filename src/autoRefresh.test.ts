@@ -101,6 +101,10 @@ describe("staleness", () => {
   it("a file that can no longer be read changed", () => {
     expect(staleness(held, "error")).toBe("changed");
   });
+
+  it("a failed refresh keeps the file, saying so", () => {
+    expect(staleness(held, "failed")).toBe("failed");
+  });
 });
 
 describe("sameContent", () => {
@@ -122,5 +126,6 @@ describe("staleNote", () => {
     expect(staleNote("same")).toBeNull();
     expect(staleNote("changed")).toMatch(/changed/);
     expect(staleNote("gone")).toMatch(/no longer/);
+    expect(staleNote("failed")).toMatch(/Couldn't compare again/);
   });
 });
