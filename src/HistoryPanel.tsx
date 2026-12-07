@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Backend, BranchBase, Commit, RepoId } from "./backend";
 import { errorMessage, visibleText } from "./compare";
+import { GraphCell } from "./graph/GraphCell";
+import { type GraphRow, type LaneLayout, layoutOf } from "./graph/lanes";
 import {
   BASES_KEY,
   COMMIT_ROW_HEIGHT,
   type ChosenBases,
   type CommitPages,
+  GRAPH_OPTIONS,
   HISTORY_PAGE,
   type HistoryRev,
   type MergedMap,
@@ -14,10 +17,12 @@ import {
   branchNote,
   forkWords,
   fullDate,
+  graphLanes,
   isBranchRev,
   isTrunk,
   nextPage,
   keepsLaterPages,
+  mergeText,
   noteText,
   onlyCount,
   onlyText,
@@ -149,6 +154,13 @@ export function HistoryPanel({
   const commits = pages?.commits ?? NO_COMMITS;
   const byId = useMemo(() => new Map(commits.map((c) => [c.id, c])), [commits]);
 
+  // The git graph (T210): laid out page by page as they load, each row
+  // once; another branch, or a first page that changed, starts over
+  // (`layoutOf`). Kept in a ref, since a layout only grows.
+  const graph = useRef<LaneLayout | null>(null);
+  const layout = useMemo(() => (graph.current = layoutOf(graph.current, commits, GRAPH_OPTIONS)), [commits]);
+  const lanes = graphLanes(layout.maxWidth);
+
   /** Asks for the next page; after an error, only when `retry` (the "Try again" button). */
   const loadMore = (retry = false) => {
     if (!pages || !firstPage || !revKey || !pages.more || current?.loading) return;
@@ -253,6 +265,7 @@ export function HistoryPanel({
               [
                 visibleText(c.summary),
                 `${c.shortId} · ${visibleText(c.author)} · ${fullDate(c.date)}`,
+                mergeText(c),
                 only.has(c.id) && "Only on this branch",
                 base?.fork === c.id && `${forkWords(base)} ${branchLabel(base.base)} here`,
               ]
@@ -261,7 +274,13 @@ export function HistoryPanel({
             }
             rowClass={(c) => classes(only.has(c.id) && "commit-own", base?.fork === c.id && "commit-fork")}
             renderRow={(c) => (
-              <CommitRow commit={c} now={now} fork={base?.fork === c.id ? base : undefined} />
+              <CommitRow
+                commit={c}
+                now={now}
+                fork={base?.fork === c.id ? base : undefined}
+                graph={layout.rowOf(c.id)}
+                lanes={lanes}
+              />
             )}
           />
           {current?.error && (
@@ -285,22 +304,38 @@ const NO_COMMITS: Commit[] = [];
  * One commit, two lines (Elisa's choice): the summary; then the short id,
  * the author and how long ago, the full date in the row's tooltip. The
  * commit where the branch split off (`fork`) names its base after them.
+ * Left of them, the commit's row of the git graph, `lanes` wide.
  */
-function CommitRow({ commit, now, fork }: { commit: Commit; now: number; fork?: BranchBase }) {
+function CommitRow({
+  commit,
+  now,
+  fork,
+  graph,
+  lanes,
+}: {
+  commit: Commit;
+  now: number;
+  fork?: BranchBase;
+  graph: GraphRow | undefined;
+  lanes: number;
+}) {
   return (
-    <span className="commit-row">
-      <span className="commit-summary">{visibleText(commit.summary)}</span>
-      <span className="commit-meta">
-        <span className="commit-id">{commit.shortId}</span> · {visibleText(commit.author)} ·{" "}
-        <time dateTime={commit.date}>{relativeDate(commit.date, now)}</time>
-        {fork && (
-          <span className="commit-fork-label">
-            {" "}
-            · {fork.synced ? "synced with" : "branched from"} {branchLabel(fork.base)}
-          </span>
-        )}
+    <>
+      {graph && <GraphCell row={graph} lanes={lanes} height={COMMIT_ROW_HEIGHT} />}
+      <span className="commit-row">
+        <span className="commit-summary">{visibleText(commit.summary)}</span>
+        <span className="commit-meta">
+          <span className="commit-id">{commit.shortId}</span> · {visibleText(commit.author)} ·{" "}
+          <time dateTime={commit.date}>{relativeDate(commit.date, now)}</time>
+          {fork && (
+            <span className="commit-fork-label">
+              {" "}
+              · {fork.synced ? "synced with" : "branched from"} {branchLabel(fork.base)}
+            </span>
+          )}
+        </span>
       </span>
-    </span>
+    </>
   );
 }
 

@@ -11,6 +11,7 @@ import {
   commitSides,
   forkWords,
   fullDate,
+  graphLanes,
   historyRevs,
   isBranchRev,
   isTrunk,
@@ -19,6 +20,7 @@ import {
   readBases,
   withBase,
   keepsLaterPages,
+  mergeText,
   nextPage,
   shownOption,
   tailMatches,
@@ -309,6 +311,19 @@ describe("tailRequest and tailMatches", () => {
     expect(tailMatches(pages(["a", "b", "c"], false), [commit("c"), commit("d")])).toBe(false);
     // Rewritten: another commit at that place.
     expect(tailMatches(pages(["a", "b", "c"], true), [commit("x"), commit("y")])).toBe(false);
+  });
+});
+
+describe("git graph", () => {
+  it("is as wide as the widest row, from 1 to 6 lanes", () => {
+    expect([0, 1, 4, 6, 7, 30].map(graphLanes)).toEqual([1, 1, 4, 6, 6, 6]);
+  });
+
+  it("names a merge in the tooltip", () => {
+    expect(mergeText(commit("c", ["a"]))).toBeNull();
+    expect(mergeText(commit("c"))).toBeNull();
+    expect(mergeText(commit("m", ["a", "b"]))).toBe("Merge of 2 parents");
+    expect(mergeText(commit("o", ["a", "b", "c"]))).toBe("Merge of 3 parents");
   });
 });
 

@@ -1,5 +1,6 @@
 import type { Branch, BranchBase, Commit, MergedBranch, Side, Worktree } from "./backend";
 import { type SideOption, sideKey, visibleText } from "./compare";
+import type { LaneOptions } from "./graph/lanes";
 
 /**
  * Helpers for the History tab: which commits to list, what a commit
@@ -12,6 +13,30 @@ export const HISTORY_PAGE = 200;
 
 /** One row of the History tab, in px: two lines (Elisa's choice). */
 export const COMMIT_ROW_HEIGHT = 48;
+
+/** The git graph's most lanes (Elisa's choice, 7 Dec 2026): 6 × 12 px = 72 px at most. */
+export const GRAPH_MAX_LANES = 6;
+
+/**
+ * The git graph's limits (Elisa's choice, 7 Dec 2026): at most
+ * `GRAPH_MAX_LANES` lanes, and a line that passes 40 rows without reaching
+ * its commit is cut with an arrow. See docs/git-graph.md.
+ */
+export const GRAPH_OPTIONS: LaneOptions = { maxLanes: GRAPH_MAX_LANES, cutAfter: 40 };
+
+/**
+ * The graph column's width, in lanes: as wide as the widest row laid out
+ * so far (a history without branches takes one lane), at most
+ * `GRAPH_MAX_LANES`; a merge of more parents than that is cut at the edge.
+ */
+export function graphLanes(widest: number): number {
+  return Math.min(Math.max(widest, 1), GRAPH_MAX_LANES);
+}
+
+/** The tooltip's line for a merge, which the graph shows as a ring: "Merge of 2 parents". */
+export function mergeText(commit: Commit): string | null {
+  return commit.parents.length > 1 ? `Merge of ${commit.parents.length} parents` : null;
+}
 
 /**
  * What a commit compares (Elisa's choice): A = its first parent (also for a
