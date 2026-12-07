@@ -268,9 +268,10 @@ Elisa's choices of 7 Dec 2026 (Notion T210):
   so far, so a history without branches takes one lane; it only grows as pages load.
 - **One branch:** the branch picked in History; the layout can take several tips, but
   listing all branches together is left for later.
-- **Colours:** the branch shown in accent, every other line muted (`--graph-0`,
-  `--graph-1`), so no line takes a colour that means something else in ClueDiff (added,
-  deleted, side A or B). See docs/design.md, "In code (T210, git graph)".
+- **Colours:** the branch shown in accent; the other lines in turn in four soft hues of
+  the graph's own (`--graph-1` to `--graph-4`: teal, violet, amber, rose), so no line
+  takes a colour that means something else in ClueDiff (added, deleted, side A or B). See
+  docs/design.md, "In code (T210, git graph)".
 
 Measured on 7 Dec 2026 (T210's check), the prototype's production build on the app's
 `src/graph`, with T210's limits (6 lanes, cut after 40 rows), in a 272 px panel (the app's

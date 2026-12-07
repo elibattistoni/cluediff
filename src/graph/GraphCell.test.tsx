@@ -26,7 +26,7 @@ describe("GraphCell", () => {
   // M merges S into the branch shown; S and its line are another branch.
   const [merge, side, main, base] = rows("M: B S", "S: A", "B: A", "A");
 
-  it("draws the branch shown in accent and every other line muted", () => {
+  it("draws the branch shown in colour 0 and the other lines in 1 to 4", () => {
     const html = draw(merge);
     expect(html).toContain('class="graph-line graph-line-0"');
     expect(html).toContain('class="graph-line graph-line-1"');
@@ -35,6 +35,14 @@ describe("GraphCell", () => {
     expect(draw(main)).toContain("graph-dot graph-dot-0");
     // Two lines end at A: the branch shown's and the merged branch's.
     expect(draw(base)).toMatch(/graph-line-0.*graph-line-1/);
+  });
+
+  it("cycles the other lines through colours 1 to 4", () => {
+    const dot = (color: number) => {
+      const row = { ...side, color, through: [], joins: [], forks: [], cuts: [] };
+      return /graph-dot-(\d)/.exec(draw(row))?.[1];
+    };
+    expect([1, 2, 3, 4, 5, 8, 9].map(dot)).toEqual(["1", "2", "3", "4", "1", "4", "1"]);
   });
 
   it("is as wide as the graph column and hidden from screen readers", () => {

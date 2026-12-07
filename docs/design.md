@@ -697,10 +697,13 @@ Elisa's choices of 7 Dec 2026 (Notion T210):
   `src/graph/GraphCell.tsx`): one SVG per row, 48 px tall, so the lines of two rows meet
   at the row's edge. Lanes are 12 px; the column is as wide as the widest row laid out so
   far, 1 to 6 lanes (12 to 72 px), then the row's usual 8 px gap.
-- **Colours:** the branch shown (its first-parent line) in `--graph-0` = accent; every
-  other line in `--graph-1` = muted. No lane takes the diff's green and red or the A/B
-  colours. Both reach 3 : 1 on the panel, a hovered and a selected row, in both themes
-  (`tokens.test.ts`).
+- **Colours:** the branch shown (its first-parent line) in `--graph-0` = accent; the other
+  lines take `--graph-1` to `--graph-4` in turn, a soft palette of the graph's own, used
+  nowhere else: teal, violet, amber, rose (light `#167f86`, `#8352c4`, `#9a6200`,
+  `#bf4677`; dark `#5fc4c4`, `#b39cf0`, `#d9a95c`, `#ee8db0`). No line takes the diff's
+  green and red or the A/B colours. Each reaches 3 : 1 (4 : 1 or more in fact) on the
+  panel, a hovered and a selected row, in both themes (`tokens.test.ts`). Elisa first
+  tried accent and muted grey only, and chose this palette after seeing it.
 - **Marks:** lines 2 px, round ends. A commit is a 4 px dot with a 1.5 px ring in the
   panel's colour; a merge is a ring (3.5 px, 2 px stroke) in its line's colour. A line cut
   after 40 rows ends with a small arrowhead pointing down; the commit it led to has a short
