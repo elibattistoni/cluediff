@@ -241,7 +241,10 @@ text, and `--text` doesn't undo that) and with neither the user's nor the system
 Git for Windows sets `core.autocrlf` there, and git then warns on stderr for every file
 (Codex review of PR #52, round 2; the first push without that failed on Windows CI). A text that isn't valid UTF-8 has no counts: the
 preview shows it with replacement characters, so two different lines could look the same
-(Codex review of PR #52). Git's own diagnostics fail the count (an unreadable copy is
+(Codex review of PR #52). For the same reason, a valid text that contains the replacement
+character U+FFFD itself also has no counts, even if the edit is elsewhere: telling the two
+apart would need a "bytes were replaced" flag on the preview's text (accepted limit, round
+2). Git's own diagnostics fail the count (an unreadable copy is
 never `+0 −0`).
 
 ## Architecture
