@@ -332,7 +332,7 @@ pub struct LineCounts {
 
 /// Most files one `line_counts` request counts: the page asks for the rows
 /// it shows, and each file costs one git call.
-pub const MAX_COUNTED_FILES: usize = 200;
+pub const MAX_COUNTED_FILES: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -4146,7 +4146,9 @@ fn unreadable_submodule(path: &[u8], why: &str) -> String {
 
 /// Lines added and removed between the two sides of `contents`, counted by
 /// git in the private folder `tmp` (`git_dir` is its git folder). `None` when
-/// a side is binary or too large. A missing side counts as an empty file.
+/// a side is binary or too large, or holds text that isn't UTF-8 (the preview
+/// shows it with U+FFFD, so two different lines could look the same). A
+/// missing side counts as an empty file.
 fn count_lines(
     tmp: &Path,
     git_dir: &Path,
@@ -4155,6 +4157,7 @@ fn count_lines(
     fn text_of(c: &FileContent) -> Option<&str> {
         match c {
             FileContent::Missing => Some(""),
+            FileContent::Text { text } if text.contains('\u{FFFD}') => None,
             FileContent::Text { text } => Some(text),
             FileContent::Binary { .. } | FileContent::TooLarge { .. } => None,
         }
@@ -4164,34 +4167,41 @@ fn count_lines(
     };
     std::fs::write(tmp.join("a"), old).map_err(|e| format!("temporary file: {e}"))?;
     std::fs::write(tmp.join("b"), new).map_err(|e| format!("temporary file: {e}"))?;
-    // `--no-index` exits with 1 when the files differ.
+    // `--no-index` exits with 1 when the files differ, and also when it can't
+    // read a file (then it says so on stderr: any stderr fails the call).
+    // The user's attributes (`* -diff`) would make git print "-  -" for
+    // text, which `--text` doesn't undo: no attributes file at all.
     let out = Git::new(tmp)
         .env("GIT_DIR", git_dir)
-        .arg("diff")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .args(["-c", "core.attributesFile=/dev/null", "diff"])
         .args(DIFF_FLAGS)
         .args(["--no-index", "--numstat", "--", "a", "b"])
         .success_codes(&[0, 1])
+        .fail_on_stderr()
         .run()?;
-    parse_numstat(&out).map(Some)
+    parse_numstat(&out)
 }
 
-/// Parses `git diff --numstat` of one file: "<added>\t<removed>\t<path>", or
-/// nothing when the files are the same.
-fn parse_numstat(out: &[u8]) -> Result<LineCounts, String> {
+/// Parses `git diff --numstat` of one file: "<added>\t<removed>\t<path>"
+/// (`-` for both when git takes the file for binary: no counts), or nothing
+/// when the files are the same.
+fn parse_numstat(out: &[u8]) -> Result<Option<LineCounts>, String> {
     let line = String::from_utf8_lossy(out);
     let line = line.lines().next().unwrap_or("");
     if line.is_empty() {
-        return Ok(LineCounts {
+        return Ok(Some(LineCounts {
             added: 0,
             removed: 0,
-        });
+        }));
     }
     let mut fields = line.split('\t');
-    match (
-        fields.next().and_then(|n| n.parse().ok()),
-        fields.next().and_then(|n| n.parse().ok()),
-    ) {
-        (Some(added), Some(removed)) => Ok(LineCounts { added, removed }),
+    match (fields.next(), fields.next()) {
+        (Some("-"), Some("-")) => Ok(None),
+        (Some(added), Some(removed)) => match (added.parse(), removed.parse()) {
+            (Ok(added), Ok(removed)) => Ok(Some(LineCounts { added, removed })),
+            _ => Err(format!("unexpected git numstat output: {line:?}")),
+        },
         _ => Err(format!("unexpected git numstat output: {line:?}")),
     }
 }

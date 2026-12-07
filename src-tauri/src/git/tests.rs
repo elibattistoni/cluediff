@@ -9382,3 +9382,53 @@ fn line_counts_cost() {
         start.elapsed().as_millis()
     );
 }
+
+#[test]
+fn line_counts_skip_text_that_is_not_utf8() {
+    // `x\xff` and `x\xfe` both show as `x\u{FFFD}`: counting the shown text
+    // would call the change `+0 −0`, where git says `+1 −1`.
+    let s = sample();
+    write(&s.repo.join("latin.txt"), b"x\xff\n");
+    setup_git(&s.repo, &["add", "."]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "latin"]);
+    setup_git(&s.repo, &["checkout", "-q", "-b", "latin2"]);
+    write(&s.repo.join("latin.txt"), b"x\xfe\n");
+    write(&s.repo.join("a.txt"), "alpha 2\n");
+    setup_git(&s.repo, &["add", "-A"]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "latin2"]);
+    let c = compare(&s.repo, &rev("main"), &rev("latin2")).unwrap();
+    let counts = line_counts(&c);
+    assert_eq!(counts["latin.txt"], None);
+    assert_eq!(counts["a.txt"], lines(1, 1));
+}
+
+#[test]
+fn numstat_answers_are_read_as_git_gives_them() {
+    assert_eq!(parse_numstat(b""), Ok(lines(0, 0)));
+    assert_eq!(parse_numstat(b"3\t1\ta => b\n"), Ok(lines(3, 1)));
+    // Git takes the file for binary (e.g. a `-diff` attribute): no counts.
+    assert_eq!(parse_numstat(b"-\t-\ta => b\n"), Ok(None));
+    assert!(parse_numstat(b"x\ty\tz\n").is_err());
+}
+
+#[test]
+fn line_counts_fail_when_a_copy_cannot_be_written() {
+    // (`git diff --no-index` also exits with 1 and an empty answer when it
+    // can't read a file; ClueDiff then fails on git's stderr, which a test
+    // can't provoke without breaking git itself.)
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let git_dir = private_git_dir("sha1", tmp.path(), "git").unwrap();
+    let contents = FileContents {
+        old: text("one\n"),
+        new: text("two\n"),
+    };
+    assert_eq!(
+        count_lines(tmp.path(), &git_dir, &contents),
+        Ok(lines(1, 1))
+    );
+    // A folder where a file belongs: the write fails first, so the error
+    // comes from our own write, never from an empty answer.
+    fs::remove_file(tmp.path().join("a")).unwrap();
+    fs::create_dir(tmp.path().join("a")).unwrap();
+    assert!(count_lines(tmp.path(), &git_dir, &contents).is_err());
+}
