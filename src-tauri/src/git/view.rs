@@ -310,25 +310,25 @@ fn linked_to(
 }
 
 /// `dir` as a git folder (with `worktree` as its worktree), or `None` when
-/// it isn't one: no `HEAD` file, or no `objects` and `refs` folders in its
-/// common folder.
+/// it isn't one: not a folder, no `HEAD` file, or no `objects` and `refs`
+/// folders in its common folder.
 ///
-/// `HEAD`, `objects` and `refs` are looked up in the git folders, opened
-/// without following a link, and never followed themselves: a link there
-/// (e.g. `objects` to a network share) is never reached, only seen. It
-/// still counts as there, so the view's checks refuse it with their reason
-/// (a link is never read).
+/// The git folder and the common folder are opened for lookups only (see
+/// [`MetaFolder::for_lookups`]): every folder above a worktree is tried as
+/// a bare repository, `/` included, and one the user may look into but not
+/// list mustn't stop the search. `HEAD`, `objects` and `refs` are looked up
+/// in them and never followed: a link there (e.g. `objects` to a network
+/// share) is never reached, only seen. It still counts as there, so the
+/// view's checks refuse it with their reason (a link is never read).
 fn git_folder(dir: &Path, worktree: Option<&Path>) -> io::Result<Option<Location>> {
     let git_dir = match fs::canonicalize(dir) {
         Ok(path) => path,
         Err(e) if is_absent(&e) => return Ok(None),
         Err(e) => return Err(e),
     };
-    if !is_dir(&git_dir)? {
+    let Some(folder) = MetaFolder::for_lookups(&git_dir)? else {
         return Ok(None);
-    }
-    // Read relative to the git folder, opened without following a symlink.
-    let folder = MetaFolder::open(&git_dir).map_err(invalid)?;
+    };
     if !has(&folder, "HEAD", Kind::File)? {
         return Ok(None);
     }
@@ -341,10 +341,11 @@ fn git_folder(dir: &Path, worktree: Option<&Path>) -> io::Result<Option<Location
     };
     let common_folder = if common == git_dir {
         folder
-    } else if is_dir(&common)? {
-        MetaFolder::open(&common).map_err(invalid)?
     } else {
-        return Ok(None);
+        match MetaFolder::for_lookups(&common)? {
+            Some(folder) => folder,
+            None => return Ok(None),
+        }
     };
     if !has(&common_folder, "objects", Kind::Folder)? || !has(&common_folder, "refs", Kind::Folder)?
     {
@@ -430,14 +431,6 @@ fn bytes_path(bytes: &[u8]) -> Option<PathBuf> {
 fn has(folder: &MetaFolder, name: &str, kind: Kind) -> io::Result<bool> {
     let found = folder.kind(name.as_ref()).map_err(invalid)?;
     Ok(found == Some(kind) || found == Some(Kind::Symlink))
-}
-
-fn is_dir(path: &Path) -> io::Result<bool> {
-    match fs::metadata(path) {
-        Ok(meta) => Ok(meta.is_dir()),
-        Err(e) if is_absent(&e) => Ok(false),
-        Err(e) => Err(e),
-    }
 }
 
 fn is_absent(e: &io::Error) -> bool {
@@ -623,6 +616,21 @@ impl MetaFolder {
         super::request::check()?;
         let folder = Folder::open_for_reading(path).map_err(|e| e.to_string())?;
         Ok(Self { folder })
+    }
+
+    /// The folder at `path` (absolute and canonical), opened for lookups
+    /// only, as the folders above it (search permission; see
+    /// [`Folder::open_without_links`]): names can be looked up and files read
+    /// in it, but it can't be listed. `None` when nothing is there or it
+    /// isn't a folder; a link there (made since `path` was found) or another
+    /// failure is an error. For finding a repository (see [`git_folder`]).
+    fn for_lookups(path: &Path) -> io::Result<Option<Self>> {
+        super::request::check().map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e))?;
+        match Folder::open_without_links(path) {
+            Ok(folder) => Ok(Some(Self { folder })),
+            Err(e) if is_absent(&e) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// The path the folder was opened at (for messages, and on Windows to

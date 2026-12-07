@@ -6934,6 +6934,43 @@ fn a_linked_objects_folder_is_seen_never_followed_when_found() {
     assert!(err.contains("not a folder (a link"), "{err}");
 }
 
+/// A folder in no repository is "not a git repository": the search tries
+/// every folder above it as a bare repository, up to the top of its disk
+/// (`/`, `C:\`), which opens for lookups like any other (Codex review of PR
+/// #56).
+#[test]
+fn a_folder_in_no_repository_is_not_a_git_repository() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let dir = fs::canonicalize(tmp.path()).unwrap().join("plain");
+    fs::create_dir(&dir).unwrap();
+    match locate_by(&dir, far_deadline()) {
+        Err(Unresolved::No(why)) => assert!(why.contains("not a git repository"), "{why}"),
+        Err(Unresolved::Undecided(why)) => panic!("undecided: {why}"),
+        Ok((_, location)) => panic!("found {}", location.common.display()),
+    }
+}
+
+/// A folder between the picked one and the repository that the user may
+/// look into but not list (`--x`) doesn't stop the search: each folder is
+/// tried as a bare repository with lookups only (Codex review of PR #56).
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cant_be_listed_doesnt_stop_the_search() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sample();
+    let locked = s.repo.join("locked");
+    let inner = locked.join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o311)).unwrap();
+    let found = locate_by(&inner, far_deadline());
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    let (_, location) = found.unwrap_or_else(|_| panic!("the repository is found"));
+    assert_eq!(
+        location.common,
+        fs::canonicalize(s.repo.join(".git")).unwrap()
+    );
+}
+
 /// Windows: a symlink is read from a handle checked to be the link that was
 /// listed: one swapped for another link since is "changed" (review of PR
 /// #48).
