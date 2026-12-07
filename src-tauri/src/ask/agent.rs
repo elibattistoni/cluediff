@@ -226,7 +226,10 @@ fn resolve(path: &Path) -> Result<PathBuf, Found> {
         }
     }
     let checked = |at: &Path| match std::fs::symlink_metadata(at) {
-        Ok(meta) if guarded(&meta) => Ok(meta),
+        // A link stands in its folder, whose volume is already checked.
+        Ok(meta) if guarded(&meta) && (meta.file_type().is_symlink() || !without_owners(at)) => {
+            Ok(meta)
+        }
         Ok(_) => Err(Found::Unguarded),
         Err(_) => Err(Found::Nothing),
     };
@@ -242,7 +245,13 @@ fn resolve(path: &Path) -> Result<PathBuf, Found> {
             continue;
         }
         let next = real.join(&name);
-        if !checked(&next)?.file_type().is_symlink() {
+        let meta = checked(&next)?;
+        if !meta.file_type().is_symlink() {
+            // Only the last name may be a file: the system wouldn't go
+            // through one either, not even to come back with `..`.
+            if !todo.is_empty() && !meta.is_dir() {
+                return Err(Found::Nothing);
+            }
             real = next;
             continue;
         }
@@ -265,8 +274,10 @@ fn resolve(path: &Path) -> Result<PathBuf, Found> {
 /// can write to it. A link's own mode means nothing (its owner decides
 /// where it leads, its folder who may replace it). In a folder with the
 /// sticky bit (like `/tmp`) only a file's owner can replace it, so such a
-/// folder counts, and what it holds is checked by its own owner. Access
-/// control lists are not read (README, "Known limits").
+/// folder counts, and what it holds is checked by its own owner. Only
+/// owners and permission bits are read: access control lists are not
+/// (README, "Known limits"), and a volume that ignores ownership is
+/// refused apart (see [`without_owners`]).
 #[cfg(unix)]
 fn guarded(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -278,6 +289,37 @@ fn guarded(meta: &std::fs::Metadata) -> bool {
         mode & 0o002 != 0 || (mode & 0o020 != 0 && !ADMIN_GROUPS.contains(&meta.gid()));
     (meta.uid() == me || meta.uid() == 0)
         && (meta.file_type().is_symlink() || sticky || !others_write)
+}
+
+/// True when the volume `path` is on tells every user that each file is
+/// their own (macOS's "Ignore ownership on this volume", usual on external
+/// disks) and can be written to: there an owner says nothing about who can
+/// change a file. Also true when the volume can't be asked.
+#[cfg(target_os = "macos")]
+fn without_owners(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: an all-zero statfs is valid; statfs only writes into it.
+    let mut volume: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: plain system call with a valid string and a valid pointer.
+    if unsafe { libc::statfs(path.as_ptr(), &mut volume) } != 0 {
+        return true;
+    }
+    ignores_ownership(volume.f_flags)
+}
+
+/// Only macOS has such volumes.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn without_owners(_: &Path) -> bool {
+    false
+}
+
+/// [`without_owners`], from a volume's mount flags.
+#[cfg(target_os = "macos")]
+fn ignores_ownership(flags: u32) -> bool {
+    flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0 && flags & libc::MNT_RDONLY as u32 == 0
 }
 
 /// True when the system lets the user execute the file at `path`: an
@@ -744,30 +786,46 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(10));
         }
 
-        /// True once no process has this id.
-        fn gone(pid: i32) -> bool {
-            // SAFETY: signal 0 sends nothing; it only asks if the id is used.
-            let rc = unsafe { libc::kill(pid, 0) };
-            rc == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-        }
-
         #[test]
         fn a_helper_the_agent_left_behind_ends_with_its_answer() {
-            // The helper closes the agent's pipes, so the answer is whole
-            // while it still runs.
-            let helper = r#"sleep 30 </dev/null >/dev/null 2>&1 &
-echo $! > "$seen/helper""#;
+            use std::io::Read;
+            use std::os::unix::ffi::OsStrExt;
+            use std::os::unix::fs::OpenOptionsExt;
+            // The helper writes to a named pipe the test reads, not to the
+            // agent's pipes: the answer is whole while the helper still
+            // runs, and the named pipe ends when the helper does.
+            let helper = r#"exec 3>"$seen/hold"
+sleep 30 </dev/null >&3 2>&3 3>&- &
+exec 3>&-"#;
             let fake = fake(&format!("{helper}\n{ANSWER}"));
+            let hold = fake.dir.path().join("seen/hold");
+            let name = std::ffi::CString::new(hold.as_os_str().as_bytes()).unwrap();
+            // SAFETY: plain system call with a valid, NUL-terminated string.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            // Without blocking: opened before the helper opens its end, and
+            // read while the helper may still hold it.
+            let mut reader = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&hold)
+                .unwrap();
+
             let answer = fake
                 .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
                 .unwrap();
             assert_eq!(answer, "Because.");
-            let pid: i32 = fake.seen("helper").trim().parse().unwrap();
             let waited = Instant::now();
-            while !gone(pid) {
+            loop {
+                match reader.read(&mut [0; 16]) {
+                    // Nobody holds the other end any more.
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(e) => panic!("reading the named pipe: {e}"),
+                }
                 assert!(
                     waited.elapsed() < Duration::from_secs(10),
-                    "the helper {pid} still runs"
+                    "the helper still runs"
                 );
                 thread::sleep(Duration::from_millis(20));
             }
@@ -830,9 +888,44 @@ echo $! > "$seen/helper""#;
             let plain = fake.dir.path().join("plain");
             fs::write(&plain, "text").unwrap();
             assert_eq!(look(&plain), Found::Nothing);
-            // Executable for others only: not for the user who owns it.
+            // Executable for others only: not for the user who owns it
+            // (root may execute it all the same).
             mode(claude, 0o611);
-            assert_eq!(look(claude), Found::Nothing);
+            // SAFETY: geteuid has no failure case and touches no memory.
+            if unsafe { libc::geteuid() } != 0 {
+                assert_eq!(look(claude), Found::Nothing);
+            }
+        }
+
+        #[test]
+        fn a_file_is_not_a_folder_on_the_way() {
+            let fake = fake(ANSWER);
+            let claude = &fake.agent.program;
+            assert_eq!(resolve(claude), Ok(fs::canonicalize(claude).unwrap()));
+            // Through the file and back: the system refuses that path too.
+            assert_eq!(resolve(&claude.join("../claude")), Err(Found::Nothing));
+            assert_eq!(resolve(&claude.join("..")), Err(Found::Nothing));
+            assert_eq!(look(&claude.join("../claude")), Found::Nothing);
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn a_volume_that_ignores_ownership_is_not_trusted() {
+            let ignore = libc::MNT_IGNORE_OWNERSHIP as u32;
+            let read_only = libc::MNT_RDONLY as u32;
+            assert!(ignores_ownership(ignore));
+            assert!(ignores_ownership(ignore | libc::MNT_NOSUID as u32));
+            // Nobody can change a file on a volume that can't be written to.
+            assert!(!ignores_ownership(ignore | read_only));
+            assert!(!ignores_ownership(0));
+            assert!(!ignores_ownership(libc::MNT_NOSUID as u32));
+
+            // The startup volume and the one with the temporary folder keep
+            // their owners; a volume that can't be asked is not trusted.
+            let fake = fake(ANSWER);
+            assert!(!without_owners(Path::new("/")));
+            assert!(!without_owners(&fake.agent.program));
+            assert!(without_owners(&fake.dir.path().join("missing")));
         }
 
         #[test]
