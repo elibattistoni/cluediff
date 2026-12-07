@@ -345,24 +345,23 @@ pub(super) struct Folder {
 }
 
 impl Folder {
-    /// Opens the folder at the absolute path `path` one part at a time from
-    /// the top of its disk, each part relative to the one above and following
-    /// no link on the way: for a path found free of them (canonical), a part
-    /// swapped for one since fails instead of leading elsewhere. The handles
-    /// need only search permission, as a path does, so the folder they give
-    /// is for looking up names in it (e.g. with [`Folder::folder`]), not for
-    /// listing it.
-    ///
-    /// Unix: from `/`, `x` permission. Windows: from the root folder of its
-    /// volume (`\\?\C:\`, `\\?\UNC\server\share\`), traverse rights, a
-    /// symlink, junction or mount point opened as itself and refused.
-    pub(super) fn open_without_links(path: &Path) -> io::Result<Self> {
+    /// Opens the folder at the absolute path `path` for reading what it
+    /// holds, the folders above it for lookups only, each part without
+    /// following a link (on Unix see [`Folder::open_without_links`]). On Windows a
+    /// volume's root folder (`\\?\E:\`) opens too: a repository can sit
+    /// there (a USB drive, a mounted disk image).
+    pub(super) fn open_for_reading(path: &Path) -> io::Result<Self> {
         #[cfg(unix)]
-        return Self::walk(path, |_| Ok(()));
+        {
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(with_path(path, io::ErrorKind::InvalidInput.into()));
+            };
+            Self::open_without_links(parent)?.folder(name)
+        }
         #[cfg(windows)]
         Ok(Self {
             path: path.to_path_buf(),
-            fd: sys::open_for_lookups(path).map_err(|e| with_path(path, e))?,
+            fd: sys::open_worktree(path).map_err(|e| with_path(path, e))?,
         })
     }
 
@@ -422,6 +421,16 @@ impl Folder {
             path: path.to_path_buf(),
             fd: sys::open_root(path).map_err(|e| with_path(path, e))?,
         })
+    }
+
+    /// Opens the folder at the absolute path `path` one part at a time from
+    /// `/`, following no symlink on the way: for a path found free of them
+    /// (canonical), a part swapped for one since fails instead of leading
+    /// elsewhere. The handles need only search permission (`x`), as a path
+    /// does, so the folder they give is for looking up names in it (e.g.
+    /// with [`Folder::folder`]), not for listing it.
+    pub(super) fn open_without_links(path: &Path) -> io::Result<Self> {
+        Self::walk(path, |_| Ok(()))
     }
 
     /// [`Folder::open_without_links`], calling `each` with every folder on
@@ -1424,15 +1433,6 @@ mod sys {
             return open_root(&volume, FOLDER_ACCESS);
         };
         open_folder_at(&walk(&volume, above)?, last)
-    }
-
-    /// The folder at the absolute path `path`, opened as [`open_worktree`]
-    /// opens the folders above a worktree: one part at a time from the root
-    /// folder of its volume, never following a link, for lookups only (no
-    /// listing).
-    pub(super) fn open_for_lookups(path: &Path) -> io::Result<OwnedHandle> {
-        let (volume, names) = volume_and_names(path)?;
-        walk(&volume, &names)
     }
 
     /// `path` as the root folder of its volume and the names below it; an

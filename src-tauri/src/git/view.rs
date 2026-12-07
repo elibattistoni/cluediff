@@ -601,15 +601,11 @@ pub(crate) struct MetaFolder {
 impl MetaFolder {
     /// The folder at `path`, absolute and canonical (so free of links when
     /// it was found). Its parts above are opened for lookups only (search
-    /// permission, as a path needs), the folder itself for reading.
+    /// permission, as a path needs), the folder itself for reading (see
+    /// [`Folder::open_for_reading`]).
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
         super::request::check()?;
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-            return Err(format!("{}: not a folder", path.display()));
-        };
-        let folder = Folder::open_without_links(parent)
-            .and_then(|parent| parent.folder(name))
-            .map_err(|e| e.to_string())?;
+        let folder = Folder::open_for_reading(path).map_err(|e| e.to_string())?;
         Ok(Self { folder })
     }
 

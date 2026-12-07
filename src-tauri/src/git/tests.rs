@@ -6878,6 +6878,25 @@ fn windows_a_hard_linked_git_metadata_file_is_never_read() {
     }
 }
 
+/// Windows: a volume's root folder opens as a metadata folder, as before
+/// T296: a repository can sit at the root of a drive (a USB drive, a
+/// mounted disk image), and so can a listed worktree (Codex review of PR
+/// #56).
+#[cfg(windows)]
+#[test]
+fn windows_a_volume_root_opens_as_a_metadata_folder() {
+    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+    let root = fs::canonicalize(format!(r"{drive}\")).unwrap();
+    assert!(
+        root.parent().is_none(),
+        "setup: {} is a root",
+        root.display()
+    );
+    let folder = MetaFolder::open(&root).unwrap();
+    assert_eq!(folder.kind("Windows".as_ref()).unwrap(), Some(Kind::Folder));
+    assert!(folder.list(usize::MAX).unwrap().is_some());
+}
+
 /// Windows: a symlink is read from a handle checked to be the link that was
 /// listed: one swapped for another link since is "changed" (review of PR
 /// #48).
