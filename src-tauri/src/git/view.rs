@@ -623,7 +623,11 @@ impl MetaFolder {
     /// [`Folder::open_without_links`]): names can be looked up and files read
     /// in it, but it can't be listed. `None` when nothing is there or it
     /// isn't a folder; a link there (made since `path` was found) or another
-    /// failure is an error. For finding a repository (see [`git_folder`]).
+    /// failure is an error, except where the system reports a link as not a
+    /// folder (Linux: `ENOTDIR` for `O_PATH | O_NOFOLLOW | O_DIRECTORY`): it
+    /// is then `None` too, and the search goes on to the folder above. Either
+    /// way the link is never followed. For finding a repository (see
+    /// [`git_folder`]).
     fn for_lookups(path: &Path) -> io::Result<Option<Self>> {
         super::request::check().map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e))?;
         match Folder::open_without_links(path) {

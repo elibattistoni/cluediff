@@ -354,8 +354,9 @@ impl Folder {
     /// listing it. The top of the disk itself opens too.
     ///
     /// Unix: from `/`, `x` permission. Windows: from the root folder of its
-    /// volume (`\\?\C:\`, `\\?\UNC\server\share\`), traverse rights, a
-    /// symlink, junction or mount point opened as itself and refused.
+    /// volume (`\\?\C:\`, `\\?\UNC\server\share\`), with traverse,
+    /// read-attributes and synchronize rights, a symlink, junction or mount
+    /// point opened as itself and refused.
     pub(super) fn open_without_links(path: &Path) -> io::Result<Self> {
         #[cfg(unix)]
         return Self::walk(path, |_| Ok(()));
