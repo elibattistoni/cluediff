@@ -855,8 +855,8 @@ Decisions:
   reconstruction from what the agent is sent, not the memory of the agent that wrote the
   change, and the card says so.
   - **What is sent**, read by the backend from the kept comparison (`git/context.rs`),
-    never taken from the page: the file's names, the selected lines (at most 400 lines
-    and 32 KiB), the file's diff (`git diff --no-index -U3` on private copies, as the
+    never taken from the page: the file's names (the first 2 KiB of each: a git tree
+    doesn't limit a name's length), the selected lines (at most 400 lines and 32 KiB), the file's diff (`git diff --no-index -U3` on private copies, as the
     line counts; at most 48 KiB, the hunks nearest to the lines first), the file around
     the lines (the whole file up to 32 KiB, else about 150 lines each way) and B's
     commit message (at most 8 KiB; only when B is a commit and still the one the
@@ -864,7 +864,9 @@ Decisions:
     The page sends only the comparison, the file id, the side and the line numbers, so
     it can't make the backend send another file, and an ignored file is never part of a
     comparison's changed files. The Rust line split mirrors CodeMirror's (`\r\n`, `\r`,
-    `\n`), so the page's line numbers mean the same lines. Nothing is sent before the
+    `\n`), so the page's line numbers mean the same lines; to pick the nearest hunks
+    they are converted to git's numbers, which are lower in a file with lone `\r`s (git
+    ends a line only at `\n`). Nothing is sent before the
     user presses "Ask Claude Code" in the card, which says what will be sent.
   - **The repository can't steer the agent's command line or tools.** The one place that
     starts it is `ask/agent.rs`: `claude -p --tools "" --strict-mcp-config --safe-mode
@@ -892,12 +894,24 @@ Decisions:
   - **Finding the program without a shell:** an app started from Finder has only the
     system `PATH`, so `Agent::find` looks in `~/.local/bin`, `~/.claude/local`,
     `/opt/homebrew/bin` and `/usr/local/bin`, then the absolute folders of the `PATH`,
-    for an executable file named `claude`. Those are places only the user (or an
-    administrator) writes to, never the repository.
-  - **Limits per ask:** 120 s, then the process group is killed; output read up to
+    for an executable file named `claude`. It takes only one that nobody else on the
+    computer could replace (`look` and `guarded` in `agent.rs`): the file, every
+    symlink on the way to it (installers make `claude` a link) and every folder above
+    them must be owned by the user or root, and not writable by others or by a group.
+    Two exceptions: a folder with the sticky bit (like `/tmp`, where only a file's
+    owner can replace it), and a folder writable by an administrators' group (root's,
+    and `admin` on macOS: Homebrew's `bin` is, and its members can become root). A
+    `claude` that fails this is passed over; if no other is found, the error names it.
+    This doesn't cover a `PATH` folder of the user's own inside a checkout (see "Known
+    limits"), which holds for `git` too.
+  - **Limits per ask:** 120 s, then the process group is killed (also when the agent
+    itself has exited and only a child of it still holds its output open; Stop does
+    the same); output read up to
     1 MiB; the answer shown up to 64 KiB (then marked as cut short); the question up to
     2,000 characters. One ask at a time: the page numbers its asks, a new ask stops the
-    one before, and `stop_ask` stops only the ask it names. The answer is shown as
+    one before, and `stop_ask` stops only the ask it names. The backend tells its asks
+    apart by their stop flag, not the page's number: a page loaded again starts
+    numbering from 1 while an older ask may still be ending. The answer is shown as
     plain text, never as HTML or rendered Markdown. A stale `ask-…` folder is removed at
     the next start, with the stale snapshots.
   - **The process helpers are shared, the runners are not.** `process.rs` holds the
@@ -1054,6 +1068,13 @@ Ask why (first slice):
   It doesn't see the other changed files, the earlier commits or the session that made
   the change, so "why" is its best reading of that.
 - The card always says B's commit message is sent; when B is a worktree there is none.
+- ClueDiff runs `git` and, after the usual install folders, `claude` from the `PATH` it
+  was started with. A `PATH` folder inside a checkout the user owns (an activated
+  `.venv/bin`, say) is the user's own, so a program an agent put there would be
+  started. From Finder or the Dock the `PATH` is the system's only.
+- On Linux, a `claude` in a folder writable by the user's own group (the default on
+  systems with a umask of 002) is refused: only root's group counts as administrators
+  there.
 - An ask still running when ClueDiff quits isn't stopped: with no tools it only ends
   its answer, which nobody reads. The card closes when another file is opened or the
   diff is rebuilt by a Refresh that changed the file; the ask is then stopped.

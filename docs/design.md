@@ -718,12 +718,14 @@ First slice; the look is deliberately plain until the later slices (drag, resize
     question. An error shows in `error` with "Back to the question".
 - **The asked lines** keep a 3 px accent line at their left edge while the card is open
   (`.wl-askedLine`, an inset shadow, so the diff's tints and the `+`/`−` markers stay):
-  the selection's own highlight fades when the focus moves to the card.
+  the selection's own highlight fades when the focus moves to the card. More than 400
+  lines get no marks: the card only says they are too many.
 - **Keyboard and screen readers**: the card is a `dialog` that doesn't block the page,
   named "Ask why: lines 12–18 of B". Opening it moves the focus to the question; while
   it waits or shows the answer, the focus is on the card itself (no ring around the
   whole card; its controls show their own), and the wait and the answer are an
-  `aria-live` region. Esc closes it from the card or the diff and returns the focus to
+  `aria-live` region. An answer that arrives while the focus is elsewhere (back in the
+  diff) leaves it there: the live region announces it. Esc closes it from the card or the diff and returns the focus to
   the side it was about.
 
 ## Not decided here
