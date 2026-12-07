@@ -237,7 +237,9 @@ Counts match `git diff --numstat` (tested, including CRLF, empty files, a missin
 newline and renames), but without `.gitattributes`, filters or textconv, like the rest of
 the content (a file the repository marks `-diff` still counts: git is run with no
 attributes file, also not the user's, because a `* -diff` there makes it answer `-  -` for
-text, and `--text` doesn't undo that). A text that isn't valid UTF-8 has no counts: the
+text, and `--text` doesn't undo that) and with neither the user's nor the system's config:
+Git for Windows sets `core.autocrlf` there, and git then warns on stderr for every file
+(Codex review of PR #52, round 2; the first push without that failed on Windows CI). A text that isn't valid UTF-8 has no counts: the
 preview shows it with replacement characters, so two different lines could look the same
 (Codex review of PR #52). Git's own diagnostics fail the count (an unreadable copy is
 never `+0 −0`).
