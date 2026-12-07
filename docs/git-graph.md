@@ -272,6 +272,26 @@ Elisa's choices of 7 Dec 2026 (Notion T210):
   `--graph-1`), so no line takes a colour that means something else in ClueDiff (added,
   deleted, side A or B). See docs/design.md, "In code (T210, git graph)".
 
+Measured on 7 Dec 2026 (T210's check), the prototype's production build on the app's
+`src/graph`, with T210's limits (6 lanes, cut after 40 rows), in a 272 px panel (the app's
+default), 200 commits a page, Chrome, the same Mac as above. The machine was busy with
+other work (load average about 12), so the list without the graph missed frames too; the
+graph adds none beyond that noise. The pages come from JSON here: git's own time per page
+is in "Commit order, and what it costs in git".
+
+| Generated history, `--topo-order`, 10 s | Rows a second | Frames | Missed | Longest frame | Scroll step to rows changed, median |
+| --- | --- | --- | --- | --- | --- |
+| 12,000 commits, no graph | 600 | 578 | 9 | 166.5 ms | 4.2 ms |
+| 12,000 commits, graph | 600 | 599 | 1 | 33.3 ms | 5.5 ms |
+| 12,000 commits, no graph | 3,000 | 598 | 2 | 33.2 ms | 8.1 ms |
+| 12,000 commits, graph | 3,000 | 600 | 0 | 17.8 ms | 10.3 ms |
+| 100,000 commits, graph | 600 | 599 | 2 | 33.6 ms | 5.4 ms |
+| 100,000 commits, graph (30,000 rows) | 3,000 | 585 | 10 | 67.5 ms | 10.3 ms |
+
+The layout alone, in Node, under the same load: 13.3 ms for the 12,000 commits, 188 ms
+for the 100,000 (slowest page of 200: 63.8 ms); 5 lanes a row at the median, 757 and
+6,227 lines cut.
+
 Still open:
 
 - **Memory:** 0.4 kB a commit (36 MB at 83,000 commits). Enough for now; the pairs could
