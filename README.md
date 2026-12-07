@@ -816,7 +816,8 @@ Decisions:
 - **Refreshing on its own** (T160, `src-tauri/src/watch.rs`, `src/autoRefresh.ts`). The
   app stays open while agents work, so it watches what it compares: the worktrees of the
   worktree sides, checked as a comparison checks them, and the repository's shared git
-  folder, for moved branches. `watch_sides` starts one watch per call and replaces the
+  folder, for moved branches (the git folder alone while there are no sides yet, e.g. a
+  repository with no commit). `watch_sides` starts one watch per call and replaces the
   last (a slow call that finishes after a newer one is dropped). Decisions and why:
   - **`notify` 8.2** (FSEvents on macOS, inotify on Linux, ReadDirectoryChangesW on
     Windows), not 9.0, released two weeks before (21 Nov 2026) and adding one more crate;
@@ -826,28 +827,33 @@ Decisions:
   - **Only a signal.** An event is never read: the page compares again, as Refresh does.
   - **ClueDiff's own reads never count.** On Linux inotify reports every open, and each
     comparison opens every file it hashes; counted, each refresh would start the next.
-    Access events don't count, and in the git folder only `HEAD`, `index`,
-    `packed-refs`, `refs/`, `reftable/` and `worktrees/<id>` (with its `HEAD` and
-    `index`) do; not objects (the view hard-links them, changing their link count),
-    reflogs or git's `.lock` files (git renames them into place, and the rename counts).
+    Access events don't count, and in the git folder only what a comparison or a listing
+    reads: `HEAD`, `index`, `packed-refs`, `refs/`, `reftable/`, `config`, `shallow`,
+    `info/exclude` and `worktrees/<id>` (all but its reflogs); not objects (the view
+    hard-links them, changing their link count), reflogs or git's `.lock` files (git
+    renames them into place, and the rename counts).
     Tested with real comparisons of watched worktrees: no signal; a commit in one: one.
   - **Symlinks aren't followed**: a link to `/` in a worktree would make inotify add a
-    watch for every folder of the disk.
+    watch for every folder of the disk. **On Linux, at most 20,000 folders** are watched
+    (counted first, without following links): each takes one of the inotify watches the
+    user's other tools share; past that the page polls.
   - **Debounce in Rust**: 1.5 s after the last change, at least every 10 s while changes
     go on, so a build or an agent writing many files doesn't flood the page (tested:
-    50 files every 10 ms for 2 s, with a 1 s maximum wait, give 2 to 4 signals).
+    50 files every 10 ms for 2 s, with a 1 s maximum wait, give 2 to 4 signals). However
+    many events come, the watcher keeps one small state, not a queue.
     **One automatic refresh at a time in the page**: signals while one runs make one
     more after it; while the window is hidden, none
     runs, and one runs when it is shown again.
   - **The open file doesn't change under the reader.** The lists reload; the viewer keeps
     what it shows until the new content has loaded. The same content lets go silently; a
-    different one, or a file no longer in the list, shows a note with **Reload**. Picking
-    another file or other sides, or pressing Refresh, lets go too.
+    different one, a file no longer in the list, or a refresh that failed, shows a note
+    with **Reload**. Picking another file or other sides, switching All / Changed, or
+    pressing Refresh, lets go too.
   - **A channel, not events**: `watch_sides` takes a Tauri `Channel`, so the window
     still has no core permission (an event listener would need `core:event`).
   - **Polling as the fallback**: if the watch can't start (e.g. Linux's watch limit, a
-    network drive), or the system reports an error later, the page refreshes every
-    10 s and says why under the toolbar.
+    network drive, too many folders on Linux), or the system reports an error or dropped
+    events later, the page refreshes every 10 s and says why under the toolbar.
 - **Commands don't block the main thread.** Tauri runs a command without `async` on the
   main thread, so commands are `async` and run git in `spawn_blocking`.
 - **Strict CSP**, set in `tauri.conf.json`: the built app allows only its own files and
@@ -911,6 +917,12 @@ The git core is a prototype:
   ignore rules (see `git/ignore.rs`) for every change; not done until measured to matter.
   Whether WebKit (the Mac app) reports a hidden window when it is only covered by
   another one, and not minimised, was not checked: then it keeps refreshing.
+  On Linux, `notify` adds each folder's watch by its path: a folder an agent swaps for a
+  symlink at that moment can be watched outside the worktree. Only refreshes come from
+  it (nothing there is read), within the 20,000-folder budget. A watcher holding folder
+  handles would close it (planned for the Linux build). A change made while the watch is
+  still starting (milliseconds after opening a repository) shows at the next change or
+  Refresh. On Windows a watch the system stops silently isn't noticed.
 - Line counts in the Files tab are shown for the first 300 changed files only (see "Line
   counts"); a file past that, a binary or a too large file shows none.
 - Content is compared without clean filters: Git LFS files compare as their real
