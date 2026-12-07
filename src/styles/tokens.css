@@ -11,6 +11,8 @@
   --border: #e1e4ec;
   --text: #121521;
   --muted: #585f73;
+  /* Names of unchanged files under "All": between text and muted. */
+  --unchanged-text: #383e4e;
   --accent: #3b5bdb;
   --accent-text: #ffffff;
   --selected: #e8edfd;
@@ -105,6 +107,7 @@
     --border: #232838;
     --text: #e8eaf0;
     --muted: #9aa1b3;
+    --unchanged-text: #bdc2ce;
     --accent: #7aa2ff;
     --accent-text: #0b0d12;
     --selected: #1c2540;

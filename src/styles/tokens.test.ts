@@ -68,6 +68,18 @@ describe.each(Object.entries(themes))("%s theme", (_, vars) => {
     }
   });
 
+  it("an unchanged file's name reaches 4.5 : 1 in its row", () => {
+    for (const row of [rows.panel, rows.hover]) {
+      expect(contrast(color(vars, "unchanged-text"), row)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("an unchanged file's name is between a changed one's and an ignored one's", () => {
+    const on = (name: string) => contrast(color(vars, name), rows.panel);
+    expect(on("unchanged-text")).toBeLessThan(on("text"));
+    expect(on("unchanged-text")).toBeGreaterThan(on("muted"));
+  });
+
   it.each(["added", "deleted"])("the %s change marker reaches 4.5 : 1 on its line tint", (kind) => {
     const ratio = contrast(color(vars, `${kind}-text`), color(vars, `diff-${kind}-line`));
     expect(ratio).toBeGreaterThanOrEqual(4.5);

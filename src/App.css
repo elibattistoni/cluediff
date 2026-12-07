@@ -374,6 +374,11 @@
   color: var(--muted);
 }
 
+/* An unchanged file under "All": a little quieter than a changed one, not as grey as an ignored one. */
+.tree-row:not(.selected) .unchanged-name {
+  color: var(--unchanged-text);
+}
+
 /* A changed file's added and removed lines, at the row's end (green and red, like the diff). */
 .line-counts {
   margin-left: auto;
