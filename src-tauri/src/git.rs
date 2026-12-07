@@ -613,62 +613,64 @@ pub struct WatchTargets {
 /// Most sides one watch may name: the page compares two.
 const MAX_WATCHED_SIDES: usize = 2;
 
-/// A watched folder (a worktree, or the shared git folder), opened as a
-/// comparison opens a worktree: from the top of its disk, one part at a
-/// time, never following a link ([`disk::OpenWorktree`]). The watcher looks
-/// inside only through it, never by a path an event names, which an agent
-/// could meanwhile lead elsewhere through a swapped folder.
-pub struct WatchedFolder(disk::OpenWorktree);
-
-impl WatchedFolder {
-    /// Opens `root`, a canonical folder [`watch_targets`] returned.
-    pub fn open(root: &Path) -> Result<Self, String> {
-        disk::OpenWorktree::open(root).map(Self)
+/// Whether `path` is a folder now, looked up inside the one of the watched
+/// folders `roots` (canonical, from [`watch_targets`]) that holds it: the
+/// root is opened as a comparison opens a worktree, from the top of its
+/// disk one part at a time, and so is each folder below it, never following
+/// a link ([`disk::OpenWorktree`]); never by the path itself, which an
+/// agent could meanwhile lead elsewhere through a swapped folder. Nothing
+/// stays open after. `false` when `path` is in none of them, is gone or a
+/// symlink, or can't be looked at.
+pub fn is_watched_folder(roots: &[PathBuf], path: &Path) -> bool {
+    let Some(root) = roots
+        .iter()
+        .filter(|root| path.starts_with(root))
+        .max_by_key(|root| root.as_os_str().len())
+    else {
+        return false;
+    };
+    let Ok(inside) = path.strip_prefix(root) else {
+        return false;
+    };
+    if inside.as_os_str().is_empty() {
+        return true;
     }
+    let Ok(mut open) = disk::OpenWorktree::open(root) else {
+        return false;
+    };
+    matches!(open.stat(inside), Ok(Some(stat)) if stat.kind == disk::Kind::Folder)
+}
 
-    pub fn root(&self) -> &Path {
-        self.0.root()
-    }
-
-    /// Whether `path`, inside this folder, is a folder now; `false` when it
-    /// isn't inside, is gone or a symlink, or can't be looked at. The
-    /// folders opened on the way are closed again: the lookup starts from
-    /// a copy of the root's handle.
-    pub fn is_folder(&self, path: &Path) -> bool {
-        let Ok(inside) = path.strip_prefix(self.root()) else {
-            return false;
-        };
-        if inside.as_os_str().is_empty() {
-            return true;
-        }
-        let Ok(mut fresh) = self.0.try_clone() else {
-            return false;
-        };
-        matches!(fresh.stat(inside), Ok(Some(stat)) if stat.kind == disk::Kind::Folder)
-    }
-
-    /// The folders in this one, itself included, found without following a
-    /// symlink; an error past `max_folders` folders or `max_entries`
-    /// entries looked at, or past the request's deadline. A folder that
-    /// can't be listed counts once, without what it holds.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub fn count_folders(&self, max_folders: usize, max_entries: usize) -> Result<usize, String> {
-        let too_many = || {
-            format!(
-                "{} holds more than {max_folders} folders or {max_entries} files and folders",
-                self.root().display()
-            )
-        };
-        let mut walk = self.0.try_clone()?;
-        let (mut folders, mut entries) = (1, 0);
+/// The folders in the watched folders `roots`, each root included, found
+/// as [`is_watched_folder`] finds them; an error past `max_folders` folders
+/// or `max_entries` entries in all, or past the request's deadline. A
+/// folder that can't be opened or listed counts once, without what it
+/// holds.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn count_watched_folders(
+    roots: &[PathBuf],
+    max_folders: usize,
+    max_entries: usize,
+) -> Result<usize, String> {
+    let too_many = || format!("more than {max_folders} folders or {max_entries} files and folders");
+    let (mut folders, mut entries) = (0, 0);
+    for root in roots {
+        folders += 1;
         if folders > max_folders {
             return Err(too_many());
         }
+        let Ok(mut walk) = disk::OpenWorktree::open(root) else {
+            continue;
+        };
         let mut left = vec![PathBuf::new()];
         while let Some(dir) = left.pop() {
             request::check()?;
-            let Ok(Some(names)) = walk.list(&dir) else {
-                continue;
+            // At most the entries still allowed, plus one to know.
+            let names = match walk.list_at_most(&dir, max_entries - entries + 1) {
+                Ok(Some(Some(names))) => names,
+                Ok(Some(None)) => return Err(too_many()),
+                // Gone, not a folder any more, or can't be listed.
+                Ok(None) | Err(_) => continue,
             };
             entries += names.len();
             if entries > max_entries {
@@ -685,8 +687,8 @@ impl WatchedFolder {
                 }
             }
         }
-        Ok(folders)
     }
+    Ok(folders)
 }
 
 /// Fails once the current request's deadline has passed.
