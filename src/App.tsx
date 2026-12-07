@@ -41,6 +41,7 @@ import {
   type TreeRow,
   type UnchangedNode,
   buildTree,
+  filesInOrder,
   findUnchanged,
   finishListing,
   keptToRelist,
@@ -225,8 +226,10 @@ function App() {
   const ignored = files.status === "ok" ? files.data.ignored : undefined;
   // Previews read from this comparison, so they match the list.
   const comparison = files.status === "ok" ? files.data.comparison : null;
-  // Added and removed lines per file, filled in after the list is shown.
-  const lineCounts = useLineCounts(backend, comparison, fileList);
+  // Added and removed lines per file, filled in after the list is shown, in
+  // the tree's order (folders first) so the files at the top get counts first.
+  const countOrder = useMemo(() => filesInOrder(buildTree(fileList)), [fileList]);
+  const lineCounts = useLineCounts(backend, comparison, countOrder);
   // What is compared: a Refresh compares the same again, so under "All" the
   // last comparison's folder listings show until they are listed again.
   const sides = [repo, optionA?.key, optionB?.key, askIgnored].join("\0");

@@ -185,7 +185,7 @@ describe("demo backend", () => {
     await expect(backend.lineCounts(comparison, [id("nope.txt")])).rejects.toThrow(
       "not a changed file",
     );
-    await expect(backend.lineCounts(comparison, Array(201).fill(ids[0]))).rejects.toThrow("at most 200");
+    await expect(backend.lineCounts(comparison, Array(51).fill(ids[0]))).rejects.toThrow("at most 50");
   });
 
   it("compares a branch with a worktree, uncommitted files included", async () => {

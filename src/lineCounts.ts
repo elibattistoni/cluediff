@@ -98,10 +98,10 @@ export function countChangedLines(old: string, next: string): LineCounts {
   return { added: y.length - common, removed: x.length - common };
 }
 
-/** A text's lines: a last line without a newline counts, an empty text has none. */
+/**
+ * A text's lines, each with its newline: a last line without one differs
+ * from the same line with one, as in git. An empty text has no lines.
+ */
 function splitLines(text: string): string[] {
-  if (text === "") return [];
-  const lines = text.split("\n");
-  if (lines[lines.length - 1] === "") lines.pop();
-  return lines;
+  return text === "" ? [] : text.split(/(?<=\n)/);
 }

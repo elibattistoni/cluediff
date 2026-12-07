@@ -54,7 +54,7 @@ export interface Backend {
   fileContents(comparison: ComparisonId, file: FileId): Promise<FileContents>;
   /**
    * Lines added and removed by each of the comparison's files `files`
-   * (ids from its list; at most 200 per call, the page asks 25 at a time), in the order asked, as
+   * (ids from its list; at most 50 per call, the page asks 25 at a time), in the order asked, as
    * `git diff --numstat` counts them. `null` for a binary or too large
    * file, or one that can't be read. Asked after the list is shown: it
    * takes a git call per file.

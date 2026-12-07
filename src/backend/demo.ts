@@ -590,7 +590,7 @@ export function createDemoBackend(): Backend {
     },
     lineCounts: async (comparison, files) => {
       const found = keptComparison(comparison);
-      if (files.length > 200) throw new Error(`asked for ${files.length} files at once; at most 200`);
+      if (files.length > 50) throw new Error(`asked for ${files.length} files at once; at most 50`);
       return files.map((file) => {
         const listed = found.files.find((f) => f.id === file);
         if (!listed) throw new Error(`"${file}" is not a changed file of this comparison`);

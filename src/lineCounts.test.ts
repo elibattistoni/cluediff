@@ -12,7 +12,8 @@ describe("countChangedLines", () => {
   });
 
   it("counts a last line without a newline, and a changed ending", () => {
-    expect(countChangedLines("a\nb", "a\nb\n")).toEqual({ added: 0, removed: 0 });
+    // As git does: "b" and "b\n" are different lines.
+    expect(countChangedLines("a\nb", "a\nb\n")).toEqual({ added: 1, removed: 1 });
     expect(countChangedLines("a\nb", "a\nc")).toEqual({ added: 1, removed: 1 });
   });
 
