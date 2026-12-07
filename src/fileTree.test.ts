@@ -249,6 +249,11 @@ describe("visibleRows", () => {
     ]);
   });
 
+  it("gives a merged row the key of every folder it stands for", () => {
+    const merged = visibleRows(buildTree([file("a/b/c.txt")]), new Set());
+    expect(merged.map((r) => r.aliases)).toEqual([["d:a", "d:a/b"], undefined]);
+  });
+
   it("leaves out the rows of a closed folder", () => {
     expect(visibleRows(tree, new Set(["a/b"])).map((r) => [r.key, r.open])).toEqual([
       ["d:a", true],

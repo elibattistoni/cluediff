@@ -19,6 +19,7 @@
     "allow-unchanged-file",
     "allow-ask-why",
     "allow-stop-ask",
-    "allow-pick-repo"
+    "allow-pick-repo",
+    "allow-watch-sides"
   ]
 }

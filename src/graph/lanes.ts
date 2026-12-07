@@ -1,10 +1,11 @@
 /**
- * The lane layout of the git graph prototype (T200): which column (lane)
- * each commit's dot sits in, and which lines cross its row. No React and no
- * drawing, so it is easy to test and to time.
+ * The lane layout of the History tab's git graph (T210, from the T200
+ * prototype): which column (lane) each commit's dot sits in, and which
+ * lines cross its row. No React and no drawing, so it is easy to test and
+ * to time.
  *
  * It reads the commits in the order of the list (children before their
- * parents, as `git log --topo-order` or `--date-order` gives them) and
+ * parents, as `git log --topo-order` gives them; `list_commits` uses it) and
  * keeps one fact between rows: which commit each lane is waiting for. So
  * it lays out page after page as they load, each row once, and a row never
  * changes after it is drawn.
@@ -51,10 +52,21 @@ export interface GraphRow {
   cuts: number[];
   /** A line to this commit was cut further up: the dot shows a mark. */
   resumes: boolean;
+  /**
+   * The colour of that mark: the cut line's, which can differ from the
+   * dot's when another line reaches the commit too (Codex review of PR #54).
+   */
+  resumeColor: number;
   /** Lanes the row uses: the rightmost one, plus 1. */
   width: number;
   /** A parent is listed above this commit (dates out of order): no line can reach it. */
   parentAbove: boolean;
+  /**
+   * The commit has two parents or more: the dot is a ring. From the
+   * commit's parents, not the lines drawn: a merge where a shallow clone cut
+   * the history, or whose parents got no lane (`maxLanes`), is still one.
+   */
+  merge: boolean;
 }
 
 export interface LaneOptions {
@@ -67,8 +79,9 @@ export interface LaneOptions {
   /**
    * The most lanes a row may use, so the graph has a fixed width. When a
    * new line finds every lane taken, the line that has waited longest is
-   * cut to make room. None, or `Infinity`: no limit. Only a merge with
-   * more parents than lanes still goes over it.
+   * cut to make room. A merge with more parents than lanes gives the rest
+   * no line at all: like a cut line, their commits show a mark when they
+   * come (Codex review of PR #54). None, or `Infinity`: no limit.
    */
   maxLanes?: number;
 }
@@ -94,8 +107,8 @@ export class LaneLayout {
   private nextColor = 0;
   /** The row of every commit laid out; also tells a parent that came before its child. */
   private index = new Map<string, number>();
-  private firstId: string | undefined;
-  private lastId: string | undefined;
+  /** The commits laid out, in order: what `continues` compares a new list with. */
+  private laid: GraphCommit[] = [];
 
   constructor(options: LaneOptions = {}) {
     this.cutAfter = options.cutAfter ?? Infinity;
@@ -104,10 +117,9 @@ export class LaneLayout {
 
   /** Lays out the next commits of the list. */
   add(commits: readonly GraphCommit[]): void {
-    for (const commit of commits) this.rows.push(this.place(commit));
-    if (commits.length > 0) {
-      this.firstId ??= commits[0].id;
-      this.lastId = commits[commits.length - 1].id;
+    for (const commit of commits) {
+      this.rows.push(this.place(commit));
+      this.laid.push(commit);
     }
   }
 
@@ -119,13 +131,19 @@ export class LaneLayout {
 
   /**
    * Whether `commits` starts with the list laid out so far, so only the
-   * rest needs `add`. It checks the first and the last commit laid out:
-   * the History list only ever grows at its end, or starts again.
+   * rest needs `add`: the same commits, each with the same `shallow` mark,
+   * since fetching a shallow clone deeper keeps the ids but moves the cut
+   * (Codex review of PR #54). The History list keeps its commit objects
+   * from page to page, so most compare as the same object.
    */
   continues(commits: readonly GraphCommit[]): boolean {
-    const done = this.rows.length;
-    if (done === 0) return true;
-    return commits.length >= done && commits[0].id === this.firstId && commits[done - 1].id === this.lastId;
+    const { laid } = this;
+    if (commits.length < laid.length) return false;
+    for (let i = 0; i < laid.length; i++) {
+      const [a, b] = [laid[i], commits[i]];
+      if (a !== b && (a.id !== b.id || Boolean(a.shallow) !== Boolean(b.shallow))) return false;
+    }
+    return true;
   }
 
   private place(commit: GraphCommit): GraphRow {
@@ -186,6 +204,11 @@ export class LaneLayout {
       } else if (to < 0) {
         // A merged branch gets the nearest free lane on the right, in a new colour.
         to = this.newLane(lanes[lane] === null ? lane : lane + 1, row, through, cuts);
+        if (to >= this.maxLanes) {
+          // No lane left (more parents than lanes): no line, as if cut at once.
+          if (!parked.has(parent)) parked.set(parent, this.nextColor++);
+          continue;
+        }
         lanes[to] = parent;
         colors[to] = this.nextColor++;
       }
@@ -210,8 +233,10 @@ export class LaneLayout {
       forks: packed(forks),
       cuts: packed(cuts),
       resumes,
+      resumeColor: cutColor ?? color,
       width,
       parentAbove,
+      merge: commit.parents.length > 1,
     };
   }
 
@@ -220,7 +245,8 @@ export class LaneLayout {
    * `maxLanes`, a free one on the left instead; and when none is free, the
    * lane of the line that has waited longest, which is cut in this row
    * (moved from `through` to `cuts`). Lane 0 and lines that changed in this
-   * row are never cut: with nothing to cut, the row goes over the limit.
+   * row are never cut: with nothing to cut, a lane past the limit (which
+   * a merge's parent doesn't take, see `place`).
    */
   private newLane(from: number, row: number, through: number[], cuts: number[]): number {
     const { lanes, since, parked, maxLanes } = this;

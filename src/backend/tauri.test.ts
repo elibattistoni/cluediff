@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ComparisonId, FileId, RepoId, Side } from "./types";
+import type { ComparisonId, FileId, RepoId, Side, WatchSignal } from "./types";
 
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+/** Stands in for Tauri's channel, which needs the app's IPC. */
+const FakeChannel = vi.hoisted(
+  () =>
+    class<T> {
+      constructor(readonly onmessage: (message: T) => void) {}
+    },
+);
+vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: FakeChannel }));
 
 import { createTauriBackend } from "./tauri";
 
@@ -60,5 +67,30 @@ describe("tauri backend: askWhy", () => {
       ],
       ["stop_ask", { ticket: 7 }],
     ]);
+  });
+});
+
+describe("tauri backend: watch", () => {
+  beforeEach(() => invoke.mockReset());
+
+  it("passes the sides and a channel whose signals reach the page until stopped", async () => {
+    const heard: WatchSignal[] = [];
+    const stop = await createTauriBackend().watch(repo, [a, b], (signal) => heard.push(signal));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const [command, args] = invoke.mock.calls[0];
+    expect(command).toBe("watch_sides");
+    expect(args).toMatchObject({ repo, sides: [a, b] });
+    const channel = args.onChange as InstanceType<typeof FakeChannel<WatchSignal>>;
+    channel.onmessage({ kind: "changed" });
+    stop();
+    channel.onmessage({ kind: "changed" });
+    expect(heard).toEqual([{ kind: "changed" }]);
+  });
+
+  it("rejects when nothing can be watched", async () => {
+    invoke.mockRejectedValueOnce("couldn't watch /wt: too many folders");
+    await expect(createTauriBackend().watch(repo, [b], () => {})).rejects.toBe(
+      "couldn't watch /wt: too many folders",
+    );
   });
 });

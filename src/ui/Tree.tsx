@@ -8,7 +8,7 @@ import {
 } from "react";
 import { classes } from "./Button";
 import { ChevronIcon } from "./icons";
-import { type TreeItem, selectable, treeKey, treeTabStop } from "./treeState";
+import { type TreeItem, focusHeir, selectable, treeKey, treeTabStop } from "./treeState";
 
 interface TreeProps<R extends TreeItem> {
   /** The tree's name for screen readers (e.g. "Changed files"). */
@@ -57,14 +57,18 @@ export function Tree<R extends TreeItem>({
   const tabStop = treeTabStop(rows, focusedKey, selectedKey);
 
   // When the focused row goes away (the rows changed under it), the browser
-  // drops focus to the page: give it to the tree's Tab stop instead.
+  // drops focus to the page: give it to the row that replaced it, or to the
+  // tree's Tab stop. Without scrolling: the user may be looking elsewhere
+  // than where that row is.
   useLayoutEffect(() => {
     const key = lastFocused.current;
     if (!focusInside.current || key === null) return;
     if (rows.some((row) => row.key === key)) return;
     lastFocused.current = null;
     const active = document.activeElement;
-    if (active === null || active === document.body) elements.current[tabStop]?.focus();
+    if (active === null || active === document.body) {
+      elements.current[focusHeir(rows, key, tabStop)]?.focus({ preventScroll: true });
+    }
   });
 
   const focusRow = (index: number) => {

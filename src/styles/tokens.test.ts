@@ -68,9 +68,29 @@ describe.each(Object.entries(themes))("%s theme", (_, vars) => {
     }
   });
 
+  it("an unchanged file's name reaches 4.5 : 1 in its row", () => {
+    for (const row of [rows.panel, rows.hover]) {
+      expect(contrast(color(vars, "unchanged-text"), row)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("an unchanged file's name is between a changed one's and an ignored one's", () => {
+    const on = (name: string) => contrast(color(vars, name), rows.panel);
+    expect(on("unchanged-text")).toBeLessThan(on("text"));
+    expect(on("unchanged-text")).toBeGreaterThan(on("muted"));
+  });
+
   it.each(["added", "deleted"])("the %s change marker reaches 4.5 : 1 on its line tint", (kind) => {
     const ratio = contrast(color(vars, `${kind}-text`), color(vars, `diff-${kind}-line`));
     expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // Lines and dots are graphics: 3 : 1 against every row they cross (WCAG 1.4.11).
+  it.each([0, 1, 2, 3, 4])("git graph colour %i reaches 3 : 1 in every row", (lane) => {
+    const line = color(vars, `graph-${lane}`);
+    for (const [row, bg] of Object.entries(rows)) {
+      expect(contrast(line, bg), `colour ${lane} on ${row}`).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it.each(["a", "b"])("the side %s badge reaches 4.5 : 1", (side) => {

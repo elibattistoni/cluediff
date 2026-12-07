@@ -328,6 +328,55 @@ fn commits_name_their_parents_and_page() {
     assert_eq!(paged, all);
 }
 
+/// A commit always comes before its parents, even when a clock was wrong:
+/// by date alone, `P` (reached through `Q` too) would come before its child
+/// `X`, which is dated before it. The pages follow the same order.
+#[test]
+fn commits_come_before_their_parents_with_wrong_clocks() {
+    let s = sample();
+    let commit = |message: &str, date: &str| {
+        let env = [("GIT_AUTHOR_DATE", date), ("GIT_COMMITTER_DATE", date)];
+        setup_git_env(
+            &s.repo,
+            &["commit", "-q", "--allow-empty", "-m", message],
+            &env,
+        );
+        setup_git(&s.repo, &["rev-parse", "HEAD"])
+    };
+    setup_git(&s.repo, &["checkout", "-q", "-b", "clocks", "main"]);
+    let p = commit("P", "2020-06-01T00:00:00Z");
+    let x = commit("X", "2020-02-01T00:00:00Z");
+    setup_git(&s.repo, &["checkout", "-q", "--detach", &p]);
+    let q = commit("Q", "2020-07-01T00:00:00Z");
+    let env = [
+        ("GIT_AUTHOR_DATE", "2020-08-01T00:00:00Z"),
+        ("GIT_COMMITTER_DATE", "2020-08-01T00:00:00Z"),
+    ];
+    setup_git_env(
+        &s.repo,
+        &["merge", "-q", "--no-ff", "-m", "merge X", &x],
+        &env,
+    );
+    let tip = setup_git(&s.repo, &["rev-parse", "HEAD"]);
+    setup_git(&s.repo, &["checkout", "-q", "main"]);
+
+    let commits = list_commits(&s.repo, &tip, 0, 10).unwrap();
+    let ids: Vec<&str> = commits.iter().map(|c| c.id.as_str()).collect();
+    let at = |id: &str| ids.iter().position(|c| *c == id).unwrap();
+    for (i, c) in commits.iter().enumerate() {
+        for parent in &c.parents {
+            assert!(at(parent) > i, "{} listed after its parent", c.summary);
+        }
+    }
+    assert!(at(&x) < at(&p) && at(&q) < at(&p));
+
+    let paged: Vec<String> = (0..ids.len() as u32 + 1)
+        .flat_map(|skip| list_commits(&s.repo, &tip, skip, 1).unwrap())
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(paged, ids);
+}
+
 /// In a shallow clone, git hides the parents of a commit where the history
 /// was cut: the listing still names them, from the commit itself, and marks
 /// the commit `shallow`. A real first commit at the clone's depth has no
@@ -10182,4 +10231,103 @@ fn times_lineage_with_many_branches() {
         start.elapsed().as_millis(),
         base.base
     );
+}
+
+// ---------------------------------------------------------------------------
+// Watching (T160, see `watch.rs`)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn watch_targets_are_the_worktree_sides_and_the_git_folder() {
+    let s = sample();
+    let common = s.repo.join(".git");
+    let targets = watch_targets(&s.repo, &[rev("main"), wt(&s.agent)]).unwrap();
+    assert_eq!(targets.worktrees, std::slice::from_ref(&s.agent));
+    assert_eq!(targets.common, common);
+    // From the other worktree, both worktrees, each once.
+    let both = watch_targets(&s.agent, &[wt(&s.repo), wt(&s.agent)]).unwrap();
+    assert_eq!(both.worktrees, [s.repo.clone(), s.agent.clone()]);
+    assert_eq!(both.common, common);
+    let same = watch_targets(&s.repo, &[wt(&s.agent), wt(&s.agent)]).unwrap();
+    assert_eq!(same.worktrees, std::slice::from_ref(&s.agent));
+    // Branches only: the git folder, for moved refs.
+    let revs = watch_targets(&s.repo, &[rev("main"), rev("feature")]).unwrap();
+    assert!(revs.worktrees.is_empty());
+    // No sides yet (no commit, so no `main`): the git folder alone.
+    let none = watch_targets(&s.repo, &[]).unwrap();
+    assert!(none.worktrees.is_empty());
+    assert_eq!(none.common, common);
+}
+
+#[test]
+fn watch_targets_refuse_a_folder_that_is_not_a_worktree() {
+    let s = sample();
+    let other = s.tmp.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    let error = watch_targets(&s.repo, &[wt(&other)]).unwrap_err();
+    assert!(
+        error.contains("is not a worktree of this repository"),
+        "{error}"
+    );
+    let three = [rev("main"), rev("main"), rev("main")];
+    assert!(watch_targets(&s.repo, &three).is_err());
+}
+
+/// ClueDiff's own reads never start a refresh: comparing a watched
+/// worktree (hashing its files, linking the repository's objects, reading
+/// its index) tells the page nothing. A change by someone else does.
+#[cfg(unix)]
+#[test]
+fn comparing_a_watched_worktree_tells_nothing() {
+    use crate::watch::{Signal, start_with};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    let s = sample_on_private_disk();
+    let targets = watch_targets(&s.repo, &[wt(&s.repo), wt(&s.agent)]).unwrap();
+    // The sample's own writes, which FSEvents may still report: before the
+    // watch, and counted from zero after its start.
+    std::thread::sleep(Duration::from_millis(300));
+    let changed = Arc::new(AtomicUsize::new(0));
+    let count = changed.clone();
+    let quiet = Duration::from_millis(300);
+    let _watch = start_with(targets, quiet, Duration::from_secs(5), move |signal| {
+        if signal == Signal::Changed {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    })
+    .unwrap();
+    // FSEvents starts reporting a moment after the stream starts.
+    std::thread::sleep(Duration::from_millis(300) + 2 * quiet);
+    changed.store(0, Ordering::SeqCst);
+
+    for (a, b) in [
+        (rev("main"), wt(&s.agent)),
+        (wt(&s.repo), wt(&s.agent)),
+        (wt(&s.agent), wt(&s.agent)),
+    ] {
+        let comparison = compare_with(&s.repo, &a, &b, Options::default()).unwrap();
+        let ids: Vec<String> = comparison.files().iter().map(|f| f.id()).collect();
+        for id in &ids {
+            comparison.file_contents(id).unwrap();
+        }
+        comparison.line_counts(&ids).unwrap();
+        drop(comparison);
+    }
+    list_worktrees(&s.repo).unwrap();
+    list_branches(&s.repo).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        changed.load(Ordering::SeqCst),
+        0,
+        "ClueDiff's own reads started a refresh"
+    );
+
+    // A commit in the agent's worktree moves its branch.
+    setup_git(&s.agent, &["commit", "-q", "-m", "agent work"]);
+    let end = Instant::now() + Duration::from_secs(10);
+    while changed.load(Ordering::SeqCst) == 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(changed.load(Ordering::SeqCst), 1);
 }

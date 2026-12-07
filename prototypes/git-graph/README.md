@@ -3,7 +3,9 @@
 A test page for the decision in [docs/git-graph.md](../../docs/git-graph.md): the app's
 History list (the same `VirtualList`, 48 px rows, 200 commits a page) with a graph column,
 drawn by our own lane layout. It is not part of the app: nothing in `src/` imports it, and
-it needs no package of its own.
+it needs no package of its own. Since T210 the layout and the cell are the app's own
+(`src/graph/`): the page and the scripts import them from there, so they measure the code
+the app runs.
 
 The two libraries it was compared with (`commit-graph`, `@tomplum/react-git-log`) were
 removed after the decision; the document says in which commits of pull request #51 to
@@ -13,8 +15,8 @@ find them.
 
 | File | What it is |
 | --- | --- |
-| `src/lanes.ts`, `src/lanes.test.ts` | Our own lane layout and its 16 tests (they run with `npm test`). |
-| `src/GraphCell.tsx`, `src/proto.css` | One row's graph as SVG, and the draft lane colours. |
+| `../../src/graph/lanes.ts`, `lanes.test.ts`, `GraphCell.tsx` | The app's lane layout, its tests and one row's graph as SVG (moved there in T210). |
+| `src/proto.css` | The test page's own styles. |
 | `src/Prototype.tsx` | The page: list, controls, first-draw timer, scroll test. |
 | `scripts/make-repo.mjs` | Builds a test repository with a busy history (`git fast-import`). |
 | `scripts/dump-log.mjs` | Writes a repository's commits to JSON, in plain, `--topo-order` or `--date-order`. |

@@ -33,6 +33,11 @@ rfd = { version = "=0.18.0", default-features = false, features = ["gtk3"] }
 # with another fails instead of taking that file's id.
 sha2 = { version = "0.11", default-features = false }
 sha1-checked = { version = "=0.10.0", default-features = false }
+# Watches the compared worktrees and the git folder, so the page refreshes on
+# its own (T160): FSEvents on macOS, inotify on Linux, ReadDirectoryChangesW
+# on Windows. Only a signal: nothing is read because of an event. The 8.2
+# line rather than 9.0 (21 Nov 2026), which was too new; see README.
+notify = { version = "=8.2.2", default-features = false, features = ["macos_fsevent"] }
 
 # Unix system calls for safe file reads (no-follow, non-blocking opens),
 # killing git's whole process group, and the user id of the private temp

@@ -93,8 +93,9 @@ const UNCHANGED: Snapshot = {
  * commit. The demo app's files (`APP`, all but `src/login.ts`) come one by
  * one in older commits; every other commit makes 1 to 3 small changes: an
  * edit of one or two lines of a `src/parts/` file, a note added, an old one
- * deleted or moved to `notes/archive/` (a rename), a changelog line. One in
- * 250 is a merge (A is its first parent).
+ * deleted or moved to `notes/archive/` (a rename), a changelog line. Some
+ * commits are on topic branches merged back (see `historyShape`), so the
+ * History tab's git graph has lanes to draw (A is the first parent).
  */
 export const DEMO_HISTORY_LENGTH = 5_000;
 /** The `src/parts/part-<k>.ts` files the commits edit, and their lines. */
@@ -227,19 +228,72 @@ function historySnapshot(n: number): Snapshot {
   return snapshot;
 }
 
-/** The commit for generated commit `n`, with its summary. */
-function historyCommit(n: number, summary: string, newestDate: number): Commit {
+/**
+ * Topic branches of the generated history, as offsets in a block of
+ * commits: the commits on the topic, then the main-line commit that merges
+ * it. Every 60 commits a short topic, and two that overlap (three lanes);
+ * every 600 a long one, over 40 rows, which the graph cuts with arrows
+ * (four lanes where it passes the two).
+ * The files don't follow the branches: each commit still holds the
+ * history's changes up to its number, so a commit whose first parent is
+ * further back compares with more changes.
+ */
+const TOPICS: { every: number; on: number[]; merge: number }[] = [
+  { every: 60, on: [10, 12, 14, 16], merge: 17 },
+  { every: 60, on: [21, 24, 27, 30, 33], merge: 36 },
+  { every: 60, on: [22, 26, 31], merge: 38 },
+  { every: 600, on: [41, 47, 53, 59, 101, 107, 113, 119, 161, 167, 173, 179], merge: 222 },
+];
+
+/**
+ * The parents of generated commits 1 to `length` (`parents[n]`, numbers),
+ * and the merges, with the first commit of the topic they merge. A topic
+ * splits off the main line's newest commit before its first commit; one
+ * merged after `length` is left on the main line, so every commit is
+ * reachable from the last one.
+ */
+function historyShape(length: number): { parents: number[][]; merges: Map<number, number> } {
+  const topicOf = new Map<number, number>();
+  const merges = new Map<number, number>();
+  TOPICS.forEach((topic, t) => {
+    for (let start = 1; start + topic.merge <= length; start += topic.every) {
+      for (const at of topic.on) {
+        if (topicOf.has(start + at)) throw new Error(`demo topics overlap at ${start + at}`);
+        topicOf.set(start + at, t + 1);
+      }
+      merges.set(start + topic.merge, start + topic.on[0]);
+    }
+  });
+  const parents: number[][] = [[], []];
+  // The newest commit of the main line (0) and of each topic (0: none yet).
+  const last: number[] = [1];
+  for (let n = 2; n <= length; n++) {
+    const topic = topicOf.get(n);
+    if (topic === undefined) {
+      const from = merges.get(n);
+      parents[n] = from === undefined ? [last[0]] : [last[0], last[topicOf.get(from)!]];
+      last[0] = n;
+    } else {
+      parents[n] = [last[topic] || last[0]];
+      last[topic] = n;
+    }
+    if (merges.has(n)) last[topicOf.get(merges.get(n)!)!] = 0;
+  }
+  return { parents, merges };
+}
+
+/** The commit for generated commit `n`, with its summary and its parents' numbers. */
+function historyCommit(n: number, summary: string, newestDate: number, parents: number[], merges: Map<number, number>): Commit {
   const id = historyId(n);
-  const merge = n % 250 === 125;
-  const parents = n === 1 ? [] : merge ? [historyId(n - 1), historyId(n - 2)] : [historyId(n - 1)];
+  const topic = merges.get(n);
   const date = new Date(newestDate - (DEMO_HISTORY_LENGTH - n) * HISTORY_STEP_HOURS * 3_600_000);
   return {
     id,
     shortId: id.slice(0, 7),
     author: HISTORY_AUTHORS[n % HISTORY_AUTHORS.length],
     date: date.toISOString().replace(/\.\d{3}Z$/, "+00:00"),
-    summary: merge ? `Merge branch 'steps-${n}': ${summary}` : summary,
-    parents,
+    summary: topic === undefined ? summary : `Merge branch 'steps-${topic}': ${summary}`,
+    parents: parents.map(historyId),
     shallow: false,
   };
 }
@@ -322,8 +376,15 @@ const HISTORY: Commit[] = (() => {
     summaries[n] = summary;
   });
   const newest = Date.parse(COMMITS.base.date) - 24 * 3_600_000;
-  return Array.from({ length: DEMO_HISTORY_LENGTH }, (_, i) => historyCommit(i + 1, summaries[i + 1], newest));
+  const { parents, merges } = historyShape(DEMO_HISTORY_LENGTH);
+  return Array.from({ length: DEMO_HISTORY_LENGTH }, (_, i) =>
+    historyCommit(i + 1, summaries[i + 1], newest, parents[i + 1], merges),
+  );
 })();
+
+/** Each generated commit's parents, as numbers: `HISTORY_PARENTS[n]`. */
+const HISTORY_PARENTS: number[][] = HISTORY.map((c) => c.parents.map((p) => Number.parseInt(p.slice(32), 16)));
+HISTORY_PARENTS.unshift([]);
 
 /** The generated commit number `rev` names (a full id or a prefix), or 0. */
 function historyNumber(rev: string): number {
@@ -332,9 +393,25 @@ function historyNumber(rev: string): number {
   return index + 1;
 }
 
-/** The commits reachable from `rev`, newest first, like `git log`. */
+/**
+ * The generated commits reachable from commit `n`, newest first: a parent
+ * always has a smaller number, so this is also `git log --topo-order`'s
+ * rule (no commit before its children).
+ */
+function older(n: number): Commit[] {
+  const reached = new Uint8Array(n + 1);
+  reached[n] = 1;
+  const out: Commit[] = [];
+  for (let m = n; m >= 1; m--) {
+    if (!reached[m]) continue;
+    out.push(HISTORY[m - 1]);
+    for (const p of HISTORY_PARENTS[m]) reached[p] = 1;
+  }
+  return out;
+}
+
+/** The commits reachable from `rev`, newest first, like `git log --topo-order`. */
 function historyOf(rev: string): Commit[] {
-  const older = (n: number) => HISTORY.slice(0, n).reverse();
   const snapshot = snapshotOf({ kind: "rev", rev });
   if (isNotes(rev)) return older(NOTES_COMMIT);
   if (snapshot === MAIN) return [COMMITS.base, ...older(DEMO_HISTORY_LENGTH)];
@@ -757,6 +834,11 @@ export function createDemoBackend(): Backend {
       if (asking?.ticket !== ticket) return;
       asking.stop();
       asking = null;
+    },
+    // The demo's files never change.
+    watch: async (repo) => {
+      pickedPath(repo);
+      return () => {};
     },
   };
 }

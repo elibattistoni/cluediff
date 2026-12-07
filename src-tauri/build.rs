@@ -18,6 +18,7 @@ fn main() {
             "ask_why",
             "stop_ask",
             "pick_repo",
+            "watch_sides",
         ]),
     ))
     .expect("failed to run tauri-build");

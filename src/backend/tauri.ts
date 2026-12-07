@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   AskAnswer,
   Backend,
@@ -12,6 +12,7 @@ import type {
   LineCounts,
   MergedBranch,
   PickedRepo,
+  WatchSignal,
   Worktree,
 } from "./types";
 
@@ -56,5 +57,17 @@ export function createTauriBackend(): Backend {
         ticket,
       }),
     stopAsk: (ticket) => invoke<void>("stop_ask", { ticket }),
+    watch: async (repo, sides, onSignal) => {
+      // Rust holds the channel until the next watch replaces this one: the
+      // returned function only stops passing its messages on.
+      let listening = true;
+      const onChange = new Channel<WatchSignal>((signal) => {
+        if (listening) onSignal(signal);
+      });
+      await invoke<void>("watch_sides", { repo, sides, onChange });
+      return () => {
+        listening = false;
+      };
+    },
   };
 }
