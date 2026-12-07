@@ -80,6 +80,18 @@ pub(crate) fn has_exited(child: &mut Child) -> std::io::Result<bool> {
 /// is reaped in the background, so a process stuck in the kernel can't hold
 /// up the caller.
 pub(crate) fn kill(mut child: Child) {
+    kill_group(&child);
+    let _ = child.kill();
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+}
+
+/// Kills every process in the child's group (on Unix; nothing elsewhere)
+/// and leaves the child to its caller: for a child that has exited and may
+/// have left processes of its own behind. Like [`kill`], only while the
+/// child is unreaped.
+pub(crate) fn kill_group(child: &Child) {
     #[cfg(unix)]
     if let Ok(pid) = i32::try_from(child.id()) {
         // SAFETY: plain system call. The group id is the child's own pid
@@ -89,8 +101,6 @@ pub(crate) fn kill(mut child: Child) {
             libc::kill(-pid, libc::SIGKILL);
         }
     }
-    let _ = child.kill();
-    thread::spawn(move || {
-        let _ = child.wait();
-    });
+    #[cfg(not(unix))]
+    let _ = child;
 }
