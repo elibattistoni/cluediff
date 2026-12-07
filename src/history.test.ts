@@ -279,7 +279,7 @@ describe("samePage", () => {
 
 describe("keepsLaterPages", () => {
   const first = [commit("a"), commit("b")];
-  const kept = { repo: "repo-1", rev: "refs/heads/main", base: first };
+  const kept = { repo: "repo-1", rev: "refs/heads/main", base: first, pages: { commits: [...first, commit("c")] } };
 
   it("keeps them for the same repository, branch and first page", () => {
     expect(keepsLaterPages(kept, "repo-1", "refs/heads/main", first)).toBe(true);
@@ -294,6 +294,14 @@ describe("keepsLaterPages", () => {
 
   it("drops them when the first page changed", () => {
     expect(keepsLaterPages(kept, "repo-1", "refs/heads/main", [commit("n"), commit("a")])).toBe(false);
+  });
+
+  it("drops them on a Refresh when a kept commit is where a shallow clone was cut", () => {
+    // Codex review of PR #54, round 2: a cut inside the later pages can move unseen.
+    const cut = { ...kept, pages: { commits: [...first, { ...commit("c"), shallow: true }] } };
+    expect(keepsLaterPages(cut, "repo-1", "refs/heads/main", [commit("a"), commit("b")])).toBe(false);
+    // Until a Refresh, nothing changes.
+    expect(keepsLaterPages(cut, "repo-1", "refs/heads/main", first)).toBe(true);
   });
 });
 

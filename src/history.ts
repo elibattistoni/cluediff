@@ -309,6 +309,8 @@ export interface KeptPages {
   rev: string;
   /** The first page they follow, as it was loaded. */
   base: readonly Commit[];
+  /** The whole list, the first page included. */
+  pages: { commits: readonly Commit[] };
 }
 
 /**
@@ -316,10 +318,16 @@ export interface KeptPages {
  * same repository and branch, and the same first page (a Refresh that found
  * nothing new). After a Refresh, `tailMatches` then confirms what comes
  * after did not change either.
+ *
+ * A Refresh drops them when the list holds a commit where a shallow clone
+ * cut the history: fetching deeper can add lines anywhere below such a cut,
+ * which neither check sees (Codex review of PR #54, round 2). Only there can
+ * the cut move, so other lists keep their pages.
  */
 export function keepsLaterPages(kept: KeptPages, repo: string, rev: string, firstPage: readonly Commit[]): boolean {
   if (kept.repo !== repo || kept.rev !== rev) return false;
-  return kept.base === firstPage || samePage(kept.base, firstPage);
+  if (kept.base === firstPage) return true;
+  return samePage(kept.base, firstPage) && !kept.pages.commits.some((c) => c.shallow);
 }
 
 /**
