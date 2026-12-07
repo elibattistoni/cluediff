@@ -15,7 +15,9 @@
 //!
 //! The squash check compares files, not lines: once the trunk changes one
 //! of those files again, the branch no longer counts as merged. A branch it
-//! counts as merged has all its changes in the trunk. `git merge-tree`
+//! counts as merged has all its changes in the trunk: each file's content
+//! and mode (executable or not), the changes made inside its merges, and
+//! submodule pointers. `git merge-tree`
 //! would find more,
 //! but even with its new objects written aside, git refreshes the
 //! modification time of every object it would have written that the
@@ -193,7 +195,6 @@ fn fork_from(
         .git()
         .args([
             "rev-list",
-            "--parents",
             &format!("--max-count={}", MAX_ONLY + 1),
             tip,
             &format!("^{base_commit}"),
@@ -201,19 +202,13 @@ fn fork_from(
         ])
         .run()?;
     let mut only = Vec::new();
-    let mut synced = false;
     for line in String::from_utf8_lossy(&out).lines() {
-        let mut ids = line.split(' ');
-        let Some(id) = ids.next().filter(|id| is_oid(id)) else {
+        if !is_oid(line) {
             return Err(format!("unexpected git rev-list output: {line:?}"));
-        };
-        // The first parent continues the branch; another parent that is
-        // the fork point is the base merged in.
-        if ids.skip(1).any(|parent| parent == fork) {
-            synced = true;
         }
-        only.push(id.to_string());
+        only.push(line.to_string());
     }
+    let synced = came_through_a_merge(view, tip, &fork)?;
     let more = only.len() > MAX_ONLY;
     only.truncate(MAX_ONLY);
     Ok(Some(BranchBase {
@@ -223,6 +218,31 @@ fn fork_from(
         only,
         more,
     }))
+}
+
+/// Whether the fork point `fork` reached `tip` through a merge (the base
+/// merged in, directly or through another branch) rather than by the branch
+/// splitting off there. The branch's own line is its first parents: `n`
+/// steps down that line from the tip leave the commits `fork` doesn't hold,
+/// and land on `fork` only if the branch split off there. Two git calls,
+/// however long the branch.
+fn came_through_a_merge(view: &View, tip: &str, fork: &str) -> Result<bool, String> {
+    let out = view
+        .git()
+        .args([
+            "rev-list",
+            "--first-parent",
+            "--count",
+            tip,
+            &format!("^{fork}"),
+            "--",
+        ])
+        .run()?;
+    let line = output_line(&out);
+    let steps: u64 = line
+        .parse()
+        .map_err(|_| format!("unexpected git rev-list output: {line:?}"))?;
+    Ok(steps > 0 && commit_of(view, &format!("{tip}~{steps}"))? != fork)
 }
 
 /// The branches merged into a trunk, as the module comment says. Trunks
@@ -268,7 +288,12 @@ fn find_merged(repo: &Path) -> Result<Vec<MergedBranch>, String> {
             .copied()
             .filter(|r| !merged.iter().any(|m| m.refname == r.refname))
             .collect();
-        for r in squashed(&view, top, j, &left)? {
+        // A guess on top of the ancestry check: when it can't finish, the
+        // branches merged by ancestry still show.
+        let Ok(found) = squashed(&view, top, j, &left) else {
+            continue;
+        };
+        for r in found {
             merged.push(MergedBranch {
                 refname: r.refname.clone(),
                 into: top.refname.clone(),
@@ -309,11 +334,15 @@ fn newest_trunks<'a>(trunks: &'a [Ref], refs: &[Ref]) -> Vec<(usize, &'a Ref)> {
 }
 
 /// The branches of `pending` that `trunk` squash-merged: the trunk has the
-/// branch's version of every file the branch's own commits changed. `j` is
-/// the trunk's index in each ref's counts. Two git calls for all branches:
-/// one `git log` of their own commits and the files each changed, one
-/// `cat-file` to compare the files. Merges count for their commits, not
-/// for their files (they bring in the trunk's).
+/// branch's version of every file the branch's own commits changed, merges
+/// included (a merge can change files too). `j` is the trunk's index in
+/// each ref's counts. Three git calls for all branches: one `git log` of
+/// their own commits and the files each changed; one `cat-file` comparing
+/// those files' contents, which rules out most branches; one `diff-tree`
+/// comparing the trunk's tree with each branch left, which also sees a
+/// file's mode (a script made executable) and submodule pointers, and
+/// opens no submodule. `cat-file` can't report modes before git 2.51
+/// (`%(objectmode)`).
 fn squashed<'a>(
     view: &View,
     trunk: &Ref,
@@ -340,12 +369,14 @@ fn squashed<'a>(
         .args(DIFF_FLAGS)
         .args([
             "--no-show-signature",
-            "--format=%x01%H %P",
+            "--format=%x01%H %T %P",
             "--raw",
             "--no-abbrev",
             "--no-renames",
             "-z",
-            "--diff-merges=off",
+            // A merge's files against its first parent (the branch's own
+            // line): what it brought in, and what it changed itself.
+            "--diff-merges=first-parent",
             "--stdin",
             "--",
         ])
@@ -355,7 +386,7 @@ fn squashed<'a>(
 
     // "<commit>:<path>" for the trunk, then for the branch, per file.
     let mut lookups: Vec<u8> = Vec::new();
-    let mut checks: Vec<(&Ref, usize)> = Vec::new();
+    let mut checks: Vec<(&Ref, BTreeSet<Vec<u8>>)> = Vec::new();
     for &r in &checked {
         let Some(files) = own_files(&commits, &r.commit, own(r)) else {
             continue;
@@ -371,7 +402,7 @@ fn squashed<'a>(
                 lookups.push(0);
             }
         }
-        checks.push((r, files.len()));
+        checks.push((r, files));
     }
     if checks.is_empty() {
         return Ok(Vec::new());
@@ -382,7 +413,7 @@ fn squashed<'a>(
         .stdin(lookups)
         .run()?;
     let found = parse_lookups(&out)?;
-    let total: usize = checks.iter().map(|&(_, n)| n).sum();
+    let total: usize = checks.iter().map(|(_, files)| files.len()).sum();
     if found.len() != 2 * total {
         return Err(format!(
             "git cat-file answered {} of {} lookups",
@@ -390,22 +421,107 @@ fn squashed<'a>(
             2 * total
         ));
     }
-    let mut squashed = Vec::new();
+    let mut candidates = Vec::new();
     let mut at = 0;
-    for (r, n) in checks {
+    for (r, files) in checks {
+        let n = files.len();
         if found[at..at + 2 * n]
             .chunks(2)
             .all(|pair| pair[0] == pair[1])
         {
-            squashed.push(r);
+            candidates.push((r, files));
         }
         at += 2 * n;
     }
-    Ok(squashed)
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // The trunk's tree against each candidate's, as tree entries.
+    let trunk_tree = tree_of(view, &trunk.commit)?;
+    let mut pairs: Vec<(&str, &str)> = Vec::new();
+    for (r, _) in &candidates {
+        let tree = commits
+            .get(&r.commit)
+            .map(|c| c.tree.as_str())
+            .ok_or_else(|| format!("{} is missing from git log's output", r.commit))?;
+        pairs.push((&trunk_tree, tree));
+    }
+    let mut input = String::new();
+    for (a, b) in &pairs {
+        input.push_str(&format!("{a} {b}\n"));
+    }
+    let out = view
+        .git()
+        .arg("diff-tree")
+        .args(DIFF_FLAGS)
+        .args([
+            "--stdin",
+            "-r",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--no-renames",
+        ])
+        .stdin(input.into_bytes())
+        .run()?;
+    let differ = parse_tree_diffs(&out, &pairs)?;
+    Ok(candidates
+        .into_iter()
+        .zip(differ)
+        .filter(|((_, files), differ)| files.iter().all(|f| !differ.contains(f)))
+        .map(|((r, _), _)| r)
+        .collect())
+}
+
+/// Parses the squash check's `git diff-tree --stdin -r --raw -z` of the
+/// tree pairs `pairs`: per pair, a header "<tree> <tree>" ended by a newline
+/// (git prints it even when the trees are the same), then per file a field
+/// ":<modes> <ids> <status>" and the path. A header starts the field after
+/// a path, or the output. The paths that differ, per pair.
+fn parse_tree_diffs(out: &[u8], pairs: &[(&str, &str)]) -> Result<Vec<HashSet<Vec<u8>>>, String> {
+    let bad = |what: &[u8]| {
+        format!(
+            "unexpected git diff-tree output: {:?}",
+            String::from_utf8_lossy(&what[..what.len().min(100)])
+        )
+    };
+    let mut diffs: Vec<HashSet<Vec<u8>>> = Vec::new();
+    let mut fields = out.split(|b| *b == 0);
+    while let Some(mut field) = fields.next() {
+        while let Some(end) = field.iter().position(|b| *b == b'\n') {
+            let (a, b) = pairs.get(diffs.len()).ok_or_else(|| bad(field))?;
+            if field[..end] != *format!("{a} {b}").as_bytes() {
+                return Err(bad(field));
+            }
+            diffs.push(HashSet::new());
+            field = &field[end + 1..];
+        }
+        if field.is_empty() {
+            continue;
+        }
+        if !field.starts_with(b":") {
+            return Err(bad(field));
+        }
+        let path = fields.next().ok_or_else(|| bad(field))?;
+        diffs
+            .last_mut()
+            .ok_or_else(|| bad(field))?
+            .insert(path.to_vec());
+    }
+    if diffs.len() != pairs.len() {
+        return Err(format!(
+            "git diff-tree answered {} of {} comparisons",
+            diffs.len(),
+            pairs.len()
+        ));
+    }
+    Ok(diffs)
 }
 
 /// A commit `git log` listed: its parents and the files it changed.
 struct Logged {
+    tree: String,
     parents: Vec<String>,
     files: Vec<Vec<u8>>,
 }
@@ -430,8 +546,8 @@ fn own_files(commits: &HashMap<String, Logged>, tip: &str, own: u64) -> Option<B
     (seen.len() as u64 == own).then_some(files)
 }
 
-/// Parses the squash check's `git log --format=%x01%H %P --raw -z`: per
-/// commit, a field "\x01<id> <parents>", then per file a field
+/// Parses the squash check's `git log --format=%x01%H %T %P --raw -z`: per
+/// commit, a field "\x01<id> <tree> <parents>", then per file a field
 /// ":<modes> <ids> <status>" and the path. The path is always the field
 /// after one starting with ":", so no path can pass for a commit. Git puts
 /// a newline before a commit's first file.
@@ -457,6 +573,10 @@ fn parse_log(out: &[u8]) -> Result<HashMap<String, Logged>, String> {
                 .next()
                 .filter(|id| is_oid(id))
                 .ok_or_else(|| bad(field))?;
+            let tree = ids
+                .next()
+                .filter(|id| is_oid(id))
+                .ok_or_else(|| bad(field))?;
             let parents: Vec<String> = ids.map(String::from).collect();
             if !parents.iter().all(|p| is_oid(p)) {
                 return Err(bad(field));
@@ -467,6 +587,7 @@ fn parse_log(out: &[u8]) -> Result<HashMap<String, Logged>, String> {
             current = Some((
                 id.to_string(),
                 Logged {
+                    tree: tree.to_string(),
                     parents,
                     files: Vec::new(),
                 },
@@ -487,7 +608,10 @@ fn parse_log(out: &[u8]) -> Result<HashMap<String, Logged>, String> {
 
 /// Parses `git cat-file --batch-check=%(objectname) -z -Z` output: per
 /// lookup, the object id, or the lookup followed by " missing" (a file the
-/// commit doesn't have), each ended by a NUL.
+/// commit doesn't have), each ended by a NUL. Recent git answers a
+/// submodule pointer to a commit this repository doesn't have with
+/// "<id> submodule"; older git may say " missing". Either way the
+/// `diff-tree` pass compares the pointers themselves.
 fn parse_lookups(out: &[u8]) -> Result<Vec<Option<String>>, String> {
     let Some(out) = out.strip_suffix(b"\0") else {
         return if out.is_empty() {
@@ -501,7 +625,8 @@ fn parse_lookups(out: &[u8]) -> Result<Vec<Option<String>>, String> {
             if answer.ends_with(b" missing") {
                 return Ok(None);
             }
-            match std::str::from_utf8(answer) {
+            let id = answer.strip_suffix(b" submodule").unwrap_or(answer);
+            match std::str::from_utf8(id) {
                 Ok(id) if is_oid(id) => Ok(Some(id.to_string())),
                 _ => Err(format!(
                     "unexpected git cat-file output: {:?}",
@@ -514,13 +639,23 @@ fn parse_lookups(out: &[u8]) -> Result<Vec<Option<String>>, String> {
 
 /// The commit `rev` names (`git rev-parse --verify <rev>^{commit}`).
 fn commit_of(view: &View, rev: &str) -> Result<String, String> {
+    peeled(view, rev, "commit")
+}
+
+/// The tree of the commit `commit` (`git rev-parse --verify <commit>^{tree}`).
+fn tree_of(view: &View, commit: &str) -> Result<String, String> {
+    peeled(view, commit, "tree")
+}
+
+/// The object of type `kind` that `rev` peels to.
+fn peeled(view: &View, rev: &str, kind: &str) -> Result<String, String> {
     let out = view
         .git()
         .args([
             "rev-parse",
             "--verify",
             "--end-of-options",
-            &format!("{rev}^{{commit}}"),
+            &format!("{rev}^{{{kind}}}"),
         ])
         .run()?;
     let id = output_line(&out);
@@ -652,6 +787,9 @@ mod tests {
             parse_lookups(out.as_bytes()).unwrap(),
             [Some(id.clone()), None]
         );
+        // A submodule pointer to a commit only the submodule has.
+        let out = format!("{id} submodule\0");
+        assert_eq!(parse_lookups(out.as_bytes()).unwrap(), [Some(id.clone())]);
         assert_eq!(parse_lookups(b"").unwrap(), []);
         assert!(parse_lookups(id.as_bytes()).is_err(), "not ended by a NUL");
         assert!(parse_lookups(b"ambiguous\0").is_err());
@@ -659,12 +797,18 @@ mod tests {
 
     #[test]
     fn parses_the_log_of_own_commits() {
-        let (a, b, c) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
+        let (a, b, c, t) = (
+            "a".repeat(40),
+            "b".repeat(40),
+            "c".repeat(40),
+            "f".repeat(40),
+        );
         let meta = format!(":100644 100644 {c} {c} M");
         // A path that looks like a commit header stays a path.
-        let out = format!("\x01{a} {b}\0\n{meta}\0x.txt\0{meta}\0\x01{c}\0\x01{b} {c}\0");
+        let out = format!("\x01{a} {t} {b}\0\n{meta}\0x.txt\0{meta}\0\x01{c}\0\x01{b} {t} {c}\0");
         let commits = parse_log(out.as_bytes()).unwrap();
         assert_eq!(commits.len(), 2);
+        assert_eq!(commits[&a].tree, t);
         assert_eq!(commits[&a].parents, std::slice::from_ref(&b));
         assert_eq!(
             commits[&a].files,
@@ -676,12 +820,47 @@ mod tests {
             "a file before any commit"
         );
         assert!(parse_log(b"\x01nope\0").is_err());
+        assert!(
+            parse_log(format!("\x01{a}\0").as_bytes()).is_err(),
+            "no tree"
+        );
+    }
+
+    #[test]
+    fn parses_the_tree_comparisons() {
+        let (t, u, v, o) = (
+            "1".repeat(40),
+            "2".repeat(40),
+            "3".repeat(40),
+            "0".repeat(40),
+        );
+        let pairs = [
+            (t.as_str(), u.as_str()),
+            (t.as_str(), t.as_str()),
+            (t.as_str(), v.as_str()),
+        ];
+        let meta = format!(":100644 100755 {o} {o} M");
+        // The second pair has no differences: its header runs into the
+        // third's. A path that looks like a header stays a path.
+        let out =
+            format!("{t} {u}\n{meta}\0a.sh\0{meta}\0{t} {v}\n\0{t} {t}\n{t} {v}\n{meta}\0b\0");
+        let diffs = parse_tree_diffs(out.as_bytes(), &pairs).unwrap();
+        assert_eq!(diffs.len(), 3);
+        assert_eq!(diffs[0].len(), 2);
+        assert!(diffs[0].contains(&format!("{t} {v}\n").into_bytes()));
+        assert!(diffs[1].is_empty());
+        assert!(diffs[2].contains(b"b".as_slice()));
+        // A missing answer, or one for another pair.
+        assert!(parse_tree_diffs(format!("{t} {u}\n").as_bytes(), &pairs).is_err());
+        assert!(parse_tree_diffs(format!("{t} {v}\n").as_bytes(), &pairs[..1]).is_err());
+        assert!(parse_tree_diffs(format!("{meta}\0x\0").as_bytes(), &pairs[..1]).is_err());
     }
 
     #[test]
     fn walks_only_a_branchs_own_commits() {
         let id = |n: u8| (n as char).to_string().repeat(40);
         let logged = |parents: Vec<String>, file: &str| Logged {
+            tree: id(b't'),
             parents,
             files: vec![file.as_bytes().to_vec()],
         };

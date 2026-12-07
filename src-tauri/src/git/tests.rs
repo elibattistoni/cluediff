@@ -9701,6 +9701,120 @@ fn a_squash_merge_not_pulled_yet() {
     assert!(squashed.squashed);
 }
 
+/// `main` merged in through another branch, not directly: still "last
+/// synced with", not "branched from" (Codex review of PR #53).
+#[test]
+fn synced_through_another_branch() {
+    let l = lineage();
+    l.git(&["checkout", "-q", "-b", "feat/t", &l.m2]);
+    l.commit("t1", "t.txt");
+    l.git(&["checkout", "-q", "-b", "integration", "main"]);
+    l.commit("i1", "i.txt");
+    l.git(&["checkout", "-q", "feat/t"]);
+    l.git(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "merge integration",
+        "integration",
+    ]);
+    let base = || {
+        branch_base(&l.repo, "refs/heads/feat/t", None)
+            .unwrap()
+            .unwrap()
+    };
+    // The nearest base is the integration branch, merged in.
+    let t = base();
+    assert_eq!(t.base, "refs/heads/integration");
+    assert!(t.synced);
+    // Once it's deleted, `main`: it came in through that merge too.
+    l.git(&["branch", "-q", "-D", "integration"]);
+    let t = base();
+    assert_eq!(t.base, "refs/heads/main");
+    assert_eq!(t.fork, l.id("main"));
+    assert!(t.synced);
+}
+
+/// The squash check sees what a branch changed inside a merge, not only in
+/// its own commits (Codex review of PR #53).
+#[test]
+fn a_change_made_in_a_merge_counts() {
+    let l = lineage();
+    for name in ["feat/clean", "feat/edited"] {
+        l.git(&["checkout", "-q", "-b", name, "main"]);
+        l.commit(&format!("{name} 1"), &format!("{}.txt", &name[5..]));
+    }
+    l.git(&["checkout", "-q", "main"]);
+    l.commit("m4", "main.txt");
+    // Both merge `main` in; `feat/edited` also adds a file in that merge.
+    l.git(&["checkout", "-q", "feat/clean"]);
+    l.git(&["merge", "-q", "--no-ff", "-m", "merge main", "main"]);
+    l.git(&["checkout", "-q", "feat/edited"]);
+    l.git(&["merge", "-q", "--no-ff", "--no-commit", "main"]);
+    write(&l.repo.join("in-merge.txt"), "only in the merge\n");
+    l.git(&["add", "-A"]);
+    l.git(&["commit", "-q", "-m", "merge main, and more"]);
+    // `main` takes `feat/clean` whole, and only the commit of `feat/edited`.
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["merge", "-q", "--squash", "feat/clean"]);
+    l.git(&["commit", "-q", "-m", "squash feat/clean"]);
+    l.git(&["cherry-pick", &l.id("feat/edited^1")]);
+    let merged = merged_branches(&l.repo).unwrap();
+    let names: Vec<&str> = merged.iter().map(|m| m.refname.as_str()).collect();
+    assert!(names.contains(&"refs/heads/feat/clean"), "{names:?}");
+    assert!(!names.contains(&"refs/heads/feat/edited"), "{names:?}");
+}
+
+/// A file made executable is a change the trunk must have too (Codex
+/// review of PR #53): same content, another mode.
+#[test]
+fn a_mode_change_counts() {
+    let l = lineage();
+    l.git(&["checkout", "-q", "-b", "feat/exec", "main"]);
+    l.git(&["update-index", "--chmod=+x", "main.txt"]);
+    l.git(&["commit", "-q", "-m", "make main.txt executable"]);
+    let merged = merged_branches(&l.repo).unwrap();
+    assert!(
+        !merged.iter().any(|m| m.refname == "refs/heads/feat/exec"),
+        "{merged:?}"
+    );
+}
+
+/// Submodule pointers to commits only the submodule has: compared as
+/// pointers, and they don't stop the other branches' check (Codex review
+/// of PR #53).
+#[test]
+fn submodule_pointers() {
+    let l = lineage();
+    let pointer = |n: char| format!("160000,{},lib", n.to_string().repeat(40));
+    for (name, n) in [("feat/sub", '1'), ("feat/other-sub", '2')] {
+        l.git(&["checkout", "-q", "-b", name, "main"]);
+        l.git(&["update-index", "--add", "--cacheinfo", &pointer(n)]);
+        l.git(&["commit", "-q", "-m", name]);
+    }
+    // `main` takes `feat/sub`'s pointer, as a squash merge would.
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["update-index", "--add", "--cacheinfo", &pointer('1')]);
+    l.git(&["commit", "-q", "-m", "squash feat/sub"]);
+    let merged = merged_branches(&l.repo).unwrap();
+    let found: Vec<(&str, bool)> = merged
+        .iter()
+        .map(|m| (m.refname.as_str(), m.squashed))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            // Behind `main` now, no longer at its tip.
+            ("refs/heads/feat/even", false),
+            ("refs/heads/feat/merged", false),
+            ("refs/heads/feat/old", false),
+            ("refs/heads/feat/squashed", true),
+            ("refs/heads/feat/sub", true),
+        ]
+    );
+}
+
 #[test]
 fn no_trunk_nothing_merged() {
     let l = lineage();

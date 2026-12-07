@@ -957,8 +957,11 @@ The History tab guesses what git doesn't record:
   header.
 - A squash merge is found by files, not lines: the branch counts as merged while
   `main` (or `master`, local or remote) has the branch's version of every file the
-  branch changed. Once `main` changes one of those files again, it no longer does. A
-  branch with more than 1,000 commits of its own is never checked. `git merge-tree`
+  branch changed: content, mode (executable or not) and submodule pointers, including
+  files changed inside the branch's merges. Once `main` changes one of those files
+  again, it no longer does. A branch that merged `main` in counts the files that merge
+  brought in too, so it is missed more often. A branch with more than 1,000 commits of
+  its own is never checked. `git merge-tree`
   would find more, but git then refreshes the modification time of objects the
   repository already has (whole pack files included): a write, so it isn't used.
 - Only `main` and `master` count as the branches others are merged into.
