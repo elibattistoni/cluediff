@@ -132,8 +132,8 @@ export function AskCard({
                   )}
                 </div>
                 <p className="ask-card-note muted">
-                  {AGENT_NAME}'s reconstruction from the diff and the commit message, not the
-                  memory of the agent that wrote the change.
+                  {AGENT_NAME} worked this out from the diff. It didn't write the change and
+                  doesn't remember it, so treat it as a likely reason, not a fact.
                   {phase.answer.cutShort && " The answer was too long and is cut short."}
                 </p>
               </>

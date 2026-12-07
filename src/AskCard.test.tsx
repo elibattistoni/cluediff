@@ -70,12 +70,13 @@ describe("AskCard", () => {
     expect(markup).not.toContain("<textarea");
   });
 
-  it("shows the answer as text, and says it is a reconstruction", () => {
+  it("shows the answer as text, and says the agent worked it out", () => {
     const text = 'Because <b>x</b> & "y".\nSecond line.';
     const markup = card({ kind: "answer", answer: { text, cutShort: false } });
     // As text: markup in an answer is shown, never rendered.
     expect(markup).toContain("Because &lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot;.\nSecond line.");
-    expect(markup).toContain("reconstruction from the diff and the commit message");
+    expect(markup).toContain("Claude Code worked this out from the diff.");
+    expect(markup).toContain("so treat it as a likely reason, not a fact.");
     expect(markup).not.toContain("cut short");
     expect(buttons(markup)).toEqual(["", "Ask again"]);
 
