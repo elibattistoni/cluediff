@@ -48,9 +48,34 @@ describe("answerBlocks", () => {
       "an *opening star only",
       "a `tick only",
       "glob: src/**/*.ts",
+      "Use src/**/*.ts and test/**/*.ts.",
+      "a/*.ts b/*.ts",
+      "f(*args, **kwargs)",
     ]) {
       expect(tagged(text)).toBe(text);
     }
+  });
+
+  it("reads stars next to brackets, quotes and punctuation", () => {
+    expect(tagged("(*see below*), \"**done**\". *Then:* more")).toBe(
+      "(<i>see below</i>), \"<b>done</b>\". <i>Then:</i> more",
+    );
+  });
+
+  it("steps over code when it looks for closing stars", () => {
+    expect(tagged("*Use `*.ts` for sources*")).toBe("<i>Use <c>*.ts</c> for sources</i>");
+    expect(tagged("**a `x**y` b**")).toBe("<b>a <c>x**y</c> b</b>");
+    // A backtick without its closing one stays as written.
+    expect(tagged("*a `b c*")).toBe("<i>a `b c</i>");
+  });
+
+  it("reads Windows line ends like the others", () => {
+    const answer = "Text\n\n```\nlet a = 1;\nlet b = 2;\n```\nAfter *it*.\n";
+    const windows = answer.replace(/\n/g, "\r\n");
+    expect(answerBlocks(windows)).toEqual(answerBlocks(answer));
+    expect(tagged(windows)).toBe(
+      "Text|<pre>let a = 1;\nlet b = 2;</pre>|After <i>it</i>.",
+    );
   });
 
   it("closes a mark only on its own line", () => {
