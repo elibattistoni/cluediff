@@ -158,6 +158,15 @@ export function isTrunk(refname: string): boolean {
 }
 
 /**
+ * Whether a History entry is a branch: its key is a full branch ref. The
+ * opened worktree's branch is one too, though the picker lists it under
+ * "Worktrees"; a detached worktree's key is a commit id.
+ */
+export function isBranchRev(rev: HistoryRev): boolean {
+  return /^refs\/(heads|remotes)\//.test(rev.key);
+}
+
+/**
  * What the History tab says instead of where the branch split off: it is
  * merged into a trunk (all its commits there, or all its changes for a
  * squash merge), or it sits at a trunk's tip with no commits of its own yet
@@ -171,7 +180,8 @@ export function branchNote(rev: HistoryRev, revs: readonly HistoryRev[], merged:
   const found = merged.get(rev.key);
   if (found) return { kind: "merged", into: found.into, squashed: found.squashed };
   if (isTrunk(rev.key)) return null;
-  const trunk = revs.find((r) => r.group !== "Worktrees" && isTrunk(r.key) && r.commit === rev.commit);
+  // The opened worktree's branch sits under "Worktrees" but is a trunk too.
+  const trunk = revs.find((r) => isTrunk(r.key) && r.commit === rev.commit);
   return trunk ? { kind: "even", trunk: trunk.key } : null;
 }
 

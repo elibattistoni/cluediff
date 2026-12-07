@@ -12,6 +12,7 @@ import {
   forkWords,
   fullDate,
   historyRevs,
+  isBranchRev,
   isTrunk,
   noteText,
   onlyText,
@@ -180,6 +181,12 @@ describe("branch names and notes", () => {
   });
   const revs = [rev("refs/heads/feat", "a"), rev("refs/heads/main", "a"), rev("refs/heads/old", "b")];
 
+  it("tells branches from detached worktrees, whatever their group", () => {
+    expect(isBranchRev(rev("refs/heads/main", "a", "Worktrees"))).toBe(true);
+    expect(isBranchRev(rev("refs/remotes/origin/main", "a"))).toBe(true);
+    expect(isBranchRev(rev("c".repeat(40), "c", "Worktrees"))).toBe(false);
+  });
+
   it("notes a merged branch, and one with no commits of its own", () => {
     const merged = new Map<string, MergedBranch>([
       ["refs/heads/old", { refname: "refs/heads/old", into: "refs/remotes/origin/main", squashed: false }],
@@ -191,8 +198,13 @@ describe("branch names and notes", () => {
     expect(note(revs[2])).toBe("Merged into origin/main: all its commits are there.");
     expect(note(revs[0])).toBe("No commits of its own yet: at the tip of main.");
     expect(note(revs[1])).toBeNull();
-    // A worktree entry isn't a trunk to be even with.
-    expect(branchNote(rev("refs/heads/x", "w"), [rev("refs/heads/main", "w", "Worktrees")], merged)).toBeNull();
+    // The opened worktree on `main` is listed under "Worktrees", and still
+    // `main`; a detached worktree isn't a trunk.
+    expect(branchNote(rev("refs/heads/x", "w"), [rev("refs/heads/main", "w", "Worktrees")], merged)).toEqual({
+      kind: "even",
+      trunk: "refs/heads/main",
+    });
+    expect(branchNote(rev("refs/heads/x", "w"), [rev("w", "w", "Worktrees")], merged)).toBeNull();
     expect(
       noteText({ kind: "merged", into: "refs/heads/main", squashed: true }),
     ).toBe("Squash-merged into main: all its changes are there.");

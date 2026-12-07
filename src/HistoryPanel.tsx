@@ -14,6 +14,8 @@ import {
   branchNote,
   forkWords,
   fullDate,
+  isBranchRev,
+  isTrunk,
   nextPage,
   keepsLaterPages,
   noteText,
@@ -97,7 +99,7 @@ export function HistoryPanel({
   // one the backend picks.
   const [bases, setBases] = useState<ChosenBases>(loadBases);
   const kept = revKey ? bases[repoKey]?.[revKey] : undefined;
-  const chosenBase = kept !== undefined && revs.some((r) => r.key === kept && r.group !== "Worktrees") ? kept : undefined;
+  const chosenBase = kept !== undefined && revs.some((r) => r.key === kept && isBranchRev(r)) ? kept : undefined;
   const chooseBase = (key: string) => {
     if (!revKey) return;
     const next = withBase(bases, repoKey, revKey, key === AUTO_BASE ? null : key);
@@ -219,7 +221,8 @@ export function HistoryPanel({
           lineage={lineage}
           base={base}
           chosenBase={chosenBase}
-          bases={revs.filter((r) => r.group !== "Worktrees" && r.key !== revKey)}
+          trunk={isTrunk(rev.key)}
+          bases={revs.filter((r) => isBranchRev(r) && r.key !== revKey)}
           onChooseBase={chooseBase}
         />
       )}
@@ -308,13 +311,16 @@ const AUTO_BASE = "auto:";
  * The line under the History header: where the shown branch split off
  * ("Branched from main · 3 commits only on this branch", the base in a
  * dropdown to change it by hand), or why there is no such point (merged,
- * no commits of its own yet). Nothing for `main` itself, or while loading.
+ * no commits of its own yet). The dropdown stays while the base loads,
+ * when none is found and on an error: it's the way to another base or back
+ * to "Automatic". Nothing for `main` itself, unless a base was chosen.
  */
 function BranchLine({
   note,
   lineage,
   base,
   chosenBase,
+  trunk,
   bases,
   onChooseBase,
 }: {
@@ -322,15 +328,14 @@ function BranchLine({
   lineage: AsyncState<BranchBase | null>;
   base: BranchBase | null;
   chosenBase: string | undefined;
+  /** The shown branch is `main` or `master`: no base of its own. */
+  trunk: boolean;
   /** The branches the base can be. */
   bases: HistoryRev[];
   onChooseBase: (key: string) => void;
 }) {
   if (note) return <p className="history-line muted">{noteText(note)}</p>;
-  if (lineage.status === "error") {
-    return <p className="history-line muted">Couldn't find where this branch split off: {lineage.error}</p>;
-  }
-  if (lineage.status !== "ok" || (lineage.data === null && chosenBase === undefined)) return null;
+  if (trunk && chosenBase === undefined && base === null) return null;
   // The dropdown shows the base's name; "Automatic" goes back to the one the
   // backend picks.
   const options: DropdownOption[] = [
@@ -338,13 +343,23 @@ function BranchLine({
     ...bases.map((r) => ({
       key: r.key,
       label: r.label,
-      group: r.group,
+      group: r.key.startsWith("refs/remotes/") ? "Remote branches" : "Local branches",
       icon: <BranchIcon size={14} />,
     })),
   ];
+  const words =
+    lineage.status === "error"
+      ? "Base"
+      : base
+        ? forkWords(base)
+        : lineage.status !== "ok"
+          ? "Finding the base…"
+          : chosenBase === undefined
+            ? "No base found"
+            : "Shares no commit with";
   return (
     <div className="history-line">
-      <span>{base ? forkWords(base) : "Shares no commit with"}</span>
+      <span>{words}</span>
       <Dropdown
         className="history-base"
         label="Base branch"
@@ -352,10 +367,16 @@ function BranchLine({
         value={chosenBase ?? base?.base ?? AUTO_BASE}
         onChange={onChooseBase}
       />
-      {base && (
-        <span className="muted history-only" title={onlyText(base)}>
-          · {onlyCount(base)} only here
+      {lineage.status === "error" ? (
+        <span className="muted history-only" title={lineage.error}>
+          · Couldn't find where this branch split off: {lineage.error}
         </span>
+      ) : (
+        base && (
+          <span className="muted history-only" title={onlyText(base)}>
+            · {onlyCount(base)} only here
+          </span>
+        )
       )}
     </div>
   );

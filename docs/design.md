@@ -672,7 +672,9 @@ Elisa's choices of 6 Dec 2026 (Notion T191):
   base the backend picks, the others are the local and remote branches. A base picked by
   hand is kept across restarts per repository (its main worktree's path) and branch, in
   `cluediff.historyBases`; nothing is written to git. With a base that shares no commit:
-  "Shares no commit with [x ▾]".
+  "Shares no commit with [x ▾]". The dropdown also stays while the base loads ("Finding
+  the base…"), when none is found ("No base found") and next to an error, so another
+  base or "Automatic" can always be chosen.
 - **Instead of that line**, muted: "Merged into main: all its commits are there.",
   "Squash-merged into main: all its changes are there.", or "No commits of its own yet:
   at the tip of main." (a branch at a trunk's tip is not "merged"). Nothing for `main`
