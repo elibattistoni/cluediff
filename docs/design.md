@@ -520,7 +520,10 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   file when it is shown, else on the first row; the row last focused is forgotten when
   the focus leaves. Rows are flat with `aria-level`, `aria-setsize` and `aria-posinset`
   (as VS Code's tree), not nested in `group`s (Codex review of PR #37: declined, one
-  list keeps the keyboard simple; to check with VoiceOver).
+  list keeps the keyboard simple; to check with VoiceOver). When the focused row goes
+  away, the focus moves without scrolling to the row that now stands for it (a folder
+  merged with its only folder once listed), else to the Tab stop: before T182, opening
+  such a folder jumped to the selected file.
 - **No redraw while resizing:** the file list is memoized with stable handlers, so a
   drag of the panel's edge redraws no row (measured: 34 row draws before, 0 after, for
   a 2-step drag of 17 rows in the demo).
