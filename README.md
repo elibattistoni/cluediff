@@ -833,14 +833,16 @@ Decisions:
     hard-links them, changing their link count), reflogs or git's `.lock` files (git
     renames them into place, and the rename counts). On Windows a folder "modified"
     doesn't count either: Windows says so when a file in it is read (its access time).
-    Whether the path is a folder is looked up through the watched folder, opened once as
-    a comparison opens a worktree, never by the path the event names (an agent could
-    have swapped a folder on it for a link leading elsewhere).
+    Whether the path is a folder is looked up through the watched folder, opened for that
+    lookup as a comparison opens a worktree and closed again (a watch holds no handle of
+    its own), never by the path the event names (an agent could have swapped a folder on
+    it for a link leading elsewhere). The git folder itself created, moved or removed
+    counts.
     Tested with real comparisons of watched worktrees: no signal; a commit in one: one.
   - **Symlinks aren't followed**: a link to `/` in a worktree would make inotify add a
     watch for every folder of the disk. **On Linux, at most 20,000 folders** are watched
     (counted first, through the same safe reader, looking at no more than 200,000
-    entries and within the request's time): each takes one of the inotify watches the
+    entries in all the watched folders together, and within the request's time): each takes one of the inotify watches the
     user's other tools share; past that the page polls. A watched folder moved or
     removed (e.g. the git folder) makes the page poll too.
   - **Debounce in Rust**: 1.5 s after the last change, at least every 10 s while changes
@@ -852,8 +854,9 @@ Decisions:
     runs, and one runs when it is shown again.
   - **The open file doesn't change under the reader.** The lists reload; the viewer keeps
     what it shows until the new content has loaded. The same content lets go silently; a
-    different one, a file no longer in the list, or a refresh that failed, shows a note
-    with **Reload**. Picking another file or other sides, switching All / Changed, or
+    different one, a file no longer in the list, a refresh that failed, or a file that
+    can't be read again, shows a note with **Reload** (which, after a failure, compares
+    again). Picking another file or other sides, switching All / Changed, or
     pressing Refresh, lets go too.
   - **A channel, not events**: `watch_sides` takes a Tauri `Channel`, so the window
     still has no core permission (an event listener would need `core:event`).
