@@ -370,15 +370,18 @@ Decisions:
   extension ClueDiff doesn't know (or a version-1 extension in a version-0 repository,
   as git does). Nothing copied or linked leads outside the repository: the metadata
   folders (`refs`, `logs`, `reftable`, `info`,
-  `objects/info`, `worktrees`) must be real folders, not links. On Unix every metadata
-  file ClueDiff reads (`HEAD`, `packed-refs`, `shallow`, refs, reflogs, reftable tables,
+  `objects/info`, `worktrees`) must be real folders, not links. Every metadata file
+  ClueDiff reads (`HEAD`, `packed-refs`, `shallow`, refs, reflogs, reftable tables,
   `info/exclude`, `objects/info/alternates`, config, `config.worktree`, `commondir`,
-  worktree records, the index) is opened relative to its git folder, which is opened
-  once per step one path part at a time from `/` without following a symlink, each
-  folder on the way down opened relative to the one above (`openat` with `O_NOFOLLOW`;
-  `MetaFolder` in `git/view.rs`): a `.git`, a folder above it or a metadata folder an
-  agent swaps for a link after it was checked fails instead of leading to files outside
-  the repository (`O_NOFOLLOW` on a full path covers only its last part); a reftable manifest
+  worktree records, a listed worktree's root `.git`, the index) is opened relative to
+  its git folder, which is opened once per step one path part at a time from the top of
+  its disk without following a link, each folder on the way down opened relative to the
+  one above (`MetaFolder` in `git/view.rs`; Unix: `openat` with `O_NOFOLLOW`; Windows:
+  `NtCreateFile` relative to the folder handle, a symlink, junction or mount point
+  opened as itself and refused, as for worktree files): a `.git`, a folder above it or a
+  metadata folder an agent swaps for a link after it was checked fails instead of
+  leading to files outside the repository (a check by path, then an open by path,
+  follows a link made in between); a reftable manifest
   (`tables.list`) may name only plain table files (git opens each name relative to the
   folder, so `../x` would lead outside), and the view writes its own; every entry of the
   object folders must be a regular file (git would open a linked loose object or pack
@@ -401,10 +404,7 @@ Decisions:
   -- --ignored --nocapture view_cost`); packs are a few files each. Still open: where the
   view falls back to folder links (another disk, no hard links) or on Windows, a checked
   loose object or pack that an agent swaps for a link while the review runs (git follows
-  links in the live object store); on Windows (no such calls in Rust's standard library),
-  a metadata folder, or the metadata file at the end of the path (a listed worktree's
-  root `.git` included), swapped for a link between its check and its open, or with more
-  than one name (its link count isn't read there yet), and the
+  links in the live object store); on Windows, the
   `gitdir:` and `commondir` paths a worktree check compares, which it canonicalizes, so
   it opens handles on what they name (on Unix they are walked without following a link,
   and only folders on the approved paths are opened, for lookups); an agent that can
@@ -789,8 +789,8 @@ Decisions:
   read: still the one listed, with one name; on Windows the target is read from a
   handle checked first to be that link. Git metadata ClueDiff reads (index, `HEAD`,
   refs, config, `info/exclude`, `.git` and `commondir` pointers, worktree records) with
-  more than one name fails the comparison (on Unix; on Windows, see "Still open" in the
-  view's point): git never leaves one so, and an agent can write in a main worktree's
+  more than one name fails the comparison (the link count is read from the open handle,
+  on Windows too): git never leaves one so, and an agent can write in a main worktree's
   `.git` folder. In a preview, files over 5 MiB come back as "too large", binary
   files as "binary".
 

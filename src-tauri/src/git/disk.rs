@@ -62,6 +62,12 @@ impl Stat {
     pub(super) fn same_file(&self, other: &Stat) -> bool {
         self.id == other.id
     }
+
+    /// What the opened `file` is, read from its handle: what was opened,
+    /// not what its name leads to now.
+    pub(super) fn of_opened(file: &File) -> io::Result<Stat> {
+        sys::stat_file(file)
+    }
 }
 
 /// Which file an entry is: a file opened later must be the same one.
@@ -324,17 +330,86 @@ impl OpenWorktree {
     }
 }
 
-/// A folder held open, for work relative to it (Unix): each name in it is
-/// looked up at the moment it is used, without following a symlink, so a
-/// part swapped for a symlink fails instead of leading elsewhere, and a
-/// folder moved after it was opened still only reaches what it holds. Used
-/// for every git metadata folder ClueDiff reads (see `MetaFolder` in
-/// `view.rs`), for the object store it links, and for a submodule's git
-/// folder (see `submodule.rs`).
-#[cfg(unix)]
+/// A folder held open, for work relative to it: each name in it is looked
+/// up at the moment it is used, without following a link, so a part
+/// swapped for a link fails instead of leading elsewhere, and a folder
+/// moved after it was opened still only reaches what it holds. Unix:
+/// `openat` with `O_NOFOLLOW`; Windows: `NtCreateFile` relative to the
+/// handle, a link opened as itself and refused (see the module comment).
+/// Used for every git metadata folder ClueDiff reads (see `MetaFolder` in
+/// `view.rs`), and on Unix also for the object store it links and for a
+/// submodule's git folder (see `submodule.rs`).
 pub(super) struct Folder {
     path: PathBuf,
-    fd: std::os::fd::OwnedFd,
+    fd: Handle,
+}
+
+impl Folder {
+    /// Opens the folder at the absolute path `path` one part at a time from
+    /// the top of its disk, each part relative to the one above and following
+    /// no link on the way: for a path found free of them (canonical), a part
+    /// swapped for one since fails instead of leading elsewhere. The handles
+    /// need only search permission, as a path does, so the folder they give
+    /// is for looking up names in it (e.g. with [`Folder::folder`]), not for
+    /// listing it.
+    ///
+    /// Unix: from `/`, `x` permission. Windows: from the root folder of its
+    /// volume (`\\?\C:\`, `\\?\UNC\server\share\`), traverse rights, a
+    /// symlink, junction or mount point opened as itself and refused.
+    pub(super) fn open_without_links(path: &Path) -> io::Result<Self> {
+        #[cfg(unix)]
+        return Self::walk(path, |_| Ok(()));
+        #[cfg(windows)]
+        Ok(Self {
+            path: path.to_path_buf(),
+            fd: sys::open_for_lookups(path).map_err(|e| with_path(path, e))?,
+        })
+    }
+
+    /// The path the folder was opened at (for messages).
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The folder `name` inside this one, opened without following a symlink.
+    pub(super) fn folder(&self, name: &std::ffi::OsStr) -> io::Result<Self> {
+        let path = self.path.join(name);
+        let fd = sys::open_folder_at(&self.fd, name).map_err(|e| with_path(&path, e))?;
+        Ok(Self { path, fd })
+    }
+
+    /// The names in the folder, without `.` and `..`; `None` when it holds
+    /// more than `at_most` (the listing stops there, so a folder of millions
+    /// of entries never fills memory).
+    pub(super) fn list(&self, at_most: usize) -> io::Result<Option<Vec<OsString>>> {
+        sys::list(&self.fd, at_most).map_err(|e| with_path(&self.path, e))
+    }
+
+    /// What `name` is, without following a symlink.
+    pub(super) fn stat(&self, name: &std::ffi::OsStr) -> io::Result<Stat> {
+        sys::stat_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
+    }
+
+    /// The entry `name`, opened for reading without following a symlink or
+    /// waiting on a FIFO: check what it is on the handle.
+    pub(super) fn open_file(&self, name: &std::ffi::OsStr) -> io::Result<File> {
+        sys::open_file_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
+    }
+
+    /// True when both handles are the same folder (disk and file id).
+    pub(super) fn same_as(&self, other: &Folder) -> io::Result<bool> {
+        Ok(self.id()? == other.id()?)
+    }
+
+    fn id(&self) -> io::Result<FileId> {
+        #[cfg(unix)]
+        {
+            let file = File::from(self.fd.try_clone()?);
+            Ok(FileId::of(&file.metadata()?))
+        }
+        #[cfg(windows)]
+        sys::folder_id(&self.fd)
+    }
 }
 
 #[cfg(unix)]
@@ -347,16 +422,6 @@ impl Folder {
             path: path.to_path_buf(),
             fd: sys::open_root(path).map_err(|e| with_path(path, e))?,
         })
-    }
-
-    /// Opens the folder at the absolute path `path` one part at a time from
-    /// `/`, following no symlink on the way: for a path found free of them
-    /// (canonical), a part swapped for one since fails instead of leading
-    /// elsewhere. The handles need only search permission (`x`), as a path
-    /// does, so the folder they give is for looking up names in it (e.g.
-    /// with [`Folder::folder`]), not for listing it.
-    pub(super) fn open_without_links(path: &Path) -> io::Result<Self> {
-        Self::walk(path, |_| Ok(()))
     }
 
     /// [`Folder::open_without_links`], calling `each` with every folder on
@@ -467,35 +532,11 @@ impl Folder {
         Ok(folder.id()? == self.id()?)
     }
 
-    /// The path the folder was opened at (for messages).
-    pub(super) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// The folder `name` inside this one, opened without following a symlink.
-    pub(super) fn folder(&self, name: &std::ffi::OsStr) -> io::Result<Self> {
-        let path = self.path.join(name);
-        let fd = sys::open_folder_at(&self.fd, name).map_err(|e| with_path(&path, e))?;
-        Ok(Self { path, fd })
-    }
-
     /// Creates the folder `name` inside this one (mode 0700) and opens it.
     pub(super) fn create_folder(&self, name: &std::ffi::OsStr) -> io::Result<Self> {
         let path = self.path.join(name);
         sys::create_folder_at(&self.fd, name).map_err(|e| with_path(&path, e))?;
         self.folder(name)
-    }
-
-    /// The names in the folder, without `.` and `..`; `None` when it holds
-    /// more than `at_most` (the listing stops there, so a folder of millions
-    /// of entries never fills memory).
-    pub(super) fn list(&self, at_most: usize) -> io::Result<Option<Vec<OsString>>> {
-        sys::list(&self.fd, at_most).map_err(|e| with_path(&self.path, e))
-    }
-
-    /// What `name` is, without following a symlink.
-    pub(super) fn stat(&self, name: &std::ffi::OsStr) -> io::Result<Stat> {
-        sys::stat_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
     }
 
     /// The regular file `name` in this folder, opened without following a
@@ -513,22 +554,6 @@ impl Folder {
             ));
         }
         Ok(file)
-    }
-
-    /// The entry `name`, opened for reading without following a symlink or
-    /// waiting on a FIFO: check what it is on the handle.
-    pub(super) fn open_file(&self, name: &std::ffi::OsStr) -> io::Result<File> {
-        sys::open_file_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
-    }
-
-    /// True when both handles are the same folder (disk and file id).
-    pub(super) fn same_as(&self, other: &Folder) -> io::Result<bool> {
-        Ok(self.id()? == other.id()?)
-    }
-
-    fn id(&self) -> io::Result<FileId> {
-        let file = File::from(self.fd.try_clone()?);
-        Ok(FileId::of(&file.metadata()?))
     }
 
     /// Gives the entry `name` of this folder a second name, the same, in
@@ -597,7 +622,6 @@ fn walked(step: Step, path: &Path) {
 }
 
 /// `e`, with `path` in its message.
-#[cfg(unix)]
 fn with_path(path: &Path, e: io::Error) -> io::Error {
     io::Error::new(e.kind(), format!("{}: {e}", path.display()))
 }
@@ -1375,6 +1399,25 @@ mod sys {
     /// never following a link: the folders above it for lookups only, itself
     /// for listing.
     pub(super) fn open_worktree(path: &Path) -> io::Result<OwnedHandle> {
+        let (volume, names) = volume_and_names(path)?;
+        let Some((last, above)) = names.split_last() else {
+            return open_root(&volume, FOLDER_ACCESS);
+        };
+        open_folder_at(&walk(&volume, above)?, last)
+    }
+
+    /// The folder at the absolute path `path`, opened as [`open_worktree`]
+    /// opens the folders above a worktree: one part at a time from the root
+    /// folder of its volume, never following a link, for lookups only (no
+    /// listing).
+    pub(super) fn open_for_lookups(path: &Path) -> io::Result<OwnedHandle> {
+        let (volume, names) = volume_and_names(path)?;
+        walk(&volume, &names)
+    }
+
+    /// `path` as the root folder of its volume and the names below it; an
+    /// error for a path that isn't absolute or holds `.` or `..`.
+    fn volume_and_names(path: &Path) -> io::Result<(PathBuf, Vec<&OsStr>)> {
         let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
         let mut parts = path.components();
         let Some(Component::Prefix(prefix)) = parts.next() else {
@@ -1391,16 +1434,24 @@ mod sys {
                 _ => Err(invalid()),
             })
             .collect::<io::Result<Vec<_>>>()?;
-        let Some((last, above)) = names.split_last() else {
-            return open_root(&volume, FOLDER_ACCESS);
-        };
+        Ok((volume, names))
+    }
+
+    /// The folder `names` lead to from the root folder `volume`, each opened
+    /// relative to the one before for lookups only, never following a link.
+    fn walk(volume: &Path, names: &[&OsStr]) -> io::Result<OwnedHandle> {
         // No right to list the volume's root is needed, only to look in it.
-        let mut folder = open_root(&volume, ABOVE_ACCESS)?;
-        for name in above {
+        let mut folder = open_root(volume, ABOVE_ACCESS)?;
+        for name in names {
             folder =
                 open_at(&folder, name, ABOVE_ACCESS, FILE_DIRECTORY_FILE).and_then(folder_only)?;
         }
-        open_folder_at(&folder, last)
+        Ok(folder)
+    }
+
+    /// The volume serial number and file id of the open `folder`.
+    pub(super) fn folder_id(folder: &OwnedHandle) -> io::Result<FileId> {
+        file_id(folder.as_handle())
     }
 
     pub(super) fn open_folder_at(parent: &OwnedHandle, name: &OsStr) -> io::Result<OwnedHandle> {

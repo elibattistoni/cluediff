@@ -35,20 +35,19 @@
 //!   `worktrees`) must be real folders, not links; a reftable manifest
 //!   (`tables.list`) may name only plain table files, and the view gets a
 //!   manifest of its own; every entry of the object folders must be a
-//!   regular file. On Unix every metadata file and folder is opened
-//!   relative to the git folder, itself opened without following a symlink
-//!   ([`MetaFolder`]): a `.git`, a folder above it or a metadata folder
-//!   swapped for a link after its check fails instead. The copies share one
-//!   budget per request (files, bytes, deadline).
+//!   regular file. Every metadata file and folder is opened relative to the
+//!   git folder, itself opened one part at a time without following a link
+//!   ([`MetaFolder`], on Unix and Windows): a `.git`, a folder above it or a
+//!   metadata folder swapped for a link after its check fails instead, and
+//!   a metadata file with a second name (a hard link) is refused. The
+//!   copies share one budget per request (files, bytes, deadline).
 //!
 //! What git still reads: the user's own global and system config and the
 //! repository's objects. Never a worktree's files: ignore rules come from
 //! private copies (see [`super::ignore`]). The user's `includeIf
 //! "gitdir:…"` rules no longer match, since git sees the private folder.
 
-#[cfg(unix)]
-use super::disk::Folder;
-use super::disk::Kind;
+use super::disk::{Folder, Kind, Stat};
 use super::runner::Git;
 use super::temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
 use std::ffi::OsString;
@@ -345,7 +344,7 @@ fn git_folder(dir: &Path, worktree: Option<&Path>) -> io::Result<Option<Location
 /// `<path>`), relative to `base` unless absolute. Like git, trailing line
 /// endings are removed.
 fn read_pointer(file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
-    let bytes = read_small(file, true)?.unwrap_or_default();
+    let bytes = read_small(file)?.unwrap_or_default();
     parse_pointer(&bytes, file, base, prefix)
 }
 
@@ -441,21 +440,18 @@ fn invalid(message: String) -> io::Error {
 // ---------------------------------------------------------------------------
 
 /// The content of the regular file at `path` (at most [`MAX_SMALL_FILE`]
-/// bytes), or `None` when there is none. Never waits on a FIFO or device;
-/// with `follow` false, a symlink is an error; a file with more than one
-/// name is an error (see [`one_name`]).
-pub(crate) fn read_small(path: &Path, follow: bool) -> io::Result<Option<Vec<u8>>> {
+/// bytes), opened by path, following symlinks: only for the pointer the
+/// picked folder holds (its `.git` file, see [`Location::find`]); every
+/// file of a git folder is read through a [`MetaFolder`]. `None` when there
+/// is none. Never waits on a FIFO or device; a file with more than one name
+/// is an error (see [`one_name`]).
+pub(crate) fn read_small(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        let nofollow = if follow { 0 } else { libc::O_NOFOLLOW };
-        options.custom_flags(libc::O_NONBLOCK | nofollow);
-    }
-    #[cfg(not(unix))]
-    if !follow && fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
-        return Err(invalid(format!("{}: a symlink", path.display())));
+        options.custom_flags(libc::O_NONBLOCK);
     }
     let file = match options.open(path) {
         Ok(file) => file,
@@ -468,13 +464,7 @@ pub(crate) fn read_small(path: &Path, follow: bool) -> io::Result<Option<Vec<u8>
 /// The content of `file`, opened at `path` (for messages), if it is a
 /// regular file with one name and at most [`MAX_SMALL_FILE`] bytes.
 fn read_opened(file: fs::File, path: &Path) -> io::Result<Vec<u8>> {
-    let meta = file.metadata()?;
-    #[cfg(all(test, unix))]
-    watch::opened(&meta);
-    if !meta.is_file() {
-        return Err(invalid(format!("{}: not a regular file", path.display())));
-    }
-    one_name(&meta, path)?;
+    check_opened(&file, path)?;
     let mut bytes = Vec::new();
     file.take(MAX_SMALL_FILE + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_SMALL_FILE {
@@ -536,75 +526,47 @@ fn copy_capped(
     }
 }
 
-/// The regular file `from`, opened without following a symlink or waiting
-/// on a pipe, and its size; `None` when it doesn't exist. A file with more
-/// than one name is an error (see [`one_name`]). Windows: see
-/// [`MetaFolder`].
-#[cfg(not(unix))]
-fn open_regular(from: &Path) -> Result<Option<(fs::File, u64)>, String> {
-    let failed = |e: io::Error| format!("{}: {e}", from.display());
-    match fs::symlink_metadata(from) {
-        Ok(meta) if meta.is_file() => {}
-        Ok(_) => return Err(format!("{}: not a regular file", from.display())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(failed(e)),
-    }
-    let file = fs::File::open(from).map_err(failed)?;
-    checked_regular(file, from).map(Some)
-}
-
 /// `file`, opened at `path` (for messages), and its size, if it is a
 /// regular file with one name.
 fn checked_regular(file: fs::File, path: &Path) -> Result<(fs::File, u64), String> {
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let len = check_opened(&file, path).map_err(|e| e.to_string())?;
+    Ok((file, len))
+}
+
+/// The size of the opened `file` (at `path`, for messages), if it is a
+/// regular file with one name; checked on the handle, so on what was
+/// opened, not on what the name leads to now. Every git metadata file
+/// ClueDiff reads goes through here.
+fn check_opened(file: &fs::File, path: &Path) -> io::Result<u64> {
+    let stat = Stat::of_opened(file)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
     #[cfg(all(test, unix))]
-    watch::opened(&meta);
-    if !meta.is_file() {
-        return Err(format!("{}: not a regular file", path.display()));
+    watch::opened(&file.metadata()?);
+    if stat.kind != Kind::File {
+        return Err(invalid(format!("{}: not a regular file", path.display())));
     }
-    one_name(&meta, path).map_err(|e| e.to_string())?;
-    Ok((file, meta.len()))
+    one_name(stat.links, path)?;
+    Ok(stat.len)
 }
 
 /// An error for an opened git metadata file with more than one name (a
-/// hard link): an agent can write in a main worktree's `.git` folder, and
-/// a hard link there can be another name for a file outside it. Git
-/// writes these files under a new name and renames them, so it never
-/// leaves one with a second name. Unix only: Windows can't tell (see
-/// `disk.rs`).
-fn one_name(meta: &fs::Metadata, path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() != 1 {
-            return Err(invalid(format!(
-                "{}: has more than one name (a hard link); ClueDiff doesn't read it",
-                path.display()
-            )));
-        }
+/// hard link; `links` is how many it has): an agent can write in a main
+/// worktree's `.git` folder, and a hard link there can be another name for
+/// a file outside it. Git writes these files under a new name and renames
+/// them, so it never leaves one with a second name. Read from the open
+/// handle on every system (Windows: `FILE_STANDARD_INFO`, see `disk.rs`).
+fn one_name(links: u64, path: &Path) -> io::Result<()> {
+    if links != 1 {
+        return Err(invalid(format!(
+            "{}: has more than one name (a hard link); ClueDiff doesn't read it",
+            path.display()
+        )));
     }
-    #[cfg(not(unix))]
-    let _ = (meta, path);
     Ok(())
 }
 
-/// True when `path` is a real folder, false when nothing is there. A
-/// symlink (or on Windows a junction) or a file there is an error: a
-/// metadata folder that is a link could lead to another repository's files.
-#[cfg(not(unix))]
-fn real_dir(path: &Path) -> Result<bool, String> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() && !meta.is_symlink() => Ok(true),
-        Ok(_) => Err(not_a_folder(path)),
-        Err(e) if is_absent(&e) => Ok(false),
-        Err(e) => Err(format!("{}: {e}", path.display())),
-    }
-}
-
 /// The error for a metadata folder that is a link or a file (see
-/// [`real_dir`]).
+/// [`MetaFolder::folder`]).
 fn not_a_folder(path: &Path) -> String {
     format!(
         "{}: not a folder (a link or a file); ClueDiff doesn't follow it",
@@ -619,91 +581,58 @@ fn not_a_folder(path: &Path) -> String {
 /// A folder of git metadata (a git folder, a folder inside one, or a
 /// worktree's top folder for its `.git`), for reading what it holds.
 ///
-/// On Unix it is a held handle ([`Folder`]): opened one path part at a time
-/// from `/` without following a symlink, and every folder and file below it
-/// relative to the handle above it, again without following one. A `.git`,
-/// a folder above it or a metadata folder that an agent swaps for a
-/// symlink after the repository was found fails instead of leading to files
-/// outside the repository (`O_NOFOLLOW` on a full path covers only its last
-/// part). On Windows (no such calls in std) it is a path, each folder
-/// checked to be a real folder ([`real_dir`]) just before it is used.
+/// It is a held handle ([`Folder`]): opened one path part at a time from
+/// the top of its disk without following a link, and every folder and file
+/// below it relative to the handle above it, again without following one
+/// (Unix: `openat` with `O_NOFOLLOW`; Windows: `NtCreateFile` relative to
+/// the handle, a symlink, junction or mount point opened as itself and
+/// refused, see `disk.rs`). A `.git`, a folder above it or a metadata
+/// folder that an agent swaps for a link after the repository was found
+/// fails instead of leading to files outside the repository (a check by
+/// path, then an open by path, would follow a link made in between).
 ///
 /// Every open, lookup, listing and read fails once the current request's
 /// deadline has passed (see [`super::request`]), so a walk of the metadata
 /// stops in time.
 pub(crate) struct MetaFolder {
-    #[cfg(unix)]
     folder: Folder,
-    #[cfg(not(unix))]
-    path: PathBuf,
 }
 
 impl MetaFolder {
-    /// The folder at `path`, absolute and canonical (so free of symlinks
-    /// when it was found). Unix: its parts above are opened for lookups
-    /// only (search permission, as a path needs), the folder itself for
-    /// reading.
+    /// The folder at `path`, absolute and canonical (so free of links when
+    /// it was found). Its parts above are opened for lookups only (search
+    /// permission, as a path needs), the folder itself for reading.
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
         super::request::check()?;
-        #[cfg(unix)]
-        {
-            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-                return Err(format!("{}: not a folder", path.display()));
-            };
-            let folder = Folder::open_without_links(parent)
-                .and_then(|parent| parent.folder(name))
-                .map_err(|e| e.to_string())?;
-            Ok(Self { folder })
-        }
-        #[cfg(not(unix))]
-        {
-            if !real_dir(path)? {
-                return Err(format!("{}: not found", path.display()));
-            }
-            Ok(Self {
-                path: path.to_path_buf(),
-            })
-        }
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(format!("{}: not a folder", path.display()));
+        };
+        let folder = Folder::open_without_links(parent)
+            .and_then(|parent| parent.folder(name))
+            .map_err(|e| e.to_string())?;
+        Ok(Self { folder })
     }
 
     /// The path the folder was opened at (for messages, and on Windows to
-    /// reach it).
+    /// hand the object folder to git).
     pub(crate) fn path(&self) -> &Path {
-        #[cfg(unix)]
-        return self.folder.path();
-        #[cfg(not(unix))]
-        return &self.path;
+        self.folder.path()
     }
 
-    /// What `name` is, without following a symlink; `None` when nothing is
+    /// What `name` is, without following a link; `None` when nothing is
     /// there.
     pub(crate) fn kind(&self, name: &std::ffi::OsStr) -> Result<Option<Kind>, String> {
         super::request::check()?;
-        #[cfg(unix)]
-        let found = self.folder.stat(name).map(|stat| stat.kind);
-        #[cfg(not(unix))]
-        let found = fs::symlink_metadata(self.path.join(name)).map(|meta| {
-            if meta.is_symlink() {
-                Kind::Symlink
-            } else if meta.is_file() {
-                Kind::File
-            } else if meta.is_dir() {
-                Kind::Folder
-            } else {
-                Kind::Other
-            }
-        });
-        match found {
-            Ok(kind) => Ok(Some(kind)),
+        match self.folder.stat(name) {
+            Ok(stat) => Ok(Some(stat.kind)),
             Err(e) if is_absent(&e) => Ok(None),
-            Err(e) => Err(format!("{}: {e}", self.path().join(name).display())),
+            Err(e) => Err(e.to_string()),
         }
     }
 
     /// The real folder `name` in this one; `None` when nothing is there. A
-    /// symlink (or on Windows a junction) or a file there is an error, as
-    /// for [`real_dir`]; so is one swapped for a symlink since it was
-    /// checked.
+    /// link (symlink, or on Windows a junction or mount point) or a file
+    /// there is an error; so is one swapped for a link since it was checked.
     pub(crate) fn folder(&self, name: &std::ffi::OsStr) -> Result<Option<Self>, String> {
         let shown = self.path().join(name);
         match self.kind(name)? {
@@ -717,81 +646,48 @@ impl MetaFolder {
                 hook(&shown);
             }
         });
-        #[cfg(unix)]
-        {
-            let folder = self.folder.folder(name).map_err(|e| e.to_string())?;
-            Ok(Some(Self { folder }))
-        }
-        #[cfg(not(unix))]
-        {
-            if !real_dir(&shown)? {
-                return Ok(None);
-            }
-            Ok(Some(Self { path: shown }))
-        }
+        let folder = self.folder.folder(name).map_err(|e| e.to_string())?;
+        Ok(Some(Self { folder }))
     }
 
     /// The content of the regular file `name` (see [`read_small`], never
-    /// following a symlink), or `None` when there is none.
+    /// following a link), or `None` when there is none.
     pub(crate) fn read_small(&self, name: &std::ffi::OsStr) -> io::Result<Option<Vec<u8>>> {
         super::request::check().map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e))?;
-        #[cfg(unix)]
-        {
-            let shown = self.path().join(name);
-            match self.folder.open_file(name) {
-                Ok(file) => read_opened(file, &shown).map(Some),
-                Err(e) if is_absent(&e) => Ok(None),
-                Err(e) => Err(e),
-            }
+        let shown = self.path().join(name);
+        match self.folder.open_file(name) {
+            Ok(file) => read_opened(file, &shown).map(Some),
+            Err(e) if is_absent(&e) => Ok(None),
+            Err(e) => Err(e),
         }
-        #[cfg(not(unix))]
-        read_small(&self.path.join(name), false)
     }
 
-    /// The regular file `name`, opened without following a symlink or
-    /// waiting on a FIFO, and its size; `None` when nothing is there. Anything
-    /// else there, or a file with more than one name (see [`one_name`]), is
-    /// an error.
+    /// The regular file `name`, opened without following a link or waiting
+    /// on a FIFO, and its size; `None` when nothing is there. Anything else
+    /// there, or a file with more than one name (see [`one_name`]), is an
+    /// error.
     pub(crate) fn open_regular(
         &self,
         name: &std::ffi::OsStr,
     ) -> Result<Option<(fs::File, u64)>, String> {
         super::request::check()?;
-        #[cfg(unix)]
-        {
-            let shown = self.path().join(name);
-            match self.kind(name)? {
-                None => return Ok(None),
-                Some(Kind::File) => {}
-                Some(_) => return Err(format!("{}: not a regular file", shown.display())),
-            }
-            // A file swapped for a symlink since fails; for a FIFO, the
-            // check of the opened file does.
-            let file = self.folder.open_file(name).map_err(|e| e.to_string())?;
-            checked_regular(file, &shown).map(Some)
+        let shown = self.path().join(name);
+        match self.kind(name)? {
+            None => return Ok(None),
+            Some(Kind::File) => {}
+            Some(_) => return Err(format!("{}: not a regular file", shown.display())),
         }
-        #[cfg(not(unix))]
-        open_regular(&self.path.join(name))
+        // A file swapped for a link since fails; for a FIFO, the check of
+        // the opened file does.
+        let file = self.folder.open_file(name).map_err(|e| e.to_string())?;
+        checked_regular(file, &shown).map(Some)
     }
 
     /// The names in the folder, without `.` and `..`; `None` when it holds
     /// more than `at_most` (the listing stops there).
     pub(crate) fn list(&self, at_most: usize) -> Result<Option<Vec<OsString>>, String> {
         super::request::check()?;
-        #[cfg(unix)]
-        return self.folder.list(at_most).map_err(|e| e.to_string());
-        #[cfg(not(unix))]
-        {
-            let failed = |e: io::Error| format!("{}: {e}", self.path.display());
-            let mut names = Vec::new();
-            for entry in fs::read_dir(&self.path).map_err(failed)? {
-                if names.len() == at_most {
-                    return Ok(None);
-                }
-                names.push(entry.map_err(failed)?.file_name());
-            }
-            Ok(Some(names))
-        }
+        self.folder.list(at_most).map_err(|e| e.to_string())
     }
 
     /// The handle (Unix).
@@ -800,12 +696,9 @@ impl MetaFolder {
         &self.folder
     }
 
-    /// True when both are the same folder (on Unix by disk and file id).
+    /// True when both are the same folder (by disk and file id).
     pub(crate) fn same_as(&self, other: &MetaFolder) -> io::Result<bool> {
-        #[cfg(unix)]
-        return self.folder.same_as(&other.folder);
-        #[cfg(not(unix))]
-        return Ok(fs::canonicalize(&self.path)? == fs::canonicalize(&other.path)?);
+        self.folder.same_as(&other.folder)
     }
 
     /// True when `path`, a pointer an agent may have written, relative to
@@ -823,7 +716,7 @@ impl MetaFolder {
         return self.folder.reached_by(path, _base);
         #[cfg(not(unix))]
         match fs::canonicalize(path) {
-            Ok(found) => Ok(found == fs::canonicalize(&self.path)?),
+            Ok(found) => Ok(found == fs::canonicalize(self.path())?),
             Err(e) if is_absent(&e) => Ok(false),
             Err(e) => Err(e),
         }
