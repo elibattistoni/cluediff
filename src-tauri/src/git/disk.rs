@@ -1516,6 +1516,13 @@ mod sys {
                 info::<FILE_STANDARD_INFO>(handle, FileStandardInfo)?,
             )
         };
+        // A name being deleted is gone, as when it is opened
+        // (`STATUS_DELETE_PENDING`). Its link no longer counts in
+        // `NumberOfLinks`: a hard link whose other name is outside could
+        // pass for a file with one name.
+        if standard.DeletePending {
+            return Err(not_found());
+        }
         let reparse = tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
         let kind = if reparse && tag.ReparseTag & NAME_SURROGATE != 0 {
             Kind::Symlink
@@ -1847,6 +1854,50 @@ mod windows_tests {
                 .is_some()
         );
         assert_eq!(sys::read_link_at(&root, OsStr::new("b"), &a).unwrap(), None);
+    }
+
+    /// A file whose opened name is then marked for deletion (the old,
+    /// non-POSIX way, which leaves the name in place until the last handle
+    /// closes) is gone: that link no longer counts in `NumberOfLinks`, so a
+    /// hard link whose other name is outside would pass for a file with one
+    /// name (T296, Codex review of PR #56).
+    #[test]
+    fn a_name_marked_for_deletion_is_gone() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+        };
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let dir = base.join("inside");
+        fs::create_dir(&dir).unwrap();
+        fs::write(base.join("outside.txt"), "OUTSIDE\n").unwrap();
+        fs::hard_link(base.join("outside.txt"), dir.join("HEAD")).unwrap();
+        let root = sys::open_worktree(&dir).unwrap();
+        let opened = sys::open_file_at(&root, OsStr::new("HEAD")).unwrap();
+        assert_eq!(Stat::of_opened(&opened).unwrap().links, 2);
+
+        // Read, write and delete: others may do anything meanwhile.
+        let agent = fs::OpenOptions::new()
+            .access_mode(DELETE)
+            .share_mode(7)
+            .open(dir.join("HEAD"))
+            .unwrap();
+        let delete = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: an open handle with delete access, and the struct the
+        // class takes, which outlives the call.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                agent.as_raw_handle(),
+                FileDispositionInfo,
+                (&delete as *const FILE_DISPOSITION_INFO).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        assert_ne!(ok, 0, "setup: mark for deletion");
+        let err = Stat::of_opened(&opened).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound, "{err}");
     }
 
     /// Which names are checked for being another entry's short name: an
