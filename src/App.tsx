@@ -92,6 +92,16 @@ import {
 import { clampShare } from "./ui/splitterState";
 import { countsLabel, type CountsById, useLineCounts } from "./lineCounts";
 import { type AsyncState, useAsync } from "./useAsync";
+import {
+  AUTO_IDLE,
+  type AutoEvent,
+  type Held,
+  POLL_MS,
+  type Viewed,
+  nextAuto,
+  staleNote,
+  staleness,
+} from "./autoRefresh";
 import "./App.css";
 
 function App() {
@@ -111,6 +121,20 @@ function App() {
    * its focus and an unchanged diff its scroll position.
    */
   const [refresh, setRefresh] = useState(0);
+  /**
+   * Bumped when the watched folders changed (see `autoRefresh.ts`): the
+   * lists load again like on Refresh, but the open file stays on screen
+   * (`held`) until the reader asks for the new one.
+   */
+  const [autoRefresh, setAutoRefresh] = useState(0);
+  /** The lists load again on either kind of refresh. */
+  const listsReload = refresh + autoRefresh;
+  /** Automatic refreshes run one at a time (see `nextAuto`). */
+  const auto = useRef(AUTO_IDLE);
+  /** The file kept on screen since an automatic refresh, if any. */
+  const [held, setHeld] = useState<Held<ChangedFile, UnchangedNode> | null>(null);
+  /** Why the folders aren't watched (the page then refreshes every 10 s); `null` while they are. */
+  const [watchProblem, setWatchProblem] = useState<string | null>(null);
   /** The user's A/B choice; `null` means the default. */
   const [chosenA, setChosenA] = useState<string | null>(null);
   const [chosenB, setChosenB] = useState<string | null>(null);
@@ -194,11 +218,11 @@ function App() {
       ? () => Promise.all([backend.listWorktrees(repo), backend.listBranches(repo)])
       : null,
     [backend, repo],
-    refresh,
+    listsReload,
   );
   // Branches merged into `main` or `master`: tagged in the pickers, noted in
   // History. Without them (an error) the tags just don't show.
-  const mergedInfo = useAsync(repo ? () => backend.mergedBranches(repo) : null, [backend, repo], refresh);
+  const mergedInfo = useAsync(repo ? () => backend.mergedBranches(repo) : null, [backend, repo], listsReload);
   const merged = useMemo(
     () => (mergedInfo.status === "ok" ? new Map(mergedInfo.data.map((m) => [m.refname, m])) : NO_MERGED),
     [mergedInfo],
@@ -231,7 +255,7 @@ function App() {
   const files = useAsync(
     repo && a && b ? () => backend.changedFiles(repo, a, b, { showIgnored: askIgnored }) : null,
     [backend, repo, optionA?.key, optionB?.key, askIgnored],
-    refresh,
+    listsReload,
   );
   const fileList = files.status === "ok" ? files.data.files : NO_FILES;
   const ignored = files.status === "ok" ? files.data.ignored : undefined;
@@ -395,6 +419,105 @@ function App() {
     (s) => s.status === "ok" && s.reloading,
   );
 
+  // Refreshing on its own (T160, see `autoRefresh.ts`).
+  // What the viewer shows for the current choice: on screen (`settled`
+  // false, a reloading file counts with its last content), or loaded for
+  // the latest comparison (`settled`).
+  const viewedNow = (settled: boolean): Viewed<ChangedFile, UnchangedNode> | "loading" | "error" | null => {
+    if (settled && (files.status !== "ok" || files.reloading)) return "loading";
+    const notReady = (state: AsyncState<unknown>) =>
+      state.status === "error" ? "error" : state.status !== "ok" || (settled && state.reloading) ? "loading" : null;
+    if (unchanged) {
+      if (unchangedContent.status !== "ok" || (settled && unchangedContent.reloading)) {
+        return notReady(unchangedContent);
+      }
+      return { kind: "unchanged", key: unchanged.key, node: unchanged, content: unchangedContent.data };
+    }
+    if (!selected) return null;
+    if (contents.status !== "ok" || (settled && contents.reloading)) return notReady(contents);
+    return { kind: "diff", key: `f:${selected.id}`, file: selected, contents: contents.data };
+  };
+  // A held file belongs to the sides and the file chosen when it was held.
+  const choice = [sides, chosenFile ?? ""].join("\0");
+  const heldNow = held && held.choice === choice ? held : null;
+  const stale = heldNow ? staleness(heldNow.viewed, viewedNow(true)) : null;
+  const note = stale ? staleNote(stale) : null;
+  useEffect(() => {
+    // Another choice, or the same content again: nothing to keep.
+    if (held && (held.choice !== choice || stale === "same")) setHeld(null);
+  }, [held, choice, stale]);
+
+  const onScreen = useRef<Held<ChangedFile, UnchangedNode> | null>(null);
+  const shownNow = viewedNow(false);
+  const shownOk = typeof shownNow === "object" && shownNow !== null;
+  onScreen.current = heldNow ?? (shownOk ? { viewed: shownNow, choice } : null);
+  const autoStep = useCallback((event: AutoEvent) => {
+    const next = nextAuto(auto.current, event);
+    auto.current = next.state;
+    if (!next.start) return;
+    // The file on screen stays there until the reader asks for the new one.
+    setHeld(onScreen.current);
+    setAutoRefresh((n) => n + 1);
+  }, []);
+  // An automatic refresh is done once the lists have loaded (at once when
+  // there is nothing to load).
+  const listsBusy = [repoInfo, files].some((s) => s.status === "loading" || (s.status === "ok" && s.reloading));
+  useEffect(() => {
+    if (!listsBusy) autoStep("done");
+  }, [listsBusy, autoRefresh, autoStep]);
+  // Hidden (e.g. minimised), the window refreshes nothing; shown again,
+  // once if something changed meanwhile.
+  useEffect(() => {
+    const onVisibility = () => autoStep(document.hidden ? "hidden" : "shown");
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [autoStep]);
+  // The sides as they are compared, as one key: a refresh builds new side
+  // objects, which mustn't start another watch.
+  const watchKey = a && b ? JSON.stringify([a, b]) : null;
+  useEffect(() => {
+    if (!repo || watchKey === null) return;
+    const watched = JSON.parse(watchKey) as NonNullable<typeof a>[];
+    let live = true;
+    let stop: (() => void) | undefined;
+    setWatchProblem(null);
+    backend
+      .watch(repo, watched, (signal) => {
+        if (signal.kind === "trouble") setWatchProblem(signal.error);
+        autoStep("signal");
+      })
+      .then(
+        (stopWatch) => {
+          if (live) stop = stopWatch;
+          else stopWatch();
+        },
+        (error: unknown) => {
+          if (live) setWatchProblem(errorMessage(error));
+        },
+      );
+    return () => {
+      live = false;
+      stop?.();
+    };
+  }, [backend, repo, watchKey, autoStep]);
+  // Without a (complete) watch: every 10 s.
+  useEffect(() => {
+    if (!repo || watchProblem === null) return;
+    const timer = setInterval(() => autoStep("signal"), POLL_MS);
+    return () => clearInterval(timer);
+  }, [repo, watchProblem, autoStep]);
+  // "Reload" goes away once clicked: the focus goes to the file it shows.
+  const viewer = useRef<HTMLElement>(null);
+  const reloadHeld = () => {
+    setHeld(null);
+    viewer.current?.focus();
+  };
+  const refreshByHand = () => {
+    setHeld(null);
+    setRefresh((n) => n + 1);
+  };
+
   return (
     <div className="app">
       <Toolbar>
@@ -435,7 +558,7 @@ function App() {
               icon={<RefreshIcon />}
               label="Refresh"
               className={reloading ? "refreshing" : undefined}
-              onClick={() => setRefresh((n) => n + 1)}
+              onClick={refreshByHand}
             />
           </>
         )}
@@ -443,6 +566,11 @@ function App() {
       </Toolbar>
 
       {pickError && <p className="error">Couldn't open the folder picker: {pickError}</p>}
+      {repo && watchProblem !== null && (
+        <p className="notice watch-problem" role="status">
+          Not watching for changes: {watchProblem}. Refreshing every {POLL_MS / 1000} s.
+        </p>
+      )}
       {repoInfo.status === "error" && (
         <p className="error">Couldn't read the repository: {repoInfo.error}</p>
       )}
@@ -493,7 +621,7 @@ function App() {
                     revsLoading={repoInfo.status === "loading"}
                     chosenRev={historyRev}
                     onChooseRev={setHistoryRev}
-                    refresh={refresh}
+                    refresh={listsReload}
                     selectedId={commitShown?.id}
                     onPick={pickCommit}
                     merged={merged}
@@ -546,7 +674,9 @@ function App() {
                   state={files}
                   rows={rows}
                   lineCounts={lineCounts}
-                  selectedKey={unchanged ? unchanged.key : selected && `f:${selected.id}`}
+                  selectedKey={
+                    heldNow ? heldNow.viewed.key : unchanged ? unchanged.key : selected && `f:${selected.id}`
+                  }
                   allFiles={allFiles}
                   hasSides={Boolean(a && b)}
                   bothWorktrees={a?.kind === "worktree" && b?.kind === "worktree"}
@@ -560,12 +690,34 @@ function App() {
             {sidebar.splitter}
             <section
               className="viewer"
+              ref={viewer}
+              tabIndex={-1}
               aria-label="Diff"
               aria-busy={
                 reloading || contents.status === "loading" || unchangedContent.status === "loading"
               }
             >
-              {unchanged ? (
+              {note && (
+                <div className="notice stale-note" role="status">
+                  <span>{note}</span>
+                  <Button onClick={reloadHeld}>Reload</Button>
+                </div>
+              )}
+              {/* A held file is drawn by the same components, so letting it go keeps the view and its scroll. */}
+              {heldNow?.viewed.kind === "unchanged" ? (
+                <UnchangedViewer
+                  node={heldNow.viewed.node}
+                  state={{ status: "ok", data: heldNow.viewed.content }}
+                  wrap={wrap}
+                />
+              ) : heldNow?.viewed.kind === "diff" ? (
+                <DiffView
+                  file={heldNow.viewed.file}
+                  contents={heldNow.viewed.contents}
+                  sideNames={{ a: optionA?.label, b: optionB?.label }}
+                  wrap={wrap}
+                />
+              ) : unchanged ? (
                 <UnchangedViewer node={unchanged} state={unchangedContent} wrap={wrap} />
               ) : !selected ? null : contents.status === "loading" ? (
                 <p className="muted pad">Loading {visibleText(selected.path)}…</p>

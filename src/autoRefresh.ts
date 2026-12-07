@@ -1,0 +1,124 @@
+import type { FileContent, FileContents } from "./backend";
+
+/**
+ * Refreshing on its own (T160): the backend watches the compared worktrees
+ * and the git folder and says when something changed (`Backend.watch`).
+ * The page then reloads the lists as a Refresh does, but the open file stays
+ * on screen until the reader asks for the new one. No React here: tested.
+ */
+
+/** How often the page refreshes when nothing can be watched. */
+export const POLL_MS = 10_000;
+
+/**
+ * Automatic refreshes, one at a time: a signal while one runs, or while
+ * the window is hidden, waits, and several waiting signals make one refresh.
+ */
+export interface AutoState {
+  /** An automatic refresh is loading. */
+  running: boolean;
+  /** A signal came while one ran or the window was hidden. */
+  pending: boolean;
+  hidden: boolean;
+}
+
+export const AUTO_IDLE: AutoState = { running: false, pending: false, hidden: false };
+
+/**
+ * - `signal`: the watch (or the poll timer) says something changed.
+ * - `done`: the lists finished loading.
+ * - `hidden`, `shown`: the window was hidden (e.g. minimised) or shown again.
+ */
+export type AutoEvent = "signal" | "done" | "hidden" | "shown";
+
+/** The state after `event`, and whether to start an automatic refresh now. */
+export function nextAuto(state: AutoState, event: AutoEvent): { state: AutoState; start: boolean } {
+  const startNow = (s: AutoState) => ({ state: { ...s, running: true, pending: false }, start: true });
+  const wait = (s: AutoState) => ({ state: s, start: false });
+  switch (event) {
+    case "signal":
+      return state.running || state.hidden ? wait({ ...state, pending: true }) : startNow(state);
+    case "done": {
+      const after = { ...state, running: false };
+      return after.pending && !after.hidden ? startNow(after) : wait(after);
+    }
+    case "hidden":
+      return wait({ ...state, hidden: true });
+    case "shown": {
+      const after = { ...state, hidden: false };
+      return after.pending && !after.running ? startNow(after) : wait(after);
+    }
+  }
+}
+
+/**
+ * What the viewer shows: a changed file's diff, or an unchanged file under
+ * "All". `key` is the file list's row key (`f:` or `u:` and the file's id).
+ */
+export type Viewed<D, U> =
+  | { kind: "diff"; key: string; file: D; contents: FileContents }
+  | { kind: "unchanged"; key: string; node: U; content: FileContent };
+
+/**
+ * What the viewer keeps on screen after an automatic refresh, for the
+ * choice it was made for (`choice`: the sides and the chosen file). A new
+ * choice (another file, other sides) lets it go.
+ */
+export interface Held<D, U> {
+  viewed: Viewed<D, U>;
+  choice: string;
+}
+
+/**
+ * How what the viewer would show now compares with what it holds:
+ * - `waiting`: still loading; keep holding, without a note yet.
+ * - `same`: the same file with the same content: let go, nothing to see.
+ * - `changed`: the same file with other content ("File changed").
+ * - `gone`: the file is no longer the one shown (e.g. no longer changed,
+ *   or deleted: the list moved on to another file).
+ */
+export type Staleness = "waiting" | "same" | "changed" | "gone";
+
+/**
+ * Compares the held view with `latest`, what the viewer would show now:
+ * `"loading"` while the list or the file is still loading, `"error"` when
+ * the file can't be read, `null` when no file would be shown.
+ */
+export function staleness<D, U>(
+  held: Viewed<D, U>,
+  latest: Viewed<D, U> | "loading" | "error" | null,
+): Staleness {
+  if (latest === "loading") return "waiting";
+  if (latest === null) return "gone";
+  if (latest === "error") return "changed";
+  if (latest.key !== held.key) return "gone";
+  if (latest.kind === "diff" && held.kind === "diff") {
+    return sameContent(latest.contents.old, held.contents.old) && sameContent(latest.contents.new, held.contents.new)
+      ? "same"
+      : "changed";
+  }
+  if (latest.kind === "unchanged" && held.kind === "unchanged") {
+    return sameContent(latest.content, held.content) ? "same" : "changed";
+  }
+  return "changed";
+}
+
+/** Whether two contents are the same, as the viewer would show them. */
+export function sameContent(a: FileContent, b: FileContent): boolean {
+  switch (a.kind) {
+    case "missing":
+      return b.kind === "missing";
+    case "text":
+      return b.kind === "text" && a.text === b.text;
+    case "binary":
+    case "tooLarge":
+      return b.kind === a.kind && a.size === b.size;
+  }
+}
+
+/** What the note over a held file says. */
+export function staleNote(stale: Staleness): string | null {
+  if (stale === "changed") return "This file changed since it was shown.";
+  if (stale === "gone") return "This file is no longer in the changed files.";
+  return null;
+}

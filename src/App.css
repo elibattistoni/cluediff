@@ -267,6 +267,29 @@
 }
 
 /*
+ * Over a file kept on screen after the folders changed (T160): what
+ * happened, and "Reload" to show the new state. A row like the line-endings
+ * note.
+ */
+.notice.stale-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+}
+
+/* Under the toolbar: the folders aren't watched, so the page polls. */
+.notice.watch-problem {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+/*
  * The merge view and the divider over it. The divider stays put while the
  * merge view scrolls under it.
  */
