@@ -72,9 +72,8 @@ Rejected without installing:
 
 **Setup:** Apple M3, macOS 27.2.1, Chrome 158.0.8127.89 on a 60 Hz screen (16.7 ms a
 frame), Node 26.13.1, git 2.54.0. The prototype's production build, in a 480 px panel
-unless said otherwise. **WebKit (the engine of the Mac app) was not measured:** the
-browser tools drive Chrome only. To check, open the prototype in Safari and press a
-scroll-test button.
+unless said otherwise. WebKit (the engine of the Mac app) was measured once, in Safari,
+for T210's limits: see the end of "Decided in T210".
 
 **Histories:**
 
@@ -290,6 +289,14 @@ is in "Commit order, and what it costs in git".
 | 100,000 commits, graph | 600 | 599 | 2 | 33.6 ms | 5.4 ms |
 | 100,000 commits, graph (30,000 rows) | 3,000 | 585 | 10 | 67.5 ms | 10.3 ms |
 
+The same check in **Safari** (WebKit, the Mac app's engine), on 7 Dec 2026, after the
+Codex review fixes; Safari rounds times to whole milliseconds:
+
+| Generated history, `--topo-order`, 10 s, graph | Rows a second | Frames | Missed | Longest frame | Scroll step to rows changed, median |
+| --- | --- | --- | --- | --- | --- |
+| 12,000 commits (6,000 rows) | 600 | 600 | 0 | 23 ms | 3 ms |
+| 12,000 commits (11,922 rows) | 3,000 | 600 | 1 | 35 ms | 2 ms |
+
 The layout alone, in Node, under the same load: 13.3 ms for the 12,000 commits, 188 ms
 for the 100,000 (slowest page of 200: 63.8 ms); 5 lanes a row at the median, 757 and
 6,227 lines cut.
@@ -300,7 +307,8 @@ Still open:
   go into one typed array if it ever matters.
 - **Shallow clones:** a commit where the clone cut the history ends its lane (tested); it
   has no mark of its own yet.
-- **WebKit:** the scrolling in the Mac app is not measured yet (see "Measurements").
+- **WebKit:** measured in Safari, not inside the Mac app's own window (see "Decided in
+  T210"). The two use the same engine.
 - **Branch labels** on the graph (tips, tags): not part of T210.
 
 ## Running the prototype
