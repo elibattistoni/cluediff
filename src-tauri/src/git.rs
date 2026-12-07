@@ -4170,10 +4170,17 @@ fn count_lines(
     // `--no-index` exits with 1 when the files differ, and also when it can't
     // read a file (then it says so on stderr: any stderr fails the call).
     // The user's attributes (`* -diff`) would make git print "-  -" for
-    // text, which `--text` doesn't undo: no attributes file at all.
+    // text, which `--text` doesn't undo: no attributes file at all. Nor the
+    // user's or the system's config: Git for Windows sets `core.autocrlf`
+    // there, and git then warns on stderr for every file ("LF will be
+    // replaced by CRLF"), which fails the call; `core.safecrlf=false` would
+    // hide a line-ending-only change, `core.bigFileThreshold` can make text
+    // binary.
     let out = Git::new(tmp)
         .env("GIT_DIR", git_dir)
         .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["-c", "core.attributesFile=/dev/null", "diff"])
         .args(DIFF_FLAGS)
         .args(["--no-index", "--numstat", "--", "a", "b"])

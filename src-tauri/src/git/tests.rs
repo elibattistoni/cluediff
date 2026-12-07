@@ -9276,6 +9276,7 @@ fn line_counts_match_git_numstat() {
     write(&s.repo.join("empty.txt"), "");
     write(&s.repo.join("crlf.txt"), "one\r\ntwo\r\nthree\r\n");
     write(&s.repo.join("tail.txt"), "no newline at the end");
+    write(&s.repo.join("eol.txt"), "x\ny\n");
     setup_git(&s.repo, &["add", "."]);
     setup_git(&s.repo, &["commit", "-q", "-m", "more files"]);
     setup_git(&s.repo, &["checkout", "-q", "-b", "counts"]);
@@ -9286,6 +9287,8 @@ fn line_counts_match_git_numstat() {
     write(&s.repo.join("empty.txt"), "now has\ntwo lines\n");
     write(&s.repo.join("crlf.txt"), "one\r\nTWO\r\nthree\r\n");
     write(&s.repo.join("tail.txt"), "no newline at the end, changed");
+    // Only the line endings change: `+2 −2`, whatever `core.autocrlf` says.
+    write(&s.repo.join("eol.txt"), "x\r\ny\r\n");
     write(&s.repo.join("img.bin"), [0u8, 7, 7, 0]);
     fs::remove_file(s.repo.join("a.txt")).unwrap();
     write(&s.repo.join("added.txt"), "x\ny\nz\n");
@@ -9293,13 +9296,14 @@ fn line_counts_match_git_numstat() {
     setup_git(&s.repo, &["commit", "-q", "-m", "edits"]);
 
     let expected = numstat(&s.repo, "main", "counts");
-    assert_eq!(expected.len(), 7, "{expected:?}");
+    assert_eq!(expected.len(), 8, "{expected:?}");
     let c = compare(&s.repo, &rev("main"), &rev("counts")).unwrap();
     assert_eq!(line_counts(&c), expected);
     // Spot checks, so the comparison above can't pass with both sides wrong.
     assert_eq!(expected["added.txt"], lines(3, 0));
     assert_eq!(expected["a.txt"], lines(0, 1));
     assert_eq!(expected["img.bin"], None);
+    assert_eq!(expected["eol.txt"], lines(2, 2));
 }
 
 #[test]
