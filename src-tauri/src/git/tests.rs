@@ -6679,6 +6679,205 @@ fn windows_a_folder_above_the_worktree_swapped_for_a_junction_is_never_followed(
     assert!(err.contains("can't open worktree"), "{err}");
 }
 
+/// Windows: a copy of the folder `from` at `to` (its files and folders),
+/// for a test that needs the same files outside the repository.
+#[cfg(windows)]
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        let copy = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_folder(&entry.path(), &copy);
+        } else if kind.is_file() {
+            fs::copy(entry.path(), copy).unwrap();
+        }
+    }
+}
+
+/// Windows: how many files the folder `dir` holds, in all its folders.
+#[cfg(windows)]
+fn count_files(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            match entry.file_type().unwrap().is_dir() {
+                true => count_files(&entry.path()),
+                false => 1,
+            }
+        })
+        .sum()
+}
+
+/// Windows: a `.git` folder, or a folder above it, swapped for a junction
+/// after the repository was found (here to the same files, moved away) is
+/// never followed: reading the config, building the view, listing the
+/// worktrees and reading the index all fail (T296). Before, each metadata
+/// folder was checked by path and its files then opened by full path,
+/// which follows a junction anywhere on it.
+#[cfg(windows)]
+#[test]
+fn windows_a_git_folder_swapped_for_a_junction_is_never_read() {
+    for swapped in [".git", "above"] {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let above = root.join("above");
+        fs::create_dir(&above).unwrap();
+        let repo_dir = above.join("repo");
+        setup_git(&above, &["init", "-q", "-b", "main", "repo"]);
+        write(&repo_dir.join("a.txt"), "alpha\n");
+        setup_git(&repo_dir, &["add", "."]);
+        setup_git(&repo_dir, &["commit", "-q", "-m", "first"]);
+        setup_git(&repo_dir, &["worktree", "add", "-q", "../agent"]);
+        let (_, location) = locate_by(&repo_dir, far_deadline()).unwrap();
+        let repo = Repo::at(location.clone(), far_deadline()).unwrap();
+        // Built before the swap: the index is copied within its budget.
+        let (_, view) = open(&repo_dir).unwrap();
+        assert_eq!(listed_worktrees(&repo, far_deadline()).unwrap().len(), 2);
+        let (target, moved) = match swapped {
+            ".git" => (repo_dir.join(".git"), root.join("moved-git")),
+            _ => (above.clone(), root.join("moved-above")),
+        };
+        fs::rename(&target, &moved).unwrap();
+        junction(&moved, &target);
+
+        let what = |op: &str| format!("{swapped} swapped, {op}");
+        assert!(
+            Repo::at(location.clone(), far_deadline()).is_err(),
+            "{}",
+            what("config")
+        );
+        assert!(
+            View::of(&repo, Budget::new(far_deadline())).is_err(),
+            "{}",
+            what("view")
+        );
+        assert!(
+            listed_worktrees(&repo, far_deadline()).is_err(),
+            "{}",
+            what("worktree list")
+        );
+        let private = TempDir::new("cluediff-test").unwrap();
+        assert!(
+            read_index(&view, &location.common, private.path()).is_err(),
+            "{}",
+            what("index")
+        );
+    }
+}
+
+/// Windows: makes the metadata folder `target` a junction to `outside` the
+/// moment ClueDiff has checked it is a real folder, just before it opens
+/// it. The flag it gives says whether the swap happened.
+#[cfg(windows)]
+fn swap_for_junction_when_checked(
+    target: &Path,
+    outside: &Path,
+) -> std::rc::Rc<std::cell::Cell<bool>> {
+    let (target, outside) = (target.to_path_buf(), outside.to_path_buf());
+    let done = std::rc::Rc::new(std::cell::Cell::new(false));
+    let flag = done.clone();
+    view::BEFORE_OPEN.set(Some(Box::new(move |path: &Path| {
+        if path == target && !flag.get() {
+            flag.set(true);
+            fs::rename(&target, target.with_file_name("swapped-away")).unwrap();
+            junction(&outside, &target);
+        }
+    })));
+    done
+}
+
+/// Windows: a metadata folder swapped for a junction between the check
+/// that it is a real folder and the moment it is opened is never followed:
+/// the view or the worktree list fails (T296). The junction leads to a copy
+/// of the same files, so following it would succeed. Before, each folder
+/// was checked by path and its files then opened by full path.
+#[cfg(windows)]
+#[test]
+fn windows_a_metadata_folder_swapped_for_a_junction_after_its_check_is_never_read() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    setup_git(
+        &root,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--ref-format=reftable",
+            "tables",
+        ],
+    );
+    let tables = root.join("tables");
+    write(&tables.join("a.txt"), "alpha\n");
+    setup_git(&tables, &["add", "."]);
+    setup_git(&tables, &["commit", "-q", "-m", "first"]);
+    let s = sample();
+    let git = s.repo.join(".git");
+    write(&git.join("objects").join("info").join("alternates"), "");
+    write(&git.join("info").join("exclude"), "*.tmp\n");
+    let record = git.join("worktrees").join("agent");
+    let cases = [
+        (&s.repo, git.join("refs"), false),
+        (&s.repo, git.join("logs"), false),
+        (&s.repo, git.join("info"), false),
+        (&s.repo, git.join("objects").join("info"), false),
+        (&tables, tables.join(".git").join("reftable"), false),
+        (&s.repo, git.join("worktrees"), true),
+        (&s.repo, record.join("logs"), true),
+    ];
+    for (n, (dir, target, worktrees)) in cases.into_iter().enumerate() {
+        // The same files, outside the repository.
+        let outside = root.join(format!("outside-{n}"));
+        copy_folder(&target, &outside);
+        assert!(
+            count_files(&outside) > 0,
+            "setup: {} holds files",
+            target.display()
+        );
+        let (repo, view) = open(dir).unwrap();
+        let run = || -> Result<(), String> {
+            if !worktrees {
+                View::of(&repo, Budget::new(far_deadline())).map(|_| ())
+            } else if target.ends_with("worktrees") {
+                listed_worktrees(&repo, far_deadline()).map(|_| ())
+            } else {
+                let record = fs::canonicalize(&record).unwrap();
+                view.worktree_dir_for(&repo, &record).map(|_| ())
+            }
+        };
+        run().unwrap_or_else(|e| panic!("setup: {} before the swap: {e}", target.display()));
+        let swapped = swap_for_junction_when_checked(&target, &outside);
+        let result = run();
+        view::BEFORE_OPEN.set(None);
+        assert!(swapped.get(), "setup: {} was swapped", target.display());
+        assert!(result.is_err(), "{}: {result:?}", target.display());
+        // Back to the real folder for the next case.
+        fs::remove_dir(&target).unwrap();
+        fs::rename(target.with_file_name("swapped-away"), &target).unwrap();
+    }
+}
+
+/// Windows: a git metadata file with a second name (a hard link, which
+/// needs no admin rights) is never read, as on Unix: here the config, which
+/// ClueDiff reads, and `HEAD`, which it copies into the view (T296).
+/// Before, the link count wasn't read on Windows.
+#[cfg(windows)]
+#[test]
+fn windows_a_hard_linked_git_metadata_file_is_never_read() {
+    let s = sample();
+    for name in ["config", "HEAD"] {
+        let outside = s.repo.parent().unwrap().join(format!("{name}-elsewhere"));
+        fs::hard_link(s.repo.join(".git").join(name), &outside).unwrap();
+        let err = list_branches(&s.repo).unwrap_err();
+        assert!(err.contains("more than one name"), "{name}: {err}");
+        fs::remove_file(&outside).unwrap();
+        list_branches(&s.repo).unwrap();
+    }
+}
+
 /// Windows: a symlink is read from a handle checked to be the link that was
 /// listed: one swapped for another link since is "changed" (review of PR
 /// #48).
