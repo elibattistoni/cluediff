@@ -83,8 +83,15 @@ export type Unsettled = "loading" | "error" | "failed";
  * - `gone`: the file is no longer the one shown (e.g. no longer changed,
  *   or deleted: the list moved on to another file).
  * - `failed`: the refresh itself failed; the held file is the last known.
+ * - `unreadable`: the file can't be read again; the held one is the last known.
+ * After `failed` or `unreadable`, Reload compares again.
  */
-export type Staleness = "waiting" | "same" | "changed" | "gone" | "failed";
+export type Staleness = "waiting" | "same" | "changed" | "gone" | "failed" | "unreadable";
+
+/** Whether Reload must compare again: there is nothing newer to show. */
+export function retries(stale: Staleness | null): boolean {
+  return stale === "failed" || stale === "unreadable";
+}
 
 /**
  * Compares the held view with `latest`, what the viewer would show now
@@ -94,7 +101,7 @@ export function staleness<D, U>(held: Viewed<D, U>, latest: Viewed<D, U> | Unset
   if (latest === "loading") return "waiting";
   if (latest === "failed") return "failed";
   if (latest === null) return "gone";
-  if (latest === "error") return "changed";
+  if (latest === "error") return "unreadable";
   if (latest.key !== held.key) return "gone";
   if (latest.kind === "diff" && held.kind === "diff") {
     return sameContent(latest.contents.old, held.contents.old) && sameContent(latest.contents.new, held.contents.new)
@@ -125,5 +132,6 @@ export function staleNote(stale: Staleness): string | null {
   if (stale === "changed") return "This file changed since it was shown.";
   if (stale === "gone") return "This file is no longer in the changed files.";
   if (stale === "failed") return "Couldn't compare again (see the file list): this file is as it was shown.";
+  if (stale === "unreadable") return "Couldn't read this file again: it is as it was shown.";
   return null;
 }

@@ -18,6 +18,7 @@ import type {
   FolderId,
   LineCounts,
   PickedRepo,
+  Side,
 } from "./backend";
 import {
   type SideOption,
@@ -97,6 +98,7 @@ import {
   type AutoEvent,
   type Held,
   POLL_MS,
+  retries,
   type Unsettled,
   type Viewed,
   nextAuto,
@@ -482,10 +484,12 @@ function App() {
   // The worktree sides, as one key: only they add folders to watch (the
   // git folder, watched even without sides, covers branches), and a
   // refresh builds new side objects, which mustn't start another watch.
-  const watchKey = JSON.stringify([a, b].filter((side) => side?.kind === "worktree"));
+  const watchKey = JSON.stringify(
+    [...new Set([a, b].flatMap((side) => (side?.kind === "worktree" ? [side.path] : [])))].sort(),
+  );
   useEffect(() => {
     if (!repo) return;
-    const watched = JSON.parse(watchKey) as NonNullable<typeof a>[];
+    const watched = (JSON.parse(watchKey) as string[]).map((path): Side => ({ kind: "worktree", path }));
     let live = true;
     let stop: (() => void) | undefined;
     setWatchProblem(null);
@@ -520,8 +524,8 @@ function App() {
   const viewer = useRef<HTMLElement>(null);
   const reloadHeld = () => {
     setHeld(null);
-    // After a failed refresh there is nothing new to show: compare again.
-    if (stale === "failed") setRefresh((n) => n + 1);
+    // After a failed refresh or read there is nothing new to show: compare again.
+    if (retries(stale)) setRefresh((n) => n + 1);
     viewer.current?.focus();
   };
   const refreshByHand = () => {

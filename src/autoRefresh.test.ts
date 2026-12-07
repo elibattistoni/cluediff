@@ -4,6 +4,7 @@ import {
   type AutoEvent,
   type AutoState,
   nextAuto,
+  retries,
   sameContent,
   staleNote,
   staleness,
@@ -98,8 +99,8 @@ describe("staleness", () => {
     expect(staleness(shown, { ...shown, content: text("y") })).toBe("changed");
   });
 
-  it("a file that can no longer be read changed", () => {
-    expect(staleness(held, "error")).toBe("changed");
+  it("a file that can no longer be read keeps the held one, saying so", () => {
+    expect(staleness(held, "error")).toBe("unreadable");
   });
 
   it("a failed refresh keeps the file, saying so", () => {
@@ -127,5 +128,14 @@ describe("staleNote", () => {
     expect(staleNote("changed")).toMatch(/changed/);
     expect(staleNote("gone")).toMatch(/no longer/);
     expect(staleNote("failed")).toMatch(/Couldn't compare again/);
+    expect(staleNote("unreadable")).toMatch(/Couldn't read this file again/);
+  });
+
+  it("Reload compares again only when there is nothing newer to show", () => {
+    expect(retries("failed")).toBe(true);
+    expect(retries("unreadable")).toBe(true);
+    expect(retries("changed")).toBe(false);
+    expect(retries("gone")).toBe(false);
+    expect(retries(null)).toBe(false);
   });
 });
