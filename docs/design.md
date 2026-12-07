@@ -751,10 +751,14 @@ First slice; the look is deliberately plain until the later slices (drag, resize
     in `error`, with the primary button "Ask Claude Code" disabled.
   - Waiting: the question in 600, "Asking Claude Code…", and "Stop", which goes back to
     the question.
-  - Answer: plain text with its line breaks (`pre-wrap`), at most 320 px high, then
-    scrolling; under it, in `text-label` and `muted`, that it is a reconstruction, not
-    the memory of the agent that wrote the change. "Ask again" goes back to the
-    question. An error shows in `error` with "Back to the question".
+  - Answer: text with its line breaks (`pre-wrap`), at most 320 px high, then
+    scrolling. Four marks are shown as formatting, everything else as typed: `code`
+    in `mono` at 12.5 px, bold in 600, italic, and a code block in `text-code` on `bg`
+    with a 1 px `border` and `radius-small`, which scrolls sideways instead of
+    wrapping. Paragraphs and code blocks are `space-8` apart. Under the answer, in
+    `text-label` and `muted`: "Claude Code worked this out from the diff. It didn't
+    write the change and doesn't remember it, so treat it as a likely reason, not a
+    fact." "Ask again" goes back to the question. An error shows in `error` with "Back to the question".
 - **The asked lines** keep a 3 px accent line at their left edge while the card is open
   (`.wl-askedLine`, an inset shadow, so the diff's tints and the `+`/`−` markers stay):
   the selection's own highlight fades when the focus moves to the card. More than 400

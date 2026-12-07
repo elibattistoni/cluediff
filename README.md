@@ -981,9 +981,20 @@ Decisions:
     2,000 characters. One ask at a time: the page numbers its asks, a new ask stops the
     one before, and `stop_ask` stops only the ask it names. The backend tells its asks
     apart by their stop flag, not the page's number: a page loaded again starts
-    numbering from 1 while an older ask may still be ending. The answer is shown as
-    plain text, never as HTML or rendered Markdown. A stale `ask-…` folder is removed at
-    the next start, with the stale snapshots.
+    numbering from 1 while an older ask may still be ending. A stale `ask-…` folder is
+    removed at the next start, with the stale snapshots.
+  - **The answer is short, and shown as text.** The fixed instructions ask for the most
+    likely reason first, in 80 words at most, with code in backticks and no other
+    formatting: the first answers ran to several paragraphs with bold labels. The agent
+    doesn't always comply, so the card reads four marks and nothing else
+    (`src/askAnswer.ts`): `` `code` ``, a fenced code block, `**bold**` and `*italic*`.
+    The answer is only ever split into pieces of text, which React puts on the page
+    as text inside `code`, `pre`, `strong` and `em`: never as HTML, and with no links,
+    images or headings. A mark without its closing mark on the same line (within 400
+    characters, so a long answer made of opening marks reads fast), and a `*` inside a
+    word or between spaces (`x**2`, `a * b`), stay as written. No Markdown package:
+    one more dependency for four marks, and a full parser would read far more of an
+    untrusted answer than the card should show.
   - **The process helpers are shared, the runners are not.** `process.rs` holds the
     wait, kill and capped read moved unchanged out of the git runner; the git runner's
     own loop wasn't touched, so its behaviour is the same.
@@ -1154,7 +1165,11 @@ Ask why (first slice):
 - The model is the one the user's Claude Code uses by default; ClueDiff doesn't choose
   or show it. Each ask uses that account's quota.
 - The answer comes whole, not as it is written (up to 120 s; 4.1 s in the one real
-  ask through ClueDiff's code that was timed), and one ask runs at a time. It is plain text: Markdown shows as typed.
+  ask through ClueDiff's code that was timed), and one ask runs at a time.
+- The card shows `` `code` ``, code blocks, `**bold**` and `*italic*` in an answer; any
+  other Markdown (a heading, a list, a link, a table) shows as typed.
+- The 80 words asked of the agent are an instruction, not a limit ClueDiff enforces: an
+  answer can still come out longer (up to 64 KiB, then it is cut short).
 - The agent sees one file: the selected lines, that file's diff and B's commit message.
   It doesn't see the other changed files, the earlier commits or the session that made
   the change, so "why" is its best reading of that.
