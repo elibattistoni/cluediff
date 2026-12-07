@@ -4,9 +4,8 @@ mod repos;
 
 use comparisons::{ComparisonId, Comparisons};
 use git::{
-    Branch, BranchBase, ChangedFile, Commit, Comparison, FileContent, FileContents,
-    FolderListing, IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Side,
-    Worktree,
+    Branch, BranchBase, ChangedFile, Commit, Comparison, FileContent, FileContents, FolderListing,
+    IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Side, Worktree,
 };
 use repos::{PickedRepo, RepoId, Repos};
 use serde::Serialize;
