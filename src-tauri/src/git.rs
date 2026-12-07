@@ -613,6 +613,87 @@ pub struct WatchTargets {
 /// Most sides one watch may name: the page compares two.
 const MAX_WATCHED_SIDES: usize = 2;
 
+/// A watched folder (a worktree, or the shared git folder), opened as a
+/// comparison opens a worktree: from the top of its disk, one part at a
+/// time, never following a link ([`disk::OpenWorktree`]). The watcher looks
+/// inside only through it, never by a path an event names, which an agent
+/// could meanwhile lead elsewhere through a swapped folder.
+pub struct WatchedFolder(disk::OpenWorktree);
+
+impl WatchedFolder {
+    /// Opens `root`, a canonical folder [`watch_targets`] returned.
+    pub fn open(root: &Path) -> Result<Self, String> {
+        disk::OpenWorktree::open(root).map(Self)
+    }
+
+    pub fn root(&self) -> &Path {
+        self.0.root()
+    }
+
+    /// Whether `path`, inside this folder, is a folder now; `false` when it
+    /// isn't inside, is gone or a symlink, or can't be looked at. The
+    /// folders opened on the way are closed again: the lookup starts from
+    /// a copy of the root's handle.
+    pub fn is_folder(&self, path: &Path) -> bool {
+        let Ok(inside) = path.strip_prefix(self.root()) else {
+            return false;
+        };
+        if inside.as_os_str().is_empty() {
+            return true;
+        }
+        let Ok(mut fresh) = self.0.try_clone() else {
+            return false;
+        };
+        matches!(fresh.stat(inside), Ok(Some(stat)) if stat.kind == disk::Kind::Folder)
+    }
+
+    /// The folders in this one, itself included, found without following a
+    /// symlink; an error past `max_folders` folders or `max_entries`
+    /// entries looked at, or past the request's deadline. A folder that
+    /// can't be listed counts once, without what it holds.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn count_folders(&self, max_folders: usize, max_entries: usize) -> Result<usize, String> {
+        let too_many = || {
+            format!(
+                "{} holds more than {max_folders} folders or {max_entries} files and folders",
+                self.root().display()
+            )
+        };
+        let mut walk = self.0.try_clone()?;
+        let (mut folders, mut entries) = (1, 0);
+        if folders > max_folders {
+            return Err(too_many());
+        }
+        let mut left = vec![PathBuf::new()];
+        while let Some(dir) = left.pop() {
+            request::check()?;
+            let Ok(Some(names)) = walk.list(&dir) else {
+                continue;
+            };
+            entries += names.len();
+            if entries > max_entries {
+                return Err(too_many());
+            }
+            for name in names {
+                let path = dir.join(name);
+                if matches!(walk.stat(&path)?, Some(stat) if stat.kind == disk::Kind::Folder) {
+                    folders += 1;
+                    if folders > max_folders {
+                        return Err(too_many());
+                    }
+                    left.push(path);
+                }
+            }
+        }
+        Ok(folders)
+    }
+}
+
+/// Fails once the current request's deadline has passed.
+pub fn check_deadline() -> Result<(), String> {
+    request::check()
+}
+
 /// What to watch while the page compares `sides` of the repository at
 /// `repo`. Each worktree side is checked as a comparison checks it: one of
 /// the repository's own worktrees, not holding ClueDiff's private folder

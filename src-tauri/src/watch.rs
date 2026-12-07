@@ -28,13 +28,17 @@
 //!   its watch is added can be watched outside the worktree: only signals
 //!   come from there, nothing is read (see README "Known limits").
 //! - **On Linux each folder takes one inotify watch**, from a budget the
-//!   user's other tools share: more than [`MAX_LINUX_FOLDERS`] folders are
-//!   not watched (the page polls instead).
+//!   user's other tools share: more than [`MAX_LINUX_FOLDERS`] folders (or
+//!   [`MAX_LINUX_ENTRIES`] entries looked at to count them) are not watched
+//!   (the page polls instead).
+//! - **Nothing is looked at by a path an event names**: the watched folders
+//!   are opened once, as a comparison opens a worktree ([`WatchedFolder`]),
+//!   and looked into only through those handles.
 //!
 //! One watch at a time: each `watch_sides` call replaces the last, and a
 //! slow call that finishes after a newer one is dropped (see [`Watching`]).
 
-use crate::git::WatchTargets;
+use crate::git::{self, WatchTargets, WatchedFolder};
 use notify::event::{EventKind, MetadataKind, ModifyKind};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::ffi::OsStr;
@@ -51,6 +55,9 @@ pub const MAX_WAIT: Duration = Duration::from_secs(10);
 /// with editors and other tools).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const MAX_LINUX_FOLDERS: usize = 20_000;
+/// Most entries (files and folders) looked at to count the folders.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const MAX_LINUX_ENTRIES: usize = 200_000;
 
 /// What the page hears, through its channel.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -93,17 +100,33 @@ pub(crate) fn start_with(
     tell: impl Fn(Signal) + Send + 'static,
 ) -> Result<Watch, String> {
     let roots = roots(&targets);
+    let folders = roots
+        .iter()
+        .map(|root| WatchedFolder::open(root))
+        .collect::<Result<Vec<_>, _>>()?;
     #[cfg(target_os = "linux")]
-    if count_folders(&roots, MAX_LINUX_FOLDERS).is_none() {
-        return Err(format!(
-            "more than {MAX_LINUX_FOLDERS} folders to watch, which would use up the inotify watches"
-        ));
+    {
+        let mut left = MAX_LINUX_FOLDERS;
+        for folder in &folders {
+            left -= folder.count_folders(left, MAX_LINUX_ENTRIES).map_err(|e| {
+                format!("too many folders to watch, which would use up the inotify watches: {e}")
+            })?;
+        }
     }
+    // The count may have taken the request's whole time.
+    git::check_deadline()?;
     let shared = Arc::new(Shared::new(Debounce::new(quiet, max_wait)));
     let heard = shared.clone();
     let handler = move |event: notify::Result<Event>| match event {
         Ok(event) if event.need_rescan() => heard.trouble("the system dropped some changes".into()),
-        Ok(event) if counts(&event, &targets) => heard.changed(),
+        Ok(event) if root_lost(&event, &folders) => {
+            heard.trouble("a watched folder was moved or removed".into())
+        }
+        Ok(event)
+            if counts(&event, &targets) && !(cfg!(windows) && folder_touched(&event, &folders)) =>
+        {
+            heard.changed()
+        }
         Ok(_) => {}
         Err(e) => heard.trouble(e.to_string()),
     };
@@ -163,14 +186,16 @@ impl Shared {
         self.woken.notify_one();
     }
 
-    /// Some changes may have been missed (`error` says why): told once,
-    /// and the page compares again.
+    /// Some changes may have been missed (`error` says why). The first is
+    /// told as trouble, on which the page compares again (and then also
+    /// on a timer); a later one is a change like any other.
     pub(crate) fn trouble(&self, error: String) {
         let mut pending = self.lock();
-        if !pending.told_trouble && pending.trouble.is_none() {
+        if pending.told_trouble {
+            pending.timing.changed(Instant::now());
+        } else if pending.trouble.is_none() {
             pending.trouble = Some(error);
         }
-        pending.timing.changed(Instant::now());
         drop(pending);
         self.woken.notify_one();
     }
@@ -221,31 +246,6 @@ pub(crate) fn debounce(shared: &Shared, tell: impl Fn(Signal)) {
             },
         };
     }
-}
-
-/// The folders under `roots` (each root counted), found without following
-/// a symlink, if there are at most `limit`. A folder that can't be listed
-/// counts once, without what it holds.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn count_folders(roots: &[PathBuf], limit: usize) -> Option<usize> {
-    let mut count = 0;
-    let mut left: Vec<PathBuf> = roots.to_vec();
-    while let Some(folder) = left.pop() {
-        count += 1;
-        if count > limit {
-            return None;
-        }
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            // The entry's own type: a symlink is not a folder here.
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                left.push(entry.path());
-            }
-        }
-    }
-    Some(count)
 }
 
 /// When to tell the page about a burst of changes: [`QUIET`] after its last
@@ -319,7 +319,6 @@ pub(crate) fn counts(event: &Event, targets: &WatchTargets) -> bool {
         | EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime)) => false,
         // Without a path the change could be anywhere.
         _ if event.paths.is_empty() => true,
-        _ if cfg!(windows) && folder_touched(event) => false,
         _ => event.paths.iter().any(|path| path_counts(path, targets)),
     }
 }
@@ -327,16 +326,33 @@ pub(crate) fn counts(event: &Event, targets: &WatchTargets) -> bool {
 /// Whether `event` only says that a folder was modified. Windows says so
 /// when an entry in it changes, e.g. a file's access time when ClueDiff
 /// reads it; what really changes in a folder (a file written, added,
-/// removed or renamed) comes as an event of its own. Only the folder's own
-/// entry is looked at, never followed through a symlink.
-fn folder_touched(event: &Event) -> bool {
+/// removed or renamed) comes as an event of its own. Looked up through the
+/// watched folders' handles ([`WatchedFolder::is_folder`]), never by path.
+/// A folder's permissions changed alone are missed (see README "Known
+/// limits").
+fn folder_touched(event: &Event, folders: &[WatchedFolder]) -> bool {
     matches!(
         event.kind,
         EventKind::Modify(ModifyKind::Any | ModifyKind::Metadata(_))
+    ) && event.paths.iter().all(|path| {
+        folders
+            .iter()
+            .filter(|folder| path.starts_with(folder.root()))
+            .max_by_key(|folder| folder.root().as_os_str().len())
+            .is_some_and(|folder| folder.is_folder(path))
+    })
+}
+
+/// Whether `event` says a watched folder itself was moved or removed: its
+/// watch may now be on nothing, so changes would go unseen.
+fn root_lost(event: &Event, folders: &[WatchedFolder]) -> bool {
+    matches!(
+        event.kind,
+        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
     ) && event
         .paths
         .iter()
-        .all(|path| std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir()))
+        .any(|path| folders.iter().any(|folder| path == folder.root()))
 }
 
 /// Whether a change at `path` can change what the page shows.
@@ -656,30 +672,49 @@ mod tests {
             (2..=4).contains(&during),
             "{during} signals in 1.3 s at a 400 ms maximum wait"
         );
-        // Then quiet: one more, for the end of the burst.
-        std::thread::sleep(600 * MS);
-        assert_eq!(told.lock().unwrap().len(), during + 1);
+        // Then quiet: the end of the burst is told too (unless the last
+        // signal above already held it), and nothing is left waiting.
+        let after = wait_for_len(&told, during + 1, 2000 * MS);
+        assert!(
+            (during..=during + 1).contains(&after),
+            "{after} after {during}"
+        );
+        assert!(
+            shared.lock().timing.due().is_none(),
+            "a change was never told"
+        );
         shared.close();
         thread.join().unwrap();
     }
 
     #[test]
-    fn the_worker_tells_trouble_once_and_compares_again() {
+    fn the_worker_tells_trouble_once_then_changes() {
         let (shared, told, thread) = worker(100 * MS, 1000 * MS);
         shared.trouble("dropped".into());
         shared.trouble("dropped again".into());
-        std::thread::sleep(400 * MS);
-        assert_eq!(
-            *told.lock().unwrap(),
-            [
-                Signal::Trouble {
-                    error: "dropped".into()
-                },
-                Signal::Changed
-            ]
-        );
+        // The trouble alone: the page compares again on it, once.
+        assert_eq!(wait_for_len(&told, 1, 2000 * MS), 1);
+        std::thread::sleep(300 * MS);
+        let trouble = Signal::Trouble {
+            error: "dropped".into(),
+        };
+        assert_eq!(*told.lock().unwrap(), std::slice::from_ref(&trouble));
+        // Later trouble is a change like any other.
+        shared.trouble("dropped later".into());
+        assert_eq!(wait_for_len(&told, 2, 2000 * MS), 2);
+        assert_eq!(*told.lock().unwrap(), [trouble, Signal::Changed]);
         shared.close();
         thread.join().unwrap();
+    }
+
+    /// Waits up to `limit` for `told` to hold `len` signals; returns how
+    /// many it holds then.
+    fn wait_for_len(told: &Mutex<Vec<Signal>>, len: usize, limit: Duration) -> usize {
+        let start = Instant::now();
+        while told.lock().unwrap().len() < len && start.elapsed() < limit {
+            std::thread::sleep(10 * MS);
+        }
+        told.lock().unwrap().len()
     }
 
     #[test]
@@ -694,15 +729,45 @@ mod tests {
     #[test]
     fn a_folder_modified_is_only_touched() {
         let dir = temp_folder("touched");
+        let folders = [WatchedFolder::open(&dir).unwrap()];
+        let touched = |event: &Event| folder_touched(event, &folders);
         let modified =
             |path: PathBuf| Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path);
-        assert!(folder_touched(&modified(dir.join("src"))));
-        // A file modified, a folder created, or a path gone: real changes.
-        assert!(!folder_touched(&modified(dir.join("src/file.txt"))));
-        assert!(!folder_touched(
+        assert!(touched(&modified(dir.join("src"))));
+        assert!(touched(&modified(dir.clone())));
+        // A file modified, a folder created, a path gone, or one outside
+        // the watched folders: real changes.
+        assert!(!touched(&modified(dir.join("src/file.txt"))));
+        assert!(!touched(
             &Event::new(EventKind::Create(CreateKind::Folder)).add_path(dir.join("src"))
         ));
-        assert!(!folder_touched(&modified(dir.join("src/gone"))));
+        assert!(!touched(&modified(dir.join("src/gone"))));
+        assert!(!touched(&modified(std::env::temp_dir())));
+        // A symlink to a folder is not looked through.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("src"), dir.join("link")).unwrap();
+            assert!(!touched(&modified(dir.join("link"))));
+            assert!(!touched(&modified(dir.join("link/file.txt"))));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_watched_folder_moved_or_removed_is_lost() {
+        let dir = temp_folder("lost");
+        let folders = [WatchedFolder::open(&dir).unwrap()];
+        let lost = |kind, path: &Path| root_lost(&Event::new(kind).add_path(path.into()), &folders);
+        assert!(lost(EventKind::Remove(RemoveKind::Folder), &dir));
+        assert!(lost(
+            EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::From)),
+            &dir
+        ));
+        assert!(!lost(
+            EventKind::Remove(RemoveKind::Folder),
+            &dir.join("src")
+        ));
+        assert!(!lost(EventKind::Modify(ModifyKind::Any), &dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -713,10 +778,15 @@ mod tests {
         std::fs::create_dir_all(dir.join("src/a/b")).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink("/", dir.join("src/root-link")).unwrap();
-        let roots = [dir.clone()];
-        assert_eq!(count_folders(&roots, 100), Some(6));
-        assert_eq!(count_folders(&roots, 6), Some(6));
-        assert_eq!(count_folders(&roots, 5), None);
+        let folder = WatchedFolder::open(&dir).unwrap();
+        assert_eq!(folder.count_folders(100, 100), Ok(6));
+        assert_eq!(folder.count_folders(6, 100), Ok(6));
+        assert!(folder.count_folders(5, 100).is_err());
+        assert!(folder.count_folders(0, 100).is_err());
+        // Entries: `.git`, `src`, `objects`, `file.txt`, `a`, `b`, the link.
+        let entries = if cfg!(unix) { 7 } else { 6 };
+        assert_eq!(folder.count_folders(100, entries), Ok(6));
+        assert!(folder.count_folders(100, entries - 1).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
