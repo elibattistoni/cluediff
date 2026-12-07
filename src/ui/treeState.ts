@@ -20,6 +20,8 @@ export interface TreeItem {
   open: boolean | null;
   /** A leaf that is shown but can't be chosen (e.g. an ignored name). */
   disabled?: boolean;
+  /** A row that stands for several folders (`a/b`): the key each of them has alone. */
+  aliases?: readonly string[];
 }
 
 /** Whether choosing the row (a click, Enter, or the keys reaching it) selects it: a leaf that isn't disabled. */
@@ -86,4 +88,14 @@ export function treeTabStop(
   if (focused !== -1) return focused;
   const selected = selectedKey === undefined ? -1 : rows.findIndex((r) => r.key === selectedKey);
   return selected !== -1 ? selected : 0;
+}
+
+/**
+ * The row that takes the focus when the focused one (`lost`) is no longer
+ * shown: the row that now stands for it (a folder merged with its only
+ * folder once listed), else the tree's Tab stop.
+ */
+export function focusHeir(rows: readonly TreeItem[], lost: string, tabStop: number): number {
+  const heir = rows.findIndex((r) => r.aliases?.includes(lost));
+  return heir !== -1 ? heir : tabStop;
 }

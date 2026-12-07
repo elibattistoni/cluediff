@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type TreeItem, selectable, treeKey, treeTabStop } from "./treeState";
+import { type TreeItem, focusHeir, selectable, treeKey, treeTabStop } from "./treeState";
 
 /**
  * a/          0  open
@@ -85,5 +85,17 @@ describe("treeTabStop", () => {
     expect(treeTabStop(rows, null, "f:d.txt")).toBe(3);
     expect(treeTabStop(rows, "gone", "also gone")).toBe(0);
     expect(treeTabStop(rows, null, undefined)).toBe(0);
+  });
+});
+
+describe("focusHeir", () => {
+  const merged: TreeItem = { ...rows[0], key: "d:.github/workflows", aliases: ["d:.github", "d:.github/workflows"] };
+
+  it("is the row the lost folder merged into", () => {
+    expect(focusHeir([rows[3], merged], "d:.github", 0)).toBe(1);
+  });
+
+  it("else the Tab stop", () => {
+    expect(focusHeir([rows[3], merged], "f:gone.txt", 0)).toBe(0);
   });
 });
