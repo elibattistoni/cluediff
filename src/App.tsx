@@ -479,10 +479,10 @@ function App() {
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [autoStep]);
-  // The sides there are, as one key: a refresh builds new side objects,
-  // which mustn't start another watch. The git folder is watched even
-  // without sides (a repository with no commit yet has no `main` for A).
-  const watchKey = JSON.stringify([a, b].filter((side) => side !== undefined));
+  // The worktree sides, as one key: only they add folders to watch (the
+  // git folder, watched even without sides, covers branches), and a
+  // refresh builds new side objects, which mustn't start another watch.
+  const watchKey = JSON.stringify([a, b].filter((side) => side?.kind === "worktree"));
   useEffect(() => {
     if (!repo) return;
     const watched = JSON.parse(watchKey) as NonNullable<typeof a>[];
@@ -520,6 +520,8 @@ function App() {
   const viewer = useRef<HTMLElement>(null);
   const reloadHeld = () => {
     setHeld(null);
+    // After a failed refresh there is nothing new to show: compare again.
+    if (stale === "failed") setRefresh((n) => n + 1);
     viewer.current?.focus();
   };
   const refreshByHand = () => {
