@@ -5,8 +5,8 @@ import { COMMIT_ROW_HEIGHT, HISTORY_PAGE, fullDate, relativeDate } from "../../.
 import { Button, VirtualList } from "../../../src/ui";
 import { wantsMore } from "../../../src/ui/virtualListState";
 import "../../../src/App.css";
-import { GraphCell, LANE_WIDTH } from "./GraphCell";
-import { type LaneLayout, layoutOf } from "./lanes";
+import { GraphCell, LANE_WIDTH } from "../../../src/graph/GraphCell";
+import { type LaneLayout, layoutOf } from "../../../src/graph/lanes";
 import "./proto.css";
 
 /** The dumped histories (scripts/dump-log.mjs writes them to public/data). */

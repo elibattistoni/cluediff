@@ -1,10 +1,11 @@
 /**
- * The lane layout of the git graph prototype (T200): which column (lane)
- * each commit's dot sits in, and which lines cross its row. No React and no
- * drawing, so it is easy to test and to time.
+ * The lane layout of the History tab's git graph (T210, from the T200
+ * prototype): which column (lane) each commit's dot sits in, and which
+ * lines cross its row. No React and no drawing, so it is easy to test and
+ * to time.
  *
  * It reads the commits in the order of the list (children before their
- * parents, as `git log --topo-order` or `--date-order` gives them) and
+ * parents, as `git log --topo-order` gives them; `list_commits` uses it) and
  * keeps one fact between rows: which commit each lane is waiting for. So
  * it lays out page after page as they load, each row once, and a row never
  * changes after it is drawn.
