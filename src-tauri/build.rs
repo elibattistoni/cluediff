@@ -15,6 +15,8 @@ fn main() {
             "line_counts",
             "folder_entries",
             "unchanged_file",
+            "ask_why",
+            "stop_ask",
             "pick_repo",
         ]),
     ))

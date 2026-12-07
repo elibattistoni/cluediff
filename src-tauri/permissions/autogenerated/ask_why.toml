@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ask-why"
+description = "Enables the ask_why command without any pre-configured scope."
+commands.allow = ["ask_why"]
+
+[[permission]]
+identifier = "deny-ask-why"
+description = "Denies the ask_why command without any pre-configured scope."
+commands.deny = ["ask_why"]
