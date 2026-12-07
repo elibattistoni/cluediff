@@ -312,17 +312,26 @@ fn linked_to(
 /// `dir` as a git folder (with `worktree` as its worktree), or `None` when
 /// it isn't one: no `HEAD` file, or no `objects` and `refs` folders in its
 /// common folder.
+///
+/// `HEAD`, `objects` and `refs` are looked up in the git folders, opened
+/// without following a link, and never followed themselves: a link there
+/// (e.g. `objects` to a network share) is never reached, only seen. It
+/// still counts as there, so the view's checks refuse it with their reason
+/// (a link is never read).
 fn git_folder(dir: &Path, worktree: Option<&Path>) -> io::Result<Option<Location>> {
     let git_dir = match fs::canonicalize(dir) {
         Ok(path) => path,
         Err(e) if is_absent(&e) => return Ok(None),
         Err(e) => return Err(e),
     };
-    if !is_file(&git_dir.join("HEAD"))? {
+    if !is_dir(&git_dir)? {
         return Ok(None);
     }
     // Read relative to the git folder, opened without following a symlink.
     let folder = MetaFolder::open(&git_dir).map_err(invalid)?;
+    if !has(&folder, "HEAD", Kind::File)? {
+        return Ok(None);
+    }
     let common = match folder.read_small("commondir".as_ref())? {
         Some(bytes) => {
             let file = git_dir.join("commondir");
@@ -330,7 +339,15 @@ fn git_folder(dir: &Path, worktree: Option<&Path>) -> io::Result<Option<Location
         }
         None => git_dir.clone(),
     };
-    if !is_dir(&common.join("objects"))? || !is_dir(&common.join("refs"))? {
+    let common_folder = if common == git_dir {
+        folder
+    } else if is_dir(&common)? {
+        MetaFolder::open(&common).map_err(invalid)?
+    } else {
+        return Ok(None);
+    };
+    if !has(&common_folder, "objects", Kind::Folder)? || !has(&common_folder, "refs", Kind::Folder)?
+    {
         return Ok(None);
     }
     Ok(Some(Location {
@@ -408,12 +425,11 @@ fn bytes_path(bytes: &[u8]) -> Option<PathBuf> {
     std::str::from_utf8(bytes).ok().map(PathBuf::from)
 }
 
-fn is_file(path: &Path) -> io::Result<bool> {
-    match fs::metadata(path) {
-        Ok(meta) => Ok(meta.is_file()),
-        Err(e) if is_absent(&e) => Ok(false),
-        Err(e) => Err(e),
-    }
+/// True when `folder` holds `name` as a `kind`, or as a link, which isn't
+/// followed (see [`git_folder`]).
+fn has(folder: &MetaFolder, name: &str, kind: Kind) -> io::Result<bool> {
+    let found = folder.kind(name.as_ref()).map_err(invalid)?;
+    Ok(found == Some(kind) || found == Some(Kind::Symlink))
 }
 
 fn is_dir(path: &Path) -> io::Result<bool> {

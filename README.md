@@ -381,7 +381,9 @@ Decisions:
   opened as itself and refused, as for worktree files): a `.git`, a folder above it or a
   metadata folder an agent swaps for a link after it was checked fails instead of
   leading to files outside the repository (a check by path, then an open by path,
-  follows a link made in between); a reftable manifest
+  follows a link made in between). Finding the repository looks `HEAD`, `objects` and
+  `refs` up the same way, without following them: a link there (e.g. `objects` to a
+  network share) is seen, never reached, and the view then refuses it. A reftable manifest
   (`tables.list`) may name only plain table files (git opens each name relative to the
   folder, so `../x` would lead outside), and the view writes its own; every entry of the
   object folders must be a regular file (git would open a linked loose object or pack

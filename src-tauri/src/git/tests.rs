@@ -6897,6 +6897,34 @@ fn windows_a_volume_root_opens_as_a_metadata_folder() {
     assert!(folder.list(usize::MAX).unwrap().is_some());
 }
 
+/// A link where the repository is found (`objects` here, which could lead
+/// to a network share) is seen there, never followed: the repository is
+/// found anyway, and the view then refuses the link. Before, the lookup
+/// followed it, so one leading nowhere made the folder "not a repository"
+/// (Codex review of PR #56).
+#[test]
+fn a_linked_objects_folder_is_seen_never_followed_when_found() {
+    let s = sample();
+    let objects = s.repo.join(".git").join("objects");
+    let missing = s.tmp.path().join("nowhere");
+    fs::rename(&objects, s.tmp.path().join("objects-moved")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&missing, &objects).unwrap();
+    #[cfg(windows)]
+    {
+        fs::create_dir(&missing).unwrap();
+        junction(&missing, &objects);
+        fs::remove_dir(&missing).unwrap();
+    }
+    let (_, location) = locate_by(&s.repo, far_deadline())
+        .unwrap_or_else(|_| panic!("found, though `objects` leads nowhere"));
+    let repo = Repo::at(location, far_deadline()).unwrap();
+    let err = View::of(&repo, Budget::new(far_deadline()))
+        .err()
+        .expect("refused");
+    assert!(err.contains("not a folder (a link"), "{err}");
+}
+
 /// Windows: a symlink is read from a handle checked to be the link that was
 /// listed: one swapped for another link since is "changed" (review of PR
 /// #48).
