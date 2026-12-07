@@ -155,10 +155,16 @@ impl Comparison {
                 MAX_SELECTED_BYTES / 1024
             ));
         }
+        // The hunks are numbered by git, which ends a line only at `\n`.
+        let in_git = Selection {
+            first: git_line(text, &lines, first) as u32,
+            last: git_line(text, &lines, last) as u32,
+            ..selection
+        };
         let diff = self
             .unified_diff(&contents)
             .map_err(|e| self.explain(e))?
-            .map(|diff| nearest_hunks(&diff, selection, MAX_DIFF_BYTES));
+            .map(|diff| nearest_hunks(&diff, in_git, MAX_DIFF_BYTES));
         Ok(AskContext {
             kind: file.kind,
             path: label(&file.path),
@@ -287,6 +293,18 @@ pub(crate) fn split_lines(text: &str) -> Vec<&str> {
     lines
 }
 
+/// The number git gives the line where line `line` of `lines` starts
+/// (`lines` being [`split_lines`] of `text`). Git ends a line only at `\n`,
+/// so in a text with lone `\r`s its numbers are lower than the diff view's.
+fn git_line(text: &str, lines: &[&str], line: usize) -> usize {
+    // Each line is a slice of `text`: where it starts.
+    let start = lines[line - 1].as_ptr() as usize - text.as_ptr() as usize;
+    1 + text.as_bytes()[..start]
+        .iter()
+        .filter(|&&byte| byte == b'\n')
+        .count()
+}
+
 /// `text`, or its start up to `cap` bytes: cut after a whole line when
 /// there is one, never inside a character.
 fn cut(text: &str, cap: usize) -> &str {
@@ -352,7 +370,8 @@ struct Hunk<'a> {
 
 /// `diff` (hunks only), or, past `cap` bytes, the hunks nearest to the
 /// selection that fit, in the file's order. A first hunk larger than the cap
-/// is cut.
+/// is cut. `selection` counts lines as git does (see [`git_line`]), like the
+/// hunks.
 fn nearest_hunks(diff: &str, selection: Selection, cap: usize) -> Excerpt {
     if diff.len() <= cap {
         return Excerpt {
@@ -537,6 +556,21 @@ mod tests {
         // No hunk fits: the start of the nearest, cut after a whole line.
         let excerpt = nearest_hunks(&diff, b(10, 10), hunk(10).len() - 1);
         assert_eq!(excerpt.text, "@@ -10,1 +10,1 @@\n-old 0010\n");
+    }
+
+    #[test]
+    fn numbers_a_line_as_git_does() {
+        // The view counts 5 lines; git, which ends a line only at `\n`, 3.
+        let text = "one\rtwo\r\nthree\rfour\nfive";
+        let lines = split_lines(text);
+        assert_eq!(lines, ["one", "two", "three", "four", "five"]);
+        let in_git: Vec<usize> = (1..=5).map(|n| git_line(text, &lines, n)).collect();
+        assert_eq!(in_git, [1, 1, 2, 2, 3]);
+        // Without a lone `\r` the numbers are the same.
+        let text = "one\r\ntwo\nthree\n";
+        let lines = split_lines(text);
+        let in_git: Vec<usize> = (1..=4).map(|n| git_line(text, &lines, n)).collect();
+        assert_eq!(in_git, [1, 2, 3, 4]);
     }
 
     #[test]

@@ -9498,6 +9498,52 @@ fn an_ask_gets_the_lines_the_diff_the_file_and_the_commit_message() {
     assert_eq!(added.diff.unwrap().text, "@@ -0,0 +1 @@\n+charlie\n");
 }
 
+/// With lone `\r` line ends the view's line numbers run ahead of git's. A
+/// diff too large to send whole keeps the hunks nearest to the selection:
+/// nearest in git's numbers, which the hunks carry.
+#[test]
+fn an_ask_keeps_the_hunk_at_the_selection_in_a_file_with_lone_carriage_returns() {
+    let s = sample();
+    // 3,000 lines for the view that are one line for git, then 2,000 lines
+    // for both, with two changes far apart: each fits the cap, not both.
+    let text = |near: char, far: char| {
+        let mut text = "x\r".repeat(3_000);
+        text.push('\n');
+        for n in 1..=2_000 {
+            match n {
+                10 => text.push_str(&near.to_string().repeat(20 * 1024)),
+                1_900 => text.push_str(&far.to_string().repeat(20 * 1024)),
+                _ => text.push_str(&format!("line {n}")),
+            }
+            text.push('\n');
+        }
+        text
+    };
+    write(&s.repo.join("mixed.txt"), &text('a', 'c'));
+    setup_git(&s.repo, &["add", "mixed.txt"]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "mixed"]);
+    let before = setup_git(&s.repo, &["rev-parse", "HEAD"]);
+    write(&s.repo.join("mixed.txt"), &text('b', 'd'));
+    setup_git(&s.repo, &["commit", "-q", "-a", "-m", "mixed changed"]);
+    let after = setup_git(&s.repo, &["rev-parse", "HEAD"]);
+    let c = compare(&s.repo, &rev(&before), &rev(&after)).unwrap();
+
+    // The first change is line 3,010 in the view and line 11 for git; by the
+    // view's number the second change (git's line 1,901) would look nearer.
+    let near = c.ask_context("mixed.txt", in_b(3_010, 3_010)).unwrap();
+    assert!(near.selected.starts_with("bbbb"), "{:.20}", near.selected);
+    let diff = near.diff.unwrap();
+    assert!(!diff.whole);
+    assert!(diff.text.starts_with("@@ -8,7 +8,7 @@"), "{:.40}", diff.text);
+    assert!(!diff.text.contains("dddd"));
+
+    let far = c.ask_context("mixed.txt", in_b(4_900, 4_900)).unwrap();
+    assert!(far.selected.starts_with("dddd"), "{:.20}", far.selected);
+    let diff = far.diff.unwrap();
+    assert!(diff.text.starts_with("@@ -1898,7 +1898,7 @@"), "{:.40}", diff.text);
+    assert!(!diff.text.contains("bbbb"));
+}
+
 #[test]
 fn an_ask_reads_the_commit_message_of_the_commit_shown() {
     let s = sample();
