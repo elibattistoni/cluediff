@@ -609,6 +609,9 @@ interface Kept {
 /** How many comparisons are kept, as in the desktop app. */
 const KEPT = 4;
 
+/** How long the demo's "ask why" takes to answer, in ms. */
+export const DEMO_ANSWER_MS = 700;
+
 /** Backend with fake data, for the browser-only demo. No git, no network. */
 export function createDemoBackend(): Backend {
   const kept: Kept[] = [];
@@ -618,6 +621,8 @@ export function createDemoBackend(): Backend {
     if (!found) throw new Error("this comparison is out of date; press Refresh");
     return found;
   };
+  /** The ask that is waiting for its answer, as in the desktop app: one at a time. */
+  let asking: { ticket: number; stop: () => void } | null = null;
   return {
     kind: "demo",
     pickRepo: async (): Promise<PickedRepo> => ({ id: AGENT_REPO_ID, path: AGENT_WORKTREE }),
@@ -701,6 +706,57 @@ export function createDemoBackend(): Backend {
         throw new Error(`"${file}" is not an unchanged file of this comparison`);
       }
       return contentOf(found.b, file);
+    },
+    // No agent in the demo: after the desktop app's checks, a fixed answer
+    // that says what the app would send.
+    askWhy: async (comparison, file, lines, question, ticket) => {
+      const found = keptComparison(comparison);
+      const listed = found.files.find((f) => f.id === file);
+      if (!listed) throw new Error(`"${file}" is not a changed file of this comparison`);
+      if (question.trim() === "") throw new Error("type a question to ask");
+      if ([...question.trim()].length > 2000) {
+        throw new Error("the question is longer than 2000 characters");
+      }
+      const content =
+        lines.side === "a"
+          ? contentOf(found.a, listed.oldPath ?? listed.path)
+          : contentOf(found.b, listed.path);
+      if (content.kind !== "text") throw new Error("this side of the file isn't shown as text");
+      const count = content.text.split(/\r\n?|\n/).length;
+      const { firstLine, lastLine } = lines;
+      if (firstLine < 1 || lastLine < firstLine || lastLine > count) {
+        throw new Error(
+          `lines ${firstLine} to ${lastLine} are not in this side of the file (${count} lines); press Refresh`,
+        );
+      }
+      if (lastLine - firstLine + 1 > 400) throw new Error("select at most 400 lines to ask about");
+      asking?.stop();
+      const which = firstLine === lastLine ? `line ${firstLine}` : `lines ${firstLine} to ${lastLine}`;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (asking?.ticket === ticket) asking = null;
+          resolve({
+            text:
+              `This is the demo, so no agent was asked. In the desktop app, your own Claude Code ` +
+              `answers here. It gets ${which} of ${listed.path} in side ${lines.side.toUpperCase()}, ` +
+              `the file's diff, the file around those lines and side B's commit message, and ` +
+              `answers from that alone.`,
+            cutShort: false,
+          });
+        }, DEMO_ANSWER_MS);
+        asking = {
+          ticket,
+          stop: () => {
+            clearTimeout(timer);
+            reject(new Error("stopped"));
+          },
+        };
+      });
+    },
+    stopAsk: async (ticket) => {
+      if (asking?.ticket !== ticket) return;
+      asking.stop();
+      asking = null;
     },
   };
 }

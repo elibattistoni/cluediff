@@ -6,7 +6,8 @@
  *   lets the UI run with `npm run dev` without Tauri.
  *
  * Every method is read-only: ClueDiff never writes to a repository.
- * `pickRepo` only opens a folder picker.
+ * `pickRepo` only opens a folder picker; `askWhy` sends lines of a file to
+ * the user's own Claude Code and returns its answer.
  * `repo` is the id `pickRepo` returned, never a path: the backend only reads
  * folders the user picked.
  * The types mirror the Rust ones in `src-tauri/src/git.rs` and `repos.rs`.
@@ -90,6 +91,27 @@ export interface Backend {
    * a folder or any other id is refused.
    */
   unchangedFile(comparison: ComparisonId, file: FileId): Promise<FileContent>;
+  /**
+   * Asks the user's own Claude Code `question` (at most 2,000 characters)
+   * about `lines` of the changed file `file` of the comparison, and returns
+   * its answer: a reconstruction from what it is sent, not the memory of the
+   * agent that wrote the change. The backend sends the selected lines (at
+   * most 400), the file's diff, the file around the lines and B's commit
+   * message, all read from the kept comparison: never an ignored file. The
+   * agent runs without tools, outside the repository, for 120 s at most.
+   * `ticket` is the caller's number for this ask (see `stopAsk`); an ask
+   * still running is stopped. Rejects when the agent isn't installed or
+   * signed in, fails, takes too long, or the ask was stopped.
+   */
+  askWhy(
+    comparison: ComparisonId,
+    file: FileId,
+    lines: AskLines,
+    question: string,
+    ticket: number,
+  ): Promise<AskAnswer>;
+  /** Stops the ask numbered `ticket`, if it is still running: its `askWhy` rejects. */
+  stopAsk(ticket: number): Promise<void>;
 }
 
 export type BackendKind = "tauri" | "demo";
@@ -309,6 +331,22 @@ export type FileContent =
 export interface LineCounts {
   added: number;
   removed: number;
+}
+
+/**
+ * Selected lines of one side of a file: `firstLine` to `lastLine`, counted
+ * from 1, both included, as the diff view numbers them.
+ */
+export interface AskLines {
+  side: "a" | "b";
+  firstLine: number;
+  lastLine: number;
+}
+
+export interface AskAnswer {
+  text: string;
+  /** The answer was longer than 64 KiB: `text` is its start. */
+  cutShort: boolean;
 }
 
 export interface FileContents {

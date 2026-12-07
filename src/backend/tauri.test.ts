@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RepoId, Side } from "./types";
+import type { ComparisonId, FileId, RepoId, Side } from "./types";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -41,5 +41,24 @@ describe("tauri backend: changedFiles", () => {
   it("asks for them when the caller turns the option on", async () => {
     await createTauriBackend().changedFiles(repo, a, b, { showIgnored: true });
     expect(invoke).toHaveBeenCalledWith("changed_files", { repo, a, b, showIgnored: true });
+  });
+});
+
+describe("tauri backend: askWhy", () => {
+  beforeEach(() => invoke.mockReset());
+
+  it("sends the names and numbers of the lines, never their text", async () => {
+    const backend = createTauriBackend();
+    const comparison = "comparison-3" as ComparisonId;
+    const file = "src/a.ts" as FileId;
+    await backend.askWhy(comparison, file, { side: "b", firstLine: 2, lastLine: 5 }, "Why?", 7);
+    await backend.stopAsk(7);
+    expect(invoke.mock.calls).toEqual([
+      [
+        "ask_why",
+        { comparison, file, side: "b", firstLine: 2, lastLine: 5, question: "Why?", ticket: 7 },
+      ],
+      ["stop_ask", { ticket: 7 }],
+    ]);
   });
 });
