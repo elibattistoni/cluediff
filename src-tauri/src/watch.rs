@@ -524,6 +524,29 @@ mod tests {
     fn reading_files_and_writing_objects_tell_nothing() {
         let dir = temp_folder("read");
         let (_watch, changed) = watch_counting(&dir, 200 * MS, 5000 * MS);
+        // The events that counted, with their kinds, to say which one if
+        // this fails (it did once on Windows CI).
+        let targets = WatchTargets {
+            worktrees: vec![dir.clone()],
+            common: dir.join(".git"),
+        };
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let check = targets.clone();
+        let mut raw = RecommendedWatcher::new(
+            move |event: notify::Result<Event>| {
+                let counted = event.as_ref().map_or(true, |e| counts(e, &check));
+                if counted {
+                    record.lock().unwrap().push(format!("{event:?}"));
+                }
+            },
+            Config::default().with_follow_symlinks(false),
+        )
+        .unwrap();
+        raw.watch(&dir, RecursiveMode::Recursive).unwrap();
+        std::thread::sleep(300 * MS);
+        seen.lock().unwrap().clear();
+        changed.store(0, Ordering::SeqCst);
         for _ in 0..20 {
             std::fs::read(dir.join("src/file.txt")).unwrap();
             let _ = std::fs::read_dir(dir.join("src")).unwrap().count();
@@ -531,7 +554,12 @@ mod tests {
         std::fs::write(dir.join(".git/objects/ab"), "object").unwrap();
         std::fs::write(dir.join(".git/index.lock"), "lock").unwrap();
         std::thread::sleep(1500 * MS);
-        assert_eq!(changed.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            changed.load(Ordering::SeqCst),
+            0,
+            "events that counted: {:#?}",
+            seen.lock().unwrap()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
