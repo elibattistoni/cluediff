@@ -52,6 +52,14 @@ describe("GraphCell", () => {
     expect(html).toContain('aria-hidden="true"');
   });
 
+  it("draws a merge as a ring even when none of its lines are drawn", () => {
+    const layout = new LaneLayout();
+    layout.add([{ id: "M", parents: ["gone1", "gone2"], shallow: true }]);
+    const html = draw(layout.rows[0]);
+    expect(html).toContain("merge");
+    expect(html).not.toContain("<path");
+  });
+
   it("uses no inline style, which the content security policy would block", () => {
     for (const row of [merge, side, main, base]) expect(draw(row)).not.toContain("style");
   });

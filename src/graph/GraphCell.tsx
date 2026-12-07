@@ -72,7 +72,7 @@ export function GraphCell({ row, lanes, height }: { row: GraphRow; lanes: number
     draw(row.color, `M${at} ${mid - 6}V${mid - 15}M${at - 3} ${mid - 11}L${at} ${mid - 15}L${at + 3} ${mid - 11}`);
   }
 
-  const merge = row.forks.length > 2;
+  const merge = row.merge;
   const dotColor = tone(row.color);
   return (
     <svg className="graph-cell" width={lanes * LANE_WIDTH} height={height} aria-hidden="true">

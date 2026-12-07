@@ -245,8 +245,9 @@ and their tests. The prototype already has them, with 16 tests.
   a small arrowhead and frees its lane; the commit it led to shows an arrowhead when it
   comes. gitk cuts long lines with arrowheads too.
 - **A row can be limited to N lanes** (`maxLanes`): when a new line finds them all taken,
-  the line that has waited longest is cut. Only a merge with more parents than lanes goes
-  over the limit.
+  the line that has waited longest is cut. A merge with more parents than lanes gives the
+  rest no line: like cut lines, their commits show the arrowhead when they come, so every
+  dot stays within the limit (Codex review of PR #54; before, such a merge went over it).
 - Each row is a few numbers (`lane, colour` pairs), so `GraphCell.tsx` draws it as one
   SVG, with one path per colour and no inline styles.
 

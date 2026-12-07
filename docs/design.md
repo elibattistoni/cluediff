@@ -705,7 +705,8 @@ Elisa's choices of 7 Dec 2026 (Notion T210):
   panel, a hovered and a selected row, in both themes (`tokens.test.ts`). Elisa first
   tried accent and muted grey only, and chose this palette after seeing it.
 - **Marks:** lines 2 px, round ends. A commit is a 4 px dot with a 1.5 px ring in the
-  panel's colour; a merge is a ring (3.5 px, 2 px stroke) in its line's colour. A line cut
+  panel's colour; a merge (two parents or more, even where a shallow clone cut its lines)
+  is a ring (3.5 px, 2 px stroke) in its line's colour. A line cut
   after 40 rows ends with a small arrowhead pointing down; the commit it led to has a short
   stub with an arrowhead pointing up (gitk does the same).
 - **Classes only** (`.graph-line-0`, `.graph-dot-1.merge`, … in `App.css`), no inline
