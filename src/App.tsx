@@ -240,10 +240,11 @@ function App() {
   // Added and removed lines per file, filled in after the list is shown, in
   // the tree's order (folders first) so the files at the top get counts first.
   const countOrder = useMemo(() => filesInOrder(buildTree(fileList)), [fileList]);
-  const lineCounts = useLineCounts(backend, comparison, countOrder);
-  // What is compared: a Refresh compares the same again, so under "All" the
-  // last comparison's folder listings show until they are listed again.
+  // What is compared: a Refresh compares the same again, so the last
+  // comparison's line counts, and under "All" its folder listings, show until
+  // they are asked for again.
   const sides = [repo, optionA?.key, optionB?.key, askIgnored].join("\0");
+  const { counts: lineCounts, counting } = useLineCounts(backend, comparison, sides, countOrder);
   // Under "All", the folders listed so far for this comparison (what to ask
   // for next), and what the tree shows meanwhile.
   const listings =
@@ -510,6 +511,9 @@ function App() {
                       count={fileList.length}
                       label={`${fileList.length} changed ${fileList.length === 1 ? "file" : "files"}`}
                     />
+                  )}
+                  {counting && (
+                    <span className="counting-lines" title="Counting lines…" aria-hidden="true" />
                   )}
                 </h2>
                 {back && backText && (

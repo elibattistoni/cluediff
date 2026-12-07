@@ -666,6 +666,11 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
 - Nothing is shown while a file's counts load, and for a file with none (binary, too large,
   unreadable, or past the first 300): no placeholder, so rows don't jump. Folder rows have
   no totals.
+- **While counting** (T182, Elisa's choice of 7 Dec 2026, over a loader on each row): one
+  12 px spinner after the file count in the Files heading (`.counting-lines`), after 300 ms,
+  tooltip "Counting lines…", still with reduced motion, hidden from screen readers. A
+  Refresh keeps the old numbers until the new ones replace them (`keptCounts`); before,
+  every row emptied and filled again.
 
 ## In code (T191, where a branch split off)
 

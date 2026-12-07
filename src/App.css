@@ -44,6 +44,33 @@
   }
 }
 
+/* Beside the Files heading while line counts are still arriving. Shown only
+   after a moment, so a short count doesn't flash it. */
+.counting-lines {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid var(--border);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+  opacity: 0;
+  animation:
+    refreshing 900ms linear infinite,
+    appear 0s 300ms forwards;
+}
+
+@keyframes appear {
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .counting-lines {
+    animation: appear 0s 300ms forwards;
+  }
+}
+
 .demo-badge {
   margin-left: auto;
   font-size: 12px;
