@@ -17,6 +17,7 @@
     "allow-line-counts",
     "allow-folder-entries",
     "allow-unchanged-file",
-    "allow-pick-repo"
+    "allow-pick-repo",
+    "allow-watch-sides"
   ]
 }

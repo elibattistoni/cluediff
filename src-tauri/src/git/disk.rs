@@ -163,16 +163,25 @@ impl OpenWorktree {
     /// a file, or a symlink). A folder that can't be listed completely is an
     /// error: its files may still be readable by name.
     pub(super) fn list(&mut self, dir: &Path) -> Result<Option<HashSet<OsString>>, String> {
+        Ok(self
+            .list_at_most(dir, usize::MAX)?
+            .map(|names| names.unwrap_or_default().into_iter().collect()))
+    }
+
+    /// [`Self::list`], reading no more than `at_most` names: `Some(None)`
+    /// as soon as the folder holds more.
+    pub(super) fn list_at_most(
+        &mut self,
+        dir: &Path,
+        at_most: usize,
+    ) -> Result<Option<Option<Vec<OsString>>>, String> {
         super::request::check()?;
         let shown = self.root.join(dir);
         let cant = |e: io::Error| format!("can't list folder {}: {e}", shown.display());
         let Some(folder) = self.folder(dir).map_err(cant)? else {
             return Ok(None);
         };
-        match sys::list(folder, usize::MAX) {
-            Ok(names) => Ok(Some(names.unwrap_or_default().into_iter().collect())),
-            Err(e) => Err(cant(e)),
-        }
+        sys::list(folder, at_most).map(Some).map_err(cant)
     }
 
     /// What is at `path`, without following a symlink; `None` when nothing
