@@ -1,0 +1,169 @@
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+import {
+  AGENT_NAME,
+  type AskPhase,
+  cannotAsk,
+  cardTakesFocus,
+  linesLabel,
+  MAX_QUESTION_CHARS,
+  sentNote,
+} from "./ask";
+import { answerBlocks, type Inline } from "./askAnswer";
+import type { AskLines } from "./backend";
+import { Button, CloseIcon, IconButton } from "./ui";
+
+interface Props {
+  /** The lines the question is about. */
+  lines: AskLines;
+  question: string;
+  phase: AskPhase;
+  /** Where the card goes (see `AskWhy`). */
+  style?: CSSProperties;
+  onQuestion: (question: string) => void;
+  onAsk: () => void;
+  onStop: () => void;
+  /** Back to the question, to change it or ask again. */
+  onAgain: () => void;
+  onClose: () => void;
+}
+
+/**
+ * The "ask why" card (T330): the question about the selected lines, then the
+ * agent's answer. It says what is sent before anything is, and that the
+ * answer is a reconstruction. A dialog that doesn't block the page: the diff
+ * stays usable next to it.
+ */
+export function AskCard({
+  lines,
+  question,
+  phase,
+  style,
+  onQuestion,
+  onAsk,
+  onStop,
+  onAgain,
+  onClose,
+}: Props) {
+  const card = useRef<HTMLElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const problem = cannotAsk(lines, question);
+
+  // The focus follows the card: to the question while it can be edited (its
+  // text selected, so typing replaces the suggested one), else to the card
+  // itself when the control that had the focus is gone. Not when the answer
+  // arrives while the user is elsewhere: the live region announces it.
+  useEffect(() => {
+    if (phase.kind === "compose") {
+      field.current?.focus();
+      field.current?.select();
+    } else if (cardTakesFocus(document.activeElement, document.body, card.current)) {
+      card.current?.focus();
+    }
+  }, [phase.kind]);
+
+  // Enter asks; Shift+Enter starts a new line.
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (!problem) onAsk();
+  };
+
+  return (
+    <section
+      ref={card}
+      className="ask-card"
+      role="dialog"
+      aria-label={`Ask why: ${linesLabel(lines)}`}
+      tabIndex={-1}
+      style={style}
+    >
+      <header className="ask-card-header">
+        <span className="ask-card-title">Ask why</span>
+        <span className="ask-card-lines muted">{linesLabel(lines)}</span>
+        <IconButton
+          className="ask-card-close"
+          icon={<CloseIcon />}
+          label="Close"
+          title="Close (Esc)"
+          onClick={onClose}
+        />
+      </header>
+      {phase.kind === "compose" ? (
+        <form
+          className="ask-card-body"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!problem) onAsk();
+          }}
+        >
+          <textarea
+            ref={field}
+            className="ask-card-question"
+            aria-label="Your question"
+            rows={2}
+            maxLength={MAX_QUESTION_CHARS}
+            value={question}
+            onChange={(event) => onQuestion(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          <p className="ask-card-note muted">{sentNote(lines)}</p>
+          {problem && <p className="ask-card-problem">{problem}</p>}
+          <div className="ask-card-actions">
+            <Button submit variant="primary" disabled={problem !== null}>
+              Ask {AGENT_NAME}
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <div className="ask-card-body">
+          <p className="ask-card-asked">{question}</p>
+          <div className="ask-card-result" aria-live="polite">
+            {phase.kind === "asking" && <p className="ask-card-wait muted">Asking {AGENT_NAME}…</p>}
+            {phase.kind === "answer" && (
+              <>
+                <div className="ask-card-answer">
+                  {answerBlocks(phase.answer.text).map((block, n) =>
+                    // The index is the key: an answer's blocks never change.
+                    block.kind === "code" ? (
+                      <pre key={n}>{block.text}</pre>
+                    ) : (
+                      <p key={n}>{formatted(block.parts)}</p>
+                    ),
+                  )}
+                </div>
+                <p className="ask-card-note muted">
+                  {AGENT_NAME} worked this out from the diff. It didn't write the change and
+                  doesn't remember it, so treat it as a likely reason, not a fact.
+                  {phase.answer.cutShort && " The answer was too long and is cut short."}
+                </p>
+              </>
+            )}
+            {phase.kind === "error" && <p className="ask-card-problem">{phase.error}</p>}
+          </div>
+          <div className="ask-card-actions">
+            {phase.kind === "asking" ? (
+              <Button onClick={onStop}>Stop</Button>
+            ) : (
+              <Button onClick={onAgain}>
+                {phase.kind === "answer" ? "Ask again" : "Back to the question"}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * A line of the answer with its code, bold and italic (see `askAnswer.ts`).
+ * Every piece goes on the page as text: nothing in an answer is ever HTML.
+ */
+function formatted(parts: Inline[]): ReactNode[] {
+  return parts.map((part, n) => {
+    if (part.kind === "text") return part.text;
+    if (part.kind === "code") return <code key={n}>{part.text}</code>;
+    if (part.kind === "bold") return <strong key={n}>{formatted(part.parts)}</strong>;
+    return <em key={n}>{formatted(part.parts)}</em>;
+  });
+}

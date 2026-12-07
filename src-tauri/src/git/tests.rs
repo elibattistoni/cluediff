@@ -5,6 +5,7 @@
 //! - `agent/` (worktree on branch `agent`, with uncommitted changes)
 //! - branch `feature`: one commit on top of `main`
 
+use super::context::MAX_SELECTED_LINES;
 use super::runner::*;
 use super::temp::*;
 #[cfg(unix)]
@@ -1706,6 +1707,7 @@ fn never_fetches_missing_objects() {
         view,
         a,
         b,
+        b_side: rev("main"),
         alternates: None,
         files: vec![ChangedFile {
             kind: ChangeKind::Modified,
@@ -9776,6 +9778,203 @@ fn line_counts_fail_when_a_copy_cannot_be_written() {
     fs::remove_file(tmp.path().join("a")).unwrap();
     fs::create_dir(tmp.path().join("a")).unwrap();
     assert!(count_lines(tmp.path(), &git_dir, &contents).is_err());
+}
+
+// --- Ask why: what an ask may send (T330) ----------------------------------
+
+/// Lines `first..=last` of side B.
+fn in_b(first: u32, last: u32) -> Selection {
+    Selection {
+        side: AskSide::B,
+        first,
+        last,
+    }
+}
+
+/// Lines `first..=last` of side A.
+fn in_a(first: u32, last: u32) -> Selection {
+    Selection {
+        side: AskSide::A,
+        first,
+        last,
+    }
+}
+
+#[test]
+fn an_ask_gets_the_lines_the_diff_the_file_and_the_commit_message() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+
+    let asked = c.ask_context("a.txt", in_b(1, 1)).unwrap();
+    assert_eq!(asked.kind, ChangeKind::Modified);
+    assert_eq!((asked.path.as_str(), &asked.old_path), ("a.txt", &None));
+    assert_eq!(asked.selected, "alpha changed");
+    let diff = asked.diff.unwrap();
+    assert_eq!(diff.text, "@@ -1 +1 @@\n-alpha\n+alpha changed\n");
+    assert!(diff.whole);
+    // The whole file: its one line and the empty last one the view shows.
+    assert_eq!(asked.file.text, "alpha changed\n");
+    assert!(asked.file.is_whole());
+    assert_eq!(asked.commit, CommitNote::Message("feature work".into()));
+
+    // Side A's lines, with the same diff and B's commit message.
+    let asked = c.ask_context("a.txt", in_a(1, 1)).unwrap();
+    assert_eq!(asked.selected, "alpha");
+    assert_eq!(asked.file.text, "alpha\n");
+    assert_eq!(asked.commit, CommitNote::Message("feature work".into()));
+
+    // A rename without a changed line: no hunks.
+    let renamed = file_id(Some(b"old.txt"), b"new.txt");
+    let asked = c.ask_context(&renamed, in_b(2, 3)).unwrap();
+    assert_eq!(asked.kind, ChangeKind::Renamed);
+    assert_eq!(asked.old_path.as_deref(), Some("old.txt"));
+    assert_eq!(asked.selected, "line two\nline three");
+    assert_eq!(asked.diff.unwrap().text, "");
+
+    // A deleted file has lines only in A; an added one only in B.
+    assert_eq!(c.ask_context("b.txt", in_a(1, 1)).unwrap().selected, "bravo");
+    let err = c.ask_context("b.txt", in_b(1, 1)).unwrap_err();
+    assert!(err.contains("isn't shown as text"), "{err}");
+    let added = c.ask_context("c.txt", in_b(1, 1)).unwrap();
+    assert_eq!(added.diff.unwrap().text, "@@ -0,0 +1 @@\n+charlie\n");
+}
+
+/// With lone `\r` line ends the view's line numbers run ahead of git's. A
+/// diff too large to send whole keeps the hunks nearest to the selection:
+/// nearest in git's numbers, which the hunks carry.
+#[test]
+fn an_ask_keeps_the_hunk_at_the_selection_in_a_file_with_lone_carriage_returns() {
+    let s = sample();
+    // 3,000 lines for the view that are one line for git, then 2,000 lines
+    // for both, with two changes far apart: each fits the cap, not both.
+    let text = |near: char, far: char| {
+        let mut text = "x\r".repeat(3_000);
+        text.push('\n');
+        for n in 1..=2_000 {
+            match n {
+                10 => text.push_str(&near.to_string().repeat(20 * 1024)),
+                1_900 => text.push_str(&far.to_string().repeat(20 * 1024)),
+                _ => text.push_str(&format!("line {n}")),
+            }
+            text.push('\n');
+        }
+        text
+    };
+    write(&s.repo.join("mixed.txt"), &text('a', 'c'));
+    setup_git(&s.repo, &["add", "mixed.txt"]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "mixed"]);
+    let before = setup_git(&s.repo, &["rev-parse", "HEAD"]);
+    write(&s.repo.join("mixed.txt"), &text('b', 'd'));
+    setup_git(&s.repo, &["commit", "-q", "-a", "-m", "mixed changed"]);
+    let after = setup_git(&s.repo, &["rev-parse", "HEAD"]);
+    let c = compare(&s.repo, &rev(&before), &rev(&after)).unwrap();
+
+    // The first change is line 3,010 in the view and line 11 for git; by the
+    // view's number the second change (git's line 1,901) would look nearer.
+    let near = c.ask_context("mixed.txt", in_b(3_010, 3_010)).unwrap();
+    assert!(near.selected.starts_with("bbbb"), "{:.20}", near.selected);
+    let diff = near.diff.unwrap();
+    assert!(!diff.whole);
+    assert!(diff.text.starts_with("@@ -8,7 +8,7 @@"), "{:.40}", diff.text);
+    assert!(!diff.text.contains("dddd"));
+
+    let far = c.ask_context("mixed.txt", in_b(4_900, 4_900)).unwrap();
+    assert!(far.selected.starts_with("dddd"), "{:.20}", far.selected);
+    let diff = far.diff.unwrap();
+    assert!(diff.text.starts_with("@@ -1898,7 +1898,7 @@"), "{:.40}", diff.text);
+    assert!(!diff.text.contains("bbbb"));
+}
+
+#[test]
+fn an_ask_reads_the_commit_message_of_the_commit_shown() {
+    let s = sample();
+    let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+    setup_git(&s.repo, &["checkout", "-q", "feature"]);
+    write(&s.repo.join("a.txt"), "alpha again\n");
+    setup_git(
+        &s.repo,
+        &["commit", "-q", "-a", "-m", "second subject", "-m", "With a body."],
+    );
+    setup_git(&s.repo, &["checkout", "-q", "main"]);
+
+    // A commit by its id, as the History tab compares it with its parent.
+    let c = compare(&s.repo, &rev(&s.base), &rev(&feature)).unwrap();
+    let asked = c.ask_context("a.txt", in_b(1, 1)).unwrap();
+    assert_eq!(asked.commit, CommitNote::Message("feature work".into()));
+
+    // A branch: its newest commit, subject and body.
+    let c = compare(&s.repo, &rev(&feature), &rev("feature")).unwrap();
+    let asked = c.ask_context("a.txt", in_b(1, 1)).unwrap();
+    assert_eq!(
+        asked.commit,
+        CommitNote::Message("second subject\n\nWith a body.".into())
+    );
+
+    // A first commit, against the empty side.
+    let c = compare(&s.repo, &Side::Empty, &rev(&s.base)).unwrap();
+    let asked = c.ask_context("a.txt", in_b(1, 1)).unwrap();
+    assert_eq!(asked.commit, CommitNote::Message("first commit".into()));
+
+    // B names a tree, not a commit: asked without a message.
+    let c = compare(&s.repo, &rev("main"), &rev("feature^{tree}")).unwrap();
+    let asked = c.ask_context("a.txt", in_b(1, 1)).unwrap();
+    assert_eq!(asked.commit, CommitNote::Unknown);
+}
+
+/// What an ask sends comes from the comparison's list: an ignored file was
+/// never read, so it has no id to ask with.
+#[test]
+fn an_ask_about_a_worktree_never_holds_an_ignored_file() {
+    let s = sample();
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+
+    let asked = c.ask_context("a.txt", in_b(1, 1)).unwrap();
+    assert_eq!(asked.selected, "alpha from agent");
+    assert_eq!(asked.commit, CommitNote::Uncommitted);
+    let untracked = c.ask_context("untracked.txt", in_b(1, 1)).unwrap();
+    assert_eq!(untracked.diff.unwrap().text, "@@ -0,0 +1 @@\n+untracked\n");
+
+    for other in ["secret.log", ".gitignore", "../repo/a.txt", ""] {
+        let err = c.ask_context(other, in_b(1, 1)).unwrap_err();
+        assert!(err.contains("is not a changed file"), "{other}: {err}");
+    }
+    // Nothing of it in what any file's ask sends.
+    for file in c.files() {
+        for selection in [in_a(1, 1), in_b(1, 1)] {
+            if let Ok(asked) = c.ask_context(&file.id(), selection) {
+                assert!(!format!("{asked:?}").contains("ignored secret"), "{asked:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_ask_refuses_lines_the_side_does_not_have_and_too_many() {
+    let s = sample();
+    let long: String = (1..=500).map(|i| format!("row {i}\n")).collect();
+    write(&s.agent.join("long.txt"), &long);
+    write(&s.agent.join("crlf.txt"), "one\r\ntwo\rthree\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+
+    // `a.txt` has one line and, after its line break, an empty last one.
+    assert_eq!(c.ask_context("a.txt", in_b(2, 2)).unwrap().selected, "");
+    for (first, last) in [(0, 1), (2, 1), (1, 3), (3, 3)] {
+        let err = c.ask_context("a.txt", in_b(first, last)).unwrap_err();
+        assert!(err.contains("are not in this side"), "{first}-{last}: {err}");
+    }
+    // Lines are counted as the diff view counts them, whatever ends them.
+    let asked = c.ask_context("crlf.txt", in_b(2, 3)).unwrap();
+    assert_eq!(asked.selected, "two\nthree");
+
+    let most = MAX_SELECTED_LINES as u32;
+    assert!(c.ask_context("long.txt", in_b(1, most)).is_ok());
+    let err = c.ask_context("long.txt", in_b(1, most + 1)).unwrap_err();
+    assert!(err.contains("at most 400 lines"), "{err}");
+
+    // A binary file has no lines to ask about.
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    let err = c.ask_context("img.bin", in_b(1, 1)).unwrap_err();
+    assert!(err.contains("isn't shown as text"), "{err}");
 }
 
 // --- Fork point and merged branches (T191) ---------------------------------

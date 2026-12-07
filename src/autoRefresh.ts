@@ -1,4 +1,4 @@
-import type { FileContent, FileContents } from "./backend";
+import type { ComparisonId, FileContent, FileContents } from "./backend";
 
 /**
  * Refreshing on its own (T160): the backend watches the compared worktrees
@@ -54,9 +54,11 @@ export function nextAuto(state: AutoState, event: AutoEvent): { state: AutoState
 /**
  * What the viewer shows: a changed file's diff, or an unchanged file under
  * "All". `key` is the file list's row key (`f:` or `u:` and the file's id).
+ * A diff comes with the comparison it was read `from`: "ask why" asks about
+ * the diff on screen, which may be older than the latest comparison.
  */
 export type Viewed<D, U> =
-  | { kind: "diff"; key: string; file: D; contents: FileContents }
+  | { kind: "diff"; key: string; file: D; contents: FileContents; from: ComparisonId }
   | { kind: "unchanged"; key: string; node: U; content: FileContent };
 
 /**

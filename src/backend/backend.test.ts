@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { AGENT_REPO_ID, AGENT_WORKTREE, DEMO_HISTORY_LENGTH, DEMO_REPO_ID } from "./demo";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  AGENT_REPO_ID,
+  AGENT_WORKTREE,
+  DEMO_ANSWER_MS,
+  DEMO_HISTORY_LENGTH,
+  DEMO_REPO_ID,
+} from "./demo";
 import {
   type ComparisonId,
   createBackend,
@@ -404,5 +410,71 @@ describe("demo backend", () => {
     expect((await backend.changedFiles(DEMO_REPO_ID, main, byRef)).files).toEqual([]);
     const byPrefix: Side = { kind: "rev", rev: "1f3a" };
     expect((await backend.changedFiles(DEMO_REPO_ID, main, byPrefix)).files).toEqual([]);
+  });
+});
+
+describe("demo backend: askWhy", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const main: Side = { kind: "rev", rev: "refs/heads/main" };
+  const agent: Side = { kind: "worktree", path: AGENT_WORKTREE };
+  const routes = id("src/routes.ts");
+
+  it("answers after a moment with what the desktop app would send", async () => {
+    vi.useFakeTimers();
+    const backend = createBackend("demo");
+    const { comparison } = await backend.changedFiles(DEMO_REPO_ID, main, agent);
+    const asked = backend.askWhy(comparison, routes, { side: "b", firstLine: 1, lastLine: 2 }, "Why?", 1);
+    await vi.advanceTimersByTimeAsync(DEMO_ANSWER_MS);
+    const answer = await asked;
+    expect(answer.cutShort).toBe(false);
+    expect(answer.text).toContain("lines 1 to 2 of src/routes.ts in side B");
+    expect(answer.text).toContain("no agent was asked");
+  });
+
+  it("refuses what the desktop app refuses", async () => {
+    const backend = createBackend("demo");
+    const { comparison } = await backend.changedFiles(DEMO_REPO_ID, main, agent);
+    const b = (firstLine: number, lastLine: number) => ({ side: "b" as const, firstLine, lastLine });
+    await expect(backend.askWhy(comparison, id("nope.txt"), b(1, 1), "Why?", 1)).rejects.toThrow(
+      "not a changed file",
+    );
+    await expect(backend.askWhy(comparison, routes, b(1, 1), "  ", 1)).rejects.toThrow("type a question");
+    await expect(backend.askWhy(comparison, routes, b(1, 1), "é".repeat(2001), 1)).rejects.toThrow(
+      "longer than 2000",
+    );
+    for (const [first, last] of [
+      [0, 1],
+      [2, 1],
+      [1, 100_000],
+    ]) {
+      await expect(backend.askWhy(comparison, routes, b(first, last), "Why?", 1)).rejects.toThrow(
+        "are not in this side",
+      );
+    }
+    await expect(
+      backend.askWhy("comparison-999" as ComparisonId, routes, b(1, 1), "Why?", 1),
+    ).rejects.toThrow("out of date");
+  });
+
+  it("stops the ask it is told to, and a new ask stops the one before", async () => {
+    vi.useFakeTimers();
+    const backend = createBackend("demo");
+    const { comparison } = await backend.changedFiles(DEMO_REPO_ID, main, agent);
+    const lines = { side: "b" as const, firstLine: 1, lastLine: 1 };
+
+    const first = backend.askWhy(comparison, routes, lines, "Why?", 1);
+    const stopped = expect(first).rejects.toThrow("stopped");
+    // A stop for another ask does nothing.
+    await backend.stopAsk(2);
+    await backend.stopAsk(1);
+    await stopped;
+
+    const second = backend.askWhy(comparison, routes, lines, "Why?", 2);
+    const replaced = expect(second).rejects.toThrow("stopped");
+    const third = backend.askWhy(comparison, routes, lines, "Why?", 3);
+    await replaced;
+    await vi.advanceTimersByTimeAsync(DEMO_ANSWER_MS);
+    expect((await third).text).toContain("line 1 of src/routes.ts");
   });
 });

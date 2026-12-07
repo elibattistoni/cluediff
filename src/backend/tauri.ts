@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  AskAnswer,
   Backend,
   Branch,
   BranchBase,
@@ -45,6 +46,17 @@ export function createTauriBackend(): Backend {
       invoke<FolderListing[]>("folder_entries", { comparison, folders }),
     unchangedFile: (comparison, file) =>
       invoke<FileContent>("unchanged_file", { comparison, file }),
+    askWhy: (comparison, file, lines, question, ticket) =>
+      invoke<AskAnswer>("ask_why", {
+        comparison,
+        file,
+        side: lines.side,
+        firstLine: lines.firstLine,
+        lastLine: lines.lastLine,
+        question,
+        ticket,
+      }),
+    stopAsk: (ticket) => invoke<void>("stop_ask", { ticket }),
     watch: async (repo, sides, onSignal) => {
       // Rust holds the channel until the next watch replaces this one: the
       // returned function only stops passing its messages on.

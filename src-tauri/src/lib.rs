@@ -1,12 +1,16 @@
+mod ask;
 mod comparisons;
 mod git;
+mod process;
 mod repos;
 mod watch;
 
+use ask::{Answer, Asks};
 use comparisons::{ComparisonId, Comparisons};
 use git::{
-    Branch, BranchBase, ChangedFile, Commit, Comparison, FileContent, FileContents, FolderListing,
-    IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Side, Worktree,
+    AskSide, Branch, BranchBase, ChangedFile, Commit, Comparison, FileContent, FileContents,
+    FolderListing, IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Selection, Side,
+    Worktree,
 };
 use repos::{PickedRepo, RepoId, Repos};
 use serde::Serialize;
@@ -251,6 +255,56 @@ async fn unchanged_file(
     request(Request::Preview, move || comparison.unchanged_file(&file)).await
 }
 
+/// Asks the user's Claude Code `question` about lines `first_line` to
+/// `last_line` (from 1, both included) of `side` of the changed file `file`
+/// of `comparison`, and returns its answer (see `ask.rs`). The page sends
+/// only these names and numbers: what the agent reads comes from the kept
+/// comparison. `ticket` is the page's number for this ask, for `stop_ask`;
+/// an ask still running is stopped.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn ask_why(
+    comparisons: tauri::State<'_, Comparisons<Comparison>>,
+    asks: tauri::State<'_, Asks>,
+    comparison: ComparisonId,
+    file: String,
+    side: AskSide,
+    first_line: u32,
+    last_line: u32,
+    question: String,
+    ticket: u32,
+) -> Result<Answer, String> {
+    let comparison = comparisons.get(&comparison)?;
+    let question = ask::checked_question(&question)?;
+    let selection = Selection {
+        side,
+        first: first_line,
+        last: last_line,
+    };
+    let stop = asks.start(ticket);
+    let running = std::sync::Arc::clone(&stop);
+    let answer = async {
+        let context = request(Request::Preview, move || {
+            comparison.ask_context(&file, selection)
+        })
+        .await?;
+        // Not a request on the repository: the agent has its own time limit
+        // and is killed at it (see `ask/agent.rs`).
+        blocking(move || ask::ask(&context, &question, &stop)).await
+    }
+    .await;
+    asks.finish(&running);
+    answer
+}
+
+/// Stops the ask the page numbered `ticket`, if it is still running: its
+/// agent is killed and its `ask_why` fails.
+#[tauri::command]
+async fn stop_ask(asks: tauri::State<'_, Asks>, ticket: u32) -> Result<(), String> {
+    asks.stop(ticket);
+    Ok(())
+}
+
 /// Watches what the page compares (see `watch.rs`): the worktrees of the
 /// worktree sides among `sides` (at most two) and the repository's git
 /// folder. `on_change` hears `changed` about 1.5 s after the last change
@@ -377,6 +431,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(Repos::default())
         .manage(Comparisons::<Comparison>::default())
+        .manage(Asks::default())
         .manage(Watching::default())
         .invoke_handler(tauri::generate_handler![
             git_version,
@@ -390,6 +445,8 @@ pub fn run() {
             line_counts,
             folder_entries,
             unchanged_file,
+            ask_why,
+            stop_ask,
             pick_repo,
             watch_sides,
         ])
@@ -441,6 +498,8 @@ mod tests {
                 "allow-line-counts",
                 "allow-folder-entries",
                 "allow-unchanged-file",
+                "allow-ask-why",
+                "allow-stop-ask",
                 "allow-pick-repo",
                 "allow-watch-sides",
             ])

@@ -1,0 +1,104 @@
+/**
+ * What the "ask why" card renders in each of its states: its name, what it
+ * says is sent, and the one action each state offers. Rendered to HTML,
+ * without a browser.
+ */
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { AskPhase } from "./ask";
+import { AskCard } from "./AskCard";
+import type { AskLines } from "./backend";
+
+const lines: AskLines = { side: "b", firstLine: 12, lastLine: 18 };
+const nothing = () => {};
+
+function card(phase: AskPhase, question = "Why was this changed?", asked = lines): string {
+  return renderToStaticMarkup(
+    <AskCard
+      lines={asked}
+      question={question}
+      phase={phase}
+      onQuestion={nothing}
+      onAsk={nothing}
+      onStop={nothing}
+      onAgain={nothing}
+      onClose={nothing}
+    />,
+  );
+}
+
+/** The text of each button, in order. */
+function buttons(markup: string): string[] {
+  return [...markup.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) =>
+    m[1].replace(/<svg.*?<\/svg>/g, "").trim(),
+  );
+}
+
+describe("AskCard", () => {
+  it("is a dialog named after the lines, with a named close button", () => {
+    const markup = card({ kind: "compose" });
+    expect(markup).toContain('role="dialog"');
+    expect(markup).toContain('aria-label="Ask why: lines 12–18 of B"');
+    expect(markup).toContain('aria-label="Close"');
+  });
+
+  it("says what will be sent before the question is asked", () => {
+    const markup = card({ kind: "compose" });
+    expect(markup).toContain('aria-label="Your question"');
+    expect(markup).toContain(">Why was this changed?</textarea>");
+    expect(markup).toContain("Sends lines 12–18 of B");
+    expect(markup).toContain("Nothing is sent until you ask");
+    expect(buttons(markup)).toEqual(["", "Ask Claude Code"]);
+    expect(markup).not.toContain("disabled");
+  });
+
+  it("can't ask without a question or about too many lines", () => {
+    const empty = card({ kind: "compose" }, "  ");
+    expect(empty).toContain("Type a question.");
+    expect(empty).toMatch(/<button[^>]*disabled[^>]*>Ask Claude Code/);
+    const many = card({ kind: "compose" }, "Why?", { side: "a", firstLine: 1, lastLine: 401 });
+    expect(many).toContain("Select at most 400 lines");
+    expect(many).toMatch(/<button[^>]*disabled[^>]*>Ask Claude Code/);
+  });
+
+  it("shows the wait with a Stop", () => {
+    const markup = card({ kind: "asking", ticket: 1 }, "Why two?");
+    expect(markup).toContain("Why two?");
+    expect(markup).toContain("Asking Claude Code…");
+    expect(markup).toContain('aria-live="polite"');
+    expect(buttons(markup)).toEqual(["", "Stop"]);
+    expect(markup).not.toContain("<textarea");
+  });
+
+  it("shows the answer as text, and says the agent worked it out", () => {
+    const text = 'Because <b>x</b> & "y".\nSecond line.';
+    const markup = card({ kind: "answer", answer: { text, cutShort: false } });
+    // As text: markup in an answer is shown, never rendered.
+    expect(markup).toContain("Because &lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot;.\nSecond line.");
+    expect(markup).toContain("Claude Code worked this out from the diff.");
+    expect(markup).toContain("so treat it as a likely reason, not a fact.");
+    expect(markup).not.toContain("cut short");
+    expect(buttons(markup)).toEqual(["", "Ask again"]);
+
+    const cut = card({ kind: "answer", answer: { text: "Long", cutShort: true } });
+    expect(cut).toContain("The answer was too long and is cut short.");
+  });
+
+  it("shows the answer's code, bold and italic, and nothing else, as elements", () => {
+    const text =
+      "**Why:** `count` *writes* <i>the</i> [total](https://example.com).\n\n" +
+      "```\nlet a = <b>1</b>;\n```";
+    const markup = card({ kind: "answer", answer: { text, cutShort: false } });
+    expect(markup).toContain(
+      "<p><strong>Why:</strong> <code>count</code> <em>writes</em> &lt;i&gt;the&lt;/i&gt; " +
+        "[total](https://example.com).</p><pre>let a = &lt;b&gt;1&lt;/b&gt;;</pre>",
+    );
+    expect(markup).not.toContain("<a ");
+  });
+
+  it("shows what went wrong, with a way back to the question", () => {
+    const markup = card({ kind: "error", error: "Claude Code: Not logged in" });
+    expect(markup).toContain("Claude Code: Not logged in");
+    expect(buttons(markup)).toEqual(["", "Back to the question"]);
+  });
+});

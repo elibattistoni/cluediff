@@ -10,7 +10,7 @@ import {
   staleness,
   type Viewed,
 } from "./autoRefresh";
-import type { FileContent } from "./backend";
+import type { ComparisonId, FileContent } from "./backend";
 
 /** Runs `events` from idle: the refreshes started, and the state at the end. */
 function run(events: AutoEvent[], from: AutoState = AUTO_IDLE) {
@@ -64,7 +64,13 @@ describe("nextAuto", () => {
 const text = (t: string): FileContent => ({ kind: "text", text: t });
 
 function diff(key: string, oldText: string, newText: string): Viewed<string, string> {
-  return { kind: "diff", key, file: key, contents: { old: text(oldText), new: text(newText) } };
+  return {
+    kind: "diff",
+    key,
+    file: key,
+    contents: { old: text(oldText), new: text(newText) },
+    from: "comparison-1" as ComparisonId,
+  };
 }
 
 describe("staleness", () => {

@@ -44,12 +44,13 @@
 //! - caps git's output, so a huge answer can't exhaust memory.
 
 use super::temp::private_dir;
+use crate::process::{Output, has_exited, kill, read_capped_in_thread};
 use std::ffi::{OsStr, OsString};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -413,92 +414,6 @@ impl Git {
         }
         Ok(stdout.bytes)
     }
-}
-
-struct Output {
-    bytes: Vec<u8>,
-    /// More than the cap was available; the rest was not read.
-    truncated: bool,
-}
-
-/// Reads up to `cap` bytes in a thread. Past the cap it stops reading and
-/// closes the pipe, so git gets an error instead of blocking.
-fn read_capped_in_thread<R: Read + Send + 'static>(
-    pipe: Option<R>,
-    cap: usize,
-) -> Receiver<Output> {
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(pipe) = pipe {
-            let _ = pipe.take(cap as u64 + 1).read_to_end(&mut bytes);
-        }
-        let truncated = bytes.len() > cap;
-        bytes.truncate(cap);
-        let _ = tx.send(Output { bytes, truncated });
-    });
-    rx
-}
-
-/// True once git has exited. On Unix, git is left unreaped (`WNOWAIT`): a
-/// process that exited but wasn't reaped keeps its pid, so the pid can't
-/// go to another process before `kill` or `wait` runs.
-#[cfg(unix)]
-fn has_exited(child: &mut Child) -> std::io::Result<bool> {
-    let pid = libc::id_t::from(child.id());
-    // SAFETY: an all-zero siginfo_t is valid; waitid only writes into it.
-    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    loop {
-        // SAFETY: plain system call on our own child, with a valid pointer.
-        let rc = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid,
-                &mut info,
-                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-            )
-        };
-        if rc == 0 {
-            break;
-        }
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
-    // With WNOHANG, si_pid stays 0 while the child is still running.
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    // SAFETY: waitid filled in a child-status siginfo_t.
-    let exited_pid = unsafe { info.si_pid() };
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    let exited_pid = info.si_pid;
-    Ok(exited_pid != 0)
-}
-
-#[cfg(not(unix))]
-fn has_exited(child: &mut Child) -> std::io::Result<bool> {
-    child.try_wait().map(|status| status.is_some())
-}
-
-/// Kills git and, on Unix, every process in its group. Only call it while
-/// git is known to be unreaped (running, or exited and seen by
-/// `has_exited`): then the group id still belongs to git's group. Git is
-/// reaped in the background, so a process stuck in the kernel can't hold
-/// up the caller.
-fn kill(mut child: Child) {
-    #[cfg(unix)]
-    if let Ok(pid) = i32::try_from(child.id()) {
-        // SAFETY: plain system call. The group id is git's own pid (set
-        // with `process_group(0)`); git isn't reaped yet, so the id still
-        // belongs to git's group and only git and its children are hit.
-        unsafe {
-            libc::kill(-pid, libc::SIGKILL);
-        }
-    }
-    let _ = child.kill();
-    thread::spawn(move || {
-        let _ = child.wait();
-    });
 }
 
 /// Returns the output of `git --version`, e.g. `git version 2.50.1`.

@@ -31,6 +31,7 @@ import {
   splitPath,
   visibleText,
 } from "./compare";
+import type { Asker } from "./AskWhy";
 import { DiffView, FileView } from "./DiffView";
 import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
@@ -407,8 +408,15 @@ function App() {
 
   // A new comparison of the same sides (a Refresh) keeps the open diff on
   // screen until the file is read again: unchanged, it isn't rebuilt at all.
+  // With the comparison it was read from: "ask why" asks about the diff on
+  // screen, which during a Refresh is still the one before.
   const contents = useAsync(
-    comparison && selected ? () => backend.fileContents(comparison, selected.id) : null,
+    comparison && selected
+      ? () =>
+          backend
+            .fileContents(comparison, selected.id)
+            .then((read) => ({ read, from: comparison }))
+      : null,
     [backend, optionA?.key, optionB?.key, selected?.id],
     comparison,
   );
@@ -441,12 +449,39 @@ function App() {
     }
     if (!selected) return null;
     if (contents.status !== "ok" || (settled && contents.reloading)) return notReady(contents);
-    return { kind: "diff", key: `f:${selected.id}`, file: selected, contents: contents.data };
+    return {
+      kind: "diff",
+      key: `f:${selected.id}`,
+      file: selected,
+      contents: contents.data.read,
+      from: contents.data.from,
+    };
   };
   // A held file belongs to the sides, the file and the files shown when it
   // was held ("All" or "Changed").
   const choice = [sides, chosenFile ?? "", allFiles].join("\0");
   const heldNow = held && held.choice === choice ? held : null;
+  // "Ask why" asks about the diff on screen: a held one, or during a Refresh
+  // the one before, each with the comparison it was read from.
+  const heldDiff = heldNow?.viewed.kind === "diff" ? heldNow.viewed : null;
+  const shownFrom = heldNow
+    ? (heldDiff?.from ?? null)
+    : contents.status === "ok"
+      ? contents.data.from
+      : null;
+  const shownFile = heldNow ? heldDiff?.file.id : selected?.id;
+  const asker = useMemo<Asker | undefined>(
+    () =>
+      shownFrom && shownFile
+        ? {
+            ask: (lines, question, ticket) =>
+              backend.askWhy(shownFrom, shownFile, lines, question, ticket),
+            // Nothing to do if it fails: the ask ends at its time limit.
+            stop: (ticket) => void backend.stopAsk(ticket).catch(() => {}),
+          }
+        : undefined,
+    [backend, shownFrom, shownFile],
+  );
   const stale = heldNow ? staleness(heldNow.viewed, viewedNow(true)) : null;
   const note = stale ? staleNote(stale) : null;
   useEffect(() => {
@@ -735,6 +770,7 @@ function App() {
                   contents={heldNow.viewed.contents}
                   sideNames={{ a: optionA?.label, b: optionB?.label }}
                   wrap={wrap}
+                  asker={asker}
                 />
               ) : unchanged ? (
                 <UnchangedViewer node={unchanged} state={unchangedContent} wrap={wrap} />
@@ -747,9 +783,10 @@ function App() {
               ) : contents.status === "ok" ? (
                 <DiffView
                   file={selected}
-                  contents={contents.data}
+                  contents={contents.data.read}
                   sideNames={{ a: optionA?.label, b: optionB?.label }}
                   wrap={wrap}
+                  asker={asker}
                 />
               ) : null}
             </section>

@@ -17,6 +17,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Name prefix of the folders that hold worktree snapshots.
 pub(crate) const SNAPSHOT_PREFIX: &str = "snapshot";
+/// Name prefix of the empty folders the "ask why" agent runs in (see
+/// `ask/agent.rs`): one per question, deleted when its answer is there.
+pub(crate) const ASK_PREFIX: &str = "ask";
 /// A snapshot folder unused for longer than this is a leftover. A snapshot
 /// lives as long as the app keeps its comparison (the last few), and each
 /// file preview marks it as used (see [`TempDir::mark_in_use`]). Building
@@ -229,15 +232,19 @@ pub(crate) fn remove_in_background(path: PathBuf) {
         .spawn(move || fs::remove_dir_all(path));
 }
 
-/// Deletes snapshot folders left behind, e.g. by a crash or a force quit in
-/// the middle of a comparison (then `Drop` never runs). Called once at app
+/// Deletes snapshot folders (and agent folders, see [`ASK_PREFIX`]) left
+/// behind, e.g. by a crash or a force quit in the middle of a comparison
+/// (then `Drop` never runs). Called once at app
 /// start; returns how many folders were deleted. Not every OS cleans its
 /// temp folder (Windows doesn't), so the app does.
 pub fn remove_stale_snapshots() -> usize {
     let Ok(dir) = private_dir() else {
         return 0;
     };
-    remove_stale_dirs(&dir, SNAPSHOT_PREFIX, STALE_SNAPSHOT_AGE, SystemTime::now())
+    let now = SystemTime::now();
+    // An agent's folder is used for two minutes at most (see `ask/agent.rs`).
+    remove_stale_dirs(&dir, SNAPSHOT_PREFIX, STALE_SNAPSHOT_AGE, now)
+        + remove_stale_dirs(&dir, ASK_PREFIX, STALE_SNAPSHOT_AGE, now)
 }
 
 /// Deletes the folders in `base` named `<prefix>-…` not used for longer than

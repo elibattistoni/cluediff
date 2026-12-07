@@ -26,6 +26,7 @@
 //! [`submodule`]).
 
 mod browse;
+mod context;
 mod disk;
 mod ignore;
 mod lineage;
@@ -36,10 +37,14 @@ mod temp;
 mod view;
 
 pub use browse::FolderListing;
+pub use context::{AskContext, AskSide, CommitNote, Selection};
+#[cfg(test)]
+pub use context::{Excerpt, FileExcerpt};
 pub use lineage::{BranchBase, MergedBranch, branch_base, merged_branches};
 pub use request::{Request, detached};
 pub use runner::version;
 pub use temp::remove_stale_snapshots;
+pub(crate) use temp::{ASK_PREFIX, TempDir, private_dir};
 
 use disk::{Kind, OpenWorktree, Stat};
 use runner::{DEFAULT_TIMEOUT, DIFF_FLAGS, Git, ensure_supported_git};
@@ -52,7 +57,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use submodule::CheckedOut;
-use temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
+use temp::SNAPSHOT_PREFIX;
 use view::{Budget, Location, MetaFolder, Repo, View, git_text, is_network_path};
 
 /// Timeout for one of a snapshot's or a diff's longer git calls (e.g.
@@ -1192,6 +1197,9 @@ pub struct Comparison {
     view: View,
     a: Resolved,
     b: Resolved,
+    /// What B is, as the page asked for it: an ask reads B's commit message
+    /// (see [`context`]).
+    b_side: Side,
     alternates: Option<OsString>,
     files: Vec<ChangedFile>,
     /// The private git folder the file list came from (see
@@ -1272,6 +1280,7 @@ fn compare_sides(repo: &Path, a: &Side, b: &Side, options: Options) -> Result<Co
     let view = View::of(&repo, Budget::new(deadline))?;
     step("view built");
     let same_worktree = a == b && matches!(a, Side::Worktree { .. });
+    let b_side = b.clone();
     let a = resolve(&view, a, worktree_a.as_ref(), options)?;
     step("side A resolved");
     // A worktree compared with itself: one snapshot for both sides. A
@@ -1290,6 +1299,7 @@ fn compare_sides(repo: &Path, a: &Side, b: &Side, options: Options) -> Result<Co
         view,
         a,
         b,
+        b_side,
         alternates,
         files,
         trees,

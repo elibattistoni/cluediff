@@ -1,0 +1,176 @@
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { describe, expect, it } from "vitest";
+import {
+  askedLines,
+  cannotAsk,
+  cardTakesFocus,
+  linesLabel,
+  MAX_ASK_LINES,
+  MAX_QUESTION_CHARS,
+  nextPick,
+  nextTicket,
+  selectedLines,
+  sentNote,
+  setAskedLines,
+} from "./ask";
+import type { AskLines } from "./backend";
+
+const text = "one\ntwo\nthree\nfour\n";
+
+/** An editor state with `text` and the selection `anchor`–`head`. */
+function selecting(anchor: number, head = anchor, doc = text): EditorState {
+  return EditorState.create({ doc, selection: EditorSelection.single(anchor, head) });
+}
+
+describe("selectedLines", () => {
+  it("is nothing for a cursor alone", () => {
+    expect(selectedLines(selecting(5))).toBeNull();
+  });
+
+  it("covers every line the selection touches", () => {
+    // "n" of "one" to "t" of "three".
+    expect(selectedLines(selecting(1, 9))).toEqual({ firstLine: 1, lastLine: 3 });
+    // Made backwards: the same lines.
+    expect(selectedLines(selecting(9, 1))).toEqual({ firstLine: 1, lastLine: 3 });
+    expect(selectedLines(selecting(4, 6))).toEqual({ firstLine: 2, lastLine: 2 });
+  });
+
+  it("leaves out a line the selection only reaches the start of", () => {
+    // Line two whole, up to the start of line three (a triple click).
+    expect(selectedLines(selecting(4, 8))).toEqual({ firstLine: 2, lastLine: 2 });
+    expect(selectedLines(selecting(0, 8))).toEqual({ firstLine: 1, lastLine: 2 });
+    // Everything: the empty last line isn't asked about.
+    expect(selectedLines(selecting(0, text.length))).toEqual({ firstLine: 1, lastLine: 4 });
+  });
+
+  it("counts lines as the backend does, whatever ends them", () => {
+    const mixed = "one\r\ntwo\rthree\n";
+    const state = selecting(0, 0, mixed);
+    expect(state.doc.lines).toBe(4);
+    // "three" is line 3 after a `\r\n` and a lone `\r`.
+    const three = state.doc.line(3);
+    expect(state.doc.sliceString(three.from, three.to)).toBe("three");
+  });
+});
+
+describe("nextPick", () => {
+  const inA: AskLines = { side: "a", firstLine: 1, lastLine: 2 };
+
+  it("takes the selection made last, on either side", () => {
+    expect(nextPick(null, "a", { firstLine: 1, lastLine: 2 })).toEqual(inA);
+    expect(nextPick(inA, "b", { firstLine: 7, lastLine: 7 })).toEqual({
+      side: "b",
+      firstLine: 7,
+      lastLine: 7,
+    });
+  });
+
+  it("drops it when that side's selection goes, and only then", () => {
+    expect(nextPick(inA, "a", null)).toBeNull();
+    // A click in B (a cursor, no selection) leaves A's selection picked.
+    expect(nextPick(inA, "b", null)).toEqual(inA);
+    expect(nextPick(null, "b", null)).toBeNull();
+  });
+});
+
+describe("the card's texts", () => {
+  const one: AskLines = { side: "b", firstLine: 12, lastLine: 12 };
+  const some: AskLines = { side: "a", firstLine: 12, lastLine: 18 };
+
+  it("names the lines and their side", () => {
+    expect(linesLabel(one)).toBe("line 12 of B");
+    expect(linesLabel(some)).toBe("lines 12–18 of A");
+  });
+
+  it("says what is sent, where, and that nothing is sent before asking", () => {
+    const note = sentNote(some);
+    expect(note).toContain("lines 12–18 of A");
+    expect(note).toContain("this file's diff");
+    expect(note).toContain("commit message");
+    expect(note).toContain("Claude Code, on your own account");
+    expect(note).toContain("Nothing is sent until you ask");
+  });
+
+  it("refuses too many lines, no question and a too long one", () => {
+    expect(cannotAsk(one, "Why?")).toBeNull();
+    const most: AskLines = { side: "b", firstLine: 1, lastLine: MAX_ASK_LINES };
+    expect(cannotAsk(most, "Why?")).toBeNull();
+    expect(cannotAsk({ ...most, lastLine: MAX_ASK_LINES + 1 }, "Why?")).toContain("at most 400 lines");
+    expect(cannotAsk(one, "  \n ")).toBe("Type a question.");
+    expect(cannotAsk(one, "é".repeat(MAX_QUESTION_CHARS))).toBeNull();
+    expect(cannotAsk(one, "é".repeat(MAX_QUESTION_CHARS + 1))).toContain("longer than 2,000");
+  });
+});
+
+describe("nextTicket", () => {
+  it("numbers each ask", () => {
+    const first = nextTicket();
+    expect(nextTicket()).toBe(first + 1);
+  });
+});
+
+describe("askedLines", () => {
+  /** The lines marked in `state`. */
+  function marked(state: EditorState): number[] {
+    const lines: number[] = [];
+    const marks = state.field(askedLines).iter();
+    for (; marks.value; marks.next()) lines.push(state.doc.lineAt(marks.from).number);
+    return lines;
+  }
+  const start = EditorState.create({ doc: text, extensions: askedLines });
+
+  it("marks the asked lines and takes the marks off again", () => {
+    expect(marked(start)).toEqual([]);
+    const asked = start.update({ effects: setAskedLines.of({ firstLine: 2, lastLine: 3 }) }).state;
+    expect(marked(asked)).toEqual([2, 3]);
+    // Another ask replaces the marks.
+    const moved = asked.update({ effects: setAskedLines.of({ firstLine: 4, lastLine: 4 }) }).state;
+    expect(marked(moved)).toEqual([4]);
+    expect(marked(moved.update({ effects: setAskedLines.of(null) }).state)).toEqual([]);
+  });
+
+  it("marks nothing for more lines than can be asked about", () => {
+    const long = EditorState.create({
+      doc: "line\n".repeat(MAX_ASK_LINES + 1),
+      extensions: askedLines,
+    });
+    const most = long.update({
+      effects: setAskedLines.of({ firstLine: 1, lastLine: MAX_ASK_LINES }),
+    }).state;
+    expect(marked(most)).toHaveLength(MAX_ASK_LINES);
+    const over = most.update({
+      effects: setAskedLines.of({ firstLine: 1, lastLine: MAX_ASK_LINES + 1 }),
+    }).state;
+    expect(marked(over)).toEqual([]);
+  });
+
+  it("stays within the text", () => {
+    const asked = start.update({ effects: setAskedLines.of({ firstLine: 0, lastLine: 99 }) }).state;
+    expect(marked(asked)).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe("cardTakesFocus", () => {
+  /** A stand-in for an element that holds `inside`. */
+  const holding = (...inside: object[]) => ({ contains: (other: object) => inside.includes(other) });
+  const question = holding();
+  const diff = holding();
+  const card = holding(question);
+  const body = holding(card, question, diff);
+
+  it("takes the focus when the control that had it is gone", () => {
+    // The question was sent: its field is removed, the focus is on the body.
+    expect(cardTakesFocus(body, body, card)).toBe(true);
+    expect(cardTakesFocus(null, body, card)).toBe(true);
+  });
+
+  it("keeps the focus that is inside the card", () => {
+    expect(cardTakesFocus(question, body, card)).toBe(true);
+  });
+
+  it("leaves the focus where the user went meanwhile", () => {
+    // Back in the diff while waiting: a late answer doesn't pull it away.
+    expect(cardTakesFocus(diff, body, card)).toBe(false);
+    expect(cardTakesFocus(diff, body, null)).toBe(false);
+  });
+});

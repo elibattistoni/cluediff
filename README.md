@@ -5,6 +5,11 @@ Read-only desktop app to review what coding agents change in git repos, and ask 
 ClueDiff never writes to a repository: no edit, stage, commit, checkout or merge, and not
 even the index. Files come from git objects (`git cat-file`) or from the worktree on disk.
 
+Nothing leaves the computer, with one exception the user starts: **Ask why** sends the
+selected lines of a diff, with that file's diff and the commit message, to the user's own
+Claude Code (and so to Anthropic), which answers with no tools (see "Ask why" under
+"Architecture").
+
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
 build (see "Build the macOS app").
 
@@ -133,6 +138,7 @@ git 2.54.0, from commit `62030f7` plus this build's changes:
 | `npm test` | Frontend tests (Vitest). |
 | `npm run test:rust` | Rust tests (`cargo test`). They need `git` installed; they build sample repos in the system temp folder (those that test hard links in ClueDiff's private folder, on its disk), and ClueDiff's private folder in the user's cache folder (see "Temporary folders"). |
 | `npm run build` | Type check and frontend build. |
+| `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_agent` | One real "ask why", by hand: the Claude Code installed and signed in on this computer answers about a made-up change (which goes to Anthropic). Not part of `npm run test:rust` or CI. |
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
 
@@ -259,6 +265,9 @@ never `+0 −0`).
 src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
+  AskWhy.tsx          "Ask why" on a diff: the button under the selected lines, where the card goes, the ask
+  AskCard.tsx         The "ask why" card: the question, the wait, the answer (tested as HTML)
+  ask.ts              "Ask why": the lines a selection covers, the card's texts, the mark on asked lines (no React; tested)
   scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
   lineCounts.ts       "+/−" counts per changed file: asks for them after the list (and the demo's line diff)
   fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
@@ -279,12 +288,16 @@ src/                  React + TypeScript UI (Vite)
 src-tauri/            Tauri 2 app (Rust)
   src/git.rs          Read-only git access: listing, comparison, safe file reads
   src/git/browse.rs   B's folders and unchanged files of a kept comparison (the Files tab's "All")
+  src/git/context.rs  What an "ask why" may send: the lines, the file's diff, the file around them, B's commit message
   src/git/lineage.rs  Where a branch split off from its base, and which branches are merged (History)
   src/git/request.rs  One time limit per request (comparison, preview, listing)
   src/git/runner.rs   The hardened git runner (every git call goes through it)
   src/git/submodule.rs A worktree submodule's checked-out commit, read without git
   src/git/temp.rs     Private temporary folders and their cleanup
   src/git/tests.rs    Tests on a sample repo with two worktrees
+  src/ask.rs          "Ask why": the prompt, its data blocks, one ask at a time
+  src/ask/agent.rs    Starts Claude Code with no tools, outside the repository (the only place that starts it)
+  src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
   src/repos.rs        Picked repositories behind opaque ids
   src/comparisons.rs  The latest comparisons behind opaque ids, for the previews
   src/watch.rs        Watches the compared worktrees and the git folder; which changes count, and when to tell
@@ -816,9 +829,11 @@ Decisions:
   window may call only what `capabilities/default.json` grants: the app's own commands,
   no core permissions. No shell, filesystem or opener plugin. To add a command: register
   it in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the
-  capability. Grant only commands the UI calls. Two commands aren't read-only git:
-  `watch_sides` watches folders (see "Refreshing on its own") and reports through a channel
-  the page passes in, so the window needs no event permission; `pick_repo`
+  capability. Grant only commands the UI calls. Four commands aren't read-only git:
+  `ask_why` and `stop_ask` start and stop the user's Claude Code (see "Ask why"
+  below); `watch_sides` watches folders (see "Refreshing on its own") and reports
+  through a channel the page passes in, so the window needs no event permission;
+  `pick_repo`
   opens the system folder picker (the `rfd` crate) and returns only an id and the
   picked path. It replaces
   `tauri-plugin-dialog`, which would add `tauri-plugin-fs` and a dialog API whose options
@@ -887,8 +902,8 @@ Decisions:
   `devCsp` allows inline styles): check with the debug build above.
 - **Diff renderer: CodeMirror 6 merge view** (`@codemirror/merge`), not Monaco: about
   1.5 MB installed instead of about 80 MB, no web workers, and it works under the strict
-  CSP. Both sides are read-only editors that keep a real selection, for selecting lines
-  to "ask why" later. A long detailed diff gives up after 2 s and falls back to a rougher
+  CSP. Both sides are read-only editors that keep a real selection: "ask why" reads
+  which lines it covers. A long detailed diff gives up after 2 s and falls back to a rougher
   one. CodeMirror packages are pinned to exact versions, with `overrides` in
   `package.json` for their shared dependencies.
 - **Syntax colours from the Lezer parsers, not the `@codemirror/lang-*` packages.**
@@ -905,6 +920,101 @@ Decisions:
   new parser at once if loaded, else plain text until it loads, never the earlier file's
   parser; that choice is `switchLanguage` in `src/syntax.ts`, not the component, so it is
   tested on plain `EditorState`s (the tests have no DOM, which `EditorView` needs).
+
+- **Ask why: the user's own Claude Code, with no tools, outside the repository** (T330,
+  first slice). Selecting lines in a diff offers "Ask why"; the answer is a
+  reconstruction from what the agent is sent, not the memory of the agent that wrote the
+  change, and the card says so.
+  - **What is sent**, read by the backend from the kept comparison (`git/context.rs`),
+    never taken from the page: the file's names (the first 2 KiB of each: a git tree
+    doesn't limit a name's length), the selected lines (at most 400 lines and 32 KiB), the file's diff (`git diff --no-index -U3` on private copies, as the
+    line counts; at most 48 KiB, the hunks nearest to the lines first), the file around
+    the lines (the whole file up to 32 KiB, else about 150 lines each way) and B's
+    commit message (at most 8 KiB; only when B is a commit and still the one the
+    comparison read; for a worktree the agent is told the changes may be uncommitted).
+    The page sends only the comparison, the file id, the side and the line numbers, so
+    it can't make the backend send another file, and an ignored file is never part of a
+    comparison's changed files. The Rust line split mirrors CodeMirror's (`\r\n`, `\r`,
+    `\n`), so the page's line numbers mean the same lines; to pick the nearest hunks
+    they are converted to git's numbers, which are lower in a file with lone `\r`s (git
+    ends a line only at `\n`). Nothing is sent before the
+    user presses "Ask Claude Code" in the card, which says what will be sent.
+  - **The repository can't steer the agent's command line or tools.** The one place that
+    starts it is `ask/agent.rs`: `claude -p --tools "" --strict-mcp-config --safe-mode
+    --restricted --disable-slash-commands --no-session-persistence --permission-prompts
+    none --output-format json --system-prompt <ClueDiff's fixed text>`, the prompt on
+    standard input, in a new empty folder (`ask-…`) of ClueDiff's private folder, with
+    only `HOME`, `USER`, `LOGNAME` and the system `PATH` in its environment. So: no
+    shell, file, web or MCP tool; no hooks, plugins, skills, `CLAUDE.md` or settings of
+    the user or of a folder; no file name or content on the command line; no API key
+    from the environment (the user's Claude Code sign-in is used; `--bare` would be
+    simpler but accepts only an API key). The worst a steered agent can do is answer
+    wrongly. Tried with Claude Code 2.1.337 from a Finder-like environment: with
+    `--tools ""` alone, a hook in the `.claude/settings.json` of the folder it starts in
+    **ran a command** (`claude -p` skips the folder-trust question), and the user's own
+    hooks and plugins ran too; with `--safe-mode --restricted` none did, and the prompt
+    went from 10,904 to 2,256 input tokens (665 with our own system prompt). When
+    changing these options, repeat that trial; the fake agent in `agent.rs`'s tests
+    checks only what ClueDiff passes.
+  - **The prompt marks the repository's text as data** (`ask.rs`): each piece is between
+    `BEGIN DATA <nonce>` and `END DATA <nonce>` lines, with a 128-bit random nonce per
+    ask that the repository can't guess; the user's question comes last, outside the
+    blocks. This lowers the chance that text in a file or a commit message is taken as
+    an order (in two trials it was reported, not obeyed); the protection that holds is
+    the missing tools.
+  - **Finding the program without a shell:** an app started from Finder has only the
+    system `PATH`, so `Agent::find` looks in `~/.local/bin`, `~/.claude/local`,
+    `/opt/homebrew/bin` and `/usr/local/bin`, then the absolute folders of the `PATH`,
+    for an executable file named `claude`. It takes only one whose owners and permission
+    bits let nobody else on the computer replace it (`look`, `resolve` and `guarded`
+    in `agent.rs`). The path is
+    walked from `/` one name at a time, following each symlink where it stands, in a
+    folder's name as in the file's (installers make `claude` a link): every folder
+    really passed through, every link and the file itself must be owned by the user or
+    root, and not writable by others or by a group. The program is then started by
+    that real path, so nothing in between is read again, and only if the system lets
+    the user execute it (a root-only `claude` is passed over for the next place). A folder or file on a
+    macOS volume that ignores ownership (usual for external disks: every user sees
+    every file as their own) is refused, unless the volume is read-only.
+    Two exceptions: a folder with the sticky bit (like `/tmp`, where only a file's
+    owner can replace it), and a folder writable by an administrators' group (root's,
+    and `admin` on macOS: Homebrew's `bin` is, and its members can become root). A
+    `claude` that fails this is passed over; if no other is found, the error names it.
+    This doesn't cover a `PATH` folder of the user's own inside a checkout (see "Known
+    limits"), which holds for `git` too.
+  - **Limits per ask:** 120 s, then the process group is killed (also when the agent
+    itself has exited and only a child of it still holds its output open; Stop does
+    the same, and a Stop that comes before the agent starts means it never starts).
+    After a whole answer, whatever the agent left running in its group is killed too; output read up to
+    1 MiB; the answer shown up to 64 KiB (then marked as cut short); the question up to
+    2,000 characters. One ask at a time: the page numbers its asks, a new ask stops the
+    one before, and `stop_ask` stops only the ask it names. The backend tells its asks
+    apart by their stop flag, not the page's number: a page loaded again starts
+    numbering from 1 while an older ask may still be ending. A stale `ask-…` folder is
+    removed at the next start, with the stale snapshots.
+  - **The answer is short, and shown as text.** The fixed instructions ask for the most
+    likely reason first, in 80 words at most, with code in backticks and no other
+    formatting: the first answers ran to several paragraphs with bold labels. The agent
+    doesn't always comply, so the card reads four marks and nothing else
+    (`src/askAnswer.ts`): `` `code` ``, a fenced code block, `**bold**` and `*italic*`.
+    The answer is only ever split into pieces of text, which React puts on the page
+    as text inside `code`, `pre`, `strong` and `em`: never as HTML, and with no links,
+    images or headings. A mark without its closing mark on the same line (within 400
+    characters, so a long answer made of opening marks reads fast) stays as written.
+    So does a `*` that isn't formatting (review round 4): stars open only at the start
+    of the text, after a space or after an opening bracket or quote, and close only
+    before the end, a space or punctuation, which leaves file patterns (`src/**/*.ts`),
+    `x**2` and `a * b` alone. Code is found first, so a star inside it never closes
+    the bold or italic around it. No Markdown package:
+    one more dependency for four marks, and a full parser would read far more of an
+    untrusted answer than the card should show.
+  - **The process helpers are shared, the runners are not.** `process.rs` holds the
+    wait, kill and capped read moved unchanged out of the git runner; the git runner's
+    own loop wasn't touched, so its behaviour is the same.
+  - **Left for later slices:** Codex (its `exec` has a read-only sandbox but no visible
+    switch to turn its shell off, so it needs its own design), streaming, follow-up
+    questions, markers for earlier questions, dragging, resizing or pinning the card,
+    asking about an unchanged file, and finding the program on Windows.
 
 ## Design
 
@@ -1054,6 +1164,46 @@ The History tab guesses what git doesn't record:
 - Only `main` and `master` count as the branches others are merged into.
 - The list and the diff show the worktree as it was when the list was made: press
   **Refresh** to see newer changes.
+
+Ask why (first slice):
+
+- An ask is about the diff on screen. When the app refreshes on its own, a file that
+  changed stays on screen until Reload, and an ask there reads the comparison that
+  diff came from. Only the latest 4 comparisons are kept: on an older one the ask
+  fails with "this comparison is out of date; press Refresh".
+- Claude Code only, and it must be installed and signed in (`claude` once in a terminal);
+  not available on Windows yet, and not tried on Linux. An API key or a proxy set in the
+  environment isn't passed on, so an ask behind a proxy that Claude Code doesn't know
+  from its own settings fails.
+- The model is the one the user's Claude Code uses by default; ClueDiff doesn't choose
+  or show it. Each ask uses that account's quota.
+- The answer comes whole, not as it is written (up to 120 s; 4.1 s in the one real
+  ask through ClueDiff's code that was timed), and one ask runs at a time.
+- The card shows `` `code` ``, code blocks, `**bold**` and `*italic*` in an answer; any
+  other Markdown (a heading, a list, a link, a table) shows as typed.
+- The 80 words asked of the agent are an instruction, not a limit ClueDiff enforces: an
+  answer can still come out longer (up to 64 KiB, then it is cut short).
+- The agent sees one file: the selected lines, that file's diff and B's commit message.
+  It doesn't see the other changed files, the earlier commits or the session that made
+  the change, so "why" is its best reading of that.
+- The card always says B's commit message is sent; when B is a worktree there is none.
+- ClueDiff runs `git` and, after the usual install folders, `claude` from the `PATH` it
+  was started with. A `PATH` folder inside a checkout the user owns (an activated
+  `.venv/bin`, say) is the user's own, so a program an agent put there would be
+  started. From Finder or the Dock the `PATH` is the system's only.
+- The check of who could replace `claude` reads owners, permission bits and whether
+  the volume ignores ownership. It doesn't read macOS access-control lists: an ACL
+  entry that gives another account write access to the program or a folder on the way
+  to it, set there directly or inherited from a folder above, isn't seen, so such a
+  `claude` is still started.
+- On Linux, a `claude` in a folder writable by the user's own group (the default on
+  systems with a umask of 002) is refused: only root's group counts as administrators
+  there.
+- An ask still running when ClueDiff quits isn't stopped: with no tools it only ends
+  its answer, which nobody reads. The card closes when another file is opened or the
+  diff is rebuilt by a Refresh that changed the file; the ask is then stopped.
+- After several newer comparisons (4 are kept) an ask about an old diff is refused with
+  "this comparison is out of date; press Refresh".
 
 ## Licence
 
