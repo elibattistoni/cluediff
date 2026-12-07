@@ -411,9 +411,15 @@ Decisions:
   it opens handles on what they name (on Unix they are walked without following a link,
   and only folders on the approved paths are opened, for lookups); an agent that can
   mount a file system (a disk image on macOS, FUSE on Linux) over a folder above the git
-  folder can force that fallback; and a drive that stops answering in the middle of a
-  copy: the request ends at its deadline, but its helper thread stays blocked until the
-  system call returns (see "One time limit per request").
+  folder can force that fallback; a metadata file that is a hard link to a file outside,
+  whose name in the repository an agent removes between ClueDiff's open and its check of
+  the link count (`unlink` on Unix, POSIX deletion on Windows): the open file then has
+  one name, the outside one, and passes; no system call ties the count to the name still
+  being there (on Windows a name marked for deletion the older way is refused); on
+  Windows, every metadata read needs the file system's file ids, so a repository on a
+  share that gives none can't be opened (FAT gives 64-bit ones); and a drive that stops
+  answering in the middle of a copy: the request ends at its deadline, but its helper
+  thread stays blocked until the system call returns (see "One time limit per request").
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
