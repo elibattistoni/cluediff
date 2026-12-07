@@ -1,6 +1,7 @@
 mod comparisons;
 mod git;
 mod repos;
+mod watch;
 
 use comparisons::{ComparisonId, Comparisons};
 use git::{
@@ -12,6 +13,8 @@ use serde::Serialize;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::ipc::Channel;
+use watch::{Signal, Watching};
 
 /// Default number of commits returned by `list_commits`.
 const DEFAULT_COMMIT_LIMIT: u32 = 100;
@@ -248,6 +251,43 @@ async fn unchanged_file(
     request(Request::Preview, move || comparison.unchanged_file(&file)).await
 }
 
+/// Watches what the page compares (see `watch.rs`): the worktrees of the
+/// worktree sides among `sides` (at most two) and the repository's git
+/// folder. `on_change` hears `changed` about 1.5 s after the last change
+/// (at least every 10 s while changes go on), and `trouble` once if the
+/// system reports an error. Replaces the page's last watch; an error means
+/// nothing is watched (the page then refreshes on a timer).
+#[tauri::command]
+async fn watch_sides(
+    repos: tauri::State<'_, Repos>,
+    watching: tauri::State<'_, Watching>,
+    repo: RepoId,
+    sides: Vec<Side>,
+    on_change: Channel<Signal>,
+) -> Result<(), String> {
+    let repo = repos.path(&repo)?;
+    let ticket = watching.start();
+    // Checking the worktrees and, on Linux, adding a watch per folder touch
+    // the disk: one request, with a listing's time limit.
+    let started = request(Request::Listing, move || {
+        let targets = git::watch_targets(&repo, &sides)?;
+        // The page may be gone (reloaded): then no one is listening.
+        watch::start(targets, move |signal| drop(on_change.send(signal)))
+    })
+    .await;
+    let (watch, result) = match started {
+        Ok(watch) => (Some(watch), Ok(())),
+        Err(e) => (None, Err(e)),
+    };
+    // A failed call still stops the last watch: it watched other sides.
+    let (_, dropped) = watching.keep(ticket, watch);
+    // Stopping a watch waits for the system: off the async workers.
+    if let Some(dropped) = dropped {
+        tauri::async_runtime::spawn_blocking(move || drop(dropped));
+    }
+    result
+}
+
 /// The folder picker's result, once the user closes it.
 type FolderPicker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
 
@@ -337,6 +377,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(Repos::default())
         .manage(Comparisons::<Comparison>::default())
+        .manage(Watching::default())
         .invoke_handler(tauri::generate_handler![
             git_version,
             list_branches,
@@ -350,6 +391,7 @@ pub fn run() {
             folder_entries,
             unchanged_file,
             pick_repo,
+            watch_sides,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -360,6 +402,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
                 drop(app.state::<Comparisons<Comparison>>().clear());
+                drop(app.state::<Watching>().clear());
             }
         });
 }
@@ -399,6 +442,7 @@ mod tests {
                 "allow-folder-entries",
                 "allow-unchanged-file",
                 "allow-pick-repo",
+                "allow-watch-sides",
             ])
         );
         assert_eq!(capability["windows"], serde_json::json!(["main"]));

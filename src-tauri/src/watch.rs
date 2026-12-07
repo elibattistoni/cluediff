@@ -1,0 +1,561 @@
+//! Watching the compared worktrees and the repository's git folder, so the
+//! page refreshes on its own while agents work (T160).
+//!
+//! The system tells ClueDiff that something changed (FSEvents on macOS,
+//! inotify on Linux, ReadDirectoryChangesW on Windows, through `notify`);
+//! nothing is read because of it. The page then compares again, as a
+//! Refresh does.
+//!
+//! - **Which changes count** ([`counts`]): anything in a compared worktree,
+//!   and in the git folder only what can move a branch, `HEAD` or the
+//!   index, or add or remove a worktree. Objects, reflogs and git's `.lock`
+//!   files don't count: a commit also moves a ref. Reading a file doesn't
+//!   count either: on Linux inotify reports every open, and each comparison
+//!   opens every file it hashes, so counting them would start the next
+//!   refresh forever.
+//! - **When the page hears of them** ([`Debounce`]): [`QUIET`] after the
+//!   last change, never letter by letter; while changes keep coming (a
+//!   build, an agent writing many files), at least every [`MAX_WAIT`].
+//! - **Symlinks are not followed**: a link to `/` in a worktree would make
+//!   inotify watch the whole disk, one watch per folder.
+//!
+//! One watch at a time: each `watch_sides` call replaces the last, and a
+//! slow call that finishes after a newer one is dropped (see [`Watching`]).
+
+use crate::git::WatchTargets;
+use notify::event::{EventKind, MetadataKind, ModifyKind};
+use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
+use std::ffi::OsStr;
+use std::path::{Component, Path};
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+/// How long the folders must stay unchanged before the page hears of it.
+pub const QUIET: Duration = Duration::from_millis(1500);
+/// Longest wait from a burst's first change while changes keep coming.
+pub const MAX_WAIT: Duration = Duration::from_secs(10);
+
+/// What the page hears, through its channel.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Signal {
+    /// Something that can change what the page shows changed: compare again.
+    Changed,
+    /// The system reported an error: some changes may go unseen (e.g. a new
+    /// folder that couldn't be watched). Sent once per watch; the page then
+    /// also refreshes on a timer.
+    Trouble { error: String },
+}
+
+/// A running watch. Dropping it stops watching, and its debounce thread
+/// ends with it.
+pub struct Watch {
+    _watcher: RecommendedWatcher,
+}
+
+/// Starts watching `targets` and calls `tell` with each [`Signal`].
+pub fn start(
+    targets: WatchTargets,
+    tell: impl Fn(Signal) + Send + 'static,
+) -> Result<Watch, String> {
+    start_with(targets, QUIET, MAX_WAIT, tell)
+}
+
+/// [`start`] with the debounce's timings (shorter in tests).
+pub(crate) fn start_with(
+    targets: WatchTargets,
+    quiet: Duration,
+    max_wait: Duration,
+    tell: impl Fn(Signal) + Send + 'static,
+) -> Result<Watch, String> {
+    let (seen, heard) = mpsc::channel();
+    let roots = roots(&targets);
+    let handler = move |event: notify::Result<Event>| {
+        let message = match event {
+            Ok(event) if counts(&event, &targets) => Seen::Change,
+            Ok(_) => return,
+            Err(e) => Seen::Error(e.to_string()),
+        };
+        // The debounce thread is gone only once the watch is dropped.
+        let _ = seen.send(message);
+    };
+    let config = Config::default().with_follow_symlinks(false);
+    let mut watcher = RecommendedWatcher::new(handler, config)
+        .map_err(|e| format!("couldn't start watching for changes: {e}"))?;
+    for root in &roots {
+        watcher
+            .watch(root, RecursiveMode::Recursive)
+            .map_err(|e| format!("couldn't watch {}: {e}", root.display()))?;
+    }
+    std::thread::Builder::new()
+        .name("watch-debounce".into())
+        .spawn(move || debounce(heard, Debounce::new(quiet, max_wait), tell))
+        .map_err(|e| format!("couldn't start watching for changes: {e}"))?;
+    Ok(Watch { _watcher: watcher })
+}
+
+/// What the watcher's handler passes to the debounce thread.
+enum Seen {
+    Change,
+    Error(String),
+}
+
+/// The debounce thread: turns the changes it hears into [`Signal`]s, until
+/// the watcher (which holds the sender) is dropped.
+fn debounce(heard: Receiver<Seen>, mut timing: Debounce, tell: impl Fn(Signal)) {
+    let mut troubled = false;
+    loop {
+        let next = match timing.due() {
+            None => heard.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(due) => heard.recv_timeout(due.saturating_duration_since(Instant::now())),
+        };
+        match next {
+            Ok(Seen::Change) => timing.changed(Instant::now()),
+            Ok(Seen::Error(error)) => {
+                if !troubled {
+                    troubled = true;
+                    tell(Signal::Trouble { error });
+                }
+                // Whatever was missed, a comparison finds.
+                timing.changed(Instant::now());
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if timing.fire(Instant::now()) {
+                    tell(Signal::Changed);
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+/// When to tell the page about a burst of changes: [`QUIET`] after its last
+/// change, or [`MAX_WAIT`] after its first, whichever comes first. Only
+/// times, no threads: tested with made-up instants.
+#[derive(Debug, Clone)]
+pub(crate) struct Debounce {
+    quiet: Duration,
+    max_wait: Duration,
+    /// First and last change of the burst not told yet.
+    burst: Option<(Instant, Instant)>,
+}
+
+impl Debounce {
+    pub(crate) fn new(quiet: Duration, max_wait: Duration) -> Self {
+        Self {
+            quiet,
+            max_wait,
+            burst: None,
+        }
+    }
+
+    /// A change at `now`.
+    pub(crate) fn changed(&mut self, now: Instant) {
+        let first = self.burst.map_or(now, |(first, _)| first);
+        self.burst = Some((first, now));
+    }
+
+    /// When the page should hear of the burst; `None` without one.
+    pub(crate) fn due(&self) -> Option<Instant> {
+        self.burst
+            .map(|(first, last)| (last + self.quiet).min(first + self.max_wait))
+    }
+
+    /// At `now`: whether to tell the page. If so, the burst is told and a
+    /// change after this starts a new one.
+    pub(crate) fn fire(&mut self, now: Instant) -> bool {
+        match self.due() {
+            Some(due) if due <= now => {
+                self.burst = None;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The folders to watch, each with all its subfolders: the worktrees and
+/// the git folder shared by all worktrees, which holds the refs and each
+/// worktree's `HEAD` and index. The main worktree holds the git folder
+/// (`.git`), which is then not watched twice.
+fn roots(targets: &WatchTargets) -> Vec<std::path::PathBuf> {
+    let mut roots = targets.worktrees.clone();
+    if !roots
+        .iter()
+        .any(|worktree| targets.common.starts_with(worktree))
+    {
+        roots.push(targets.common.clone());
+    }
+    roots
+}
+
+/// Whether `event` can change what the page shows.
+pub(crate) fn counts(event: &Event, targets: &WatchTargets) -> bool {
+    // The system may have dropped events: compare again.
+    if event.need_rescan() {
+        return true;
+    }
+    match event.kind {
+        EventKind::Access(_)
+        | EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime)) => false,
+        // Without a path the change could be anywhere.
+        _ if event.paths.is_empty() => true,
+        _ => event.paths.iter().any(|path| path_counts(path, targets)),
+    }
+}
+
+/// Whether a change at `path` can change what the page shows.
+fn path_counts(path: &Path, targets: &WatchTargets) -> bool {
+    match path.strip_prefix(&targets.common) {
+        Ok(inside) => git_path_counts(inside),
+        // A worktree's file, or somewhere unexpected: compare again rather
+        // than miss it.
+        Err(_) => true,
+    }
+}
+
+/// Whether a change at `path` in the shared git folder can move a branch,
+/// a worktree's `HEAD` or its index, or add or remove a worktree.
+fn git_path_counts(path: &Path) -> bool {
+    let parts: Vec<&OsStr> = path
+        .components()
+        .filter_map(|part| match part {
+            Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    let Some(last) = parts.last() else {
+        return false;
+    };
+    // Git writes `<file>.lock` and renames it into place: the rename counts.
+    if last.as_encoded_bytes().ends_with(b".lock") {
+        return false;
+    }
+    let is = |part: &OsStr, names: &[&str]| names.iter().any(|name| part == OsStr::new(name));
+    match parts.as_slice() {
+        [file] => is(file, &["HEAD", "packed-refs", "index"]),
+        [folder, ..] if is(folder, &["refs", "reftable"]) => true,
+        // A worktree added or removed, or its own `HEAD` or index.
+        [folder, _] => is(folder, &["worktrees"]),
+        [folder, _, file] => is(folder, &["worktrees"]) && is(file, &["HEAD", "index"]),
+        _ => false,
+    }
+}
+
+/// The page's current watch (at most one: one window, one repository).
+#[derive(Default)]
+pub struct Watching(Mutex<Current>);
+
+#[derive(Default)]
+struct Current {
+    /// The last ticket handed out.
+    started: u64,
+    /// The ticket of the call `watch` belongs to.
+    kept: u64,
+    watch: Option<Watch>,
+}
+
+/// When a `watch_sides` call started: later tickets are newer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Ticket(u64);
+
+impl Watching {
+    /// Call when a `watch_sides` call starts.
+    pub fn start(&self) -> Ticket {
+        let mut current = self.lock();
+        current.started += 1;
+        Ticket(current.started)
+    }
+
+    /// Keeps `watch` (or none: watching failed) for the call started with
+    /// `ticket`, unless a newer call already kept its own. Returns whether
+    /// it was kept, and the watch to drop: the one replaced, or this one if
+    /// it came too late. The caller drops it outside the lock.
+    pub fn keep(&self, ticket: Ticket, watch: Option<Watch>) -> (bool, Option<Watch>) {
+        let mut current = self.lock();
+        if ticket.0 <= current.kept {
+            return (false, watch);
+        }
+        current.kept = ticket.0;
+        (true, std::mem::replace(&mut current.watch, watch))
+    }
+
+    /// Stops watching (the app is quitting).
+    pub fn clear(&self) -> Option<Watch> {
+        self.lock().watch.take()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Current> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, Flag, RemoveKind};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn tells_once_the_folders_stay_quiet() {
+        let t0 = Instant::now();
+        let mut d = Debounce::new(1500 * MS, 10_000 * MS);
+        assert_eq!(d.due(), None);
+        d.changed(t0);
+        d.changed(t0 + 1000 * MS);
+        // 1.5 s after the last change, not the first.
+        assert_eq!(d.due(), Some(t0 + 2500 * MS));
+        assert!(!d.fire(t0 + 2499 * MS));
+        assert!(d.fire(t0 + 2500 * MS));
+        // Told: nothing more until the next change.
+        assert_eq!(d.due(), None);
+        assert!(!d.fire(t0 + 60_000 * MS));
+    }
+
+    #[test]
+    fn tells_at_least_every_max_wait_while_changes_go_on() {
+        let t0 = Instant::now();
+        let mut d = Debounce::new(1500 * MS, 10_000 * MS);
+        // A change every 100 ms for 25 s, checked as the thread would.
+        let mut told = Vec::new();
+        for step in 0..250 {
+            let now = t0 + step * 100 * MS;
+            if d.fire(now) {
+                told.push(step * 100);
+            }
+            d.changed(now);
+        }
+        assert_eq!(told, [10_000, 20_000]);
+        // Then quiet: told 1.5 s after the last change.
+        assert_eq!(d.due(), Some(t0 + 26_400 * MS));
+    }
+
+    fn targets() -> WatchTargets {
+        WatchTargets {
+            worktrees: vec![PathBuf::from("/r"), PathBuf::from("/wt")],
+            common: PathBuf::from("/r/.git"),
+        }
+    }
+
+    fn at(kind: EventKind, path: &str) -> Event {
+        Event::new(kind).add_path(PathBuf::from(path))
+    }
+
+    fn write() -> EventKind {
+        EventKind::Modify(ModifyKind::Data(DataChange::Content))
+    }
+
+    #[test]
+    fn counts_worktree_changes_and_moved_refs() {
+        let t = targets();
+        for path in [
+            "/r/src/main.rs",
+            "/wt/new folder/file",
+            "/r/.git/HEAD",
+            "/r/.git/index",
+            "/r/.git/packed-refs",
+            "/r/.git/refs/heads/feat/x",
+            "/r/.git/refs/remotes/origin/main",
+            "/r/.git/reftable/tables.list",
+            "/r/.git/worktrees/wt",
+            "/r/.git/worktrees/wt/HEAD",
+            "/r/.git/worktrees/wt/index",
+            "/elsewhere/file",
+        ] {
+            assert!(counts(&at(write(), path), &t), "{path}");
+        }
+        let created = EventKind::Create(CreateKind::File);
+        assert!(counts(&at(created, "/r/.git/refs/heads/new"), &t));
+        let removed = EventKind::Remove(RemoveKind::Any);
+        assert!(counts(&at(removed, "/wt/gone"), &t));
+    }
+
+    #[test]
+    fn skips_objects_logs_and_lock_files() {
+        let t = targets();
+        for path in [
+            "/r/.git",
+            "/r/.git/objects/ab/cdef",
+            "/r/.git/objects/pack/pack-1.pack",
+            "/r/.git/logs/HEAD",
+            "/r/.git/logs/refs/heads/main",
+            "/r/.git/index.lock",
+            "/r/.git/refs/heads/main.lock",
+            "/r/.git/worktrees/wt/index.lock",
+            "/r/.git/worktrees/wt/logs/HEAD",
+            "/r/.git/worktrees/wt/locked",
+            "/r/.git/ORIG_HEAD",
+            "/r/.git/FETCH_HEAD",
+            "/r/.git/config",
+        ] {
+            assert!(!counts(&at(write(), path), &t), "{path}");
+        }
+    }
+
+    #[test]
+    fn reading_a_file_never_counts() {
+        let t = targets();
+        for kind in [
+            EventKind::Access(AccessKind::Open(AccessMode::Read)),
+            EventKind::Access(AccessKind::Close(AccessMode::Read)),
+            EventKind::Access(AccessKind::Read),
+            EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime)),
+        ] {
+            assert!(!counts(&at(kind, "/r/src/main.rs"), &t), "{kind:?}");
+        }
+        // A mode change does count: the executable bit is compared.
+        let mode = EventKind::Modify(ModifyKind::Metadata(MetadataKind::Permissions));
+        assert!(counts(&at(mode, "/r/run.sh"), &t));
+    }
+
+    #[test]
+    fn a_rescan_or_an_event_without_paths_counts() {
+        let t = targets();
+        let rescan = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        assert!(counts(&rescan, &t));
+        assert!(counts(&Event::new(EventKind::Any), &t));
+    }
+
+    #[test]
+    fn the_main_worktree_holds_the_git_folder_watched_once() {
+        assert_eq!(
+            roots(&targets()),
+            [PathBuf::from("/r"), PathBuf::from("/wt")]
+        );
+        let linked_only = WatchTargets {
+            worktrees: vec![PathBuf::from("/wt")],
+            common: PathBuf::from("/r/.git"),
+        };
+        assert_eq!(
+            roots(&linked_only),
+            [PathBuf::from("/wt"), PathBuf::from("/r/.git")]
+        );
+    }
+
+    /// A fake watch: dropping it is all that matters here.
+    fn kept(watching: &Watching, ticket: Ticket) -> bool {
+        watching.keep(ticket, None).0
+    }
+
+    #[test]
+    fn a_slow_call_never_replaces_a_newer_watch() {
+        let watching = Watching::default();
+        let first = watching.start();
+        let second = watching.start();
+        assert!(kept(&watching, second));
+        assert!(!kept(&watching, first));
+        let third = watching.start();
+        assert!(kept(&watching, third));
+    }
+
+    // On the real file system: the system's own events, through the debounce.
+
+    fn temp_folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cluediff-watch-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".git/objects")).unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/file.txt"), "one").unwrap();
+        // FSEvents reports resolved paths (`/private/var`, not `/var`).
+        std::fs::canonicalize(dir).unwrap()
+    }
+
+    /// Watches `dir` (worktree and git folder) with short timings, counting
+    /// `Changed` signals.
+    fn watch_counting(
+        dir: &Path,
+        quiet: Duration,
+        max_wait: Duration,
+    ) -> (Watch, Arc<AtomicUsize>) {
+        // The setup's own writes, which FSEvents may still report: before
+        // the watch, and counted from zero after its start.
+        std::thread::sleep(300 * MS);
+        let changed = Arc::new(AtomicUsize::new(0));
+        let count = changed.clone();
+        let targets = WatchTargets {
+            worktrees: vec![dir.to_path_buf()],
+            common: dir.join(".git"),
+        };
+        let watch = start_with(targets, quiet, max_wait, move |signal| {
+            if signal == Signal::Changed {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+        .unwrap();
+        // FSEvents starts reporting a moment after the stream starts.
+        std::thread::sleep(300 * MS + 2 * quiet);
+        changed.store(0, Ordering::SeqCst);
+        (watch, changed)
+    }
+
+    fn wait_for(changed: &AtomicUsize, at_least: usize, within: Duration) -> usize {
+        let end = Instant::now() + within;
+        while changed.load(Ordering::SeqCst) < at_least && Instant::now() < end {
+            std::thread::sleep(20 * MS);
+        }
+        changed.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn a_written_file_is_told_once() {
+        let dir = temp_folder("write");
+        let (_watch, changed) = watch_counting(&dir, 300 * MS, 5000 * MS);
+        std::fs::write(dir.join("src/file.txt"), "two").unwrap();
+        std::fs::write(dir.join("src/new.txt"), "new").unwrap();
+        assert_eq!(wait_for(&changed, 1, Duration::from_secs(10)), 1);
+        // Nothing more after the burst was told.
+        std::thread::sleep(1000 * MS);
+        assert_eq!(changed.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reading_files_and_writing_objects_tell_nothing() {
+        let dir = temp_folder("read");
+        let (_watch, changed) = watch_counting(&dir, 200 * MS, 5000 * MS);
+        for _ in 0..20 {
+            std::fs::read(dir.join("src/file.txt")).unwrap();
+            let _ = std::fs::read_dir(dir.join("src")).unwrap().count();
+        }
+        std::fs::write(dir.join(".git/objects/ab"), "object").unwrap();
+        std::fs::write(dir.join(".git/index.lock"), "lock").unwrap();
+        std::thread::sleep(1500 * MS);
+        assert_eq!(changed.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// No refresh storm: thousands of files written over about 2 s are
+    /// told a few times, not once per file.
+    #[test]
+    fn many_writes_are_told_a_few_times() {
+        let dir = temp_folder("storm");
+        let (_watch, changed) = watch_counting(&dir, 300 * MS, 1000 * MS);
+        let start = Instant::now();
+        let mut written = 0;
+        while start.elapsed() < 2000 * MS {
+            for _ in 0..50 {
+                std::fs::write(dir.join(format!("src/f{written}.txt")), "x").unwrap();
+                written += 1;
+            }
+            std::thread::sleep(10 * MS);
+        }
+        // About one tell per second of writing (the max wait), plus the end.
+        let told = wait_for(&changed, 2, Duration::from_secs(10));
+        std::thread::sleep(1000 * MS);
+        let told = told.max(changed.load(Ordering::SeqCst));
+        assert!(written >= 1000, "wrote only {written} files");
+        assert!((2..=4).contains(&told), "{told} tells for {written} files");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

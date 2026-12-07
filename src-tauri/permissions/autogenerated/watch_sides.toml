@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-watch-sides"
+description = "Enables the watch_sides command without any pre-configured scope."
+commands.allow = ["watch_sides"]
+
+[[permission]]
+identifier = "deny-watch-sides"
+description = "Denies the watch_sides command without any pre-configured scope."
+commands.deny = ["watch_sides"]

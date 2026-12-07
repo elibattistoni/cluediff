@@ -9984,3 +9984,98 @@ fn times_lineage_with_many_branches() {
         base.base
     );
 }
+
+// ---------------------------------------------------------------------------
+// Watching (T160, see `watch.rs`)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn watch_targets_are_the_worktree_sides_and_the_git_folder() {
+    let s = sample();
+    let common = s.repo.join(".git");
+    let targets = watch_targets(&s.repo, &[rev("main"), wt(&s.agent)]).unwrap();
+    assert_eq!(targets.worktrees, std::slice::from_ref(&s.agent));
+    assert_eq!(targets.common, common);
+    // From the other worktree, both worktrees, each once.
+    let both = watch_targets(&s.agent, &[wt(&s.repo), wt(&s.agent)]).unwrap();
+    assert_eq!(both.worktrees, [s.repo.clone(), s.agent.clone()]);
+    assert_eq!(both.common, common);
+    let same = watch_targets(&s.repo, &[wt(&s.agent), wt(&s.agent)]).unwrap();
+    assert_eq!(same.worktrees, std::slice::from_ref(&s.agent));
+    // Branches only: the git folder, for moved refs.
+    let revs = watch_targets(&s.repo, &[rev("main"), rev("feature")]).unwrap();
+    assert!(revs.worktrees.is_empty());
+}
+
+#[test]
+fn watch_targets_refuse_a_folder_that_is_not_a_worktree() {
+    let s = sample();
+    let other = s.tmp.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    let error = watch_targets(&s.repo, &[wt(&other)]).unwrap_err();
+    assert!(
+        error.contains("is not a worktree of this repository"),
+        "{error}"
+    );
+    let three = [rev("main"), rev("main"), rev("main")];
+    assert!(watch_targets(&s.repo, &three).is_err());
+}
+
+/// ClueDiff's own reads never start a refresh: comparing a watched
+/// worktree (hashing its files, linking the repository's objects, reading
+/// its index) tells the page nothing. A change by someone else does.
+#[cfg(unix)]
+#[test]
+fn comparing_a_watched_worktree_tells_nothing() {
+    use crate::watch::{Signal, start_with};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    let s = sample_on_private_disk();
+    let targets = watch_targets(&s.repo, &[wt(&s.repo), wt(&s.agent)]).unwrap();
+    // The sample's own writes, which FSEvents may still report: before the
+    // watch, and counted from zero after its start.
+    std::thread::sleep(Duration::from_millis(300));
+    let changed = Arc::new(AtomicUsize::new(0));
+    let count = changed.clone();
+    let quiet = Duration::from_millis(300);
+    let _watch = start_with(targets, quiet, Duration::from_secs(5), move |signal| {
+        if signal == Signal::Changed {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    })
+    .unwrap();
+    // FSEvents starts reporting a moment after the stream starts.
+    std::thread::sleep(Duration::from_millis(300) + 2 * quiet);
+    changed.store(0, Ordering::SeqCst);
+
+    for (a, b) in [
+        (rev("main"), wt(&s.agent)),
+        (wt(&s.repo), wt(&s.agent)),
+        (wt(&s.agent), wt(&s.agent)),
+    ] {
+        let comparison = compare_with(&s.repo, &a, &b, Options::default()).unwrap();
+        let ids: Vec<String> = comparison.files().iter().map(|f| f.id()).collect();
+        for id in &ids {
+            comparison.file_contents(id).unwrap();
+        }
+        comparison.line_counts(&ids).unwrap();
+        drop(comparison);
+    }
+    list_worktrees(&s.repo).unwrap();
+    list_branches(&s.repo).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        changed.load(Ordering::SeqCst),
+        0,
+        "ClueDiff's own reads started a refresh"
+    );
+
+    // A commit in the agent's worktree moves its branch.
+    setup_git(&s.agent, &["commit", "-q", "-m", "agent work"]);
+    let end = Instant::now() + Duration::from_secs(10);
+    while changed.load(Ordering::SeqCst) == 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(changed.load(Ordering::SeqCst), 1);
+}

@@ -599,6 +599,50 @@ pub fn list_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
     })
 }
 
+/// What to watch while the page compares sides of a repository (see
+/// `watch.rs`). Canonical paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchTargets {
+    /// The worktrees of the worktree sides.
+    pub worktrees: Vec<PathBuf>,
+    /// The git folder all worktrees share: the refs, and each worktree's
+    /// `HEAD` and index.
+    pub common: PathBuf,
+}
+
+/// Most sides one watch may name: the page compares two.
+const MAX_WATCHED_SIDES: usize = 2;
+
+/// What to watch while the page compares `sides` of the repository at
+/// `repo`. Each worktree side is checked as a comparison checks it: one of
+/// the repository's own worktrees, not holding ClueDiff's private folder
+/// (its snapshots would start the next refresh), and so is the repository.
+/// Nothing is read from the worktrees.
+pub fn watch_targets(repo: &Path, sides: &[Side]) -> Result<WatchTargets, String> {
+    if sides.len() > MAX_WATCHED_SIDES {
+        return Err(format!("at most {MAX_WATCHED_SIDES} sides can be watched"));
+    }
+    request::scoped(Request::Listing, || {
+        let (repo, _) = locate(repo)?;
+        view::outside_repository(&private_dir()?, &repo.location)?;
+        let mut worktrees = Vec::new();
+        for side in sides {
+            let Some(found) = side_worktree(&repo, side)? else {
+                continue;
+            };
+            if let Some(path) = found.location.worktree
+                && !worktrees.contains(&path)
+            {
+                worktrees.push(path);
+            }
+        }
+        Ok(WatchTargets {
+            worktrees,
+            common: repo.location.common.clone(),
+        })
+    })
+}
+
 /// [`list_worktrees`] with the time budget passed in.
 fn own_worktrees(dir: &Path, budget: Duration) -> Result<Vec<Worktree>, String> {
     // One deadline from the start: finding the repository included (and
