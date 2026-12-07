@@ -226,15 +226,21 @@ Apple M3, git 2.54, 6 Dec 2026:
 | Per file | 0.1 to 0.13 s |
 
 Counting every file this way would have taken 228 s for 2,000 (a first try: 200 files per
-call, 25 s per call), too long for a background job: hence the limit of 300. Cost per file
+call, 25 s per call), too long for a background job: hence the limit of 300 (in the
+tree's order, folders first). Cost per file
 is git processes starting, not counting: doing the hash check inside the app instead of
 in a git call would save 2 of the 7 (not tried). The 60 s
-request limit holds: a call of 25 files took about 3 s, and the backend allows at most 200
-per call (25 s at this speed).
+request limit holds: a call of 25 files took about 3 s, and the backend allows at most 50
+per call (about 6 s at this speed).
 
 Counts match `git diff --numstat` (tested, including CRLF, empty files, a missing final
 newline and renames), but without `.gitattributes`, filters or textconv, like the rest of
-the content (a file the repository marks `-diff` still counts).
+the content (a file the repository marks `-diff` still counts: git is run with no
+attributes file, also not the user's, because a `* -diff` there makes it answer `-  -` for
+text, and `--text` doesn't undo that). A text that isn't valid UTF-8 has no counts: the
+preview shows it with replacement characters, so two different lines could look the same
+(Codex review of PR #52). Git's own diagnostics fail the count (an unreadable copy is
+never `+0 −0`).
 
 ## Architecture
 
