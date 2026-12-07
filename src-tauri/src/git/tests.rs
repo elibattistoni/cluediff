@@ -6859,7 +6859,7 @@ fn windows_a_metadata_folder_swapped_for_a_junction_after_its_check_is_never_rea
         // after the same hook and failed too (Codex review of PR #56).
         let err = result.expect_err(&target.display().to_string());
         assert!(
-            err.contains("(os error 1281)"),
+            err.contains("(os error 681)"),
             "{}: {err}",
             target.display()
         );
