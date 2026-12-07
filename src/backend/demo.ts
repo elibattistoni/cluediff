@@ -702,5 +702,10 @@ export function createDemoBackend(): Backend {
       }
       return contentOf(found.b, file);
     },
+    // The demo's files never change.
+    watch: async (repo) => {
+      pickedPath(repo);
+      return () => {};
+    },
   };
 }

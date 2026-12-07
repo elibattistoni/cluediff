@@ -90,7 +90,20 @@ export interface Backend {
    * a folder or any other id is refused.
    */
   unchangedFile(comparison: ComparisonId, file: FileId): Promise<FileContent>;
+  /**
+   * Watches what the page compares: the worktrees among `sides` (at most
+   * two) and the repository's git folder, for moved branches. `onSignal`
+   * hears `changed` about 1.5 s after the last change (at least every 10 s
+   * while changes go on), and `trouble` once if the system reports an error
+   * (some changes may go unseen). Each call replaces the last watch.
+   * Resolves to a function that stops `onSignal` from hearing more; rejects
+   * when nothing can be watched (the page then refreshes on a timer).
+   */
+  watch(repo: RepoId, sides: Side[], onSignal: (signal: WatchSignal) => void): Promise<() => void>;
 }
+
+/** What a watch tells the page (see `Backend.watch`). */
+export type WatchSignal = { kind: "changed" } | { kind: "trouble"; error: string };
 
 export type BackendKind = "tauri" | "demo";
 
