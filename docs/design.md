@@ -708,7 +708,9 @@ Elisa's choices of 7 Dec 2026 (Notion T210):
   panel's colour; a merge (two parents or more, even where a shallow clone cut its lines)
   is a ring (3.5 px, 2 px stroke) in its line's colour. A line cut
   after 40 rows ends with a small arrowhead pointing down; the commit it led to has a short
-  stub with an arrowhead pointing up (gitk does the same).
+  stub with an arrowhead pointing up, in the cut line's colour (gitk does the same). When a
+  line also comes down into that dot, the stub sits beside it: on its right, or on its left
+  in the column's last lane.
 - **Classes only** (`.graph-line-0`, `.graph-dot-1.merge`, … in `App.css`), no inline
   styles: the content security policy allows them.
 - **Screen readers:** the SVG is `aria-hidden`; the row's tooltip adds "Merge of 2

@@ -66,10 +66,13 @@ export function GraphCell({ row, lanes, height }: { row: GraphRow; lanes: number
     const at = x(row.cuts[k]);
     draw(row.cuts[k + 1], `M${at} 0V${mid - 6}M${at - 3} ${mid - 10}L${at} ${mid - 6}L${at + 3} ${mid - 10}`);
   }
-  // The commit a cut line led to: a short stub with an arrowhead pointing up.
+  // The commit a cut line led to: a short stub with an arrowhead pointing up,
+  // in the cut line's colour. Beside a line from above: on its right, or on
+  // its left in the last lane, so the arrowhead stays inside the cell.
   if (row.resumes) {
-    const at = fromAbove ? dot + 5 : dot;
-    draw(row.color, `M${at} ${mid - 6}V${mid - 15}M${at - 3} ${mid - 11}L${at} ${mid - 15}L${at + 3} ${mid - 11}`);
+    const side = dot + 5 + 3 <= lanes * LANE_WIDTH ? 5 : -5;
+    const at = fromAbove ? dot + side : dot;
+    draw(row.resumeColor, `M${at} ${mid - 6}V${mid - 15}M${at - 3} ${mid - 11}L${at} ${mid - 15}L${at + 3} ${mid - 11}`);
   }
 
   const merge = row.merge;

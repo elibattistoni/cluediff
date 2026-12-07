@@ -52,6 +52,11 @@ export interface GraphRow {
   cuts: number[];
   /** A line to this commit was cut further up: the dot shows a mark. */
   resumes: boolean;
+  /**
+   * The colour of that mark: the cut line's, which can differ from the
+   * dot's when another line reaches the commit too (Codex review of PR #54).
+   */
+  resumeColor: number;
   /** Lanes the row uses: the rightmost one, plus 1. */
   width: number;
   /** A parent is listed above this commit (dates out of order): no line can reach it. */
@@ -228,6 +233,7 @@ export class LaneLayout {
       forks: packed(forks),
       cuts: packed(cuts),
       resumes,
+      resumeColor: cutColor ?? color,
       width,
       parentAbove,
       merge: commit.parents.length > 1,

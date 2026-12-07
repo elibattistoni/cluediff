@@ -60,6 +60,26 @@ describe("GraphCell", () => {
     expect(html).not.toContain("<path");
   });
 
+  it("draws a resumed line's arrow in the cut line's colour, inside the cell", () => {
+    // Codex review of PR #54, round 2: C's line from M is parked (2 lanes),
+    // then X reaches C with a live line in the last lane.
+    const layout = new LaneLayout({ maxLanes: 2 });
+    layout.add(
+      ["M: A B C", "A: R", "B: R", "X: C", "C: R", "R"].map((line) => {
+        const [id, parents = ""] = line.split(":");
+        return { id: id.trim(), parents: parents.split(" ").filter(Boolean) };
+      }),
+    );
+    const c = layout.rows[4];
+    expect(c).toMatchObject({ lane: 1, resumes: true, resumeColor: 2, color: 3, joins: [1, 3] });
+    const html = draw(c, 2);
+    // The arrow, left of the dot (x 18 - 5), in colour 2; the line from above in colour 3.
+    expect(html).toMatch(/class="graph-line graph-line-2" d="M13 /);
+    expect(html).toContain('class="graph-line graph-line-3" d="M18 0V24"');
+    const xs = [...html.matchAll(/[ML](\d+(?:\.\d+)?) /g)].map((m) => Number(m[1]));
+    expect(Math.max(...xs)).toBeLessThanOrEqual(2 * LANE_WIDTH);
+  });
+
   it("uses no inline style, which the content security policy would block", () => {
     for (const row of [merge, side, main, base]) expect(draw(row)).not.toContain("style");
   });
