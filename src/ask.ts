@@ -1,0 +1,130 @@
+/**
+ * "Ask why" (T330), the parts without React: which lines a selection covers,
+ * what the card says about them, and the mark on the asked lines.
+ *
+ * The page sends only the side and the line numbers: the backend reads the
+ * lines, the file's diff and the commit message itself (see `Backend.askWhy`).
+ */
+import { type EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
+import type { AskAnswer, AskLines } from "./backend";
+
+/** The agent that answers, for the card's texts. */
+export const AGENT_NAME = "Claude Code";
+/** The question the card starts with. */
+export const DEFAULT_QUESTION = "Why was this changed?";
+/** Most lines one ask may be about, and most characters of its question: the backend's limits. */
+export const MAX_ASK_LINES = 400;
+export const MAX_QUESTION_CHARS = 2000;
+
+/** A run of whole lines, counted from 1, both included. */
+export interface LineRange {
+  firstLine: number;
+  lastLine: number;
+}
+
+/**
+ * The lines the editor's selection covers, or `null` without one (a cursor
+ * alone selects nothing). A selection that ends at the very start of a line
+ * doesn't cover that line: selecting one line by dragging to the start of the
+ * next, or with a triple click, means that one line.
+ */
+export function selectedLines(state: EditorState): LineRange | null {
+  const { from, to, empty } = state.selection.main;
+  if (empty) return null;
+  const first = state.doc.lineAt(from);
+  let last = state.doc.lineAt(to);
+  if (to === last.from && last.number > first.number) last = state.doc.line(last.number - 1);
+  return { firstLine: first.number, lastLine: last.number };
+}
+
+/**
+ * The selection to offer "Ask why" for, after `side`'s editor reported its
+ * selection (`lines`, or `null` for none). Each side keeps a selection of
+ * its own: the one made last counts, and losing it doesn't bring back the
+ * other side's.
+ */
+export function nextPick(
+  current: AskLines | null,
+  side: AskLines["side"],
+  lines: LineRange | null,
+): AskLines | null {
+  if (lines) return { side, ...lines };
+  return current?.side === side ? null : current;
+}
+
+export function lineCount(lines: LineRange): number {
+  return lines.lastLine - lines.firstLine + 1;
+}
+
+/** "line 12 of B" or "lines 12–18 of B". */
+export function linesLabel(lines: AskLines): string {
+  const side = lines.side.toUpperCase();
+  return lines.firstLine === lines.lastLine
+    ? `line ${lines.firstLine} of ${side}`
+    : `lines ${lines.firstLine}–${lines.lastLine} of ${side}`;
+}
+
+/** What an ask sends and where, said before it is sent. */
+export function sentNote(lines: AskLines): string {
+  return (
+    `Sends ${linesLabel(lines)}, this file's diff, the file around them and B's commit ` +
+    `message to ${AGENT_NAME}, on your own account. Nothing is sent until you ask.`
+  );
+}
+
+/** Why these lines and this question can't be asked, or `null` when they can. */
+export function cannotAsk(lines: AskLines, question: string): string | null {
+  if (lineCount(lines) > MAX_ASK_LINES) return `Select at most ${MAX_ASK_LINES} lines to ask about.`;
+  if (question.trim() === "") return "Type a question.";
+  if ([...question.trim()].length > MAX_QUESTION_CHARS) {
+    return `The question is longer than ${MAX_QUESTION_CHARS.toLocaleString("en")} characters.`;
+  }
+  return null;
+}
+
+/** What the card shows: the question to edit, the wait, the answer, or what went wrong. */
+export type AskPhase =
+  | { kind: "compose" }
+  | { kind: "asking"; ticket: number }
+  | { kind: "answer"; answer: AskAnswer }
+  | { kind: "error"; error: string };
+
+let lastTicket = 0;
+
+/** A number for a new ask: the backend stops an ask by it. */
+export function nextTicket(): number {
+  lastTicket += 1;
+  return lastTicket;
+}
+
+/** Marks the lines an open card is about (`null`: none). */
+export const setAskedLines = StateEffect.define<LineRange | null>();
+
+const askedLine = Decoration.line({ class: "wl-askedLine" });
+
+/**
+ * The mark on the asked lines: they stay marked while the card is open, when
+ * the focus (and with it the selection's highlight) is in the card.
+ */
+export const askedLines = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(marks, transaction) {
+    let next = marks.map(transaction.changes);
+    for (const effect of transaction.effects) {
+      if (!effect.is(setAskedLines)) continue;
+      const builder = new RangeSetBuilder<Decoration>();
+      if (effect.value) {
+        const doc = transaction.state.doc;
+        const last = Math.min(effect.value.lastLine, doc.lines);
+        for (let n = Math.max(1, effect.value.firstLine); n <= last; n++) {
+          const { from } = doc.line(n);
+          builder.add(from, from, askedLine);
+        }
+      }
+      next = builder.finish();
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});

@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { type Asker, AskWhy } from "./AskWhy";
 import type { ChangedFile, FileContent, FileContents } from "./backend";
 import {
   changedWordRanges,
@@ -79,8 +80,8 @@ const changedWords = ViewPlugin.fromClass(
 );
 
 /**
- * Both sides are read-only but keep a real selection, so a later version can
- * read the selected lines ("ask why").
+ * Both sides are read-only but keep a real selection: "ask why" reads the
+ * selected lines (see `AskWhy.tsx`).
  */
 const sideExtensions: Extension = [
   lineNumbers(),
@@ -162,6 +163,9 @@ const sideExtensions: Extension = [
       color: "var(--added-text)",
       "&::before": { content: '"+"' },
     },
+    // The lines an open "ask why" card is about: an accent line at their
+    // start, on top of the diff's tints (which stay).
+    ".wl-askedLine": { boxShadow: "inset 3px 0 0 var(--accent)" },
   }),
   changedWords,
   syntaxColors,
@@ -196,13 +200,15 @@ interface Props {
   contents: FileContents;
   /** Wrap long lines instead of scrolling sideways. */
   wrap: boolean;
+  /** Asks about this file's selected lines; without it, no "Ask why". */
+  asker?: Asker;
 }
 
 /** The narrowest a side can be dragged to, in px: line numbers and some code. */
 const MIN_SIDE = 160;
 
 /** Side-by-side diff of one file: A on the left, B on the right. */
-export function DiffView({ file, contents, sideNames, wrap }: Props) {
+export function DiffView({ file, contents, sideNames, wrap, asker }: Props) {
   const oldReason = notShownReason(contents.old);
   const newReason = notShownReason(contents.new);
   const oldPath = file.oldPath ?? file.path;
@@ -254,6 +260,7 @@ export function DiffView({ file, contents, sideNames, wrap }: Props) {
           wrap={wrap}
           paneA={paneA}
           onWidth={setWidth}
+          asker={asker}
         >
           {width > 0 && (
             <Splitter
@@ -417,6 +424,8 @@ interface TextDiffProps {
   paneA: string;
   /** Told the width of the two sides together (without the scrollbar) when it changes. */
   onWidth: (width: number) => void;
+  /** Asks about the selected lines (see `AskWhy`). */
+  asker?: Asker;
   /** Placed over the two sides: the divider. */
   children?: ReactNode;
 }
@@ -449,10 +458,16 @@ function TextDiff({
   wrap,
   paneA,
   onWidth,
+  asker,
   children,
 }: TextDiffProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<MergeView | null>(null);
+  /** The view as state too, numbered: "ask why" starts again with each new one. */
+  const [built, setBuilt] = useState<{ merge: MergeView; scroller: HTMLElement; n: number } | null>(
+    null,
+  );
+  const builds = useRef(0);
   /** Where the last view was, read as it was destroyed. */
   const anchor = useRef<ViewAnchor | null>(null);
   const paths = `${oldPath}\0${newPath}`;
@@ -503,6 +518,8 @@ function TextDiff({
     });
     merge.a.dom.id = paneA;
     view.current = merge;
+    builds.current += 1;
+    setBuilt({ merge, scroller, n: builds.current });
     const texts = { a: oldText, b: newText };
     const kept = anchor.current;
     anchor.current = null;
@@ -524,6 +541,7 @@ function TextDiff({
       scroller.removeEventListener("scroll", onScroll, { capture: true });
       anchor.current = { paths, texts, top, focus: readFocus(merge) };
       view.current = null;
+      setBuilt(null);
       merge.destroy();
     };
   }, [oldText, newText]);
@@ -583,6 +601,14 @@ function TextDiff({
     <div className="merge-area">
       <div className="merge" ref={parent} />
       {children}
+      {asker && built && (
+        <AskWhy
+          key={`${built.n}\0${paths}`}
+          merge={built.merge}
+          scroller={built.scroller}
+          asker={asker}
+        />
+      )}
     </div>
   );
 }

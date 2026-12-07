@@ -330,6 +330,8 @@
 
 /* The merge view scrolls as one: both sides stay lined up. */
 .merge {
+  /* "Ask why" is placed in it, and scrolls with the lines (AskWhy.tsx). */
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -360,6 +362,135 @@
 .merge .cm-mergeViewEditor {
   display: flex;
   flex-direction: column;
+}
+
+/*
+ * "Ask why" (AskWhy.tsx, AskCard.tsx): a button under the selected lines,
+ * then a floating card there. Both sit in `.ask-host`, an empty box at the
+ * top left of the scrolling area, above CodeMirror's gutters (z-index 200).
+ */
+.ask-host {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 300;
+}
+
+.ask-button {
+  position: absolute;
+  height: 26px;
+  border-color: var(--accent);
+  box-shadow: var(--shadow-float);
+}
+
+.ask-card {
+  position: absolute;
+  box-sizing: border-box;
+  /* Room under a card at the end of the file, so it never ends at the edge. */
+  margin-bottom: var(--space-16);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+  font: var(--text-body);
+  color: var(--text);
+}
+
+/*
+ * The card itself has the focus while it shows the wait or the answer: no
+ * ring around the whole card, its controls show their own.
+ */
+.ask-card:focus-visible {
+  outline: none;
+}
+
+.ask-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-6) var(--space-6) var(--space-6) var(--space-12);
+  border-bottom: 1px solid var(--border);
+}
+
+.ask-card-title {
+  font-weight: 600;
+}
+
+.ask-card-lines {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask-card-close {
+  height: 24px;
+  width: 24px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.ask-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-12);
+}
+
+.ask-card-body p {
+  margin: 0;
+}
+
+/* The wait, then the answer and its note, or what went wrong. */
+.ask-card-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.ask-card-question {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 52px;
+  padding: var(--space-6) var(--space-8);
+  resize: vertical;
+  font: var(--text-body);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.ask-card-asked {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ask-card-note {
+  font: var(--text-label);
+}
+
+/* The answer: plain text as the agent wrote it, line breaks kept. */
+.ask-card-answer {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.ask-card-problem {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.ask-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
 }
 
 /* File names in the list: the body font; cut with "…" when too long. */

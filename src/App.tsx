@@ -30,6 +30,7 @@ import {
   splitPath,
   visibleText,
 } from "./compare";
+import type { Asker } from "./AskWhy";
 import { DiffView, FileView } from "./DiffView";
 import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
@@ -379,10 +380,31 @@ function App() {
 
   // A new comparison of the same sides (a Refresh) keeps the open diff on
   // screen until the file is read again: unchanged, it isn't rebuilt at all.
+  // With the comparison it was read from: "ask why" asks about the diff on
+  // screen, which during a Refresh is still the one before.
   const contents = useAsync(
-    comparison && selected ? () => backend.fileContents(comparison, selected.id) : null,
+    comparison && selected
+      ? () =>
+          backend
+            .fileContents(comparison, selected.id)
+            .then((read) => ({ read, from: comparison }))
+      : null,
     [backend, optionA?.key, optionB?.key, selected?.id],
     comparison,
+  );
+  const shownFrom = contents.status === "ok" ? contents.data.from : null;
+  const shownFile = selected?.id;
+  const asker = useMemo<Asker | undefined>(
+    () =>
+      shownFrom && shownFile
+        ? {
+            ask: (lines, question, ticket) =>
+              backend.askWhy(shownFrom, shownFile, lines, question, ticket),
+            // Nothing to do if it fails: the ask ends at its time limit.
+            stop: (ticket) => void backend.stopAsk(ticket).catch(() => {}),
+          }
+        : undefined,
+    [backend, shownFrom, shownFile],
   );
   // Like the diff: a Refresh keeps the unchanged file on screen until it is
   // read again, and an unchanged text isn't drawn again.
@@ -576,9 +598,10 @@ function App() {
               ) : contents.status === "ok" ? (
                 <DiffView
                   file={selected}
-                  contents={contents.data}
+                  contents={contents.data.read}
                   sideNames={{ a: optionA?.label, b: optionB?.label }}
                   wrap={wrap}
+                  asker={asker}
                 />
               ) : null}
             </section>
