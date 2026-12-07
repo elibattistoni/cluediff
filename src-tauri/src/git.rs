@@ -28,6 +28,7 @@
 mod browse;
 mod disk;
 mod ignore;
+mod lineage;
 mod request;
 mod runner;
 mod submodule;
@@ -35,6 +36,7 @@ mod temp;
 mod view;
 
 pub use browse::FolderListing;
+pub use lineage::{BranchBase, MergedBranch, branch_base, merged_branches};
 pub use request::{Request, detached};
 pub use runner::version;
 pub use temp::remove_stale_snapshots;

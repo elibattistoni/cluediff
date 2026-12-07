@@ -64,6 +64,9 @@ describe("sideOptions", () => {
     ]);
     const both = sideOptions(openedAt("/code/app"), []);
     expect(both[0].tags).toEqual(["opened", "main worktree"]);
+    // A merged branch, and the worktree on it.
+    const merged = sideOptions(worktrees, [branch("agent/x")], new Map([["refs/heads/agent/x", {}]]));
+    expect(merged.map((o) => o.tags)).toEqual([["main worktree"], ["merged"], [], ["merged"]]);
   });
 });
 

@@ -661,6 +661,34 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   unreadable, or past the first 300): no placeholder, so rows don't jump. Folder rows have
   no totals.
 
+## In code (T191, where a branch split off)
+
+Elisa's choices of 6 Dec 2026 (Notion T191):
+
+- **The line under the History header**, `text-label`, one line: "Branched from
+  [main ▾] · 3 only here" (the full "3 commits only on this branch" in its tooltip), or
+  "Last synced with [main ▾]" once the base was merged into the branch. The base is a
+  small `Dropdown` showing its name; its first option, "Automatic", goes back to the
+  base the backend picks, the others are the local and remote branches. A base picked by
+  hand is kept across restarts per repository (its main worktree's path) and branch, in
+  `cluediff.historyBases`; nothing is written to git. With a base that shares no commit:
+  "Shares no commit with [x ▾]". The dropdown also stays while the base loads ("Finding
+  the base…"), when none is found ("No base found") and next to an error, so another
+  base or "Automatic" can always be chosen.
+- **Instead of that line**, muted: "Merged into main: all its commits are there.",
+  "Squash-merged into main: all its changes are there.", or "No commits of its own yet:
+  at the tip of main." (a branch at a trunk's tip is not "merged"). Nothing for `main`
+  or `master` themselves.
+- **Rows** keep their 48 px. A commit only on the branch has a 3 px accent bar on its
+  left edge (12 px from the top and bottom); the commit where it split off has a 1 px
+  dashed accent line along its top (the divider) and "branched from main" (or "synced
+  with main") in accent after its date. Both are pseudo-elements, so hover and
+  selection still show; the row's tooltip says it too. The markers follow which commits
+  git lists as only on the branch, not their place: in date order a base commit merged
+  in can sit among them.
+- **"merged" tag** (`Tag`) on merged branches in the A/B dropdowns and the History
+  picker, and on a worktree whose branch is merged.
+
 ## Not decided here
 
 - Navigation beyond the comparison screen: R0.4.

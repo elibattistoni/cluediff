@@ -513,6 +513,72 @@
 }
 
 /*
+ * Under the History header (T191): where the branch split off, its base in
+ * a small dropdown to change it by hand, and how many commits are only on
+ * it; or a merged branch's note. One line.
+ */
+.history-line {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  margin: 0;
+  padding: 0 var(--space-8) var(--space-8) var(--space-16);
+  font: var(--text-label);
+  white-space: nowrap;
+}
+
+/* A note alone on the line is cut with "…"; with the dropdown, its menu must not be clipped. */
+p.history-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-base {
+  flex: 0 1 auto;
+  min-width: 80px;
+}
+
+.history-only {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
+ * A commit only on the shown branch: a short accent bar on the row's left
+ * edge. The commit where it split off: a dashed accent line along the
+ * row's top (the divider between the branch's commits and its base's), and
+ * "branched from main" after its date. Pseudo-elements, so the row keeps
+ * its 48 px and its hover and selected backgrounds.
+ */
+.commit-own::after {
+  content: "";
+  position: absolute;
+  top: var(--space-12);
+  bottom: var(--space-12);
+  left: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.commit-fork::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--space-8);
+  right: var(--space-8);
+  border-top: 1px dashed var(--accent);
+}
+
+.commit-fork-label {
+  color: var(--accent);
+}
+
+/*
  * "Back to main → agent/fix-login": under the Files header after a History
  * click replaced A and B, as wide as the panel, the label cut with "…" (in
  * full in the tooltip).

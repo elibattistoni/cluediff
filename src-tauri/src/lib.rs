@@ -4,8 +4,8 @@ mod repos;
 
 use comparisons::{ComparisonId, Comparisons};
 use git::{
-    Branch, ChangedFile, Commit, Comparison, FileContent, FileContents, FolderListing,
-    IgnoredCutShort, LineCounts, PerSide, Request, Side, Worktree,
+    Branch, BranchBase, ChangedFile, Commit, Comparison, FileContent, FileContents, FolderListing,
+    IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Side, Worktree,
 };
 use repos::{PickedRepo, RepoId, Repos};
 use serde::Serialize;
@@ -81,6 +81,34 @@ async fn list_commits(
         git::list_commits(&repo, &rev, skip, limit)
     })
     .await
+}
+
+/// Where the branch `rev` split off from its base (see `git::branch_base`):
+/// from `base` (a branch's full ref) when given, else from the base ClueDiff
+/// picks. `None` when there is none.
+#[tauri::command]
+async fn branch_base(
+    repos: tauri::State<'_, Repos>,
+    repo: RepoId,
+    rev: String,
+    base: Option<String>,
+) -> Result<Option<BranchBase>, String> {
+    let repo = repos.path(&repo)?;
+    request(Request::Listing, move || {
+        git::branch_base(&repo, &rev, base.as_deref())
+    })
+    .await
+}
+
+/// The branches merged into `main` or `master`, local or remote (see
+/// `git::merged_branches`).
+#[tauri::command]
+async fn merged_branches(
+    repos: tauri::State<'_, Repos>,
+    repo: RepoId,
+) -> Result<Vec<MergedBranch>, String> {
+    let repo = repos.path(&repo)?;
+    request(Request::Listing, move || git::merged_branches(&repo)).await
 }
 
 /// Worktrees of the repository, main worktree first.
@@ -313,6 +341,8 @@ pub fn run() {
             git_version,
             list_branches,
             list_commits,
+            branch_base,
+            merged_branches,
             list_worktrees,
             changed_files,
             file_contents,
@@ -360,6 +390,8 @@ mod tests {
                 "allow-git-version",
                 "allow-list-branches",
                 "allow-list-commits",
+                "allow-branch-base",
+                "allow-merged-branches",
                 "allow-list-worktrees",
                 "allow-changed-files",
                 "allow-file-contents",

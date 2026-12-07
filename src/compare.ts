@@ -17,7 +17,7 @@ export interface SideOption {
   /**
    * Short words shown next to the label in the menu: "opened" (the worktree
    * of the picked folder), "main worktree", "current" (the branch checked
-   * out there).
+   * out there), "merged" (merged into `main` or `master`).
    */
   tags: string[];
 }
@@ -58,13 +58,23 @@ export function sideKey(side: Side): string {
   }
 }
 
-/** Worktrees first (main first), then local, then remote branches. */
-export function sideOptions(worktrees: Worktree[], branches: Branch[]): SideOption[] {
+/**
+ * Worktrees first (main first), then local, then remote branches. A branch
+ * in `merged` (full refs), and a worktree on one, is tagged "merged":
+ * comparing `main` with it shows `main`'s newer changes undone.
+ */
+export function sideOptions(
+  worktrees: Worktree[],
+  branches: Branch[],
+  merged: ReadonlyMap<string, unknown> = new Map(),
+): SideOption[] {
+  const mergedTag = (refname: string) => (merged.has(refname) ? ["merged"] : []);
   const fromWorktree = (w: Worktree): SideOption => {
     const side: Side = { kind: "worktree", path: w.path };
     const what = w.branch ?? (w.head ? `detached at ${w.head.slice(0, 7)}` : "no commits");
     const label = visibleText(`${what} · ${splitPath(w.path).name}`);
     const tags = [w.opened && "opened", w.main && "main worktree"].filter((t) => t !== false);
+    if (w.branch !== null) tags.push(...mergedTag(`refs/heads/${w.branch}`));
     return { key: sideKey(side), label, group: "Worktrees", side, tags };
   };
   const fromBranch = (b: Branch): SideOption => {
@@ -74,7 +84,7 @@ export function sideOptions(worktrees: Worktree[], branches: Branch[]): SideOpti
       label: visibleText(b.name),
       group: b.remote ? "Remote branches" : "Local branches",
       side,
-      tags: b.current && !b.remote ? ["current"] : [],
+      tags: [...(b.current && !b.remote ? ["current"] : []), ...mergedTag(b.refname)],
     };
   };
   return [

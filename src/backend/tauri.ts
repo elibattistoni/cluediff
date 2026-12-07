@@ -2,12 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   Backend,
   Branch,
+  BranchBase,
   ChangedFiles,
   Commit,
   FileContent,
   FileContents,
   FolderListing,
   LineCounts,
+  MergedBranch,
   PickedRepo,
   Worktree,
 } from "./types";
@@ -24,6 +26,8 @@ export function createTauriBackend(): Backend {
     listBranches: (repo) => invoke<Branch[]>("list_branches", { repo }),
     listCommits: (repo, rev, page) =>
       invoke<Commit[]>("list_commits", { repo, rev, skip: page?.skip, limit: page?.limit }),
+    branchBase: (repo, rev, base) => invoke<BranchBase | null>("branch_base", { repo, rev, base }),
+    mergedBranches: (repo) => invoke<MergedBranch[]>("merged_branches", { repo }),
     listWorktrees: (repo) => invoke<Worktree[]>("list_worktrees", { repo }),
     changedFiles: (repo, a, b, options) =>
       invoke<ChangedFiles>("changed_files", {

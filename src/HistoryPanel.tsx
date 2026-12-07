@@ -1,18 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Backend, Commit, RepoId } from "./backend";
+import type { Backend, BranchBase, Commit, RepoId } from "./backend";
 import { errorMessage, visibleText } from "./compare";
 import {
+  BASES_KEY,
   COMMIT_ROW_HEIGHT,
+  type ChosenBases,
   type CommitPages,
   HISTORY_PAGE,
   type HistoryRev,
+  type MergedMap,
   addPage,
+  branchLabel,
+  branchNote,
+  forkWords,
   fullDate,
+  isBranchRev,
+  isTrunk,
   nextPage,
   keepsLaterPages,
+  noteText,
+  onlyCount,
+  onlyText,
+  readBases,
   relativeDate,
   tailMatches,
   tailRequest,
+  withBase,
 } from "./history";
 import {
   BranchIcon,
@@ -20,11 +33,12 @@ import {
   Dropdown,
   type DropdownOption,
   Tag,
+  classes,
   VirtualList,
   WorktreeIcon,
 } from "./ui";
 import { wantsMore } from "./ui/virtualListState";
-import { useAsync } from "./useAsync";
+import { type AsyncState, useAsync } from "./useAsync";
 
 /** Later pages of one first page of one branch: they go when the first page loads again. */
 interface LaterPages {
@@ -53,6 +67,8 @@ export function HistoryPanel({
   refresh,
   selectedId,
   onPick,
+  merged,
+  repoKey,
 }: {
   backend: Backend;
   repo: RepoId;
@@ -69,9 +85,35 @@ export function HistoryPanel({
   selectedId: string | undefined;
   /** A commit is clicked or reached with the keys; `parent` is its first parent, when listed. */
   onPick: (commit: Commit, parent: Commit | undefined) => void;
+  /** The branches merged into a trunk (see `Backend.mergedBranches`). */
+  merged: MergedMap;
+  /** Names the repository for the bases chosen by hand: its main worktree's path. */
+  repoKey: string;
 }) {
   const rev = revs.find((r) => r.key === chosenRev) ?? revs[0];
   const revKey = rev?.key;
+  const note = rev ? branchNote(rev, revs, merged) : null;
+
+  // Where the branch split off: from the base chosen by hand (kept across
+  // restarts, Elisa's choice), while that branch is still there, else the
+  // one the backend picks.
+  const [bases, setBases] = useState<ChosenBases>(loadBases);
+  const kept = revKey ? bases[repoKey]?.[revKey] : undefined;
+  const chosenBase = kept !== undefined && revs.some((r) => r.key === kept && isBranchRev(r)) ? kept : undefined;
+  const chooseBase = (key: string) => {
+    if (!revKey) return;
+    const next = withBase(bases, repoKey, revKey, key === AUTO_BASE ? null : key);
+    setBases(next);
+    saveBases(next);
+  };
+  const lineage = useAsync(
+    revKey ? () => backend.branchBase(repo, revKey, chosenBase) : null,
+    [backend, repo, revKey, chosenBase],
+    refresh,
+  );
+  // Markers only next to a fork point: a merged branch gets its note instead.
+  const base = note === null && lineage.status === "ok" ? lineage.data : null;
+  const only = useMemo(() => new Set(base?.only), [base]);
   const first = useAsync(
     revKey ? () => backend.listCommits(repo, revKey, { limit: HISTORY_PAGE }) : null,
     [backend, repo, revKey],
@@ -173,6 +215,17 @@ export function HistoryPanel({
           disabled={revs.length === 0}
         />
       </div>
+      {rev && (
+        <BranchLine
+          note={note}
+          lineage={lineage}
+          base={base}
+          chosenBase={chosenBase}
+          trunk={isTrunk(rev.key)}
+          bases={revs.filter((r) => isBranchRev(r) && r.key !== revKey)}
+          onChooseBase={chooseBase}
+        />
+      )}
       {revsLoading ? null : revs.length === 0 ? (
         <p className="muted pad">No commits yet.</p>
       ) : first.status === "loading" || first.status === "idle" ? (
@@ -196,8 +249,20 @@ export function HistoryPanel({
             busy={Boolean(current?.loading) || (first.status === "ok" && first.reloading)}
             footer={current?.loading ? "Loading…" : undefined}
             onRangeEnd={onRangeEnd}
-            rowTitle={(c) => `${visibleText(c.summary)}\n${c.shortId} · ${visibleText(c.author)} · ${fullDate(c.date)}`}
-            renderRow={(c) => <CommitRow commit={c} now={now} />}
+            rowTitle={(c) =>
+              [
+                visibleText(c.summary),
+                `${c.shortId} · ${visibleText(c.author)} · ${fullDate(c.date)}`,
+                only.has(c.id) && "Only on this branch",
+                base?.fork === c.id && `${forkWords(base)} ${branchLabel(base.base)} here`,
+              ]
+                .filter(Boolean)
+                .join("\n")
+            }
+            rowClass={(c) => classes(only.has(c.id) && "commit-own", base?.fork === c.id && "commit-fork")}
+            renderRow={(c) => (
+              <CommitRow commit={c} now={now} fork={base?.fork === c.id ? base : undefined} />
+            )}
           />
           {current?.error && (
             <p className="error history-more-error">
@@ -218,16 +283,117 @@ const NO_COMMITS: Commit[] = [];
 
 /**
  * One commit, two lines (Elisa's choice): the summary; then the short id,
- * the author and how long ago, the full date in the row's tooltip.
+ * the author and how long ago, the full date in the row's tooltip. The
+ * commit where the branch split off (`fork`) names its base after them.
  */
-function CommitRow({ commit, now }: { commit: Commit; now: number }) {
+function CommitRow({ commit, now, fork }: { commit: Commit; now: number; fork?: BranchBase }) {
   return (
     <span className="commit-row">
       <span className="commit-summary">{visibleText(commit.summary)}</span>
       <span className="commit-meta">
         <span className="commit-id">{commit.shortId}</span> · {visibleText(commit.author)} ·{" "}
         <time dateTime={commit.date}>{relativeDate(commit.date, now)}</time>
+        {fork && (
+          <span className="commit-fork-label">
+            {" "}
+            · {fork.synced ? "synced with" : "branched from"} {branchLabel(fork.base)}
+          </span>
+        )}
       </span>
     </span>
   );
+}
+
+/** The base option that goes back to the one the backend picks. */
+const AUTO_BASE = "auto:";
+
+/**
+ * The line under the History header: where the shown branch split off
+ * ("Branched from main · 3 commits only on this branch", the base in a
+ * dropdown to change it by hand), or why there is no such point (merged,
+ * no commits of its own yet). The dropdown stays while the base loads,
+ * when none is found and on an error: it's the way to another base or back
+ * to "Automatic". Nothing for `main` itself, unless a base was chosen.
+ */
+function BranchLine({
+  note,
+  lineage,
+  base,
+  chosenBase,
+  trunk,
+  bases,
+  onChooseBase,
+}: {
+  note: ReturnType<typeof branchNote>;
+  lineage: AsyncState<BranchBase | null>;
+  base: BranchBase | null;
+  chosenBase: string | undefined;
+  /** The shown branch is `main` or `master`: no base of its own. */
+  trunk: boolean;
+  /** The branches the base can be. */
+  bases: HistoryRev[];
+  onChooseBase: (key: string) => void;
+}) {
+  if (note) return <p className="history-line muted">{noteText(note)}</p>;
+  if (trunk && chosenBase === undefined && base === null) return null;
+  // The dropdown shows the base's name; "Automatic" goes back to the one the
+  // backend picks.
+  const options: DropdownOption[] = [
+    { key: AUTO_BASE, label: "Automatic" },
+    ...bases.map((r) => ({
+      key: r.key,
+      label: r.label,
+      group: r.key.startsWith("refs/remotes/") ? "Remote branches" : "Local branches",
+      icon: <BranchIcon size={14} />,
+    })),
+  ];
+  const words =
+    lineage.status === "error"
+      ? "Base"
+      : base
+        ? forkWords(base)
+        : lineage.status !== "ok"
+          ? "Finding the base…"
+          : chosenBase === undefined
+            ? "No base found"
+            : "Shares no commit with";
+  return (
+    <div className="history-line">
+      <span>{words}</span>
+      <Dropdown
+        className="history-base"
+        label="Base branch"
+        options={options}
+        value={chosenBase ?? base?.base ?? AUTO_BASE}
+        onChange={onChooseBase}
+      />
+      {lineage.status === "error" ? (
+        <span className="muted history-only" title={lineage.error}>
+          · Couldn't find where this branch split off: {lineage.error}
+        </span>
+      ) : (
+        base && (
+          <span className="muted history-only" title={onlyText(base)}>
+            · {onlyCount(base)} only here
+          </span>
+        )
+      )}
+    </div>
+  );
+}
+
+function loadBases(): ChosenBases {
+  try {
+    return readBases(localStorage.getItem(BASES_KEY));
+  } catch {
+    return {};
+  }
+}
+
+function saveBases(bases: ChosenBases) {
+  try {
+    localStorage.setItem(BASES_KEY, JSON.stringify(bases));
+  } catch {
+    // Storage full or off: the choice lasts until the app closes.
+  }
 }

@@ -47,9 +47,36 @@ describe("demo backend", () => {
     expect(await backend.gitVersion()).toMatch(/^git version /);
   });
 
+  it("finds where a branch split off, like the desktop app", async () => {
+    const agent = await backend.branchBase(DEMO_REPO_ID, "refs/heads/agent/fix-login");
+    const [newest, login] = await backend.listCommits(DEMO_REPO_ID, "agent/fix-login", { limit: 2 });
+    expect(agent).toEqual({
+      base: "refs/heads/main",
+      fork: login.id,
+      synced: false,
+      only: [newest.id],
+      more: false,
+    });
+    // `main` has none; `docs/notes` is merged into it.
+    expect(await backend.branchBase(DEMO_REPO_ID, "refs/heads/main")).toBeNull();
+    expect(await backend.branchBase(DEMO_REPO_ID, "refs/heads/docs/notes")).toBeNull();
+    // A base chosen by hand.
+    const fromNotes = await backend.branchBase(DEMO_REPO_ID, "refs/heads/agent/fix-login", "refs/heads/docs/notes");
+    expect(fromNotes?.base).toBe("refs/heads/docs/notes");
+    expect(fromNotes?.only).toHaveLength(12);
+    await expect(backend.branchBase(DEMO_REPO_ID, "refs/heads/main", "HEAD")).rejects.toThrow("not a branch");
+  });
+
+  it("lists the merged branches", async () => {
+    expect(await backend.mergedBranches(DEMO_REPO_ID)).toEqual([
+      { refname: "refs/heads/docs/notes", into: "refs/heads/main", squashed: false },
+    ]);
+  });
+
   it("lists branches, commits and worktrees", async () => {
     expect((await backend.listBranches(DEMO_REPO_ID)).map((b) => b.name)).toEqual([
       "agent/fix-login",
+      "docs/notes",
       "main",
     ]);
     const commits = await backend.listCommits(DEMO_REPO_ID, "agent/fix-login");

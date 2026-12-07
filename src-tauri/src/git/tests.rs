@@ -9436,3 +9436,551 @@ fn line_counts_fail_when_a_copy_cannot_be_written() {
     fs::create_dir(tmp.path().join("a")).unwrap();
     assert!(count_lines(tmp.path(), &git_dir, &contents).is_err());
 }
+
+// --- Fork point and merged branches (T191) ---------------------------------
+
+/// A repository with one branch for each case of [`branch_base`] and
+/// [`merged_branches`]:
+///
+/// - `main`: m1, m2, m3, then the merge of `feat/merged`, the squash of
+///   `feat/squashed`, the squash of `feat/later`, and a change to the
+///   lines `feat/later` changed
+/// - `feat/a` (from m2): a1, a2; `origin/feat/a` at the same commit
+/// - `feat/b` (from `feat/a`): b1
+/// - `feat/synced` (from m2): s1, a merge of `main` at m3, s2
+/// - `feat/old`: at m1, behind `main`; `feat/even`: at `main`'s tip
+/// - `feat/merged`, `feat/squashed`, `feat/later`: merged as named
+/// - `pages`: a history of its own
+/// - `origin/main`: at m2, behind `main`
+struct Lineage {
+    _tmp: TempDir,
+    repo: PathBuf,
+    m2: String,
+    m3: String,
+}
+
+impl Lineage {
+    fn commit(&self, message: &str, file: &str) -> String {
+        let path = self.repo.join(file);
+        let mut content = fs::read_to_string(&path).unwrap_or_default();
+        content.push_str(message);
+        content.push('\n');
+        write(&path, content);
+        setup_git(&self.repo, &["add", "-A"]);
+        setup_git(&self.repo, &["commit", "-q", "-m", message]);
+        self.head()
+    }
+
+    fn head(&self) -> String {
+        setup_git(&self.repo, &["rev-parse", "HEAD"])
+    }
+
+    fn id(&self, rev: &str) -> String {
+        setup_git(&self.repo, &["rev-parse", rev])
+    }
+
+    fn git(&self, args: &[&str]) {
+        setup_git(&self.repo, args);
+    }
+}
+
+fn lineage() -> Lineage {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    setup_git(&root, &["init", "-q", "-b", "main", "repo"]);
+    let mut l = Lineage {
+        _tmp: tmp,
+        repo: root.join("repo"),
+        m2: String::new(),
+        m3: String::new(),
+    };
+    // No background repacking after the setup's commits: a test compares
+    // the git folder before and after.
+    l.git(&["config", "gc.auto", "0"]);
+    l.git(&["config", "maintenance.auto", "false"]);
+    l.commit("m1", "main.txt");
+    l.git(&["branch", "feat/old"]);
+    l.m2 = l.commit("m2", "main.txt");
+    l.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    l.git(&["checkout", "-q", "-b", "feat/a"]);
+    l.commit("a1", "a.txt");
+    l.commit("a2", "a.txt");
+    l.git(&["update-ref", "refs/remotes/origin/feat/a", "HEAD"]);
+    l.git(&["checkout", "-q", "-b", "feat/b"]);
+    l.commit("b1", "b.txt");
+
+    l.git(&["checkout", "-q", "-b", "feat/synced", &l.m2]);
+    l.commit("s1", "s.txt");
+    l.git(&["checkout", "-q", "main"]);
+    l.m3 = l.commit("m3", "main.txt");
+    l.git(&["checkout", "-q", "feat/synced"]);
+    l.git(&["merge", "-q", "--no-ff", "-m", "merge main", "main"]);
+    l.commit("s2", "s.txt");
+
+    for name in ["feat/merged", "feat/squashed", "feat/later"] {
+        l.git(&["checkout", "-q", "-b", name, "main"]);
+        l.commit(&format!("{name} 1"), &format!("{}.txt", &name[5..]));
+        l.commit(&format!("{name} 2"), &format!("{}.txt", &name[5..]));
+    }
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "merge feat/merged",
+        "feat/merged",
+    ]);
+    for name in ["feat/squashed", "feat/later"] {
+        l.git(&["merge", "-q", "--squash", name]);
+        l.git(&["commit", "-q", "-m", &format!("squash {name}")]);
+    }
+    // `main` changes the lines `feat/later` added: merging it again now
+    // conflicts, so the squash check misses it.
+    write(&l.repo.join("later.txt"), "rewritten\n");
+    l.git(&["commit", "-q", "-am", "rewrite later.txt"]);
+    l.git(&["branch", "feat/even"]);
+
+    l.git(&["checkout", "-q", "--orphan", "pages"]);
+    l.git(&["rm", "-rfq", "."]);
+    l.commit("p1", "index.html");
+    l.git(&["checkout", "-q", "main"]);
+    l
+}
+
+#[test]
+fn finds_the_base_a_branch_split_off_from() {
+    let l = lineage();
+    let base = |rev: &str| branch_base(&l.repo, rev, None).unwrap();
+
+    // From `main`; its own remote copy, nearer, is never its base.
+    let a = base("refs/heads/feat/a").unwrap();
+    assert_eq!(a.base, "refs/heads/main");
+    assert_eq!(a.fork, l.m2);
+    assert!(!a.synced);
+    assert_eq!(a.only, [l.id("feat/a"), l.id("feat/a~1")]);
+    assert!(!a.more);
+    // The remote copy finds the local branch's base too.
+    assert_eq!(
+        base("refs/remotes/origin/feat/a").unwrap().base,
+        "refs/heads/main"
+    );
+
+    // From a branch: the nearest one.
+    let b = base("refs/heads/feat/b").unwrap();
+    assert_eq!(b.base, "refs/heads/feat/a");
+    assert_eq!(b.fork, l.id("feat/a"));
+    assert_eq!(b.only, [l.id("feat/b")]);
+
+    // `main` merged in: the fork point moves up to that merge's base.
+    let synced = base("refs/heads/feat/synced").unwrap();
+    assert_eq!(synced.base, "refs/heads/main");
+    assert_eq!(synced.fork, l.m3);
+    assert!(synced.synced);
+    assert_eq!(synced.only.len(), 3, "s2, the merge, s1");
+
+    // A commit id works like its branch.
+    assert_eq!(base(&l.id("feat/b")).unwrap().base, "refs/heads/feat/a");
+}
+
+#[test]
+fn no_base_for_a_trunk_a_merged_branch_or_another_history() {
+    let l = lineage();
+    let base = |rev: &str| branch_base(&l.repo, rev, None).unwrap();
+    assert_eq!(base("refs/heads/main"), None);
+    assert_eq!(base("refs/remotes/origin/main"), None);
+    assert_eq!(base("refs/heads/feat/even"), None);
+    assert_eq!(base("refs/heads/feat/old"), None);
+    assert_eq!(base("refs/heads/feat/merged"), None);
+    assert_eq!(base("refs/heads/pages"), None);
+}
+
+#[test]
+fn a_base_chosen_by_hand() {
+    let l = lineage();
+    let b = branch_base(&l.repo, "refs/heads/feat/b", Some("refs/heads/main"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(b.base, "refs/heads/main");
+    assert_eq!(b.fork, l.m2);
+    assert_eq!(b.only.len(), 3, "b1, a2, a1");
+    // Even for a trunk, and back to nothing when no commit is shared.
+    let main = branch_base(&l.repo, "refs/heads/main", Some("refs/heads/feat/a")).unwrap();
+    assert_eq!(main.unwrap().fork, l.m2);
+    assert_eq!(
+        branch_base(&l.repo, "refs/heads/main", Some("refs/heads/pages")).unwrap(),
+        None
+    );
+    // Only a branch, and never an option.
+    for wrong in ["HEAD", "refs/tags/v1", "-x", "refs/heads/nope"] {
+        assert!(
+            branch_base(&l.repo, "refs/heads/feat/b", Some(wrong)).is_err(),
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
+fn cuts_the_commits_only_on_the_branch() {
+    let l = lineage();
+    // `MAX_ONLY` + 2 commits on top of `main`, in one `fast-import`.
+    let mut stream = String::new();
+    for i in 0..lineage::MAX_ONLY + 2 {
+        stream.push_str(&format!(
+            "commit refs/heads/feat/long\ncommitter T <t@example.com> {i} +0000\ndata 0\n"
+        ));
+        if i == 0 {
+            stream.push_str(&format!("from {}\n", l.id("main")));
+        }
+        stream.push('\n');
+    }
+    let mut child = plain_git(&l.repo)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), stream.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+
+    let long = branch_base(&l.repo, "refs/heads/feat/long", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(long.base, "refs/heads/main");
+    assert_eq!(long.only.len(), lineage::MAX_ONLY);
+    assert!(long.more);
+    assert_eq!(long.only[0], l.id("feat/long"));
+}
+
+#[test]
+fn finds_merged_and_squash_merged_branches() {
+    let l = lineage();
+    let merged = merged_branches(&l.repo).unwrap();
+    let found: Vec<(&str, &str, bool)> = merged
+        .iter()
+        .map(|m| (m.refname.as_str(), m.into.as_str(), m.squashed))
+        .collect();
+    // Not listed: trunks, branches with commits of their own (`feat/a`,
+    // `feat/b`, `feat/synced`, `origin/feat/a`, `pages`), `feat/even` at
+    // `main`'s tip, and `feat/later`, whose lines `main` changed again.
+    assert_eq!(
+        found,
+        [
+            ("refs/heads/feat/merged", "refs/heads/main", false),
+            ("refs/heads/feat/old", "refs/heads/main", false),
+            ("refs/heads/feat/squashed", "refs/heads/main", true),
+        ]
+    );
+}
+
+/// `origin/main` ahead of `main` (merged on GitHub, not pulled yet): the
+/// squash check merges into `origin/main`.
+#[test]
+fn a_squash_merge_not_pulled_yet() {
+    let l = lineage();
+    l.git(&["checkout", "-q", "-b", "feat/new", "main"]);
+    l.commit("n1", "n.txt");
+    l.git(&["checkout", "-q", "-b", "github", "main"]);
+    l.git(&["merge", "-q", "--squash", "feat/new"]);
+    l.git(&["commit", "-q", "-m", "squash feat/new"]);
+    l.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["branch", "-q", "-D", "github"]);
+    let merged = merged_branches(&l.repo).unwrap();
+    let new = merged
+        .iter()
+        .find(|m| m.refname == "refs/heads/feat/new")
+        .unwrap();
+    assert_eq!(new.into, "refs/remotes/origin/main");
+    assert!(new.squashed);
+    // Still found against `main` for a branch `main` squashed.
+    let squashed = merged
+        .iter()
+        .find(|m| m.refname == "refs/heads/feat/squashed")
+        .unwrap();
+    assert!(squashed.squashed);
+}
+
+/// `main` merged in through another branch, not directly: still "last
+/// synced with", not "branched from" (Codex review of PR #53).
+#[test]
+fn synced_through_another_branch() {
+    let l = lineage();
+    l.git(&["checkout", "-q", "-b", "feat/t", &l.m2]);
+    l.commit("t1", "t.txt");
+    l.git(&["checkout", "-q", "-b", "integration", "main"]);
+    l.commit("i1", "i.txt");
+    l.git(&["checkout", "-q", "feat/t"]);
+    l.git(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "merge integration",
+        "integration",
+    ]);
+    let base = || {
+        branch_base(&l.repo, "refs/heads/feat/t", None)
+            .unwrap()
+            .unwrap()
+    };
+    // The nearest base is the integration branch, merged in.
+    let t = base();
+    assert_eq!(t.base, "refs/heads/integration");
+    assert!(t.synced);
+    // Once it's deleted, `main`: it came in through that merge too.
+    l.git(&["branch", "-q", "-D", "integration"]);
+    let t = base();
+    assert_eq!(t.base, "refs/heads/main");
+    assert_eq!(t.fork, l.id("main"));
+    assert!(t.synced);
+}
+
+/// A history of its own that merged `main` in: synced, though its own line
+/// never meets `main` (Codex review of PR #53, round 2).
+#[test]
+fn synced_into_a_history_of_its_own() {
+    let l = lineage();
+    l.git(&["checkout", "-q", "--orphan", "feat/own"]);
+    l.git(&["rm", "-rfq", "."]);
+    l.commit("o1", "own.txt");
+    l.git(&[
+        "merge",
+        "-q",
+        "--allow-unrelated-histories",
+        "-m",
+        "merge main",
+        "main",
+    ]);
+    let own = branch_base(&l.repo, "refs/heads/feat/own", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(own.base, "refs/heads/main");
+    assert_eq!(own.fork, l.id("main"));
+    assert!(own.synced);
+}
+
+/// The squash check sees what a branch changed inside a merge, not only in
+/// its own commits (Codex review of PR #53).
+#[test]
+fn a_change_made_in_a_merge_counts() {
+    let l = lineage();
+    for name in ["feat/clean", "feat/edited", "feat/kept"] {
+        l.git(&["checkout", "-q", "-b", name, "main"]);
+        l.commit(&format!("{name} 1"), &format!("{}.txt", &name[5..]));
+    }
+    l.git(&["checkout", "-q", "main"]);
+    l.commit("m4", "main.txt");
+    // `feat/kept` merges `main` keeping its own `main.txt` (as when a
+    // conflict is resolved its way): squashing it would undo m4.
+    l.git(&["checkout", "-q", "feat/kept"]);
+    l.git(&[
+        "merge",
+        "-q",
+        "-s",
+        "ours",
+        "-m",
+        "merge main, keep ours",
+        "main",
+    ]);
+    // Both merge `main` in; `feat/edited` also adds a file in that merge.
+    l.git(&["checkout", "-q", "feat/clean"]);
+    l.git(&["merge", "-q", "--no-ff", "-m", "merge main", "main"]);
+    l.git(&["checkout", "-q", "feat/edited"]);
+    l.git(&["merge", "-q", "--no-ff", "--no-commit", "main"]);
+    write(&l.repo.join("in-merge.txt"), "only in the merge\n");
+    l.git(&["add", "-A"]);
+    l.git(&["commit", "-q", "-m", "merge main, and more"]);
+    // `main` takes `feat/clean` whole, and only the commit of `feat/edited`.
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["merge", "-q", "--squash", "feat/clean"]);
+    l.git(&["commit", "-q", "-m", "squash feat/clean"]);
+    l.git(&["cherry-pick", &l.id("feat/edited^1")]);
+    l.git(&["cherry-pick", &l.id("feat/kept^1")]);
+    let merged = merged_branches(&l.repo).unwrap();
+    let names: Vec<&str> = merged.iter().map(|m| m.refname.as_str()).collect();
+    assert!(names.contains(&"refs/heads/feat/clean"), "{names:?}");
+    assert!(!names.contains(&"refs/heads/feat/edited"), "{names:?}");
+    assert!(!names.contains(&"refs/heads/feat/kept"), "{names:?}");
+}
+
+/// A file made executable is a change the trunk must have too (Codex
+/// review of PR #53): same content, another mode.
+#[test]
+fn a_mode_change_counts() {
+    let l = lineage();
+    l.git(&["checkout", "-q", "-b", "feat/exec", "main"]);
+    l.git(&["update-index", "--chmod=+x", "main.txt"]);
+    l.git(&["commit", "-q", "-m", "make main.txt executable"]);
+    let merged = merged_branches(&l.repo).unwrap();
+    assert!(
+        !merged.iter().any(|m| m.refname == "refs/heads/feat/exec"),
+        "{merged:?}"
+    );
+}
+
+/// Submodule pointers to commits only the submodule has: compared as
+/// pointers, and they don't stop the other branches' check (Codex review
+/// of PR #53).
+#[test]
+fn submodule_pointers() {
+    let l = lineage();
+    let pointer = |n: char| format!("160000,{},lib", n.to_string().repeat(40));
+    for (name, n) in [("feat/sub", '1'), ("feat/other-sub", '2')] {
+        l.git(&["checkout", "-q", "-b", name, "main"]);
+        l.git(&["update-index", "--add", "--cacheinfo", &pointer(n)]);
+        l.git(&["commit", "-q", "-m", name]);
+    }
+    // `main` takes `feat/sub`'s pointer, as a squash merge would.
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["update-index", "--add", "--cacheinfo", &pointer('1')]);
+    l.git(&["commit", "-q", "-m", "squash feat/sub"]);
+    let merged = merged_branches(&l.repo).unwrap();
+    let found: Vec<(&str, bool)> = merged
+        .iter()
+        .map(|m| (m.refname.as_str(), m.squashed))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            // Behind `main` now, no longer at its tip.
+            ("refs/heads/feat/even", false),
+            ("refs/heads/feat/merged", false),
+            ("refs/heads/feat/old", false),
+            ("refs/heads/feat/squashed", true),
+            ("refs/heads/feat/sub", true),
+        ]
+    );
+}
+
+#[test]
+fn no_trunk_nothing_merged() {
+    let l = lineage();
+    l.git(&["branch", "-q", "-m", "main", "trunk"]);
+    l.git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    assert_eq!(merged_branches(&l.repo).unwrap(), []);
+}
+
+/// The squash check's merges write their trees aside: the repository's
+/// git folder stays exactly as it was.
+#[test]
+fn the_squash_check_writes_nothing_to_the_repository() {
+    let l = lineage();
+    let git_dir = l.repo.join(".git");
+    let before = tree_state(&git_dir);
+    let merged = merged_branches(&l.repo).unwrap();
+    assert!(merged.iter().any(|m| m.squashed));
+    let after = tree_state(&git_dir);
+    let changed: Vec<&PathBuf> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .collect();
+    assert!(changed.is_empty(), "{changed:?}");
+}
+
+/// How long the base and the merged branches take with many branches: 300
+/// commits on `main`, 400 branches (200 local, 200 remote copies) of 2
+/// commits each, half of them squash-merged. Run with `cargo test --lib
+/// times_lineage -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn times_lineage_with_many_branches() {
+    let l = lineage();
+    let branches = 200;
+    let mut stream = String::new();
+    let file = |path: &str, content: &str| {
+        format!(
+            "M 100644 inline {path}\ndata {}\n{content}\n",
+            content.len()
+        )
+    };
+    let commit = |r: &str, time: usize, from: Option<String>, change: String| {
+        let from = from.map(|f| format!("from {f}\n")).unwrap_or_default();
+        format!("commit {r}\ncommitter T <t@example.com> {time} +0000\ndata 0\n{from}{change}\n")
+    };
+    // Dates after the sample's commits: git's walks expect a commit to be
+    // newer than its parents.
+    let mut time = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as usize
+        + 60;
+    for i in 0..300 {
+        let from = (i == 0).then(|| l.id("main"));
+        stream.push_str(&commit(
+            "refs/heads/main",
+            time,
+            from,
+            file("main.txt", &format!("m{i}")),
+        ));
+        stream.push_str(&format!("reset refs/tags/m{i}\nfrom refs/heads/main\n\n"));
+        time += 1;
+    }
+    for b in 0..branches {
+        let r = format!("refs/heads/feat/b{b}");
+        let path = format!("f{b}.txt");
+        stream.push_str(&commit(
+            &r,
+            time,
+            Some(format!("refs/tags/m{}", b % 300)),
+            file(&path, "one"),
+        ));
+        stream.push_str(&commit(&r, time + 1, None, file(&path, "one\ntwo")));
+        stream.push_str(&format!(
+            "reset refs/remotes/origin/feat/b{b}\nfrom {r}\n\n"
+        ));
+        time += 2;
+    }
+    for b in (0..branches).step_by(2) {
+        let path = format!("f{b}.txt");
+        stream.push_str(&commit(
+            "refs/heads/main",
+            time,
+            None,
+            file(&path, "one\ntwo"),
+        ));
+        time += 1;
+    }
+    let mut child = plain_git(&l.repo)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), stream.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let tags = setup_git(
+        &l.repo,
+        &["for-each-ref", "--format=delete %(refname)", "refs/tags"],
+    );
+    let mut child = plain_git(&l.repo)
+        .args(["update-ref", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(
+        child.stdin.as_mut().unwrap(),
+        format!("{tags}\n").as_bytes(),
+    )
+    .unwrap();
+    assert!(child.wait().unwrap().success());
+
+    let start = Instant::now();
+    let merged = merged_branches(&l.repo).unwrap();
+    println!(
+        "merged branches: {} ms, {} found",
+        start.elapsed().as_millis(),
+        merged.len()
+    );
+    // The local and the remote copy of each even branch, and the sample's.
+    assert_eq!(merged.iter().filter(|m| m.squashed).count(), branches + 1);
+    let start = Instant::now();
+    let base = branch_base(&l.repo, "refs/heads/feat/b199", None)
+        .unwrap()
+        .unwrap();
+    println!(
+        "branch base: {} ms ({})",
+        start.elapsed().as_millis(),
+        base.base
+    );
+}

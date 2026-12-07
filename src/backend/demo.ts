@@ -1,6 +1,7 @@
 import type {
   Backend,
   Branch,
+  BranchBase,
   ChangeKind,
   ChangedFile,
   Commit,
@@ -10,6 +11,7 @@ import type {
   FolderEntry,
   FolderId,
   FolderListing,
+  MergedBranch,
   PickedRepo,
   RepoId,
   Side,
@@ -334,16 +336,32 @@ function historyNumber(rev: string): number {
 function historyOf(rev: string): Commit[] {
   const older = (n: number) => HISTORY.slice(0, n).reverse();
   const snapshot = snapshotOf({ kind: "rev", rev });
+  if (isNotes(rev)) return older(NOTES_COMMIT);
   if (snapshot === MAIN) return [COMMITS.base, ...older(DEMO_HISTORY_LENGTH)];
   if (snapshot === AGENT_COMMIT) return [COMMITS.agent, COMMITS.base, ...older(DEMO_HISTORY_LENGTH)];
   return older(historyNumber(rev));
 }
+
+/**
+ * Branch `docs/notes`: a generated commit `main` already holds, so it shows
+ * as merged (T191).
+ */
+const NOTES_COMMIT = DEMO_HISTORY_LENGTH - 10;
+
+const isNotes = (rev: string) => rev === "docs/notes" || rev === "refs/heads/docs/notes";
 
 const BRANCHES: Branch[] = [
   {
     name: "agent/fix-login",
     refname: "refs/heads/agent/fix-login",
     commit: COMMITS.agent.id,
+    remote: false,
+    current: false,
+  },
+  {
+    name: "docs/notes",
+    refname: "refs/heads/docs/notes",
+    commit: historyId(NOTES_COMMIT),
     remote: false,
     current: false,
   },
@@ -355,6 +373,67 @@ const BRANCHES: Branch[] = [
     current: true,
   },
 ];
+
+/** Branch names other branches are merged into, as in the desktop app. */
+const TRUNKS = ["main", "master"];
+
+/** `main` or `master`, local or of a remote (`origin/main`). */
+const isTrunk = (b: Branch) => TRUNKS.includes(b.remote ? b.name.slice(b.name.indexOf("/") + 1) : b.name);
+
+/** Where `rev` split off from the branch `base` (full ref), like the desktop app's `branch_base`. */
+function forkFrom(rev: string, base: string): BranchBase | null {
+  const mine = historyOf(rev);
+  const theirs = new Set(historyOf(base).map((c) => c.id));
+  const fork = mine.find((c) => theirs.has(c.id));
+  if (!fork) return null;
+  const only = mine.filter((c) => !theirs.has(c.id));
+  return {
+    base,
+    fork: fork.id,
+    synced: only.some((c) => c.parents.slice(1).includes(fork.id)),
+    only: only.slice(0, 10_000).map((c) => c.id),
+    more: only.length > 10_000,
+  };
+}
+
+/** The demo's `branchBase`: the same rules as the desktop app, on its few branches. */
+function demoBranchBase(rev: string, base?: string): BranchBase | null {
+  if (base !== undefined) {
+    if (!BRANCHES.some((b) => b.refname === base)) throw new Error(`not a branch: ${base}`);
+    return forkFrom(rev, base);
+  }
+  const own = BRANCHES.find((b) => b.refname === rev);
+  if (own && isTrunk(own)) return null;
+  const mine = historyOf(rev);
+  const others = BRANCHES.filter((b) => b !== own);
+  const behind = (b: Branch) => {
+    const theirs = new Set(historyOf(b.refname).map((c) => c.id));
+    return mine.filter((c) => !theirs.has(c.id)).length;
+  };
+  if (others.some((b) => isTrunk(b) && behind(b) === 0)) return null;
+  const nearest = others
+    .filter((b) => behind(b) > 0)
+    .sort(
+      (x, y) =>
+        behind(x) - behind(y) ||
+        Number(isTrunk(y)) - Number(isTrunk(x)) ||
+        Number(x.remote) - Number(y.remote) ||
+        x.refname.localeCompare(y.refname),
+    )[0];
+  return nearest ? forkFrom(rev, nearest.refname) : null;
+}
+
+/** The demo's `mergedBranches`: by ancestry only (the demo has no squash merge). */
+function demoMergedBranches(): MergedBranch[] {
+  const trunks = BRANCHES.filter(isTrunk);
+  const merged: MergedBranch[] = [];
+  for (const b of BRANCHES.filter((x) => !isTrunk(x))) {
+    if (trunks.some((t) => t.commit === b.commit)) continue;
+    const into = trunks.find((t) => historyOf(t.refname).some((c) => c.id === b.commit));
+    if (into) merged.push({ refname: b.refname, into: into.refname, squashed: false });
+  }
+  return merged;
+}
 
 /** Shortest commit id prefix accepted, like git's default abbreviation. */
 const MIN_ID_PREFIX = 4;
@@ -396,6 +475,7 @@ function snapshotOf(side: Side): Snapshot {
   const isBranch = (name: string) => rev === name || rev === `refs/heads/${name}`;
   if (isBranch("main") || isCommit(COMMITS.base.id)) return MAIN;
   if (isBranch("agent/fix-login") || isCommit(COMMITS.agent.id)) return AGENT_COMMIT;
+  if (isNotes(rev)) return historySnapshot(NOTES_COMMIT);
   const n = historyNumber(rev);
   if (n > 0) return historySnapshot(n);
   throw new Error(`unknown revision: ${rev}`);
@@ -553,6 +633,14 @@ export function createDemoBackend(): Backend {
       if (skip > MAX_COMMIT_SKIP) throw new Error(`skip ${skip} is over ${MAX_COMMIT_SKIP}`);
       const limit = Math.min(1000, Math.max(1, page?.limit ?? 100));
       return historyOf(rev).slice(skip, skip + limit);
+    },
+    branchBase: async (repo, rev, base) => {
+      pickedPath(repo);
+      return demoBranchBase(rev, base);
+    },
+    mergedBranches: async (repo) => {
+      pickedPath(repo);
+      return demoMergedBranches();
     },
     listWorktrees: async (repo) => {
       const opened = pickedPath(repo);
