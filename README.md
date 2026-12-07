@@ -203,8 +203,9 @@ none.
 
 The Files tree shows `+added −removed` next to each changed file (T181). The page asks for
 them after the list is shown, 25 files at a time, for the first 300 files of the list
-(`src/lineCounts.ts`), so the list never waits. Each file costs about 7 git calls: the
-preview's reads (size, content, and a hash check of the content against its object id, per
+(`src/lineCounts.ts`), so the list never waits; a Refresh shows the last numbers until the
+new ones arrive, and a spinner by the Files heading shows that counting is running. Each
+file costs about 7 git calls: the preview's reads (size, content, and a hash check of the content against its object id, per
 side) and `git diff --no-index --numstat` on two private copies of the content. A file that
 is binary, too large (over 5 MiB) or unreadable has no counts.
 

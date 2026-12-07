@@ -15,27 +15,62 @@ export type CountsById = ReadonlyMap<FileId, LineCounts | null>;
 
 const NO_COUNTS: CountsById = new Map();
 
+/** The counts of one comparison, as far as they have arrived. */
+interface Found {
+  comparison: ComparisonId;
+  /** What was compared (repository, sides, Ignored): a Refresh compares the same again. */
+  sides: string;
+  counts: CountsById;
+  /** No more answers will come. */
+  done: boolean;
+}
+
+/**
+ * What shows for a new comparison until its own answers arrive: the last
+ * counts of the same sides, so a Refresh doesn't empty the rows. Only for
+ * files that will be counted again (`ids`), so no old number stays for good.
+ */
+export function keptCounts(
+  last: { sides: string; counts: CountsById } | null,
+  sides: string,
+  ids: readonly FileId[],
+): CountsById {
+  if (last === null || last.sides !== sides) return NO_COUNTS;
+  return new Map(
+    ids.flatMap((id) => {
+      const counts = last.counts.get(id);
+      return counts === undefined ? [] : [[id, counts] as const];
+    }),
+  );
+}
+
 /**
  * Counts for the files of `comparison`, asked in the background after the
  * list is shown, `LINE_COUNT_BATCH` files at a time in the list's order, so
- * the list never waits for them. The map grows as each answer arrives; a
- * failed call leaves the rest without counts (they are an extra, never an
- * error). Empty for another comparison than the one being counted.
+ * the list never waits for them. Each answer replaces what `keptCounts` kept
+ * from the last comparison of the same `sides`. A failed call leaves the rest
+ * without counts (they are an extra, never an error). `counting` is true
+ * while answers are still to come.
  */
 export function useLineCounts(
   backend: Backend,
   comparison: ComparisonId | null,
+  sides: string,
   files: readonly ChangedFile[],
-): CountsById {
-  const [found, setFound] = useState<{ comparison: ComparisonId; counts: CountsById } | null>(
-    null,
-  );
+): { counts: CountsById; counting: boolean } {
+  const [found, setFound] = useState<Found | null>(null);
   useEffect(() => {
     if (comparison === null) return;
     let stale = false;
     const ids = files.slice(0, LINE_COUNT_LIMIT).map((f) => f.id);
-    let counts: CountsById = new Map();
-    setFound({ comparison, counts });
+    /** This comparison's own answers, without the kept ones. */
+    const fresh = new Map<FileId, LineCounts | null>();
+    setFound((last) => ({
+      comparison,
+      sides,
+      counts: keptCounts(last, sides, ids),
+      done: ids.length === 0,
+    }));
     (async () => {
       for (let i = 0; i < ids.length && !stale; i += LINE_COUNT_BATCH) {
         const batch = ids.slice(i, i + LINE_COUNT_BATCH);
@@ -43,20 +78,30 @@ export function useLineCounts(
         try {
           answer = await backend.lineCounts(comparison, batch);
         } catch {
+          // Drop the kept numbers too: they would never be updated.
+          if (!stale) setFound({ comparison, sides, counts: new Map(fresh), done: true });
           return;
         }
         if (stale) return;
-        const next = new Map(counts);
-        batch.forEach((id, k) => next.set(id, answer[k] ?? null));
-        counts = next;
-        setFound({ comparison, counts });
+        batch.forEach((id, k) => fresh.set(id, answer[k] ?? null));
+        const done = i + LINE_COUNT_BATCH >= ids.length;
+        setFound((last) => ({
+          comparison,
+          sides,
+          counts: new Map([...(last?.counts ?? NO_COUNTS), ...fresh]),
+          done,
+        }));
       }
     })();
     return () => {
       stale = true;
     };
-  }, [backend, comparison, files]);
-  return found !== null && found.comparison === comparison ? found.counts : NO_COUNTS;
+  }, [backend, comparison, sides, files]);
+  return {
+    counts: found !== null && found.sides === sides ? found.counts : NO_COUNTS,
+    counting:
+      comparison !== null && files.length > 0 && !(found?.comparison === comparison && found.done),
+  };
 }
 
 /** What a row says to screen readers and in its tooltip: "3 lines added, 1 removed". */
