@@ -31,6 +31,7 @@ import {
   visibleText,
 } from "./compare";
 import { styleNonce } from "./cspNonce";
+import { lineFirstDiff } from "./lineDiff";
 import { readFocus, readTop, restoreAnchor, type ViewAnchor } from "./scrollAnchor";
 import {
   diffLanguages,
@@ -185,13 +186,12 @@ function wrapExtension(wrap: boolean): Extension {
 }
 
 /**
- * Limits of the detailed diff, after which CodeMirror falls back to a rougher
- * but fast one. `scanLimit: 500` is CodeMirror's own default, which a custom
- * `diffConfig` replaces: without it, two very different large single-line
- * files (still under the 5 MiB preview limit) take seconds and freeze the
- * window.
+ * Lines first, then characters inside each changed group (see `lineDiff.ts`).
+ * CodeMirror's own character diff fell back to one rough block for a file with
+ * many separate changes; its limits still guard each group, so two very
+ * different large single-line files don't freeze the window.
  */
-const DIFF_CONFIG = { scanLimit: 500, timeout: 2000 };
+const DIFF_CONFIG = { override: lineFirstDiff };
 
 interface Props {
   file: ChangedFile;
