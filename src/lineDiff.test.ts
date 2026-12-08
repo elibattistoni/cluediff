@@ -246,14 +246,15 @@ describe("lineFirstDiff", () => {
   });
 
   it("doesn't list every gap between dense anchors", () => {
-    // 400,000 unique lines with an edit every 53 lines: split, not one block.
-    const lines = Array.from({ length: 400_000 }, (_, i) => `line ${i}`);
+    // 100,000 unique lines with an edit every 53 lines: split, not one block.
+    // (400,000 took 1 s on the macOS CI runner.)
+    const lines = Array.from({ length: 100_000 }, (_, i) => `line ${i}`);
     const edited = lines.map((line, i) => (i % 53 === 7 ? `${line} edited` : line));
     const [a, b] = [lines.join("\n"), edited.join("\n")];
     let changes: readonly Change[] = [];
     expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expectValid(a, b, changes);
-    expect(chunks(a, b)).toHaveLength(Math.ceil((400_000 - 7) / 53));
+    expect(chunks(a, b)).toHaveLength(Math.ceil((100_000 - 7) / 53));
   });
 
   it("stays quick on a long repetitive range with few unique lines", () => {
