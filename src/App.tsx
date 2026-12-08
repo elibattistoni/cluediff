@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { createBackend } from "./backend";
+import { DEMO_START_FILE } from "./backend/demo";
 import type {
   ChangedFile,
   ChangedFiles,
@@ -32,6 +33,7 @@ import {
   visibleText,
 } from "./compare";
 import type { Asker } from "./AskWhy";
+import { DemoWelcome, PhoneNote } from "./DemoIntro";
 import { DiffView, FileView } from "./DiffView";
 import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
@@ -615,6 +617,7 @@ function App() {
         )}
         {backend.kind === "demo" && <span className="demo-badge">demo data</span>}
       </Toolbar>
+      {backend.kind === "demo" && <PhoneNote />}
 
       {pickError && <p className="error">Couldn't open the folder picker: {pickError}</p>}
       {repo && watchProblem !== null && (
@@ -626,7 +629,9 @@ function App() {
         <p className="error">Couldn't read the repository: {repoInfo.error}</p>
       )}
 
-      {!repo ? (
+      {!repo && backend.kind === "demo" ? (
+        <DemoWelcome onOpen={() => void openRepo().then(() => setChosenFile(DEMO_START_FILE))} />
+      ) : !repo ? (
         <div className="empty">
           <h1 className="empty-title">Compare two versions of a repository</h1>
           <p>Open a git repository to see two of its versions side by side.</p>

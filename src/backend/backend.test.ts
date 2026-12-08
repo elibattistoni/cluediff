@@ -5,6 +5,7 @@ import {
   DEMO_ANSWER_MS,
   DEMO_HISTORY_LENGTH,
   DEMO_REPO_ID,
+  DEMO_START_FILE,
 } from "./demo";
 import {
   type ComparisonId,
@@ -385,8 +386,15 @@ describe("demo backend", () => {
     expect(worktrees.find((w) => w.opened)?.path).toBe(AGENT_WORKTREE);
   });
 
+  it("starts the story on a file the agent changed", async () => {
+    const picked = await backend.pickRepo();
+    const agent: Side = { kind: "worktree", path: AGENT_WORKTREE };
+    const { files } = await backend.changedFiles(picked!.id, main, agent);
+    expect(files.map((f) => f.id)).toContain(DEMO_START_FILE);
+  });
+
   it("rejects repository ids it never issued, and paths", async () => {
-    for (const forged of ["repo-9", "", "/demo/cluediff", "toString"] as RepoId[]) {
+    for (const forged of ["repo-9", "", "/demo/notes-app", "toString"] as RepoId[]) {
       await expect(backend.listBranches(forged)).rejects.toThrow(/unknown repository/);
       await expect(backend.listWorktrees(forged)).rejects.toThrow(/unknown repository/);
       await expect(backend.listCommits(forged, "main")).rejects.toThrow(/unknown repository/);

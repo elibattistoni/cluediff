@@ -18,8 +18,10 @@ export function selectBackendKind(
   return inTauri ? "tauri" : "demo";
 }
 
-export function createBackend(
-  kind: BackendKind = selectBackendKind(import.meta.env.VITE_BACKEND, isTauri()),
-): Backend {
-  return kind === "tauri" ? createTauriBackend() : createDemoBackend();
+export function createBackend(kind?: BackendKind): Backend {
+  // Known at build time: the online demo's build (`npm run demo:build`)
+  // leaves the Tauri adapter out of its files.
+  if (import.meta.env.VITE_BACKEND === "demo") return createDemoBackend();
+  const chosen = kind ?? selectBackendKind(import.meta.env.VITE_BACKEND, isTauri());
+  return chosen === "tauri" ? createTauriBackend() : createDemoBackend();
 }
