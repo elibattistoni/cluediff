@@ -157,6 +157,13 @@
   display: flex;
   flex: 1;
   min-height: 0;
+  /*
+   * No wider than the window (T267). A flex item is at least as wide as its
+   * content by default: a long line, Wrap lines off, made the diff wider
+   * than the window, pushed B off-screen and put the divider's 50% on that
+   * width. Long lines scroll inside their side instead.
+   */
+  min-width: 0;
 }
 
 /*
