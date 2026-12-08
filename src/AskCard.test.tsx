@@ -88,6 +88,10 @@ describe("AskCard", () => {
     const markup = card({ kind: "answer", answer: { text: "Because.", cutShort: false }, example: true });
     expect(markup).toContain('aria-label="Ask why, an example: lines 12–18 of B"');
     expect(markup).toContain('<span class="ask-card-example">Example</span>');
+    // The answer describes the card, so it is read when the card opens with it.
+    const described = /aria-describedby="([^"]+)"/.exec(markup)?.[1];
+    expect(described).toBeDefined();
+    expect(markup).toContain(`<div class="ask-card-answer" id="${described}">`);
     expect(markup).toContain("An example written for this demo. In the app, your own Claude Code");
     expect(markup).not.toContain("Claude Code worked this out");
     expect(buttons(markup)).toEqual(["", "Ask again"]);

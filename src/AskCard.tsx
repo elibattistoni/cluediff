@@ -1,4 +1,11 @@
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+} from "react";
 import {
   AGENT_NAME,
   type AskPhase,
@@ -53,6 +60,8 @@ export function AskCard({
   const problem = cannotAsk(lines, question);
   const example = phase.kind === "answer" && phase.example === true;
   const focusedFor = useRef<number | undefined>(undefined);
+  /** The answer describes the card: read with its name when the card has the focus. */
+  const answerId = useId();
 
   // The focus follows the card: to the question while it can be edited (its
   // text selected, so typing replaces the suggested one), else to the card
@@ -84,6 +93,7 @@ export function AskCard({
       className="ask-card"
       role="dialog"
       aria-label={`Ask why${example ? ", an example" : ""}: ${linesLabel(lines)}`}
+      aria-describedby={phase.kind === "answer" ? answerId : undefined}
       tabIndex={-1}
       style={style}
     >
@@ -132,7 +142,7 @@ export function AskCard({
             {phase.kind === "asking" && <p className="ask-card-wait muted">Asking {AGENT_NAME}…</p>}
             {phase.kind === "answer" && (
               <>
-                <div className="ask-card-answer">
+                <div className="ask-card-answer" id={answerId}>
                   {answerBlocks(phase.answer.text).map((block, n) =>
                     // The index is the key: an answer's blocks never change.
                     block.kind === "code" ? (

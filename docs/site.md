@@ -83,16 +83,20 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   in the app the user's own Claude Code answers (`EXAMPLE_NOTE` in `src/ask.ts`). The card is
   the app's own, so its wording stays the same as the app's (T292).
   - **Where:** an example names its lines by their text, and the lines the other side must
-    have (`otherLines`: the change its answer describes), so its dot shows only on that
-    change, not with another branch as A.
+    have (`otherLines`: the file's change its answer describes), so its dot follows that
+    change of the file across branches, and doesn't show with a side A that lacks it. An
+    answer speaks only of its own file: the same file change can come with other files'
+    changes or without them.
   - **The dot** is a `<button>` in Ask why's own layer (`AskWhy.tsx`), drawn over an empty
     gutter that only keeps the room: CodeMirror marks its gutters `aria-hidden`, so a button
     inside one would be hidden from screen readers. Each click moves the focus into the
     card; closing a card a dot opened puts the focus back on the dot.
   - **The answers** are written like the app's: about 80 words, from the diff and the file
     alone. B is the agent's worktree, for which the app sends no commit message, so they
-    don't cite one. The first one was checked against `fetch`'s behaviour (a GET request
-    with a body throws before anything is sent).
+    don't cite one. The first one was checked against `fetch`'s behaviour (for a GET
+    request with a body, the promise rejects with a `TypeError` before anything is sent).
+    The card names the answer as its description (`aria-describedby`), so a screen reader
+    reads it when the card opens on it.
   - "Ask again" asks the demo backend, which answers that no agent runs in the demo. The
     welcome screen points at the dots. Tests check that every example sits on lines the
     agent changed (the diff never folds them away), with its `otherLines` on the other side.

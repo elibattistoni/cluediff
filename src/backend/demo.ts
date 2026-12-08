@@ -378,8 +378,8 @@ export const DEMO_ASK_EXAMPLES: readonly AskExample[] = [
     question: "Why was this changed?",
     answer:
       "Before, `login` gave `fetch` a `body` but no method, so the request was a GET, and a " +
-      "GET request can't have a body: every call threw a `TypeError` before anything was " +
-      "sent. Now it sends a `POST`, and the new `res.ok` check throws `login failed` when the " +
+      "GET request can't have a body: every call returned a promise that rejected with a " +
+      "`TypeError` before anything was sent. Now it sends a `POST`, and the new `res.ok` check throws `login failed` when the " +
       "server answers with an error status, so a refused login can't pass for a successful " +
       "one.\n\nWorth checking: every caller of `login` now has to handle that error.",
   },
@@ -402,10 +402,10 @@ export const DEMO_ASK_EXAMPLES: readonly AskExample[] = [
     otherLines: ['  "version": "0.1.0"'],
     question: "Why was this added?",
     answer:
-      "The diff doesn't say. The rest of the change is about the login, and A had no " +
-      "`license` field at all, so this line looks unrelated to the fix: perhaps a tool " +
-      "filled in a default. npm expects a licence name there, such as `MIT`, not `null`.\n\nAsk the " +
-      "agent, or remove the line before you merge.",
+      "The diff doesn't say. A had no `license` field at all, and here it arrives with a " +
+      "version bump to `0.2.0` and nothing in the file that needs it: perhaps a tool filled " +
+      "in a default. npm expects a licence name there, such as `MIT`, not `null`.\n\nAsk " +
+      "the agent, or remove the line before you merge.",
   },
 ];
 
