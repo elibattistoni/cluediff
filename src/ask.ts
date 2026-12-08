@@ -107,6 +107,12 @@ export interface AskExample {
   side: AskLines["side"];
   /** The lines' text, in order, without line ends. */
   lines: readonly string[];
+  /**
+   * Lines the other side must have too: the change the answer describes. The
+   * dot doesn't show on another comparison that has `lines` in a different
+   * change (another branch as A, say).
+   */
+  otherLines?: readonly string[];
   question: string;
   answer: string;
 }

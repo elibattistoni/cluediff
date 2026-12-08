@@ -78,15 +78,24 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   which the tests (`src/backend/backend.test.ts`) and `npm run dev:demo` rely on.
 - **Ask why examples:** three lines of the story carry a coloured dot (`DEMO_ASK_EXAMPLES` in
   `src/backend/demo.ts`): the fix in `src/login.ts`, the test's fake `fetch` in
-  `src/login.test.ts`, and an unexplained `"license": null` in `package.json`. The dot is a
-  button in a gutter of its own (`AskWhy.tsx`); it opens the Ask why card with a prepared
-  question and answer, labelled "Example", with a note that in the app the user's own Claude
-  Code answers (`EXAMPLE_NOTE` in `src/ask.ts`). The card is the app's own, so its wording
-  stays the same as the app's (T292). An example names its lines by their text, so its dot
-  shows only where the file shown has them (for example, not with A and B swapped). "Ask again"
-  asks the demo backend, which answers that no agent runs in the demo. The welcome screen
-  points at the dots. A test checks that every example is on lines the agent changed, where
-  the diff never folds them away.
+  `src/login.test.ts`, and an unexplained `"license": null` in `package.json`. The dot opens
+  the Ask why card with a prepared question and answer, labelled "Example", with a note that
+  in the app the user's own Claude Code answers (`EXAMPLE_NOTE` in `src/ask.ts`). The card is
+  the app's own, so its wording stays the same as the app's (T292).
+  - **Where:** an example names its lines by their text, and the lines the other side must
+    have (`otherLines`: the change its answer describes), so its dot shows only on that
+    change, not with another branch as A.
+  - **The dot** is a `<button>` in Ask why's own layer (`AskWhy.tsx`), drawn over an empty
+    gutter that only keeps the room: CodeMirror marks its gutters `aria-hidden`, so a button
+    inside one would be hidden from screen readers. Each click moves the focus into the
+    card; closing a card a dot opened puts the focus back on the dot.
+  - **The answers** are written like the app's: about 80 words, from the diff and the file
+    alone. B is the agent's worktree, for which the app sends no commit message, so they
+    don't cite one. The first one was checked against `fetch`'s behaviour (a GET request
+    with a body throws before anything is sent).
+  - "Ask again" asks the demo backend, which answers that no agent runs in the demo. The
+    welcome screen points at the dots. Tests check that every example sits on lines the
+    agent changed (the diff never folds them away), with its `otherLines` on the other side.
 - **Phones:** below 768 px a note covers the app ("Best on a computer"), with **Continue
   anyway**; there is no phone layout (decided 7 Dec 2026). It is a native `<dialog>` opened
   with `showModal()` only while the screen is that narrow, so the app behind it can't take

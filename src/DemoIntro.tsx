@@ -19,7 +19,7 @@ export function DemoWelcome({ onOpen }: { onOpen: () => void }) {
       </p>
       <p>
         Look for the coloured dots next to some lines: each opens an example of Ask why, where your
-        own Claude Code explains why those lines changed.
+        own Claude Code suggests, from the diff, the likely reason those lines changed.
       </p>
       <p>
         <Button variant="primary" className={START_CLASS} onClick={onOpen}>
