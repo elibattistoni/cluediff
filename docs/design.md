@@ -792,10 +792,20 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   3. All runs and searches share a budget (2 million steps plus 16 a line) and a 500 ms
      deadline; what is left past them is **one block**, as the old diff showed.
 
+  When a few lines moved past as many others (a statement and a `}` swapped), both readings
+  cost the same and Myers may keep the `}` unchanged; the longer side is kept instead, so
+  only the `}` shows as moved (Codex review round 3).
+
   Inside each changed group, CodeMirror's character diff marks the changed words with its
-  old limits (500, and 2 s shared by the file); groups over 100 KB on either side get no
-  changed words (its `halfMatch` can take seconds on that much similar text before it
-  checks its time).
+  old limits (500, and 2 s shared by the file). Its `halfMatch` runs before its time check
+  and takes time in proportion to the square of a group's length on similar, repetitive
+  text (12 ms at 10,000 characters, 41 ms at 20,000; two groups of 99,000 froze the window
+  for 1.8 s in round 3). So groups over 20,000 characters on either side, and groups past
+  a file budget (the sum of each group's longer side, squared, up to 20,000²), get no
+  changed words: at most about 50 ms in all.
+- **Word marks:** a chunk changed as a whole (one change over all its text, e.g. a rough or
+  too large block, or `a` → `b`) gets no word marks, only the line tint, as added-only and
+  deleted-only chunks already did (`changedWordRanges` in `src/compare.ts`).
 - **Blank lines:** CodeMirror's chunks start on the next line when a change starts at a
   line end on both sides, so a blank line added or deleted next to blank lines can lose a
   line on screen. Each added or deleted group of lines is checked the way CodeMirror makes
@@ -807,7 +817,7 @@ First slice; the look is deliberately plain until the later slices (drag, resize
 - **Measured in Node** (8 Dec 2026, median of 5), against the old diff: the README 14
   chunks in 3–6 ms (was 1 chunk); `Cargo.lock` 19 chunks in 1.5 ms and
   `package-lock.json` 16 in 2 ms (each was 1); 50,000 lines with 500 edits 500 chunks in
-  38 ms; two different 1 MB single lines 1 chunk in 0.1 ms (13 ms before); 120,000
+  31–38 ms; two different 1 MB single lines 1 chunk in 0.1 ms (13 ms before); 120,000
   repeated rows between different first and last lines 16 ms; two 5 MiB files of blank
   lines with different first lines 15 ms and 9 MiB of memory (327 MiB before the shared
   ends were left out).
