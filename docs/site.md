@@ -76,6 +76,30 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   `src/login.ts`, the fix (`DEMO_START_FILE`). The same fake data still covers every change
   kind, a binary file, a 30,000-line file, the ignored files and a 5,000-commit history,
   which the tests (`src/backend/backend.test.ts`) and `npm run dev:demo` rely on.
+- **Ask why examples:** three lines of the story carry a coloured dot (`DEMO_ASK_EXAMPLES` in
+  `src/backend/demo.ts`): the fix in `src/login.ts`, the test's fake `fetch` in
+  `src/login.test.ts`, and an unexplained `"license": null` in `package.json`. The dot opens
+  the Ask why card with a prepared question and answer, labelled "Example", with a note that
+  in the app the user's own Claude Code answers (`EXAMPLE_NOTE` in `src/ask.ts`). The card is
+  the app's own, so its wording stays the same as the app's (T292).
+  - **Where:** an example names its lines by their text, and the lines the other side must
+    have (`otherLines`: the file's change its answer describes), so its dot follows that
+    change of the file across branches, and doesn't show with a side A that lacks it. An
+    answer speaks only of its own file: the same file change can come with other files'
+    changes or without them.
+  - **The dot** is a `<button>` in Ask why's own layer (`AskWhy.tsx`), drawn over an empty
+    gutter that only keeps the room: CodeMirror marks its gutters `aria-hidden`, so a button
+    inside one would be hidden from screen readers. Each click moves the focus into the
+    card; closing a card a dot opened puts the focus back on the dot.
+  - **The answers** are written like the app's: about 80 words, from the diff and the file
+    alone. B is the agent's worktree, for which the app sends no commit message, so they
+    don't cite one. The first one was checked against `fetch`'s behaviour (for a GET
+    request with a body, the promise rejects with a `TypeError` before anything is sent).
+    The card names the answer as its description (`aria-describedby`), so a screen reader
+    reads it when the card opens on it.
+  - "Ask again" asks the demo backend, which answers that no agent runs in the demo. The
+    welcome screen points at the dots. Tests check that every example sits on lines the
+    agent changed (the diff never folds them away), with its `otherLines` on the other side.
 - **Phones:** below 768 px a note covers the app ("Best on a computer"), with **Continue
   anyway**; there is no phone layout (decided 7 Dec 2026). It is a native `<dialog>` opened
   with `showModal()` only while the screen is that narrow, so the app behind it can't take
@@ -89,6 +113,7 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
 - **Not indexed** until R1.0, like the page (see "Before launch").
 - **Checked** on 8 Dec 2026 in Chromium and WebKit (Playwright), at 1440 and 375 px: no
   console errors, no policy violations, no request outside the site. Not yet on a real phone.
+  The Ask why examples and the page's buttons were checked the same way, in both engines.
 
 ## Domain
 
@@ -175,12 +200,13 @@ side-by-side diff, like the app's comparison screen. Side A "without ClueDiff" (
 badge) is on the left, side B "with ClueDiff" (sky blue badge) on the right, and a 1 px line
 runs between them down the page. Top to bottom:
 
-1. **Navigation:** icon and name, GitHub, Licence (to the footer), Download (to the
-   download section).
+1. **Navigation:** icon and name, GitHub, Licence (to the footer), Try the demo (to
+   `/demo/`).
 2. **Diff headers:** badge A and badge B, like the app's.
 3. **Hero, a changed line.** Removed: "Agents write the code. You trust it." Added, the
    page's only `h1`: "…You read it." Only "trust" and "read" carry the stronger word tint.
-   Under B: the lead paragraph and the download button. Under A: filler, as in a real diff.
+   Under B: the lead paragraph, "Try the demo" (the main button) and the download button
+   (secondary). Under A: filler, as in a real diff.
 4. **Section bars** look like the app's "unchanged lines" bar: `@@ what changes @@`.
 5. **What changes:** three rows, each a removed line on the left and an added line on the
    right.
@@ -192,8 +218,8 @@ runs between them down the page. Top to bottom:
 8. **Coming next:** Ask why and Pull requests, also on the right side only. Pull requests
    says "Part of Pro, a one-time purchase." Line 33 is the demand test for Pro: "Pro is
    coming. Watch releases on GitHub to hear first.", linking to the repo's releases.
-9. **Download:** "Merge and hope." on the left; "Read, then merge." and the button on the
-   right.
+9. **Download:** "Merge and hope." on the left; "Read, then merge." and the same two buttons
+   on the right.
 10. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
     (Elisa's line).
 11. **Footer:** copyright, licence, source link.
@@ -250,6 +276,10 @@ When the app's screen changes, update the drawing in the same way: for example, 
   `role="link"` and `aria-disabled` (an `<a>` without `href` has no role of its own).
 
 ## Download button
+
+"Try the demo" is the main button wherever a download button is, and the download button is
+the secondary one (decided 7 Dec 2026, T220): until the signed build exists, the demo is
+what a visitor can use, and the download button shows that an app is coming.
 
 No signed build exists until T270. Until then, both download buttons have the same look but
 are not links. The line under them says "Not released yet: the signed build comes with

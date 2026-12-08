@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Text } from "@codemirror/state";
+import { findLines } from "../ask";
 import {
   AGENT_REPO_ID,
   AGENT_WORKTREE,
   DEMO_ANSWER_MS,
+  DEMO_ASK_EXAMPLES,
   DEMO_HISTORY_LENGTH,
   DEMO_REPO_ID,
   DEMO_START_FILE,
@@ -391,6 +394,51 @@ describe("demo backend", () => {
     const agent: Side = { kind: "worktree", path: AGENT_WORKTREE };
     const { files } = await backend.changedFiles(picked!.id, main, agent);
     expect(files.map((f) => f.id)).toContain(DEMO_START_FILE);
+  });
+
+  it("has its Ask why examples on lines the agent changed, in the agent's worktree", async () => {
+    const picked = await backend.pickRepo();
+    const agent: Side = { kind: "worktree", path: AGENT_WORKTREE };
+    const { comparison, files } = await backend.changedFiles(picked!.id, main, agent);
+    expect(DEMO_ASK_EXAMPLES.map((example) => example.path)).toContain(DEMO_START_FILE);
+    for (const example of DEMO_ASK_EXAMPLES) {
+      const file = files.find((f) => f.path === example.path);
+      expect(file, example.path).toBeDefined();
+      const contents = await backend.fileContents(comparison, file!.id);
+      const side = example.side === "a" ? contents.old : contents.new;
+      expect(side.kind).toBe("text");
+      const doc = Text.of(side.kind === "text" ? side.text.split("\n") : []);
+      const found = findLines(doc, example.lines);
+      expect(found, example.path).not.toBeNull();
+      // On changed lines: not in the other side, so the merge view never folds them away.
+      const other = example.side === "a" ? contents.new : contents.old;
+      // A side without the file is shown as one empty line.
+      const otherText = other.kind === "text" ? other.text.split("\n") : [""];
+      for (const line of example.lines) expect(otherText).not.toContain(line);
+      if (example.otherLines) {
+        expect(findLines(Text.of(otherText), example.otherLines), example.path).not.toBeNull();
+      }
+      expect(example.answer.split(/\s+/).length).toBeLessThanOrEqual(90);
+      // B is a worktree: the desktop app sends no commit message for it.
+      expect(example.answer).not.toMatch(/commit message/i);
+    }
+  });
+
+  it("ties the login example to the change it describes, not to another side A", async () => {
+    const picked = await backend.pickRepo();
+    const notes: Side = { kind: "rev", rev: "docs/notes" };
+    const agent: Side = { kind: "worktree", path: AGENT_WORKTREE };
+    const { comparison, files } = await backend.changedFiles(picked!.id, notes, agent);
+    const login = files.find((f) => f.path === DEMO_START_FILE);
+    expect(login).toBeDefined();
+    const contents = await backend.fileContents(comparison, login!.id);
+    const example = DEMO_ASK_EXAMPLES.find((e) => e.path === DEMO_START_FILE)!;
+    // A side without the file is shown as one empty line.
+    const a = contents.old.kind === "text" ? contents.old.text.split("\n") : [""];
+    const b = contents.new.kind === "text" ? contents.new.text.split("\n") : [""];
+    // B still has the lines, but A doesn't have the old code the answer explains.
+    expect(findLines(Text.of(b), example.lines)).not.toBeNull();
+    expect(findLines(Text.of(a), example.otherLines!)).toBeNull();
   });
 
   it("rejects repository ids it never issued, and paths", async () => {

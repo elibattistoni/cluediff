@@ -84,6 +84,23 @@ describe("AskCard", () => {
     expect(cut).toContain("The answer was too long and is cut short.");
   });
 
+  it("labels an example answer as one, in the header, the name and the note", () => {
+    const markup = card({ kind: "answer", answer: { text: "Because.", cutShort: false }, example: true });
+    expect(markup).toContain('aria-label="Ask why, an example: lines 12–18 of B"');
+    expect(markup).toContain('<span class="ask-card-example">Example</span>');
+    // The answer describes the card, so it is read when the card opens with it.
+    const described = /aria-describedby="([^"]+)"/.exec(markup)?.[1];
+    expect(described).toBeDefined();
+    expect(markup).toContain(`<div class="ask-card-answer" id="${described}">`);
+    expect(markup).toContain("An example written for this demo. In the app, your own Claude Code");
+    expect(markup).not.toContain("Claude Code worked this out");
+    expect(buttons(markup)).toEqual(["", "Ask again"]);
+    // An agent's answer is never labelled as an example.
+    const answer = card({ kind: "answer", answer: { text: "Because.", cutShort: false } });
+    expect(answer).not.toContain("Example");
+    expect(answer).not.toContain("an example");
+  });
+
   it("shows the answer's code, bold and italic, and nothing else, as elements", () => {
     const text =
       "**Why:** `count` *writes* <i>the</i> [total](https://example.com).\n\n" +

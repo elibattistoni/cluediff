@@ -1,9 +1,17 @@
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+} from "react";
 import {
   AGENT_NAME,
   type AskPhase,
   cannotAsk,
   cardTakesFocus,
+  EXAMPLE_NOTE,
   linesLabel,
   MAX_QUESTION_CHARS,
   sentNote,
@@ -25,6 +33,8 @@ interface Props {
   /** Back to the question, to change it or ask again. */
   onAgain: () => void;
   onClose: () => void;
+  /** Changes each time the card must take the focus (an example's dot was clicked). */
+  focusKey?: number;
 }
 
 /**
@@ -43,23 +53,32 @@ export function AskCard({
   onStop,
   onAgain,
   onClose,
+  focusKey,
 }: Props) {
   const card = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const problem = cannotAsk(lines, question);
+  const example = phase.kind === "answer" && phase.example === true;
+  const focusedFor = useRef<number | undefined>(undefined);
+  /** The answer describes the card: read with its name when the card has the focus. */
+  const answerId = useId();
 
   // The focus follows the card: to the question while it can be edited (its
   // text selected, so typing replaces the suggested one), else to the card
   // itself when the control that had the focus is gone. Not when the answer
   // arrives while the user is elsewhere: the live region announces it.
+  // An example's dot moves the focus into the card each time it is clicked,
+  // so its answer is read out.
   useEffect(() => {
+    const clicked = focusKey !== undefined && focusKey !== focusedFor.current;
+    focusedFor.current = focusKey;
     if (phase.kind === "compose") {
       field.current?.focus();
       field.current?.select();
-    } else if (cardTakesFocus(document.activeElement, document.body, card.current)) {
+    } else if (clicked || cardTakesFocus(document.activeElement, document.body, card.current)) {
       card.current?.focus();
     }
-  }, [phase.kind]);
+  }, [phase.kind, focusKey]);
 
   // Enter asks; Shift+Enter starts a new line.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -73,12 +92,14 @@ export function AskCard({
       ref={card}
       className="ask-card"
       role="dialog"
-      aria-label={`Ask why: ${linesLabel(lines)}`}
+      aria-label={`Ask why${example ? ", an example" : ""}: ${linesLabel(lines)}`}
+      aria-describedby={phase.kind === "answer" ? answerId : undefined}
       tabIndex={-1}
       style={style}
     >
       <header className="ask-card-header">
         <span className="ask-card-title">Ask why</span>
+        {example && <span className="ask-card-example">Example</span>}
         <span className="ask-card-lines muted">{linesLabel(lines)}</span>
         <IconButton
           className="ask-card-close"
@@ -121,7 +142,7 @@ export function AskCard({
             {phase.kind === "asking" && <p className="ask-card-wait muted">Asking {AGENT_NAME}…</p>}
             {phase.kind === "answer" && (
               <>
-                <div className="ask-card-answer">
+                <div className="ask-card-answer" id={answerId}>
                   {answerBlocks(phase.answer.text).map((block, n) =>
                     // The index is the key: an answer's blocks never change.
                     block.kind === "code" ? (
@@ -132,8 +153,14 @@ export function AskCard({
                   )}
                 </div>
                 <p className="ask-card-note muted">
-                  {AGENT_NAME} worked this out from the diff. It didn't write the change and
-                  doesn't remember it, so treat it as a likely reason, not a fact.
+                  {example ? (
+                    EXAMPLE_NOTE
+                  ) : (
+                    <>
+                      {AGENT_NAME} worked this out from the diff. It didn't write the change and
+                      doesn't remember it, so treat it as a likely reason, not a fact.
+                    </>
+                  )}
                   {phase.answer.cutShort && " The answer was too long and is cut short."}
                 </p>
               </>

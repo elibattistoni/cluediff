@@ -462,6 +462,40 @@
   z-index: 300;
 }
 
+/*
+ * The online demo's examples (T220): a dot on the first line of each, in a
+ * gutter of their own; clicking it opens the card with the example. The
+ * gutter only keeps the room: the dot is drawn over it, in `.ask-host`
+ * (CodeMirror hides its gutters from screen readers).
+ */
+.cm-askDots .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--change-marker-width);
+}
+
+.ask-dot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 2px solid var(--raised);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  cursor: pointer;
+}
+
+.ask-dot:hover {
+  box-shadow: 0 0 0 3px var(--selected), 0 0 0 4px var(--accent);
+}
+
+.ask-dot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .ask-button {
   position: absolute;
   height: 26px;
@@ -500,6 +534,15 @@
 
 .ask-card-title {
   font-weight: 600;
+}
+
+/* An example answer, in the online demo (T220): said in the header too. */
+.ask-card-example {
+  padding: 0 var(--space-6);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-small);
+  color: var(--accent);
+  font: var(--text-label);
 }
 
 .ask-card-lines {

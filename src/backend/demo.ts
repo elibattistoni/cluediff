@@ -17,6 +17,7 @@ import type {
   Side,
   Worktree,
 } from "./types";
+import type { AskExample } from "../ask";
 import { countChangedLines } from "../lineCounts";
 import { MAX_COMMIT_SKIP } from "./types";
 
@@ -357,6 +358,56 @@ const AGENT_WORKTREE_FILES: Snapshot = {
     '# Counts the lines of a note.\ndef count(path, encoding="utf-8"):\n    with open(path, encoding=encoding) as f:\n        return sum(1 for _ in f)\n',
   "src/routes.ts": largeFile(true),
 };
+
+/**
+ * The demo's prepared "ask why" examples (T220): a dot on these lines of the
+ * agent's worktree, compared with `main`, opens the card with the question
+ * and this answer, labelled as an example. Written like the app's answers:
+ * about 80 words, from the diff and the file alone (B is a worktree, so the
+ * app sends no commit message), and honest when they don't say.
+ */
+export const DEMO_ASK_EXAMPLES: readonly AskExample[] = [
+  {
+    path: "src/login.ts",
+    side: "b",
+    lines: [
+      '  const res = await fetch("/login", { method: "POST", body: user });',
+      '  if (!res.ok) throw new Error("login failed");',
+    ],
+    otherLines: ['  return fetch("/login", { body: user });'],
+    question: "Why was this changed?",
+    answer:
+      "Before, `login` gave `fetch` a `body` but no method, so the request was a GET, and a " +
+      "GET request can't have a body: every call returned a promise that rejected with a " +
+      "`TypeError` before anything was sent. Now it sends a `POST`, and the new `res.ok` check throws `login failed` when the " +
+      "server answers with an error status, so a refused login can't pass for a successful " +
+      "one.\n\nWorth checking: every caller of `login` now has to handle that error.",
+  },
+  {
+    path: "src/login.test.ts",
+    side: "b",
+    lines: ["  globalThis.fetch = async () => new Response(null, { status: 500 });"],
+    question: "Why does the test replace fetch?",
+    answer:
+      "So the test needs no server: this fake `fetch` answers every request with status 500, " +
+      "like a server that refuses the login. The next line checks that `login` then throws " +
+      "`login failed`, which the new `res.ok` check in `login.ts` does.\n\nThe real `fetch` " +
+      "is never put back, though, so any test that runs after this one in the same process " +
+      "gets a 500 too. Restoring it after the test would avoid that.",
+  },
+  {
+    path: "package.json",
+    side: "b",
+    lines: ['  "license": null'],
+    otherLines: ['  "version": "0.1.0"'],
+    question: "Why was this added?",
+    answer:
+      "The diff doesn't say. A had no `license` field at all, and here it arrives with a " +
+      "version bump to `0.2.0` and nothing in the file that needs it: perhaps a tool filled " +
+      "in a default. npm expects a licence name there, such as `MIT`, not `null`.\n\nAsk " +
+      "the agent, or remove the line before you merge.",
+  },
+];
 
 const COMMITS: Record<string, Commit> = {
   base: {
@@ -826,8 +877,8 @@ export function createDemoBackend(): Backend {
             text:
               `This is the demo, so no agent was asked. In the desktop app, your own Claude Code ` +
               `answers here. It gets ${which} of ${listed.path} in side ${lines.side.toUpperCase()}, ` +
-              `the file's diff, the file around those lines and side B's commit message, and ` +
-              `answers from that alone.`,
+              `the file's diff, the file around those lines and, when side B is a commit, its ` +
+              `message, and answers from that alone.`,
             cutShort: false,
           });
         }, DEMO_ANSWER_MS);

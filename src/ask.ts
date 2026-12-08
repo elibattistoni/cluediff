@@ -5,7 +5,7 @@
  * The page sends only the side and the line numbers: the backend reads the
  * lines, the file's diff and the commit message itself (see `Backend.askWhy`).
  */
-import { type EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { type EditorState, RangeSetBuilder, StateEffect, StateField, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import type { AskAnswer, AskLines } from "./backend";
 
@@ -83,12 +83,55 @@ export function cannotAsk(lines: AskLines, question: string): string | null {
   return null;
 }
 
-/** What the card shows: the question to edit, the wait, the answer, or what went wrong. */
+/**
+ * What the card shows: the question to edit, the wait, the answer, or what
+ * went wrong. An `example` answer is one written for the online demo (see
+ * `AskExample`), not the agent's.
+ */
 export type AskPhase =
   | { kind: "compose" }
   | { kind: "asking"; ticket: number }
-  | { kind: "answer"; answer: AskAnswer }
+  | { kind: "answer"; answer: AskAnswer; example?: boolean }
   | { kind: "error"; error: string };
+
+/**
+ * A prepared "ask why" for the online demo (T220): a question about some
+ * lines of a file, with an answer written for the demo. A dot marks the
+ * lines; clicking it opens the card with both, labelled as an example. The
+ * lines are given by their text, so the dot goes wherever the file shown
+ * has them, and nowhere when it doesn't.
+ */
+export interface AskExample {
+  /** The file's path in B (`ChangedFile.path`). */
+  path: string;
+  side: AskLines["side"];
+  /** The lines' text, in order, without line ends. */
+  lines: readonly string[];
+  /**
+   * Lines the other side must have too: the change the answer describes. The
+   * dot doesn't show on another comparison that has `lines` in a different
+   * change (another branch as A, say).
+   */
+  otherLines?: readonly string[];
+  question: string;
+  answer: string;
+}
+
+/** Under an example answer, in place of the note under an agent's answer. */
+export const EXAMPLE_NOTE =
+  `An example written for this demo. In the app, your own ${AGENT_NAME} answers here. It ` +
+  `works the answer out from the diff, so treat it as a likely reason, not a fact.`;
+
+/** Where `lines` first appear in `doc`, one after another, or `null`. */
+export function findLines(doc: Text, lines: readonly string[]): LineRange | null {
+  if (lines.length === 0) return null;
+  for (let first = 1; first + lines.length - 1 <= doc.lines; first++) {
+    if (lines.every((text, n) => doc.line(first + n).text === text)) {
+      return { firstLine: first, lastLine: first + lines.length - 1 };
+    }
+  }
+  return null;
+}
 
 /** What `cardTakesFocus` needs of an element. */
 interface Holder {
