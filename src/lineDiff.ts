@@ -18,7 +18,8 @@ import { Change, diff, type DiffConfig } from "@codemirror/merge";
  * algorithm (and its limits) runs on two short strings, one character a line
  * (the "lines to characters" trick of diff-match-patch). A line keeps its
  * `\n`, so a last line without one differs from the same line with one, and
- * the character diff inside the group shows the added line break.
+ * the character diff inside the group shows the added line break. The lines
+ * both files share at the start and the end are left out first.
  */
 
 /**
@@ -31,6 +32,10 @@ const LINE_TIMEOUT_MS = 500;
 
 /** Ranges with more lines than this (both sides) are split first: see `lineGroups`. */
 const SPLIT_ABOVE_LINES = 2000;
+/** A range is split only with at least one anchor for this many of its lines (both sides). */
+const MIN_ANCHOR_SHARE = 64;
+/** Lines the anchor searches may read in all, as a multiple of the file's lines. */
+const SPLIT_WORK = 16;
 
 /**
  * Limits of the character diff inside each changed group of lines.
@@ -49,10 +54,12 @@ const SURROGATES_FROM = 0xd800;
 const SURROGATES_COUNT = 0x800;
 const MAX_DISTINCT_LINES = 0x10000 - SURROGATES_COUNT;
 
-/** The code unit of the line with this number. */
-function unitOf(id: number): string {
-  return String.fromCharCode(id < SURROGATES_FROM ? id : id + SURROGATES_COUNT);
-}
+/**
+ * Most lines the line diff encodes (both files, after the lines they share at
+ * the start and the end): past it, the lines in between are one block. Keeps
+ * the tables small: two 5 MiB files of blank lines are 10 million lines.
+ */
+const MAX_LINES = 1_000_000;
 
 /** One file split into lines, each with its `\n` (the last one may have none). */
 interface Lines {
@@ -64,29 +71,58 @@ interface Lines {
 
 /**
  * Splits `text` into lines and encodes them with the numbers in `ids` (shared
- * by both files), adding new lines to it. Null once there are more distinct
- * lines than code units to encode them.
+ * by both files), adding new lines to it. Instead, "lines" past `maxLines`
+ * lines, and "distinct" once there are more distinct lines than code units.
  */
-function encodeLines(text: string, ids: Map<string, number>): Lines | null {
-  const units: string[] = [];
+function encodeLines(text: string, ids: Map<string, number>, maxLines: number): Lines | "lines" | "distinct" {
+  const codes: number[] = [];
   const starts: number[] = [];
   let from = 0;
   while (from < text.length) {
+    if (codes.length >= maxLines) return "lines";
     const newline = text.indexOf("\n", from);
     const to = newline < 0 ? text.length : newline + 1;
     const line = text.slice(from, to);
     let id = ids.get(line);
     if (id === undefined) {
       id = ids.size;
-      if (id >= MAX_DISTINCT_LINES) return null;
+      if (id >= MAX_DISTINCT_LINES) return "distinct";
       ids.set(line, id);
     }
-    units.push(unitOf(id));
+    codes.push(id < SURROGATES_FROM ? id : id + SURROGATES_COUNT);
     starts.push(from);
     from = to;
   }
   starts.push(text.length);
-  return { encoded: units.join(""), starts };
+  // In slices: a call takes a limited number of arguments.
+  let encoded = "";
+  for (let i = 0; i < codes.length; i += 8192) {
+    encoded += String.fromCharCode(...codes.slice(i, i + 8192));
+  }
+  return { encoded, starts };
+}
+
+/** Whether `i` is where a line of `text` starts. */
+const lineStart = (text: string, i: number) => i === 0 || text.charCodeAt(i - 1) === 10;
+
+/**
+ * Lengths of the whole lines `a` and `b` share at the start and at the end
+ * (`\n` included), not overlapping. Plain string work, before any line is
+ * encoded: a large file with one change costs little.
+ */
+function sharedEnds(a: string, b: string): [number, number] {
+  const max = Math.min(a.length, b.length);
+  let same = 0;
+  while (same < max && a.charCodeAt(same) === b.charCodeAt(same)) same++;
+  // Back to the start of the line the first difference is in.
+  const head = same === 0 ? 0 : a.lastIndexOf("\n", same - 1) + 1;
+  let back = 0;
+  while (back < max - head && a.charCodeAt(a.length - 1 - back) === b.charCodeAt(b.length - 1 - back)) back++;
+  // On to the next line start, unless both shared parts already start a line.
+  const fromA = a.length - back;
+  if (lineStart(a, fromA) && lineStart(b, b.length - back)) return [head, back];
+  const newline = a.indexOf("\n", fromA);
+  return [head, newline < 0 ? 0 : a.length - newline - 1];
 }
 
 /**
@@ -155,9 +191,17 @@ function longestInOrder(pairs: [number, number][]): [number, number][] {
  * in the same order (the "patience" step of `git diff --patience`): Myers
  * takes time in proportion to a range's length times its changes, and a
  * 50,000-line file with 500 scattered edits took over half a second.
+ *
+ * Only when those lines are dense enough (`MIN_ANCHOR_SHARE`): one unique line
+ * moved among many repeated ones would otherwise be the only anchor, and every
+ * line around it would show as deleted and added again (Myers shows the move).
+ * The searches for anchors share a budget of lines read (`SPLIT_WORK`, times
+ * the file's lines) and the deadline, so a file that yields one anchor at a
+ * time can't make them read the same lines over and over.
  */
 function lineGroups(a: string, b: string): Change[] {
   const deadline = Date.now() + LINE_TIMEOUT_MS;
+  let work = SPLIT_WORK * (a.length + b.length);
   const groups: Change[] = [];
   const ranges: [number, number, number, number][] = [[0, a.length, 0, b.length]];
   for (let range = ranges.pop(); range; range = ranges.pop()) {
@@ -171,8 +215,13 @@ function lineGroups(a: string, b: string): Change[] {
       toB--;
     }
     if (fromA === toA && fromB === toB) continue;
-    const large = toA - fromA + (toB - fromB) > SPLIT_ABOVE_LINES;
-    const anchors = large ? uniqueAnchors(a, fromA, toA, b, fromB, toB) : [];
+    const lines = toA - fromA + (toB - fromB);
+    let anchors: [number, number][] = [];
+    if (lines > SPLIT_ABOVE_LINES && work >= lines && Date.now() < deadline) {
+      work -= lines;
+      anchors = uniqueAnchors(a, fromA, toA, b, fromB, toB);
+      if (anchors.length * MIN_ANCHOR_SHARE < lines) anchors = [];
+    }
     if (!anchors.length) {
       const left = deadline - Date.now();
       if (left <= 0) {
@@ -200,36 +249,93 @@ function lineGroups(a: string, b: string): Change[] {
   return groups.sort((x, y) => x.fromA - y.fromA || x.fromB - y.fromB);
 }
 
+/** Whether `i` is where a line of `text` ends (its `\n`, or the text's end). */
+const lineEnd = (text: string, i: number) => i === text.length || text.charCodeAt(i) === 10;
+/** Start of the line `i` is in. */
+const startOfLine = (text: string, i: number) => (i === 0 ? 0 : text.lastIndexOf("\n", i - 1) + 1);
+/** Start of the line after the one `i` is in (past the end for the last line). */
+function afterLine(text: string, i: number): number {
+  const newline = text.indexOf("\n", i);
+  return (newline < 0 ? text.length : newline) + 1;
+}
+
+/**
+ * Whether CodeMirror shows `change` with at least one line, as its chunks do
+ * (`fromLine` and `toLine` in `@codemirror/merge`): a change that starts at a
+ * line end on both sides starts on the next line, so a blank line added or
+ * deleted next to blank lines can end up with no line on either side.
+ * CodeMirror's own diff does this too, for a few blank-line changes.
+ */
+function showsLines(a: string, b: string, change: Change): boolean {
+  const { fromA, toA, fromB, toB } = change;
+  const next = lineEnd(a, fromA) && lineEnd(b, fromB) && fromA < a.length && fromB < b.length;
+  const startA = next ? fromA + 1 : startOfLine(a, fromA);
+  const startB = next ? fromB + 1 : startOfLine(b, fromB);
+  const whole = lineStart(a, toA) && lineStart(b, toB);
+  const endA = whole ? toA : afterLine(a, toA);
+  const endB = whole ? toB : afterLine(b, toB);
+  return endA > startA || endB > startB;
+}
+
+/**
+ * Lines added or deleted on one side only, from the start of their first line
+ * to the start of the line after. If CodeMirror would show no line for that
+ * (see `showsLines`), moved one character back onto the line break before
+ * them when they end with one: the same text, where CodeMirror's own diff
+ * tends to put it.
+ */
+function wholeLines(a: string, b: string, fromA: number, toA: number, fromB: number, toB: number): Change {
+  const change = new Change(fromA, toA, fromB, toB);
+  // Past the file's start, a line start follows a `\n` on both sides, and the
+  // line before a group of changed lines is the same on both sides.
+  const lastChanged = fromA === toA ? b.charCodeAt(toB - 1) : a.charCodeAt(toA - 1);
+  if (showsLines(a, b, change) || fromA === 0 || fromB === 0 || lastChanged !== 10) return change;
+  const moved = new Change(fromA - 1, toA - 1, fromB - 1, toB - 1);
+  return showsLines(a, b, moved) ? moved : change;
+}
+
 /** The changes between `a` and `b`: lines first, then characters inside. */
 export function lineFirstDiff(a: string, b: string): readonly Change[] {
+  if (a === b) return [];
   const deadline = Date.now() + CHAR_TIMEOUT_MS;
+  // Lines both share at the start and the end stay out of the tables.
+  const [head, tail] = sharedEnds(a, b);
+  const midA = a.slice(head, a.length - tail);
+  const midB = b.slice(head, b.length - tail);
   const ids = new Map<string, number>();
-  const linesA = encodeLines(a, ids);
-  const linesB = linesA && encodeLines(b, ids);
-  if (!linesA || !linesB) {
+  const linesA = encodeLines(midA, ids, MAX_LINES);
+  const linesB = typeof linesA === "string" ? linesA : encodeLines(midB, ids, MAX_LINES - linesA.starts.length + 1);
+  const at = (change: Change, offA: number, offB: number) =>
+    new Change(change.fromA + offA, change.toA + offA, change.fromB + offB, change.toB + offB);
+  if (linesA === "lines" || linesB === "lines") {
+    // Over a million lines between the shared ends: one block. CodeMirror's
+    // character diff can take seconds on that much repetitive text.
+    return [new Change(head, a.length - tail, head, b.length - tail)];
+  }
+  if (typeof linesA === "string" || typeof linesB === "string") {
     // Too many distinct lines to encode: CodeMirror's character diff alone.
-    return diff(a, b, { scanLimit: CHAR_SCAN_LIMIT, timeout: CHAR_TIMEOUT_MS });
+    const config = { scanLimit: CHAR_SCAN_LIMIT, timeout: CHAR_TIMEOUT_MS };
+    return diff(midA, midB, config).map((change) => at(change, head, head));
   }
   const changes: Change[] = [];
   for (const group of lineGroups(linesA.encoded, linesB.encoded)) {
-    const fromA = linesA.starts[group.fromA];
-    const toA = linesA.starts[group.toA];
-    const fromB = linesB.starts[group.fromB];
-    const toB = linesB.starts[group.toB];
+    const fromA = head + linesA.starts[group.fromA];
+    const toA = head + linesA.starts[group.toA];
+    const fromB = head + linesB.starts[group.fromB];
+    const toB = head + linesB.starts[group.toB];
+    if (fromA === toA || fromB === toB) {
+      changes.push(wholeLines(a, b, fromA, toA, fromB, toB));
+      continue;
+    }
+    // No time left: the whole group, no words.
     const left = deadline - Date.now();
-    // Lines only on one side, or no time left: the whole group, no words.
-    if (fromA === toA || fromB === toB || left <= 0) {
+    if (left <= 0) {
       changes.push(new Change(fromA, toA, fromB, toB));
       continue;
     }
-    const inner = diff(a.slice(fromA, toA), b.slice(fromB, toB), {
-      scanLimit: CHAR_SCAN_LIMIT,
-      timeout: left,
-    });
-    for (const change of inner) {
-      changes.push(
-        new Change(change.fromA + fromA, change.toA + fromA, change.fromB + fromB, change.toB + fromB),
-      );
+    const config = { scanLimit: CHAR_SCAN_LIMIT, timeout: left };
+    for (const change of diff(a.slice(fromA, toA), b.slice(fromB, toB), config)) {
+      changes.push(at(change, fromA, fromB));
     }
   }
   return changes;

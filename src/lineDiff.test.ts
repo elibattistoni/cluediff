@@ -115,18 +115,67 @@ describe("lineFirstDiff", () => {
     }
   });
 
-  it("finds scattered edits in a large file quickly, split at unique lines", () => {
+  it("finds scattered edits in a large file, split at unique lines", () => {
+    // 1,515 edits: more than Myers' line limit in one range, so without the
+    // split CodeMirror falls back to rough blocks and the count differs.
     const lines = prose(50_000);
-    const edited = lines.map((line, i) => (i % 100 === 50 ? `${line} changed` : line));
+    const edited = lines.map((line, i) => (i % 33 === 16 ? `${line} changed` : line));
     const [a, b] = [lines.join("\n"), edited.join("\n")];
     let found: readonly Chunk[] = [];
-    // About 30 ms on a laptop; the bound only catches a return of the
-    // half-second (or worse) diff.
+    // About 30 ms on a laptop; the bound only catches a return of a diff
+    // that takes half a second or more.
     expect(timed(() => (found = chunks(a, b)))).toBeLessThan(1000);
-    expect(found).toHaveLength(500);
+    expect(found).toHaveLength(1515);
     expect(chunkLines(a, b).slice(0, 2)).toEqual([
-      [51, 51, 51, 51],
-      [151, 151, 151, 151],
+      [17, 17, 17, 17],
+      [50, 50, 50, 50],
+    ]);
+  });
+
+  it("shows a unique line moved among repeated ones as two one-line changes", () => {
+    const same = Array.from({ length: 1100 }, () => "return null;");
+    const [a, b] = [["SEP", ...same, ""].join("\n"), [...same, "SEP", ""].join("\n")];
+    expect(chunkLines(a, b)).toEqual([
+      [1, 1, 1, 1],
+      [1102, 1102, 1101, 1101],
+    ]);
+  });
+
+  it("stays quick when each split finds only one anchor", () => {
+    // x16000, x15999, x16000, x15998, x15999, …: one line is unique at a time.
+    const chain: string[] = [];
+    for (let i = 0; i < 16_000; i++) chain.push(`x${i + 1}`, `x${i}`);
+    chain.reverse();
+    const edited = chain.map((line, i) => (i % 3 === 1 ? `b${i}` : line));
+    const [a, b] = [chain.join("\n"), edited.join("\n")];
+    let changes: readonly Change[] = [];
+    // About 2.6 s before the share and budget limits.
+    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expectValid(a, b, changes);
+  });
+
+  it("never gives a chunk that is empty on both sides (blank lines)", () => {
+    // Every pair of files of up to 4 lines, each "", "a" or "b".
+    const files: string[] = [""];
+    for (let length = 1; length <= 4; length++) {
+      for (let n = 0; n < 3 ** length; n++) {
+        const lines = Array.from({ length }, (_, k) => ["", "a", "b"][Math.floor(n / 3 ** k) % 3]);
+        files.push(lines.join("\n"), `${lines.join("\n")}\n`);
+      }
+    }
+    for (const a of files) {
+      for (const b of files) {
+        for (const c of chunks(a, b)) {
+          if (c.fromA === c.toA && c.fromB === c.toB) expect([a, b]).toBe("a chunk with lines");
+        }
+      }
+    }
+  });
+
+  it("shows a deleted blank line between blank lines", () => {
+    expect(chunkLines("marker\n\n\n", "\n\nmarker\n\n")).toEqual([
+      [1, 1, 1, 2],
+      [2, 2, 4, 4],
     ]);
   });
 
@@ -147,18 +196,39 @@ describe("lineFirstDiff", () => {
   });
 
   it("encodes lines past the surrogate range without mixing them up", () => {
-    // More than 0xD800 distinct lines: the last ones are encoded above it.
+    // More than 0xD800 distinct lines between the first and the last change:
+    // the last ones are encoded above it.
     const lines = Array.from({ length: 60_000 }, (_, i) => `row ${i}`);
-    const edited = lines.map((line, i) => (i === 59_000 ? "row changed" : line));
-    expect(chunkLines(lines.join("\n"), edited.join("\n"))).toEqual([[59_001, 59_001, 59_001, 59_001]]);
+    const edited = lines.map((line, i) => (i === 0 || i === 59_000 ? `${line} changed` : line));
+    expect(chunkLines(lines.join("\n"), edited.join("\n"))).toEqual([
+      [1, 1, 1, 1],
+      [59_001, 59_001, 59_001, 59_001],
+    ]);
   });
 
   it("falls back to the character diff past the number of lines it can encode", () => {
     const lines = Array.from({ length: 70_000 }, (_, i) => `row ${i}`);
-    const edited = lines.map((line, i) => (i === 100 ? "row changed" : line));
+    const edited = lines.map((line, i) => (i === 0 || i === 69_999 ? `${line} changed` : line));
     const [a, b] = [lines.join("\n"), edited.join("\n")];
     let changes: readonly Change[] = [];
     expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expectValid(a, b, changes);
+  });
+
+  it("encodes only the lines between the shared start and end", () => {
+    // 5 MiB of blank lines, different first lines: one small change.
+    const blank = "\n".repeat(5 * 1024 * 1024);
+    const [a, b] = [`a${blank}`, `b${blank}`];
+    let changes: readonly Change[] = [];
+    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expect(changes).toEqual([{ fromA: 0, toA: 1, fromB: 0, toB: 1 }]);
+  });
+
+  it("shows one block past a million lines between the shared ends", () => {
+    const blank = "\n".repeat(5 * 1024 * 1024);
+    const [a, b] = [`a${blank}a`, `b${blank}b`];
+    let changes: readonly Change[] = [];
+    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expect(changes).toEqual([{ fromA: 0, toA: a.length, fromB: 0, toB: b.length }]);
   });
 });
