@@ -1,6 +1,8 @@
-# The product page (cluediff.com)
+# The product page and the online demo (cluediff.com)
 
 A one-page site that explains ClueDiff and offers the download. Its code is in `site/`.
+Next to it, at cluediff.com/demo/, the online demo: the app itself, built for a browser with
+fake data (see "The online demo", T220).
 It is published on GitHub Pages at https://cluediff.com since 5 Dec 2026 (T282), still as a
 preview: it says the app isn't released yet and asks search engines not to index it until
 R1.0, when the signed build exists (T270). Notion task: T280.
@@ -11,7 +13,9 @@ R1.0, when the signed build exists (T270). Notion task: T280.
 | --- | --- |
 | `npm run site:dev` | The page at http://localhost:1430, reloading on every change. |
 | `npm run site:build` | The static page in `site/dist/` (ignored by git). |
-| `npm run site:preview` | Serves `site/dist/` at http://localhost:1431, with the build's CSP. |
+| `npm run site:preview` | Serves `site/dist/` at http://localhost:1431, with the build's CSP (the demo at `/demo/`, after `pages:build`). |
+| `npm run demo:build` | The online demo in `site/dist/demo/` (run it after `site:build`, which empties `site/dist/`). |
+| `npm run pages:build` | Both, then `site/check-pages.mjs` checks what will be published. What the deploy runs. |
 | `npx vitest run site` | The site's tests (also part of `npm test`). |
 | `npm run site:favicon` | Remakes `site/public/favicon.ico` from the icon's small drawings. |
 
@@ -20,14 +24,51 @@ The page's dev server can run next to the app's (`npm run dev`, `npm run dev:dem
 shared cache, the server started second rewrote the other's files and the app opened as a
 blank page.
 
-**Deploy:** `.github/workflows/site.yml` builds the page on every pull request that
-touches what it is built from (`site/`, the app's tokens, fonts and icon, the npm files,
-the workflow). On `main` it also deploys it to GitHub Pages, at https://cluediff.com
-(see "Domain"). The deploy job alone has the Pages rights.
+**Deploy:** `.github/workflows/site.yml` runs every TypeScript test and builds the page and
+the demo (`npm run pages:build`) on every pull request that touches what they are built from
+(`site/`, all of `src/`, the app's `index.html`, `vite.demo.config.ts`, `tsconfig.json`, the
+icon, the npm files, the workflow). On `main` it also deploys both to GitHub Pages, at
+https://cluediff.com (see "Domain"), as one artifact: every deploy holds the page and the
+demo. The deploy job alone has the Pages rights.
 `ci.yml` (the app's tests) skips changes that touch only `site/`. That is safe while `main`
 requires no status checks: a required check that is skipped blocks the merge.
 
 GitHub Pages must be switched on once, with **Settings → Pages → Source: GitHub Actions**.
+
+## The online demo
+
+The app at cluediff.com/demo/, with the demo backend (`src/backend/demo.ts`) instead of
+Rust and git, so people can try ClueDiff in a browser before downloading it (T220).
+
+- **Build:** `vite.demo.config.ts` builds the app's `index.html` with `base: "/demo/"` into
+  `site/dist/demo/`. It sets `VITE_BACKEND` to `demo` at build time, so `createBackend`
+  (`src/backend/index.ts`) returns the demo backend and the bundler leaves the Tauri adapter
+  out of the files.
+- **Content Security Policy:** a meta tag added at build time: scripts, styles, fonts and
+  images only from the site, no requests elsewhere. Unlike the desktop app, styles also allow
+  `'unsafe-inline'`: CodeMirror adds `<style>` tags while it runs, and a static page gets no
+  per-load nonce to allow them (`src/cspNonce.ts`). Elisa's choice, 8 Dec 2026, over a fixed
+  nonce, which would protect no better. Scripts stay `'self'` only.
+- **Checks** (`site/check-pages.mjs`, after the build, before the deploy): the page has no
+  scripts; the demo's policy allows scripts only from `'self'` and nothing like
+  `'unsafe-eval'` or another host; every file the demo's page loads is under `/demo/`; no
+  demo file holds the Tauri bridge (`__TAURI_INTERNALS__`, `ipc.localhost`, `pick_repo`).
+- **The story:** a coding agent fixed the login of notes-app, a small made-up app, in its own
+  worktree (`/demo/notes-app-agent`): one commit and uncommitted work. The welcome screen
+  (`src/DemoIntro.tsx`, demo only) tells it, and its button opens the agent's worktree on
+  `src/login.ts`, the fix (`DEMO_START_FILE`). The same fake data still covers every change
+  kind, a binary file, a 30,000-line file, the ignored files and a 5,000-commit history,
+  which the tests (`src/backend/backend.test.ts`) and `npm run dev:demo` rely on.
+- **Phones:** below 768 px a note covers the app ("Best on a computer"), with **Continue
+  anyway**; there is no phone layout (decided 7 Dec 2026).
+- **Kept up to date:** every merge to `main` that changes the app redeploys the demo (decided
+  7 Dec 2026). A feature that needs new fake data to show in the demo adds it to
+  `src/backend/demo.ts` in the same pull request; `AGENTS.md` tells agents to say so before
+  the PR, and to say before the merge that it redeploys the public demo. Between releases the
+  demo can show features the downloadable app doesn't have yet.
+- **Not indexed** until R1.0, like the page (see "Before launch").
+- **Checked** on 8 Dec 2026 in Chromium and WebKit (Playwright), at 1440 and 375 px: no
+  console errors, no policy violations, no request outside the site. Not yet on a real phone.
 
 ## Domain
 
@@ -198,8 +239,9 @@ becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
 
 ## Before launch (R1.0)
 
-- **Remove** `<meta name="robots" content="noindex, nofollow">` from `site/index.html`.
-  The domain is already set up (see "Domain").
+- **Remove** `<meta name="robots" content="noindex, nofollow">` from `site/index.html`, and
+  the same tag from the demo's (`vite.demo.config.ts`). The domain is already set up (see
+  "Domain").
 - **Download target and size line**, see "Download button".
 - **Facts to verify:**
   - "Works offline. Your code stays on your Mac.": check that the R1.0 app makes no

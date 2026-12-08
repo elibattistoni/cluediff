@@ -54,8 +54,9 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | Command | What it does |
 | --- | --- |
 | `npm run tauri dev` | Desktop app with hot reload, real git. |
-| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. `main` has 5,000 generated older commits, with topic branches merged back, to try the History tab's scrolling and git graph. |
+| `npm run dev:demo` | UI only, in the browser at http://localhost:1420, with fake data (demo backend), the same as the online demo at cluediff.com/demo/ (see docs/site.md): main against the agent worktree shows every change kind (added, modified, deleted, renamed, copied, type changed); copied only in the demo, since the desktop app lists an exact copy as added. `main` has 5,000 generated older commits, with topic branches merged back, to try the History tab's scrolling and git graph. |
 | `npm run tauri build` | Builds the macOS app and disk image (see "Build the macOS app"). |
+| `npm run pages:build` | Builds what GitHub Pages publishes: the product page and the online demo, in `site/dist/` (see docs/site.md). |
 
 In the app: **Open repository…** picks a folder (any worktree of the repository). A
 defaults to the `main` branch (else `master`) and B to the worktree you opened, with its
@@ -264,6 +265,7 @@ never `+0 −0`).
 ```
 src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
+  DemoIntro.tsx       The online demo's welcome screen (its story) and its note on phones
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
   AskWhy.tsx          "Ask why" on a diff: the button under the selected lines, where the card goes, the ask
   AskCard.tsx         The "ask why" card: the question, the wait, the answer (tested as HTML)
@@ -284,7 +286,7 @@ src/                  React + TypeScript UI (Vite)
   backend/            The only way the UI reaches git
     types.ts          Backend interface
     tauri.ts          Tauri adapter: calls Rust commands
-    demo.ts           Demo adapter: fake data in the browser
+    demo.ts           Demo adapter: fake data in the browser (the online demo's story)
 src-tauri/            Tauri 2 app (Rust)
   src/git.rs          Read-only git access: listing, comparison, safe file reads
   src/git/browse.rs   B's folders and unchanged files of a kept comparison (the Files tab's "All")
@@ -312,7 +314,8 @@ Decisions:
 
 - **Backend adapters.** The UI depends only on the `Backend` interface. In the desktop app
   it uses the Tauri adapter; in a plain browser, or with `VITE_BACKEND=demo`, it uses the
-  demo adapter. The demo adapter will power a static online demo with no Rust and no git.
+  demo adapter. The demo adapter powers the online demo at cluediff.com/demo/, a static
+  build with no Rust and no git (`vite.demo.config.ts`, see docs/site.md).
 - **Git through the `git` command**, not a library: it matches what users see in their
   terminal, including worktrees.
 - **Inspected repositories are untrusted.** An agent or a stranger may have prepared the
@@ -1021,8 +1024,9 @@ Decisions:
 The look of the app (colours, fonts, spacing, corners, icons, light and dark themes) is
 specified in [docs/design.md](docs/design.md). New UI follows it.
 
-The product page (cluediff.com) lives in `site/`. How to run, build and deploy it, and its
-design decisions, are in [docs/site.md](docs/site.md).
+The product page (cluediff.com) lives in `site/`; the online demo at cluediff.com/demo/ is
+the app built with the demo backend. How to run, build and deploy both, and their design
+decisions, are in [docs/site.md](docs/site.md).
 
 The git graph of the History tab (R0.5, T210) is drawn by a lane layout of our own, not a
 library (`src/graph/`): why, the measurements and the choices made (commit order, lane
