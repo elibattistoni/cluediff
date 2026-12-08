@@ -463,8 +463,10 @@
 }
 
 /*
- * The online demo's examples (T220): a dot in a gutter next to the text, on
- * the first line of each; clicking it opens the card with the example.
+ * The online demo's examples (T220): a dot on the first line of each, in a
+ * gutter of their own; clicking it opens the card with the example. The
+ * gutter only keeps the room: the dot is drawn over it, in `.ask-host`
+ * (CodeMirror hides its gutters from screen readers).
  */
 .cm-askDots .cm-gutterElement {
   display: flex;
@@ -474,6 +476,7 @@
 }
 
 .ask-dot {
+  position: absolute;
   width: 12px;
   height: 12px;
   padding: 0;

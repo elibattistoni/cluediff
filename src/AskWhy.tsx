@@ -35,45 +35,54 @@ interface Found {
 }
 
 /**
- * The dot that marks an example, in a gutter next to the text: a button, so
- * it is reached with Tab too.
+ * Keeps room for an example's dot next to the text, in a gutter of its own.
+ * The dot itself is drawn over it, in `AskWhy`'s layer: CodeMirror hides its
+ * gutters from screen readers, and the dot is a button they must find.
  */
-class ExampleDot extends GutterMarker {
-  constructor(
-    readonly found: Found,
-    readonly open: (found: Found) => void,
-  ) {
-    super();
-  }
+class DotSlot extends GutterMarker {}
+const DOT_SLOT = new DotSlot();
 
-  eq(other: GutterMarker): boolean {
-    return other instanceof ExampleDot && other.found === this.found;
-  }
-
-  toDOM(): Node {
-    const dot = document.createElement("button");
-    dot.type = "button";
-    dot.className = "ask-dot";
-    const what = `Ask why, an example: ${this.found.example.question}`;
-    dot.title = what;
-    dot.setAttribute("aria-label", `${what} (${linesLabel(this.found.lines)})`);
-    dot.addEventListener("click", () => this.open(this.found));
-    return dot;
-  }
-}
+/** The dot's size, in px (`.ask-dot` in App.css). */
+const DOT = 12;
 
 /**
- * The examples found in each side, by the text of their lines: an example
- * whose lines aren't in the side shown gets no dot.
+ * The examples found in the file shown, by the text of their lines: an
+ * example whose lines aren't in its side, or whose `otherLines` aren't in the
+ * other side, gets no dot.
  */
 function findExamples(merge: MergeView, examples: readonly AskExample[]): Found[] {
   const found: Found[] = [];
   for (const example of examples) {
-    const editor = example.side === "a" ? merge.a : merge.b;
+    const [editor, other] = example.side === "a" ? [merge.a, merge.b] : [merge.b, merge.a];
     const range = findLines(editor.state.doc, example.lines);
-    if (range) found.push({ example, lines: { side: example.side, ...range } });
+    const changeMatches = !example.otherLines || findLines(other.state.doc, example.otherLines);
+    if (range && changeMatches) found.push({ example, lines: { side: example.side, ...range } });
   }
   return found;
+}
+
+/**
+ * Where an example's dot goes: in its gutter, centred on the first line of
+ * its lines, in the scrolling area's coordinates like `placeUnder`.
+ */
+function placeDot(
+  merge: MergeView,
+  scroller: HTMLElement,
+  lines: AskLines,
+): { top: number; left: number } | null {
+  const editor = lines.side === "a" ? merge.a : merge.b;
+  const column = editor.dom.querySelector(".cm-askDots");
+  if (!column) return null;
+  const block = editor.lineBlockAt(editor.state.doc.line(lines.firstLine).from);
+  const area = scroller.getBoundingClientRect();
+  const slot = column.getBoundingClientRect();
+  const height = Math.min(block.height, editor.defaultLineHeight);
+  return {
+    top: Math.round(
+      editor.documentTop + block.top - area.top + scroller.scrollTop + (height - DOT) / 2,
+    ),
+    left: Math.round(slot.left - area.left + scroller.scrollLeft + (slot.width - DOT) / 2),
+  };
 }
 
 /** The card's widest, and its distance from the edges and the lines, in px. */
@@ -123,6 +132,10 @@ interface Card {
   lines: AskLines;
   question: string;
   phase: AskPhase;
+  /** The example whose dot opened it (its index in `found`): Close goes back to that dot. */
+  example?: number;
+  /** Counts the dots' clicks: each one moves the focus into the card. */
+  focus?: number;
 }
 
 /**
@@ -145,6 +158,11 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   /** Counts the times the editors' layout changed (Wrap lines, the divider, the window). */
   const [layout, setLayout] = useState(0);
   const [place, setPlace] = useState<Place | null>(null);
+  /** The examples found in the file shown, and where their dots go. */
+  const [found, setFound] = useState<Found[]>([]);
+  const [dotPlaces, setDotPlaces] = useState<({ top: number; left: number } | null)[]>([]);
+  const dots = useRef<(HTMLButtonElement | null)[]>([]);
+  const dotClicks = useRef(0);
 
   // The ask in flight, for the clean-up below.
   const running = useRef<number | null>(null);
@@ -202,48 +220,56 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     };
   }, [merge, scroller]);
 
-  // The examples' dots, in a gutter of their own on the side they are about.
+  // The examples' room, in a gutter of their own on the side they are about.
   const examples = asker.examples;
   useEffect(() => {
     if (!examples?.length) return;
-    const found = findExamples(merge, examples);
-    const open = (one: Found) => {
-      if (running.current !== null) askerNow.current.stop(running.current);
-      setCard({
-        lines: one.lines,
-        question: one.example.question,
-        phase: {
-          kind: "answer",
-          answer: { text: one.example.answer, cutShort: false },
-          example: true,
-        },
-      });
-    };
-    const dots = new Compartment();
+    const all = findExamples(merge, examples);
+    setFound(all);
+    const room = new Compartment();
     for (const side of ["a", "b"] as const) {
       const editor = side === "a" ? merge.a : merge.b;
-      const here = found
+      const firsts = all
         .filter((one) => one.lines.side === side)
-        .sort((x, y) => x.lines.firstLine - y.lines.firstLine);
-      if (here.length === 0) continue;
+        .map((one) => editor.state.doc.line(one.lines.firstLine).from)
+        .sort((x, y) => x - y);
+      if (firsts.length === 0) continue;
       const builder = new RangeSetBuilder<GutterMarker>();
-      for (const one of here) {
-        const { from } = editor.state.doc.line(one.lines.firstLine);
-        builder.add(from, from, new ExampleDot(one, open));
-      }
-      // The texts never change: the dots stay where they were found.
+      for (const from of firsts) builder.add(from, from, DOT_SLOT);
+      // The texts never change: the slots stay where they were found.
       const markers = builder.finish();
       editor.dispatch({
         effects: StateEffect.appendConfig.of(
-          dots.of(gutter({ class: "cm-askDots", markers: () => markers })),
+          room.of(gutter({ class: "cm-askDots", markers: () => markers })),
         ),
       });
     }
     return () => {
-      merge.a.dispatch({ effects: dots.reconfigure([]) });
-      merge.b.dispatch({ effects: dots.reconfigure([]) });
+      setFound([]);
+      merge.a.dispatch({ effects: room.reconfigure([]) });
+      merge.b.dispatch({ effects: room.reconfigure([]) });
     };
   }, [merge, examples]);
+
+  // Where the dots go: measured before the paint, and again when the layout changes.
+  useLayoutEffect(() => {
+    setDotPlaces(host ? found.map((one) => placeDot(merge, scroller, one.lines)) : []);
+  }, [merge, scroller, host, layout, found]);
+
+  /** Opens the card with example `n`'s question and answer, and moves the focus into it. */
+  const openExample = (n: number) => {
+    const one = found[n];
+    if (!one) return;
+    if (running.current !== null) askerNow.current.stop(running.current);
+    dotClicks.current += 1;
+    setCard({
+      lines: one.lines,
+      question: one.example.question,
+      phase: { kind: "answer", answer: { text: one.example.answer, cutShort: false }, example: true },
+      example: n,
+      focus: dotClicks.current,
+    });
+  };
 
   // The mark on the asked lines, while the card is open.
   const asked = card?.lines;
@@ -266,10 +292,12 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   const close = useCallback(() => {
     stop();
     const side = card?.lines.side;
+    const dot = card?.example === undefined ? null : dots.current[card.example];
     setCard(null);
-    // Back to the lines the card was about.
-    if (side) (side === "a" ? merge.a : merge.b).focus();
-  }, [card?.lines.side, merge, stop]);
+    // Back to the dot that opened it, or to the lines it was about.
+    if (dot?.isConnected) dot.focus();
+    else if (side) (side === "a" ? merge.a : merge.b).focus();
+  }, [card?.lines.side, card?.example, merge, stop]);
 
   // Esc closes the card from anywhere in the diff.
   useEffect(() => {
@@ -298,36 +326,62 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     );
   };
 
-  if (!host || !place || !shown) return null;
-  const style: CSSProperties = { top: place.top, left: place.left };
-  return createPortal(
-    card ? (
-      <AskCard
-        lines={card.lines}
-        question={card.question}
-        phase={card.phase}
-        style={{ ...style, width: place.width }}
-        onQuestion={(question) => setCard({ ...card, question })}
-        onAsk={ask}
-        onStop={() => {
-          stop();
-          setCard({ ...card, phase: { kind: "compose" } });
+  if (!host) return null;
+  const exampleDots = found.map((one, n) => {
+    const at = dotPlaces[n];
+    if (!at) return null;
+    const what = `Ask why, an example: ${one.example.question}`;
+    return (
+      <button
+        // The examples of a file never change while it is shown.
+        key={n}
+        ref={(element) => {
+          dots.current[n] = element;
         }}
-        onAgain={() => setCard({ ...card, phase: { kind: "compose" } })}
-        onClose={close}
+        type="button"
+        className="ask-dot"
+        style={{ top: at.top, left: at.left }}
+        title={what}
+        aria-label={`${what} (${linesLabel(one.lines)})`}
+        onClick={() => openExample(n)}
       />
-    ) : (
-      <Button
-        className="ask-button"
-        style={style}
-        title={`Ask why about ${linesLabel(shown)}`}
-        onClick={() =>
-          setCard({ lines: shown, question: DEFAULT_QUESTION, phase: { kind: "compose" } })
-        }
-      >
-        Ask why
-      </Button>
-    ),
+    );
+  });
+  // One shape with or without the card, so the dots stay the same elements:
+  // Close puts the focus back on one.
+  const style: CSSProperties | null = place && { top: place.top, left: place.left };
+  return createPortal(
+    <>
+      {exampleDots}
+      {!style || !place || !shown ? null : card ? (
+        <AskCard
+          lines={card.lines}
+          question={card.question}
+          phase={card.phase}
+          style={{ ...style, width: place.width }}
+          onQuestion={(question) => setCard({ ...card, question })}
+          onAsk={ask}
+          onStop={() => {
+            stop();
+            setCard({ ...card, phase: { kind: "compose" } });
+          }}
+          onAgain={() => setCard({ ...card, phase: { kind: "compose" } })}
+          onClose={close}
+          focusKey={card.focus}
+        />
+      ) : (
+        <Button
+          className="ask-button"
+          style={style}
+          title={`Ask why about ${linesLabel(shown)}`}
+          onClick={() =>
+            setCard({ lines: shown, question: DEFAULT_QUESTION, phase: { kind: "compose" } })
+          }
+        >
+          Ask why
+        </Button>
+      )}
+    </>,
     host,
   );
 }

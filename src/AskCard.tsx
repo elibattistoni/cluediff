@@ -26,6 +26,8 @@ interface Props {
   /** Back to the question, to change it or ask again. */
   onAgain: () => void;
   onClose: () => void;
+  /** Changes each time the card must take the focus (an example's dot was clicked). */
+  focusKey?: number;
 }
 
 /**
@@ -44,29 +46,30 @@ export function AskCard({
   onStop,
   onAgain,
   onClose,
+  focusKey,
 }: Props) {
   const card = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const problem = cannotAsk(lines, question);
   const example = phase.kind === "answer" && phase.example === true;
-  const opened = useRef(false);
+  const focusedFor = useRef<number | undefined>(undefined);
 
   // The focus follows the card: to the question while it can be edited (its
   // text selected, so typing replaces the suggested one), else to the card
   // itself when the control that had the focus is gone. Not when the answer
   // arrives while the user is elsewhere: the live region announces it.
-  // A card that opens with its answer (an example's) takes the focus, so the
-  // answer is read out.
+  // An example's dot moves the focus into the card each time it is clicked,
+  // so its answer is read out.
   useEffect(() => {
-    const first = !opened.current;
-    opened.current = true;
+    const clicked = focusKey !== undefined && focusKey !== focusedFor.current;
+    focusedFor.current = focusKey;
     if (phase.kind === "compose") {
       field.current?.focus();
       field.current?.select();
-    } else if (first || cardTakesFocus(document.activeElement, document.body, card.current)) {
+    } else if (clicked || cardTakesFocus(document.activeElement, document.body, card.current)) {
       card.current?.focus();
     }
-  }, [phase.kind]);
+  }, [phase.kind, focusKey]);
 
   // Enter asks; Shift+Enter starts a new line.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
