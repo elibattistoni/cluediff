@@ -1,5 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "./ui";
+
+/** The welcome button's class: focus goes there when the phone note closes. */
+const START_CLASS = "demo-start";
 
 /**
  * The online demo's welcome screen (T220), in place of the desktop app's
@@ -15,7 +18,7 @@ export function DemoWelcome({ onOpen }: { onOpen: () => void }) {
         commit and some uncommitted work. Open it to read every change before you merge.
       </p>
       <p>
-        <Button variant="primary" onClick={onOpen}>
+        <Button variant="primary" className={START_CLASS} onClick={onOpen}>
           Open the agent's worktree
         </Button>
       </p>
@@ -26,24 +29,58 @@ export function DemoWelcome({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+/** Phone-sized screens, where the note covers the app. */
+export const PHONE_SCREEN = "(max-width: 767px)";
+
 /**
  * On a phone-sized screen, the online demo opens with this note over the
  * app instead of a phone layout (Elisa's choice, 7 Dec 2026): the app is a
- * desktop layout. CSS shows it only below 768 px (App.css); "Continue
- * anyway" closes it for the visit.
+ * desktop layout. A native modal dialog, so the app behind it can't take
+ * the keyboard focus; it opens only while the screen is phone-sized, and
+ * "Continue anyway" or Esc closes it for the visit.
  */
 export function PhoneNote() {
-  const [open, setOpen] = useState(true);
-  if (!open) return null;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    const note = dialog.current;
+    if (!note || dismissed) return;
+    const screen = window.matchMedia(PHONE_SCREEN);
+    // Opens on a phone-sized screen, closes (not dismissed) on a wider one.
+    const fit = () => {
+      if (screen.matches && !note.open) note.showModal();
+      else if (!screen.matches && note.open) note.close();
+    };
+    fit();
+    screen.addEventListener("change", fit);
+    return () => screen.removeEventListener("change", fit);
+  }, [dismissed]);
+
+  if (dismissed) return null;
+  const dismiss = () => {
+    dialog.current?.close();
+    setDismissed(true);
+    document.querySelector<HTMLElement>(`.${START_CLASS}`)?.focus();
+  };
   return (
-    <div className="phone-note" role="dialog" aria-modal="true" aria-labelledby="phone-note-title">
+    <dialog
+      ref={dialog}
+      className="phone-note"
+      aria-labelledby="phone-note-title"
+      // Esc: the browser would close it; closed for the visit instead.
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+    >
       <h1 id="phone-note-title" className="empty-title">
         Best on a computer
       </h1>
       <p>This demo is best on a computer: a diff's two sides need a wide screen.</p>
-      <Button variant="primary" autoFocus onClick={() => setOpen(false)}>
+      <Button variant="primary" autoFocus onClick={dismiss}>
         Continue anyway
       </Button>
-    </div>
+    </dialog>
   );
 }
