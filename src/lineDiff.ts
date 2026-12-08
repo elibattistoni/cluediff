@@ -1,4 +1,4 @@
-import { Change, diff, type DiffConfig } from "@codemirror/merge";
+import { Change, diff } from "@codemirror/merge";
 
 /**
  * A diff that compares lines first, like `git diff`, and characters only
@@ -14,48 +14,45 @@ import { Change, diff, type DiffConfig } from "@codemirror/merge";
  * on larger ones. Lines first is fast because a file has far fewer lines than
  * characters, and it is what people expect from a diff.
  *
- * How: each distinct line becomes one UTF-16 code unit, so CodeMirror's own
- * algorithm (and its limits) runs on two short strings, one character a line
- * (the "lines to characters" trick of diff-match-patch). A line keeps its
- * `\n`, so a last line without one differs from the same line with one, and
- * the character diff inside the group shows the added line break. The lines
- * both files share at the start and the end are left out first.
+ * How: the lines both files share at the start and the end are left out; each
+ * other line becomes a number (the same line, the same number). On those:
+ * Myers' algorithm (as `git diff`), within a work budget; past it, a split at
+ * the lines found once on each side (the "patience" step of
+ * `git diff --patience`), then Myers again on the pieces; past the whole
+ * file's budget, the rest is one block. Every step counts its work, so no
+ * input can hold the window for long. A line keeps its `\n`, so a last line
+ * without one differs from the same line with one, and the character diff
+ * inside the group shows the added line break.
  */
 
 /**
- * Limits of the line diff: past this many changed lines in a scanned range, or
- * once the time is up (shared by all the ranges of one file), CodeMirror's
- * rougher matching takes over, still on whole lines.
+ * Steps one Myers run may take (lines compared, plus one a diagonal): about
+ * 5 ms. A run that needs more stops, and the range is split instead.
  */
-const LINE_SCAN_LIMIT = 2000;
+const MYERS_STEPS = 500_000;
+/** Steps of the whole file (Myers runs and anchor searches): this, plus `WORK_PER_LINE` a line. */
+const FILE_STEPS = 2_000_000;
+const WORK_PER_LINE = 16;
+/** Time the line diff may take, whatever the steps: a backstop. */
 const LINE_TIMEOUT_MS = 500;
-
-/** Ranges with more lines than this (both sides) are split first: see `lineGroups`. */
-const SPLIT_ABOVE_LINES = 2000;
 /** A range is split only with at least one anchor for this many of its lines (both sides). */
 const MIN_ANCHOR_SHARE = 64;
-/** Lines the anchor searches may read in all, as a multiple of the file's lines. */
-const SPLIT_WORK = 16;
 
 /**
  * Limits of the character diff inside each changed group of lines.
  * `scanLimit: 500` is CodeMirror's own default: past it, two very different
  * large single-line files (still under the 5 MiB preview limit) took seconds
  * and froze the window. The timeout is shared by all the groups of one file.
+ * Groups larger than `CHAR_MAX` on either side get no changed words:
+ * CodeMirror's character diff can take seconds on that much similar,
+ * repetitive text before it checks its time.
  */
 const CHAR_SCAN_LIMIT = 500;
 const CHAR_TIMEOUT_MS = 2000;
+const CHAR_MAX = 100_000;
 
 /**
- * Code units a line can be encoded as: every one but the surrogate range
- * (U+D800–DFFF), which CodeMirror's diff never splits and would treat as pairs.
- */
-const SURROGATES_FROM = 0xd800;
-const SURROGATES_COUNT = 0x800;
-const MAX_DISTINCT_LINES = 0x10000 - SURROGATES_COUNT;
-
-/**
- * Most lines the line diff encodes (both files, after the lines they share at
+ * Most lines the line diff numbers (both files, after the lines they share at
  * the start and the end): past it, the lines in between are one block. Keeps
  * the tables small: two 5 MiB files of blank lines are 10 million lines.
  */
@@ -63,43 +60,36 @@ const MAX_LINES = 1_000_000;
 
 /** One file split into lines, each with its `\n` (the last one may have none). */
 interface Lines {
-  /** One code unit a line. */
-  encoded: string;
+  /** One number a line: the same for the same text, in both files. */
+  ids: number[];
   /** Where each line starts in the text, then the text's length. */
   starts: number[];
 }
 
 /**
- * Splits `text` into lines and encodes them with the numbers in `ids` (shared
- * by both files), adding new lines to it. Instead, "lines" past `maxLines`
- * lines, and "distinct" once there are more distinct lines than code units.
+ * Splits `text` into lines and numbers them with `known` (shared by both
+ * files), adding new lines to it. Null past `maxLines` lines.
  */
-function encodeLines(text: string, ids: Map<string, number>, maxLines: number): Lines | "lines" | "distinct" {
-  const codes: number[] = [];
+function numberLines(text: string, known: Map<string, number>, maxLines: number): Lines | null {
+  const ids: number[] = [];
   const starts: number[] = [];
   let from = 0;
   while (from < text.length) {
-    if (codes.length >= maxLines) return "lines";
+    if (ids.length >= maxLines) return null;
     const newline = text.indexOf("\n", from);
     const to = newline < 0 ? text.length : newline + 1;
     const line = text.slice(from, to);
-    let id = ids.get(line);
+    let id = known.get(line);
     if (id === undefined) {
-      id = ids.size;
-      if (id >= MAX_DISTINCT_LINES) return "distinct";
-      ids.set(line, id);
+      id = known.size;
+      known.set(line, id);
     }
-    codes.push(id < SURROGATES_FROM ? id : id + SURROGATES_COUNT);
+    ids.push(id);
     starts.push(from);
     from = to;
   }
   starts.push(text.length);
-  // In slices: a call takes a limited number of arguments.
-  let encoded = "";
-  for (let i = 0; i < codes.length; i += 8192) {
-    encoded += String.fromCharCode(...codes.slice(i, i + 8192));
-  }
-  return { encoded, starts };
+  return { ids, starts };
 }
 
 /** Whether `i` is where a line of `text` starts. */
@@ -108,7 +98,7 @@ const lineStart = (text: string, i: number) => i === 0 || text.charCodeAt(i - 1)
 /**
  * Lengths of the whole lines `a` and `b` share at the start and at the end
  * (`\n` included), not overlapping. Plain string work, before any line is
- * encoded: a large file with one change costs little.
+ * numbered: a large file with one change costs little.
  */
 function sharedEnds(a: string, b: string): [number, number] {
   const max = Math.min(a.length, b.length);
@@ -125,36 +115,115 @@ function sharedEnds(a: string, b: string): [number, number] {
   return [head, newline < 0 ? 0 : a.length - newline - 1];
 }
 
+/** What the line diff may still spend on one file. */
+interface Budget {
+  steps: number;
+  deadline: number;
+}
+
 /**
- * Line pairs `[line in a, line in b]` that anchor a large range: lines found
- * exactly once in `a[fromA, toA)` and once in `b[fromB, toB)`, the longest
- * run of them in the same order on both sides.
+ * Myers' diff of lines `a[fromA, toA)` and `b[fromB, toB)`: the changed
+ * groups, or null past `limit` steps or the deadline. The steps taken are
+ * charged to `budget` either way.
  */
-function uniqueAnchors(
-  a: string,
+function myers(
+  a: number[],
   fromA: number,
   toA: number,
-  b: string,
+  b: number[],
+  fromB: number,
+  toB: number,
+  limit: number,
+  budget: Budget,
+): Change[] | null {
+  const n = toA - fromA;
+  const m = toB - fromB;
+  // Each round d costs at least d + 1 steps, so d stays under this.
+  const maxD = Math.min(n + m, Math.ceil(Math.sqrt(2 * limit)) + 1);
+  const off = maxD + 1;
+  // v[off + k]: how far along A the furthest path on diagonal k (x - y) got.
+  const v = new Int32Array(2 * maxD + 3);
+  // The diagonals [-d, d] after each round, to walk the path back.
+  const rounds: Int32Array[] = [];
+  let steps = 0;
+  let end = -1;
+  for (let d = 0; d <= maxD && end < 0; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      const startX = x;
+      while (x < n && y < m && a[fromA + x] === b[fromB + y]) {
+        x++;
+        y++;
+      }
+      steps += x - startX + 1;
+      v[off + k] = x;
+      if (x >= n && y >= m) {
+        end = d;
+        break;
+      }
+    }
+    rounds.push(v.slice(off - d, off + d + 1));
+    if (steps > limit || (!(d & 63) && Date.now() > budget.deadline)) break;
+  }
+  budget.steps -= steps;
+  if (end < 0) return null;
+  // Walk back from the end: each round added one line on one side.
+  const edits: [number, number, boolean][] = [];
+  let x = n;
+  let y = m;
+  for (let d = end; d > 0; d--) {
+    const before = rounds[d - 1];
+    const k = x - y;
+    const down = k === -d || (k !== d && before[k - 1 + d - 1] < before[k + 1 + d - 1]);
+    const prevK = down ? k + 1 : k - 1;
+    const prevX = before[prevK + d - 1];
+    const prevY = prevX - prevK;
+    // An added line of B at (prevX, prevY), or a deleted line of A.
+    edits.push([prevX, prevY, down]);
+    x = prevX;
+    y = prevY;
+  }
+  const groups: Change[] = [];
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const [ex, ey, added] = edits[i];
+    const [lineA, lineB] = [fromA + ex, fromB + ey];
+    const [nextA, nextB] = added ? [lineA, lineB + 1] : [lineA + 1, lineB];
+    const last = groups[groups.length - 1];
+    if (last && last.toA === lineA && last.toB === lineB) {
+      groups[groups.length - 1] = new Change(last.fromA, nextA, last.fromB, nextB);
+    } else {
+      groups.push(new Change(lineA, nextA, lineB, nextB));
+    }
+  }
+  return groups;
+}
+
+/**
+ * Line pairs `[line in a, line in b]` that anchor a range: lines found exactly
+ * once in `a[fromA, toA)` and once in `b[fromB, toB)`, the longest run of them
+ * in the same order on both sides.
+ */
+function uniqueAnchors(
+  a: number[],
+  fromA: number,
+  toA: number,
+  b: number[],
   fromB: number,
   toB: number,
 ): [number, number][] {
   // Where each line is in A, or -1 once it was seen twice; the same in B, only
   // for lines found once in A.
   const inA = new Map<number, number>();
-  for (let i = fromA; i < toA; i++) {
-    const line = a.charCodeAt(i);
-    inA.set(line, inA.has(line) ? -1 : i);
-  }
+  for (let i = fromA; i < toA; i++) inA.set(a[i], inA.has(a[i]) ? -1 : i);
   const inB = new Map<number, number>();
   for (let j = fromB; j < toB; j++) {
-    const line = b.charCodeAt(j);
-    if ((inA.get(line) ?? -1) >= 0) inB.set(line, inB.has(line) ? -1 : j);
+    if ((inA.get(b[j]) ?? -1) >= 0) inB.set(b[j], inB.has(b[j]) ? -1 : j);
   }
   const pairs: [number, number][] = [];
   for (let i = fromA; i < toA; i++) {
-    const line = a.charCodeAt(i);
-    const j = inB.get(line);
-    if (inA.get(line) === i && j !== undefined && j >= 0) pairs.push([i, j]);
+    const j = inB.get(a[i]);
+    if (inA.get(a[i]) === i && j !== undefined && j >= 0) pairs.push([i, j]);
   }
   return longestInOrder(pairs);
 }
@@ -185,55 +254,55 @@ function longestInOrder(pairs: [number, number][]): [number, number][] {
 }
 
 /**
- * The changed groups of lines between two encoded files. A range of up to
- * `SPLIT_ABOVE_LINES` lines goes to CodeMirror's diff (Myers, as `git diff`).
- * A larger one is first split at the lines found exactly once on each side and
- * in the same order (the "patience" step of `git diff --patience`): Myers
- * takes time in proportion to a range's length times its changes, and a
- * 50,000-line file with 500 scattered edits took over half a second.
+ * The changed groups of lines between two numbered files, in order; `rough`
+ * holds the groups that are one block for want of budget (no changed words).
  *
- * Only when those lines are dense enough (`MIN_ANCHOR_SHARE`): one unique line
- * moved among many repeated ones would otherwise be the only anchor, and every
- * line around it would show as deleted and added again (Myers shows the move).
- * The searches for anchors share a budget of lines read (`SPLIT_WORK`, times
- * the file's lines) and the deadline, so a file that yields one anchor at a
- * time can't make them read the same lines over and over.
+ * Myers first, within `MYERS_STEPS`: the smallest diff, as `git diff`. When it
+ * needs more (a long range with many scattered changes takes time in proportion
+ * to its length times its changes), the range is split at its unique lines
+ * and each piece tries Myers again. Only when those lines are dense enough
+ * (`MIN_ANCHOR_SHARE`): a few unique lines moved among many repeated ones
+ * would otherwise show every line around them as deleted and added again.
  */
-function lineGroups(a: string, b: string): Change[] {
-  const deadline = Date.now() + LINE_TIMEOUT_MS;
-  let work = SPLIT_WORK * (a.length + b.length);
+function lineGroups(a: number[], b: number[], rough: Set<Change>): Change[] {
+  const budget: Budget = {
+    steps: FILE_STEPS + WORK_PER_LINE * (a.length + b.length),
+    deadline: Date.now() + LINE_TIMEOUT_MS,
+  };
   const groups: Change[] = [];
   const ranges: [number, number, number, number][] = [[0, a.length, 0, b.length]];
   for (let range = ranges.pop(); range; range = ranges.pop()) {
     let [fromA, toA, fromB, toB] = range;
-    while (fromA < toA && fromB < toB && a.charCodeAt(fromA) === b.charCodeAt(fromB)) {
+    while (fromA < toA && fromB < toB && a[fromA] === b[fromB]) {
       fromA++;
       fromB++;
     }
-    while (fromA < toA && fromB < toB && a.charCodeAt(toA - 1) === b.charCodeAt(toB - 1)) {
+    while (fromA < toA && fromB < toB && a[toA - 1] === b[toB - 1]) {
       toA--;
       toB--;
     }
     if (fromA === toA && fromB === toB) continue;
+    if (fromA === toA || fromB === toB) {
+      groups.push(new Change(fromA, toA, fromB, toB));
+      continue;
+    }
     const lines = toA - fromA + (toB - fromB);
+    const inTime = () => budget.steps > 0 && Date.now() < budget.deadline;
+    const found = inTime() ? myers(a, fromA, toA, b, fromB, toB, Math.min(MYERS_STEPS, budget.steps), budget) : null;
+    if (found) {
+      groups.push(...found);
+      continue;
+    }
     let anchors: [number, number][] = [];
-    if (lines > SPLIT_ABOVE_LINES && work >= lines && Date.now() < deadline) {
-      work -= lines;
+    if (inTime() && budget.steps >= lines) {
+      budget.steps -= lines;
       anchors = uniqueAnchors(a, fromA, toA, b, fromB, toB);
       if (anchors.length * MIN_ANCHOR_SHARE < lines) anchors = [];
     }
     if (!anchors.length) {
-      const left = deadline - Date.now();
-      if (left <= 0) {
-        groups.push(new Change(fromA, toA, fromB, toB));
-        continue;
-      }
-      const config: DiffConfig = { scanLimit: LINE_SCAN_LIMIT, timeout: left };
-      for (const group of diff(a.slice(fromA, toA), b.slice(fromB, toB), config)) {
-        groups.push(
-          new Change(group.fromA + fromA, group.toA + fromA, group.fromB + fromB, group.toB + fromB),
-        );
-      }
+      const block = new Change(fromA, toA, fromB, toB);
+      rough.add(block);
+      groups.push(block);
       continue;
     }
     // Each anchor is the same line on both sides: diff the ranges between them.
@@ -249,24 +318,30 @@ function lineGroups(a: string, b: string): Change[] {
   return groups.sort((x, y) => x.fromA - y.fromA || x.fromB - y.fromB);
 }
 
-/** Whether `i` is where a line of `text` ends (its `\n`, or the text's end). */
-const lineEnd = (text: string, i: number) => i === text.length || text.charCodeAt(i) === 10;
 /** Start of the line `i` is in. */
 const startOfLine = (text: string, i: number) => (i === 0 ? 0 : text.lastIndexOf("\n", i - 1) + 1);
+/** Whether `i` is where a line of `text` ends (its `\n`, or the text's end). */
+const lineEnd = (text: string, i: number) => i === text.length || text.charCodeAt(i) === 10;
 /** Start of the line after the one `i` is in (past the end for the last line). */
 function afterLine(text: string, i: number): number {
   const newline = text.indexOf("\n", i);
   return (newline < 0 ? text.length : newline) + 1;
 }
+/** How many lines of `text` start in `[from, to)`. */
+function linesIn(text: string, from: number, to: number): number {
+  let count = 0;
+  for (let i = from; i < Math.min(to, text.length + 1); i++) if (lineStart(text, i)) count++;
+  return count;
+}
 
 /**
- * Whether CodeMirror shows `change` with at least one line, as its chunks do
+ * How many lines CodeMirror shows for `change` on each side, as its chunks do
  * (`fromLine` and `toLine` in `@codemirror/merge`): a change that starts at a
  * line end on both sides starts on the next line, so a blank line added or
- * deleted next to blank lines can end up with no line on either side.
- * CodeMirror's own diff does this too, for a few blank-line changes.
+ * deleted next to blank lines can lose a line on screen. CodeMirror's own diff
+ * does this too, for a few blank-line changes.
  */
-function showsLines(a: string, b: string, change: Change): boolean {
+function shownLines(a: string, b: string, change: Change): [number, number] {
   const { fromA, toA, fromB, toB } = change;
   const next = lineEnd(a, fromA) && lineEnd(b, fromB) && fromA < a.length && fromB < b.length;
   const startA = next ? fromA + 1 : startOfLine(a, fromA);
@@ -274,24 +349,44 @@ function showsLines(a: string, b: string, change: Change): boolean {
   const whole = lineStart(a, toA) && lineStart(b, toB);
   const endA = whole ? toA : afterLine(a, toA);
   const endB = whole ? toB : afterLine(b, toB);
-  return endA > startA || endB > startB;
+  return [linesIn(a, startA, endA), linesIn(b, startB, endB)];
 }
+
+/** How far back `wholeLines` may move a change through repeated text. */
+const MAX_MOVE = 64;
 
 /**
  * Lines added or deleted on one side only, from the start of their first line
- * to the start of the line after. If CodeMirror would show no line for that
- * (see `showsLines`), moved one character back onto the line break before
- * them when they end with one: the same text, where CodeMirror's own diff
- * tends to put it.
+ * to the start of the line after. If CodeMirror wouldn't show all of them (see
+ * `shownLines`), moved back one character at a time while the text stays the
+ * same (through blank lines, onto the line break before them), but not into
+ * the previous change (`afterA`, `afterB`).
  */
-function wholeLines(a: string, b: string, fromA: number, toA: number, fromB: number, toB: number): Change {
-  const change = new Change(fromA, toA, fromB, toB);
-  // Past the file's start, a line start follows a `\n` on both sides, and the
-  // line before a group of changed lines is the same on both sides.
-  const lastChanged = fromA === toA ? b.charCodeAt(toB - 1) : a.charCodeAt(toA - 1);
-  if (showsLines(a, b, change) || fromA === 0 || fromB === 0 || lastChanged !== 10) return change;
-  const moved = new Change(fromA - 1, toA - 1, fromB - 1, toB - 1);
-  return showsLines(a, b, moved) ? moved : change;
+function wholeLines(
+  a: string,
+  b: string,
+  group: Change,
+  afterA: number,
+  afterB: number,
+): Change {
+  const added = group.fromA === group.toA;
+  const want = added ? linesIn(b, group.fromB, group.toB) : linesIn(a, group.fromA, group.toA);
+  const fits = (change: Change) => {
+    const [shownA, shownB] = shownLines(a, b, change);
+    return added ? shownA === 0 && shownB === want : shownA === want && shownB === 0;
+  };
+  let change = group;
+  for (let move = 0; move <= MAX_MOVE; move++) {
+    if (fits(change)) return change;
+    const { fromA, toA, fromB, toB } = change;
+    // The character before the change must be the change's last one, and
+    // outside the previous change.
+    if (fromA <= afterA || fromB <= afterB) break;
+    const last = added ? b.charCodeAt(toB - 1) : a.charCodeAt(toA - 1);
+    if (a.charCodeAt(fromA - 1) !== last) break;
+    change = new Change(fromA - 1, toA - 1, fromB - 1, toB - 1);
+  }
+  return group;
 }
 
 /** The changes between `a` and `b`: lines first, then characters inside. */
@@ -300,43 +395,37 @@ export function lineFirstDiff(a: string, b: string): readonly Change[] {
   const deadline = Date.now() + CHAR_TIMEOUT_MS;
   // Lines both share at the start and the end stay out of the tables.
   const [head, tail] = sharedEnds(a, b);
-  const midA = a.slice(head, a.length - tail);
-  const midB = b.slice(head, b.length - tail);
-  const ids = new Map<string, number>();
-  const linesA = encodeLines(midA, ids, MAX_LINES);
-  const linesB = typeof linesA === "string" ? linesA : encodeLines(midB, ids, MAX_LINES - linesA.starts.length + 1);
-  const at = (change: Change, offA: number, offB: number) =>
-    new Change(change.fromA + offA, change.toA + offA, change.fromB + offB, change.toB + offB);
-  if (linesA === "lines" || linesB === "lines") {
-    // Over a million lines between the shared ends: one block. CodeMirror's
-    // character diff can take seconds on that much repetitive text.
+  const known = new Map<string, number>();
+  const linesA = numberLines(a.slice(head, a.length - tail), known, MAX_LINES);
+  const linesB = linesA && numberLines(b.slice(head, b.length - tail), known, MAX_LINES - linesA.ids.length);
+  if (!linesA || !linesB) {
+    // Over a million lines between the shared ends: one block.
     return [new Change(head, a.length - tail, head, b.length - tail)];
   }
-  if (typeof linesA === "string" || typeof linesB === "string") {
-    // Too many distinct lines to encode: CodeMirror's character diff alone.
-    const config = { scanLimit: CHAR_SCAN_LIMIT, timeout: CHAR_TIMEOUT_MS };
-    return diff(midA, midB, config).map((change) => at(change, head, head));
-  }
+  const rough = new Set<Change>();
   const changes: Change[] = [];
-  for (const group of lineGroups(linesA.encoded, linesB.encoded)) {
+  let afterA = -1;
+  let afterB = -1;
+  for (const group of lineGroups(linesA.ids, linesB.ids, rough)) {
     const fromA = head + linesA.starts[group.fromA];
     const toA = head + linesA.starts[group.toA];
     const fromB = head + linesB.starts[group.fromB];
     const toB = head + linesB.starts[group.toB];
+    const at = new Change(fromA, toA, fromB, toB);
     if (fromA === toA || fromB === toB) {
-      changes.push(wholeLines(a, b, fromA, toA, fromB, toB));
-      continue;
+      changes.push(wholeLines(a, b, at, afterA, afterB));
+    } else if (rough.has(group) || toA - fromA > CHAR_MAX || toB - fromB > CHAR_MAX || Date.now() >= deadline) {
+      // No budget or time left, or too large: the whole group, no words.
+      changes.push(at);
+    } else {
+      const config = { scanLimit: CHAR_SCAN_LIMIT, timeout: deadline - Date.now() };
+      for (const c of diff(a.slice(fromA, toA), b.slice(fromB, toB), config)) {
+        if (c.fromA === c.toA && c.fromB === c.toB) continue;
+        changes.push(new Change(c.fromA + fromA, c.toA + fromA, c.fromB + fromB, c.toB + fromB));
+      }
     }
-    // No time left: the whole group, no words.
-    const left = deadline - Date.now();
-    if (left <= 0) {
-      changes.push(new Change(fromA, toA, fromB, toB));
-      continue;
-    }
-    const config = { scanLimit: CHAR_SCAN_LIMIT, timeout: left };
-    for (const change of diff(a.slice(fromA, toA), b.slice(fromB, toB), config)) {
-      changes.push(at(change, fromA, fromB));
-    }
+    afterA = toA;
+    afterB = toB;
   }
   return changes;
 }

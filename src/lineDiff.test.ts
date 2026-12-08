@@ -20,6 +20,28 @@ function chunkLines(a: string, b: string): number[][] {
   ]);
 }
 
+/**
+ * The lines outside the chunks on each side (they should be the same), and
+ * whether a chunk is empty on both sides.
+ */
+function unchangedLines(a: string, b: string): [string[], string[], boolean] {
+  const [docA, docB] = [doc(a), doc(b)];
+  const found = chunks(a, b);
+  const outside = (text: Text, inside: (pos: number) => boolean) => {
+    const lines: string[] = [];
+    for (let n = 1; n <= text.lines; n++) {
+      const line = text.line(n);
+      if (!inside(line.from)) lines.push(line.text);
+    }
+    return lines;
+  };
+  return [
+    outside(docA, (pos) => found.some((c) => c.fromA <= pos && pos < c.toA)),
+    outside(docB, (pos) => found.some((c) => c.fromB <= pos && pos < c.toB)),
+    found.some((c) => c.fromA === c.toA && c.fromB === c.toB),
+  ];
+}
+
 /** A seeded run of lowercase letters, the same on every run. */
 function letters(length: number, seed: number): string {
   let state = seed;
@@ -154,8 +176,9 @@ describe("lineFirstDiff", () => {
     expectValid(a, b, changes);
   });
 
-  it("never gives a chunk that is empty on both sides (blank lines)", () => {
-    // Every pair of files of up to 4 lines, each "", "a" or "b".
+  it("shows every changed line, also among blank lines", () => {
+    // Every pair of files of up to 4 lines, each "", "a" or "b": no chunk is
+    // empty on both sides, and the lines outside the chunks are the same.
     const files: string[] = [""];
     for (let length = 1; length <= 4; length++) {
       for (let n = 0; n < 3 ** length; n++) {
@@ -165,18 +188,43 @@ describe("lineFirstDiff", () => {
     }
     for (const a of files) {
       for (const b of files) {
-        for (const c of chunks(a, b)) {
-          if (c.fromA === c.toA && c.fromB === c.toB) expect([a, b]).toBe("a chunk with lines");
-        }
+        const [outsideA, outsideB, empty] = unchangedLines(a, b);
+        if (empty || outsideA.join("\n") !== outsideB.join("\n")) expect([a, b]).toBe("every changed line shown");
       }
     }
   });
 
-  it("shows a deleted blank line between blank lines", () => {
-    expect(chunkLines("marker\n\n\n", "\n\nmarker\n\n")).toEqual([
-      [1, 1, 1, 2],
-      [2, 2, 4, 4],
+  it("shows both blank lines added next to blank lines", () => {
+    const [a, b] = ["abc\n\nx\n", "\nabc\n\n\n\nx\n"];
+    const [outsideA, outsideB] = unchangedLines(a, b);
+    expect(outsideB).toEqual(outsideA);
+    expect(outsideA).toHaveLength(doc(a).lines);
+  });
+
+  it("drops changes that are empty on both sides", () => {
+    const [a, b] = ["x\n\n\n\nx\n\n\nxzxz\n\n", "x\nx\n\n\nxzxz\n\nx"];
+    for (const c of lineFirstDiff(a, b)) expect(c.fromA < c.toA || c.fromB < c.toB).toBe(true);
+    expect(chunks(a, b).every((c) => c.fromA < c.toA || c.fromB < c.toB)).toBe(true);
+  });
+
+  it("shows a block moved among repeated lines as the block's lines only", () => {
+    // 40 unique lines (dense enough for the split) moved past 1,100 repeated ones.
+    const same = Array.from({ length: 1100 }, () => "return null;");
+    const block = Array.from({ length: 40 }, (_, i) => `SEP ${i}`);
+    const [a, b] = [[...block, ...same, ""].join("\n"), [...same, ...block, ""].join("\n")];
+    expect(chunkLines(a, b)).toEqual([
+      [1, 40, 1, 1],
+      [1141, 1141, 1101, 1140],
     ]);
+  });
+
+  it("stays quick on a long repetitive range with few unique lines", () => {
+    const rows = 120_000;
+    const [a, b] = [`${"D".repeat(rows * 3)}\n${"x\n".repeat(rows)}fa\n`, `${"x\n".repeat(rows)}fb\n`];
+    let changes: readonly Change[] = [];
+    // About 3 s when CodeMirror's diff ran on the numbered lines.
+    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expectValid(a, b, changes);
   });
 
   it("doesn't freeze on two very different large single-line files", () => {
@@ -195,24 +243,23 @@ describe("lineFirstDiff", () => {
     expectValid(a, b, changes);
   });
 
-  it("encodes lines past the surrogate range without mixing them up", () => {
-    // More than 0xD800 distinct lines between the first and the last change:
-    // the last ones are encoded above it.
-    const lines = Array.from({ length: 60_000 }, (_, i) => `row ${i}`);
-    const edited = lines.map((line, i) => (i === 0 || i === 59_000 ? `${line} changed` : line));
-    expect(chunkLines(lines.join("\n"), edited.join("\n"))).toEqual([
-      [1, 1, 1, 1],
-      [59_001, 59_001, 59_001, 59_001],
-    ]);
-  });
-
-  it("falls back to the character diff past the number of lines it can encode", () => {
+  it("tells apart more distinct lines than a 16-bit number holds", () => {
+    // 70,000 distinct lines between the first and the last change, and lines
+    // swapped past number 65,536.
     const lines = Array.from({ length: 70_000 }, (_, i) => `row ${i}`);
-    const edited = lines.map((line, i) => (i === 0 || i === 69_999 ? `${line} changed` : line));
+    const edited = [...lines];
+    edited[0] = "first changed";
+    [edited[69_000], edited[69_001]] = [lines[69_001], lines[69_000]];
     const [a, b] = [lines.join("\n"), edited.join("\n")];
     let changes: readonly Change[] = [];
     expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expectValid(a, b, changes);
+    expect(chunkLines(a, b)).toEqual([
+      [1, 1, 1, 1],
+      [69_001, 69_001, 69_001, 69_001],
+      // "row 69000" moved down one line: deleted, then added after "row 69001".
+      [69_003, 69_003, 69_002, 69_002],
+    ]);
   });
 
   it("encodes only the lines between the shared start and end", () => {
