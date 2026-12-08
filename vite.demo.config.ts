@@ -46,6 +46,9 @@ export default defineConfig({
   define: { "import.meta.env.VITE_BACKEND": JSON.stringify("demo") },
   // Its own dependency cache, like the product page's (see site/vite.config.ts).
   cacheDir: "node_modules/.vite-demo",
+  // Only the files the app imports: a root public/ folder (none today) would
+  // be copied unchecked, and site.yml's path filters don't watch it.
+  publicDir: false,
   build: {
     outDir: "site/dist/demo",
     // Fonts stay files (no data: URLs), which the CSP needs.
