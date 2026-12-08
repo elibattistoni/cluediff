@@ -42,18 +42,22 @@ const POLICIES = {
   },
 };
 
-/** The page's file, or `null` (and a problem) if the build left it out. */
+/**
+ * The page's file without its HTML comments (a tag in a comment does
+ * nothing), or `null` (and a problem) if the build left it out.
+ */
 function page(path) {
   const file = join(dist, path);
-  if (existsSync(file)) return readFileSync(file, "utf8");
+  if (existsSync(file)) return readFileSync(file, "utf8").replace(/<!--[\s\S]*?-->/g, "");
   problems.push(`${path} is missing`);
   return null;
 }
 
 /**
- * The page has exactly one policy, in its head before anything it loads,
- * with exactly the expected directives: none missing, none added, none
- * twice (a browser keeps the first of two).
+ * The page has exactly one policy, as the first element of its head (where
+ * the build puts it), so it is in force before anything loads; with exactly
+ * the expected directives: none missing, none added, none twice (a browser
+ * keeps the first of two).
  */
 function checkPolicy(path, html) {
   const tags = [...html.matchAll(/<meta\s+http-equiv=["']?Content-Security-Policy["']?\s+content=(["'])(.*?)\1/gi)];
@@ -61,12 +65,10 @@ function checkPolicy(path, html) {
     problems.push(`${path} has ${tags.length} Content Security Policies, not 1`);
     return;
   }
-  const at = tags[0].index;
-  const head = html.search(/<head[\s>]/i);
-  const headEnd = html.search(/<\/head>/i);
-  const firstLoad = html.search(/<(script|link|style|img|iframe|object|embed)[\s>]/i);
-  if (head < 0 || at < head || at > headEnd) problems.push(`${path}: the policy is not in the head`);
-  if (firstLoad >= 0 && firstLoad < at) problems.push(`${path}: the policy comes after something the page loads`);
+  const heads = [...html.matchAll(/<head>\s*/gi)];
+  if (heads.length !== 1 || heads[0].index + heads[0][0].length !== tags[0].index) {
+    problems.push(`${path}: the policy is not the first element of the page's one <head>`);
+  }
 
   const expected = POLICIES[path];
   const seen = new Set();
@@ -128,9 +130,14 @@ const demoBase = `${SITE}/demo/`;
 const demo = page("demo/index.html");
 if (demo !== null) {
   checkPolicy("demo/index.html", demo);
-  // Every file the page loads, however its attribute is quoted.
-  const urls = [...demo.matchAll(/\s(?:src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)];
-  for (const match of urls) checkDemoUrl(match[1] ?? match[2] ?? match[3], demoBase, "demo/index.html");
+  // Every file the page loads, however its attribute is quoted; a srcset
+  // is a list of "URL [size]" candidates, each checked.
+  const attributes = demo.matchAll(/\s(src|href|srcset|imagesrcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi);
+  for (const [, name, ...values] of attributes) {
+    const value = values.find((v) => v !== undefined);
+    const urls = /srcset$/i.test(name) ? value.split(",").map((c) => c.trim().split(/\s+/)[0]) : [value];
+    for (const url of urls.filter(Boolean)) checkDemoUrl(url, demoBase, "demo/index.html");
+  }
   if (!/<script\s[^>]*type="module"[^>]*\ssrc=/i.test(demo)) problems.push("demo/index.html loads no script");
 }
 
@@ -149,9 +156,17 @@ if (scripts.length === 0) problems.push("demo/ has no scripts");
 for (const script of scripts) {
   const code = readFileSync(join(dist, script), "utf8");
   const from = `${SITE}/${script.split("\\").join("/")}`;
-  // Static and dynamic imports ("./x.js"), and Vite's preload list ("assets/x.js", from the base).
-  for (const [, url] of code.matchAll(/["'](\.\.?\/[^"']+\.m?js)["']/g)) checkDemoUrl(url, from, script);
-  for (const [, url] of code.matchAll(/["'](assets\/[^"']+\.m?js)["']/g)) checkDemoUrl(url, demoBase, script);
+  // Imports as Vite writes them: `from"./x.js"`, `import"./x.js"`,
+  // import(`./x.js`), relative to the script; and its preload list
+  // (`m.f=["assets/x.js",…]`), relative to the base. Only import syntax with
+  // a .js or .mjs file, as Vite names its chunks: the fake code the demo
+  // shows (e.g. `from "./login"`) is text. A fake sample importing a .js
+  // file would still be checked, and fail with its name.
+  const imports = /\b(?:from|import)\s*\(?\s*(["'`])(\.{1,2}\/[^"'`]+\.m?js(?:\?[^"'`]*)?)\1/g;
+  for (const [, , url] of code.matchAll(imports)) checkDemoUrl(url, from, script);
+  for (const [, list] of code.matchAll(/__vite__mapDeps[\s\S]*?m\.f=\[([^\]]*)\]/g)) {
+    for (const [, url] of list.matchAll(/["']([^"']+)["']/g)) checkDemoUrl(url, demoBase, script);
+  }
   for (const sign of ["__TAURI_INTERNALS__", "ipc.localhost", "pick_repo"]) {
     if (code.includes(sign)) problems.push(`${script} contains ${sign}: the Tauri adapter is in the demo`);
   }

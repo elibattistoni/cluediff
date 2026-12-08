@@ -50,20 +50,24 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   per-load nonce to allow them (`src/cspNonce.ts`). Elisa's choice, 8 Dec 2026, over a fixed
   nonce, which would protect no better. Scripts stay `'self'` only.
 - **Checks** (`site/check-pages.mjs`, after the build, before the deploy):
-  - each page has exactly one policy, in its head before anything it loads, with exactly
-    the expected directives (a second copy of them lives in the script on purpose: changing
+  - each page has exactly one policy (HTML comments don't count), as the first element of
+    its head, so it is in force before anything loads, with exactly the expected directives (a second copy of them lives in the script on purpose: changing
     a policy means changing both);
   - the product page has no `<script>` tag;
-  - every file the demo loads (from its page, its CSS's `url()`, its scripts' imports) is on
-    the site, under `/demo/`, and in the output;
+  - every file the demo loads (its page's `src`, `href` and each `srcset` candidate, its
+    CSS's `url()`, its scripts' `.js` imports and Vite's preload list) is on the site, under
+    `/demo/`, and in the output. Only import syntax naming a `.js` file counts, so the fake
+    code the demo shows (`from "./login"`) is not taken for an import;
   - no demo script, in any folder, holds the Tauri bridge (`__TAURI_INTERNALS__`,
     `ipc.localhost`, `pick_repo`).
 
   It matches Vite's output with patterns, not an HTML parser; a build whose output it no
-  longer recognises fails. Tested on 8 Dec 2026 against 9 broken copies of the output (an
-  extra or doubled directive, `'unsafe-eval'`, the policy after a stylesheet, a script on
-  the page, a file outside `/demo/`, a missing chunk or font, the bridge in a nested
-  `.mjs`): it failed on each.
+  longer recognises fails. Tested on 8 Dec 2026 against 13 broken copies of the output (an
+  extra or doubled directive, `'unsafe-eval'`, the policy after a stylesheet, only in a
+  comment, or not first in the head, a script on the page, a file outside `/demo/`, a
+  missing chunk, dynamic import or font, a bad `srcset` candidate, the bridge in a nested
+  `.mjs`): it failed on each. Two valid copies passed (a `srcset` of two present files, a
+  `./x.js` path in plain text).
 - **Only imported files:** `publicDir: false`, so a root `public/` folder (none today),
   which the workflow's path filters don't watch, can't slip into the demo.
 - **The story:** a coding agent fixed the login of notes-app, a small made-up app, in its own
