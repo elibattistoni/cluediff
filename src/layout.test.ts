@@ -12,11 +12,23 @@ import { describe, expect, it } from "vitest";
 
 // Read from disk: Vitest turns imported CSS into "".
 const css: string = readFileSync(new URL("./App.css", import.meta.url), "utf8");
+/** The CSS without its comments: a declaration in a comment sets nothing. */
+const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
 
-/** The declarations of the rule for exactly `selector`, at the top level. */
-function rule(selector: string): string {
+/**
+ * The `min-width` that applies to exactly `selector`: the last one its rules
+ * set, in a media query too (it applies at some widths), or `null`.
+ */
+function minWidth(selector: string): string | null {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${escaped} \\{([^}]*)\\}`, "m").exec(css)?.[1] ?? "";
+  const rules = new RegExp(`(?:^|[{}])\\s*${escaped}\\s*\\{([^}]*)\\}`, "g");
+  let last: string | null = null;
+  for (const [, declarations] of plain.matchAll(rules)) {
+    for (const [, value] of declarations.matchAll(/(?:^|;)\s*min-width\s*:\s*([^;]*?)\s*(?=;|$)/g)) {
+      last = value;
+    }
+  }
+  return last;
 }
 
 describe("the app's layout", () => {
@@ -24,8 +36,6 @@ describe("the app's layout", () => {
     [".body", "the sidebar and the viewer, in the workspace's row"],
     [".viewer", "the diff, next to the sidebar"],
   ])("%s (%s) can be narrower than its content", (selector) => {
-    const declarations = rule(selector);
-    expect(declarations).not.toBe("");
-    expect(declarations).toMatch(/^\s*min-width: 0;$/m);
+    expect(minWidth(selector)).toBe("0");
   });
 });
