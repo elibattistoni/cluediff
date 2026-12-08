@@ -771,6 +771,29 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   diff) leaves it there: the live region announces it. Esc closes it from the card or the diff and returns the focus to
   the side it was about.
 
+## In code (T265, lines first)
+
+- **The diff compares lines first, then characters** (`src/lineDiff.ts`, given to
+  CodeMirror as `diffConfig.override`). CodeMirror's own diff works on characters and,
+  past 500 changed characters (`scanLimit`), falls back to a rough diff: a README with
+  14 separate changes showed as one block from the first to the last. Raising the limit
+  to 5,000 found them but took 273 ms for that file and would still break on larger ones.
+- **How:** each distinct line becomes one character, and CodeMirror's own diff (Myers,
+  as `git diff`) runs on those short strings. A range of more than 2,000 lines is first
+  split at the lines found exactly once on each side (the "patience" step of
+  `git diff --patience`): Myers on a 50,000-line file with 500 scattered edits took
+  577 ms, split it takes 27 ms. Inside each changed group, CodeMirror's character diff
+  marks the changed words with its old limits (500, and 2 s shared by the whole file),
+  so two very different large single-line files still don't freeze the window.
+- **Measured in Node** (8 Dec 2026, median of 5), against the old diff: the README 14
+  chunks in 3–6 ms (was 1 chunk); `Cargo.lock` 19 chunks in 1.3 ms and
+  `package-lock.json` 16 in 1.2 ms (each was 1); two different 1 MB single lines 1 chunk
+  in 14 ms (13 ms before).
+- **Still rough:** a range with no line found once on each side and more changes than
+  the line limit, e.g. 30,000 identical lines with scattered edits (1 block, 7 ms). Past
+  63,488 distinct lines (one character each, skipping the surrogate range), the file
+  goes to the character diff alone, as before.
+
 ## Not decided here
 
 - Navigation beyond the comparison screen: R0.4.
