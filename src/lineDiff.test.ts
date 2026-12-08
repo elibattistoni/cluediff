@@ -218,6 +218,44 @@ describe("lineFirstDiff", () => {
     ]);
   });
 
+  it("keeps the longer line unchanged when a statement and a brace swap", () => {
+    const [head, foot] = ["function f() {\n  if (x) {\n", "  return result;\n}\n"];
+    const statement = "    const result = calculateInvoiceTotal(items, discounts);\n";
+    // Only the brace moves: added as line 3 of B, deleted as line 4 of A (an
+    // empty side is reported at the line it comes before). Myers alone kept the
+    // brace and moved the statement.
+    expect(chunkLines(head + statement + "  }\n" + foot, head + "  }\n" + statement + foot)).toEqual([
+      [3, 3, 3, 3],
+      [4, 4, 5, 5],
+    ]);
+    expect(chunkLines(head + "  }\n" + statement + foot, head + statement + "  }\n" + foot)).toEqual([
+      [3, 3, 3, 3],
+      [5, 5, 4, 4],
+    ]);
+  });
+
+  it("stays quick on several similar, repetitive changed lines", () => {
+    // CodeMirror's character diff takes time in proportion to the square of
+    // the length on these (1.8 s for two of 99,000 characters).
+    const big = "ab".repeat(9_900);
+    const a = Array.from({ length: 30 }, (_, i) => `${big}X${i}\nkeep ${i}`).join("\n");
+    const b = Array.from({ length: 30 }, (_, i) => `Q${big}${i}\nkeep ${i}`).join("\n");
+    let changes: readonly Change[] = [];
+    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expectValid(a, b, changes);
+  });
+
+  it("doesn't list every gap between dense anchors", () => {
+    // 400,000 unique lines with an edit every 53 lines: split, not one block.
+    const lines = Array.from({ length: 400_000 }, (_, i) => `line ${i}`);
+    const edited = lines.map((line, i) => (i % 53 === 7 ? `${line} edited` : line));
+    const [a, b] = [lines.join("\n"), edited.join("\n")];
+    let changes: readonly Change[] = [];
+    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expectValid(a, b, changes);
+    expect(chunks(a, b)).toHaveLength(Math.ceil((400_000 - 7) / 53));
+  });
+
   it("stays quick on a long repetitive range with few unique lines", () => {
     const rows = 120_000;
     const [a, b] = [`${"D".repeat(rows * 3)}\n${"x\n".repeat(rows)}fa\n`, `${"x\n".repeat(rows)}fb\n`];

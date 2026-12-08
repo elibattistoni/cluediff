@@ -43,13 +43,17 @@ const MIN_ANCHOR_SHARE = 64;
  * `scanLimit: 500` is CodeMirror's own default: past it, two very different
  * large single-line files (still under the 5 MiB preview limit) took seconds
  * and froze the window. The timeout is shared by all the groups of one file.
- * Groups larger than `CHAR_MAX` on either side get no changed words:
- * CodeMirror's character diff can take seconds on that much similar,
- * repetitive text before it checks its time.
+ * CodeMirror's `halfMatch` can still take time in proportion to the square of
+ * a group's length on similar, repetitive text before it checks its time
+ * (12 ms at 10,000 characters, 41 ms at 20,000, 1.8 s for two groups of
+ * 99,000): groups over `CHAR_MAX` on either side, and groups past the file's
+ * `CHAR_WORK` (the sum of each group's longer side, squared), get no changed
+ * words.
  */
 const CHAR_SCAN_LIMIT = 500;
 const CHAR_TIMEOUT_MS = 2000;
-const CHAR_MAX = 100_000;
+const CHAR_MAX = 20_000;
+const CHAR_WORK = CHAR_MAX ** 2;
 
 /**
  * Most lines the line diff numbers (both files, after the lines they share at
@@ -162,6 +166,7 @@ function myers(
         end = d;
         break;
       }
+      if (steps > limit) break;
     }
     rounds.push(v.slice(off - d, off + d + 1));
     if (steps > limit || (!(d & 63) && Date.now() > budget.deadline)) break;
@@ -305,15 +310,15 @@ function lineGroups(a: number[], b: number[], rough: Set<Change>): Change[] {
       groups.push(block);
       continue;
     }
-    // Each anchor is the same line on both sides: diff the ranges between them.
+    // Each anchor is the same line on both sides: diff the ranges between them
+    // (most are empty when the anchors are dense: left out).
     let startA = fromA;
     let startB = fromB;
-    for (const [lineA, lineB] of anchors) {
-      ranges.push([startA, lineA, startB, lineB]);
+    for (const [lineA, lineB] of [...anchors, [toA, toB]]) {
+      if (startA < lineA || startB < lineB) ranges.push([startA, lineA, startB, lineB]);
       startA = lineA + 1;
       startB = lineB + 1;
     }
-    ranges.push([startA, toA, startB, toB]);
   }
   return groups.sort((x, y) => x.fromA - y.fromA || x.fromB - y.fromB);
 }
@@ -389,6 +394,51 @@ function wholeLines(
   return group;
 }
 
+/** Whether `x[fromX, fromX + n)` and `y[fromY, fromY + n)` are the same lines. */
+function sameLines(x: number[], fromX: number, y: number[], fromY: number, n: number): boolean {
+  for (let i = 0; i < n; i++) if (x[fromX + i] !== y[fromY + i]) return false;
+  return true;
+}
+
+/**
+ * When lines D moved past as many other lines E (A: D E, B: E D, or the other
+ * way), two readings cost the same: D deleted and added again around E, or E
+ * around D. Myers may keep the shorter one as unchanged (a `}` rather than
+ * the statement it moved past); this keeps whichever has more characters.
+ */
+function keepLonger(groups: Change[], a: Lines, b: Lines): Change[] {
+  const chars = (lines: Lines, from: number, to: number) => lines.starts[to] - lines.starts[from];
+  const kept: Change[] = [];
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    const h = groups[i + 1];
+    if (h && g.fromB === g.toB && h.fromA === h.toA) {
+      // A: D E, B: E D. D deleted (g), E kept, D added (h).
+      const n = g.toA - g.fromA;
+      if (h.toB - h.fromB === n && h.fromA - g.toA === n && sameLines(a.ids, g.fromA, b.ids, h.fromB, n)) {
+        if (chars(a, g.fromA, g.toA) > chars(a, g.toA, h.fromA)) {
+          kept.push(new Change(g.fromA, g.fromA, g.fromB, h.fromB), new Change(g.toA, h.fromA, h.toB, h.toB));
+          i++;
+          continue;
+        }
+      }
+    }
+    if (h && g.fromA === g.toA && h.fromB === h.toB) {
+      // A: E D, B: D E. D added (g), E kept, D deleted (h).
+      const n = g.toB - g.fromB;
+      if (h.toA - h.fromA === n && h.fromA - g.fromA === n && sameLines(b.ids, g.fromB, a.ids, h.fromA, n)) {
+        if (chars(b, g.fromB, g.toB) > chars(a, g.fromA, h.fromA)) {
+          kept.push(new Change(g.fromA, h.fromA, g.fromB, g.fromB), new Change(h.toA, h.toA, g.toB, h.fromB));
+          i++;
+          continue;
+        }
+      }
+    }
+    kept.push(g);
+  }
+  return kept;
+}
+
 /** The changes between `a` and `b`: lines first, then characters inside. */
 export function lineFirstDiff(a: string, b: string): readonly Change[] {
   if (a === b) return [];
@@ -406,18 +456,22 @@ export function lineFirstDiff(a: string, b: string): readonly Change[] {
   const changes: Change[] = [];
   let afterA = -1;
   let afterB = -1;
-  for (const group of lineGroups(linesA.ids, linesB.ids, rough)) {
+  let charWork = CHAR_WORK;
+  for (const group of keepLonger(lineGroups(linesA.ids, linesB.ids, rough), linesA, linesB)) {
     const fromA = head + linesA.starts[group.fromA];
     const toA = head + linesA.starts[group.toA];
     const fromB = head + linesB.starts[group.fromB];
     const toB = head + linesB.starts[group.toB];
     const at = new Change(fromA, toA, fromB, toB);
+    const cost = Math.max(toA - fromA, toB - fromB) ** 2;
     if (fromA === toA || fromB === toB) {
       changes.push(wholeLines(a, b, at, afterA, afterB));
-    } else if (rough.has(group) || toA - fromA > CHAR_MAX || toB - fromB > CHAR_MAX || Date.now() >= deadline) {
-      // No budget or time left, or too large: the whole group, no words.
+    } else if (rough.has(group) || cost > charWork || Date.now() >= deadline) {
+      // A rough block, too large, or no budget or time left: the whole
+      // group, no words (`changedWordRanges` marks none for it).
       changes.push(at);
     } else {
+      charWork -= cost;
       const config = { scanLimit: CHAR_SCAN_LIMIT, timeout: deadline - Date.now() };
       for (const c of diff(a.slice(fromA, toA), b.slice(fromB, toB), config)) {
         if (c.fromA === c.toA && c.fromB === c.toB) continue;
