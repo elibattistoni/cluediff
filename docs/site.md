@@ -49,10 +49,23 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   `'unsafe-inline'`: CodeMirror adds `<style>` tags while it runs, and a static page gets no
   per-load nonce to allow them (`src/cspNonce.ts`). Elisa's choice, 8 Dec 2026, over a fixed
   nonce, which would protect no better. Scripts stay `'self'` only.
-- **Checks** (`site/check-pages.mjs`, after the build, before the deploy): the page has no
-  scripts; the demo's policy allows scripts only from `'self'` and nothing like
-  `'unsafe-eval'` or another host; every file the demo's page loads is under `/demo/`; no
-  demo file holds the Tauri bridge (`__TAURI_INTERNALS__`, `ipc.localhost`, `pick_repo`).
+- **Checks** (`site/check-pages.mjs`, after the build, before the deploy):
+  - each page has exactly one policy, in its head before anything it loads, with exactly
+    the expected directives (a second copy of them lives in the script on purpose: changing
+    a policy means changing both);
+  - the product page has no `<script>` tag;
+  - every file the demo loads (from its page, its CSS's `url()`, its scripts' imports) is on
+    the site, under `/demo/`, and in the output;
+  - no demo script, in any folder, holds the Tauri bridge (`__TAURI_INTERNALS__`,
+    `ipc.localhost`, `pick_repo`).
+
+  It matches Vite's output with patterns, not an HTML parser; a build whose output it no
+  longer recognises fails. Tested on 8 Dec 2026 against 9 broken copies of the output (an
+  extra or doubled directive, `'unsafe-eval'`, the policy after a stylesheet, a script on
+  the page, a file outside `/demo/`, a missing chunk or font, the bridge in a nested
+  `.mjs`): it failed on each.
+- **Only imported files:** `publicDir: false`, so a root `public/` folder (none today),
+  which the workflow's path filters don't watch, can't slip into the demo.
 - **The story:** a coding agent fixed the login of notes-app, a small made-up app, in its own
   worktree (`/demo/notes-app-agent`): one commit and uncommitted work. The welcome screen
   (`src/DemoIntro.tsx`, demo only) tells it, and its button opens the agent's worktree on
@@ -60,7 +73,10 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   kind, a binary file, a 30,000-line file, the ignored files and a 5,000-commit history,
   which the tests (`src/backend/backend.test.ts`) and `npm run dev:demo` rely on.
 - **Phones:** below 768 px a note covers the app ("Best on a computer"), with **Continue
-  anyway**; there is no phone layout (decided 7 Dec 2026).
+  anyway**; there is no phone layout (decided 7 Dec 2026). It is a native `<dialog>` opened
+  with `showModal()` only while the screen is that narrow, so the app behind it can't take
+  the keyboard focus; Esc or the button closes it for the visit and focuses the welcome
+  button.
 - **Kept up to date:** every merge to `main` that changes the app redeploys the demo (decided
   7 Dec 2026). A feature that needs new fake data to show in the demo adds it to
   `src/backend/demo.ts` in the same pull request; `AGENTS.md` tells agents to say so before
