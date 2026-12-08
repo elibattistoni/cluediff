@@ -15,7 +15,9 @@
     "site:dev": "vite site",
     "site:build": "vite build site",
     "site:preview": "vite preview site",
-    "site:favicon": "node site/make-favicon.mjs"
+    "site:favicon": "node site/make-favicon.mjs",
+    "demo:build": "vite build --config vite.demo.config.ts",
+    "pages:build": "npm run site:build && npm run demo:build && node site/check-pages.mjs"
   },
   "dependencies": {
     "@codemirror/language": "6.13.1",
