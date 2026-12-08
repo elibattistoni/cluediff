@@ -1,9 +1,10 @@
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState, Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import {
   askedLines,
   cannotAsk,
   cardTakesFocus,
+  findLines,
   linesLabel,
   MAX_ASK_LINES,
   MAX_QUESTION_CHARS,
@@ -172,5 +173,23 @@ describe("cardTakesFocus", () => {
     // Back in the diff while waiting: a late answer doesn't pull it away.
     expect(cardTakesFocus(diff, body, card)).toBe(false);
     expect(cardTakesFocus(diff, body, null)).toBe(false);
+  });
+});
+
+describe("findLines", () => {
+  const doc = Text.of(["a", "b", "c", "b", "c"]);
+
+  it("finds the first place the lines appear one after another", () => {
+    expect(findLines(doc, ["b", "c"])).toEqual({ firstLine: 2, lastLine: 3 });
+    expect(findLines(doc, ["c"])).toEqual({ firstLine: 3, lastLine: 3 });
+    expect(findLines(doc, ["c", "b", "c"])).toEqual({ firstLine: 3, lastLine: 5 });
+  });
+
+  it("is nothing when they aren't there, in that order, or whole", () => {
+    expect(findLines(doc, ["c", "a"])).toBeNull();
+    expect(findLines(doc, ["b", "c", "d"])).toBeNull();
+    expect(findLines(doc, ["  b"])).toBeNull();
+    expect(findLines(doc, ["bc"])).toBeNull();
+    expect(findLines(doc, [])).toBeNull();
   });
 });

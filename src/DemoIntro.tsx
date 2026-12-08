@@ -18,6 +18,10 @@ export function DemoWelcome({ onOpen }: { onOpen: () => void }) {
         commit and some uncommitted work. Open it to read every change before you merge.
       </p>
       <p>
+        Look for the coloured dots next to some lines: each opens an example of Ask why, where your
+        own Claude Code explains why those lines changed.
+      </p>
+      <p>
         <Button variant="primary" className={START_CLASS} onClick={onOpen}>
           Open the agent's worktree
         </Button>

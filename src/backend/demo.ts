@@ -17,6 +17,7 @@ import type {
   Side,
   Worktree,
 } from "./types";
+import type { AskExample } from "../ask";
 import { countChangedLines } from "../lineCounts";
 import { MAX_COMMIT_SKIP } from "./types";
 
@@ -357,6 +358,53 @@ const AGENT_WORKTREE_FILES: Snapshot = {
     '# Counts the lines of a note.\ndef count(path, encoding="utf-8"):\n    with open(path, encoding=encoding) as f:\n        return sum(1 for _ in f)\n',
   "src/routes.ts": largeFile(true),
 };
+
+/**
+ * The demo's prepared "ask why" examples (T220): a dot on these lines of the
+ * agent's worktree opens the card with the question and this answer,
+ * labelled as an example. Written like the app's answers: about 80 words,
+ * from the diff and the commit message alone, and honest when they don't say.
+ */
+export const DEMO_ASK_EXAMPLES: readonly AskExample[] = [
+  {
+    path: "src/login.ts",
+    side: "b",
+    lines: [
+      '  const res = await fetch("/login", { method: "POST", body: user });',
+      '  if (!res.ok) throw new Error("login failed");',
+    ],
+    question: "Why was this changed?",
+    answer:
+      "The old `login` called `fetch` without a method, so it sent a GET, and it returned the " +
+      "response even when the server refused the user: to its callers, a failed login looked " +
+      "like a success. Now it sends a `POST` and throws `login failed` on an error status. That " +
+      "matches B's commit message, *Fix login error handling*.\n\nWorth checking: every caller " +
+      "of `login` now has to handle the error.",
+  },
+  {
+    path: "src/login.test.ts",
+    side: "b",
+    lines: ["  globalThis.fetch = async () => new Response(null, { status: 500 });"],
+    question: "Why does the test replace fetch?",
+    answer:
+      "So the test needs no server: this fake `fetch` answers every request with status 500, " +
+      "like a server that refuses the login. The next line checks that `login` then throws " +
+      "`login failed`, the behaviour B's commit adds.\n\nThe real `fetch` is never put back, " +
+      "though, so any test that runs after this one in the same process gets a 500 too. " +
+      "Restoring it after the test would avoid that.",
+  },
+  {
+    path: "package.json",
+    side: "b",
+    lines: ['  "license": null'],
+    question: "Why was this added?",
+    answer:
+      "The diff doesn't say. B's commit message is about the login, and A had no `license` " +
+      "field at all, so this line looks unrelated to the fix: perhaps a tool filled in a " +
+      "default. npm expects a licence name there, such as `MIT`, not `null`.\n\nAsk the " +
+      "agent, or remove the line before you merge.",
+  },
+];
 
 const COMMITS: Record<string, Commit> = {
   base: {

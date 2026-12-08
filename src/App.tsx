@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { createBackend } from "./backend";
-import { DEMO_START_FILE } from "./backend/demo";
+import { DEMO_ASK_EXAMPLES, DEMO_START_FILE } from "./backend/demo";
 import type {
   ChangedFile,
   ChangedFiles,
@@ -472,6 +472,7 @@ function App() {
       ? contents.data.from
       : null;
   const shownFile = heldNow ? heldDiff?.file.id : selected?.id;
+  const shownPath = heldNow ? heldDiff?.file.path : selected?.path;
   const asker = useMemo<Asker | undefined>(
     () =>
       shownFrom && shownFile
@@ -480,9 +481,14 @@ function App() {
               backend.askWhy(shownFrom, shownFile, lines, question, ticket),
             // Nothing to do if it fails: the ask ends at its time limit.
             stop: (ticket) => void backend.stopAsk(ticket).catch(() => {}),
+            // The online demo's prepared examples for this file (T220).
+            examples:
+              backend.kind === "demo"
+                ? DEMO_ASK_EXAMPLES.filter((example) => example.path === shownPath)
+                : undefined,
           }
         : undefined,
-    [backend, shownFrom, shownFile],
+    [backend, shownFrom, shownFile, shownPath],
   );
   const stale = heldNow ? staleness(heldNow.viewed, viewedNow(true)) : null;
   const note = stale ? staleNote(stale) : null;

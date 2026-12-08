@@ -4,6 +4,7 @@ import {
   type AskPhase,
   cannotAsk,
   cardTakesFocus,
+  EXAMPLE_NOTE,
   linesLabel,
   MAX_QUESTION_CHARS,
   sentNote,
@@ -47,16 +48,22 @@ export function AskCard({
   const card = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const problem = cannotAsk(lines, question);
+  const example = phase.kind === "answer" && phase.example === true;
+  const opened = useRef(false);
 
   // The focus follows the card: to the question while it can be edited (its
   // text selected, so typing replaces the suggested one), else to the card
   // itself when the control that had the focus is gone. Not when the answer
   // arrives while the user is elsewhere: the live region announces it.
+  // A card that opens with its answer (an example's) takes the focus, so the
+  // answer is read out.
   useEffect(() => {
+    const first = !opened.current;
+    opened.current = true;
     if (phase.kind === "compose") {
       field.current?.focus();
       field.current?.select();
-    } else if (cardTakesFocus(document.activeElement, document.body, card.current)) {
+    } else if (first || cardTakesFocus(document.activeElement, document.body, card.current)) {
       card.current?.focus();
     }
   }, [phase.kind]);
@@ -73,12 +80,13 @@ export function AskCard({
       ref={card}
       className="ask-card"
       role="dialog"
-      aria-label={`Ask why: ${linesLabel(lines)}`}
+      aria-label={`Ask why${example ? ", an example" : ""}: ${linesLabel(lines)}`}
       tabIndex={-1}
       style={style}
     >
       <header className="ask-card-header">
         <span className="ask-card-title">Ask why</span>
+        {example && <span className="ask-card-example">Example</span>}
         <span className="ask-card-lines muted">{linesLabel(lines)}</span>
         <IconButton
           className="ask-card-close"
@@ -132,8 +140,14 @@ export function AskCard({
                   )}
                 </div>
                 <p className="ask-card-note muted">
-                  {AGENT_NAME} worked this out from the diff. It didn't write the change and
-                  doesn't remember it, so treat it as a likely reason, not a fact.
+                  {example ? (
+                    EXAMPLE_NOTE
+                  ) : (
+                    <>
+                      {AGENT_NAME} worked this out from the diff. It didn't write the change and
+                      doesn't remember it, so treat it as a likely reason, not a fact.
+                    </>
+                  )}
                   {phase.answer.cutShort && " The answer was too long and is cut short."}
                 </p>
               </>

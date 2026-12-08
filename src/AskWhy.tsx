@@ -1,12 +1,14 @@
 import type { MergeView } from "@codemirror/merge";
-import { Compartment, StateEffect } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { Compartment, RangeSetBuilder, StateEffect } from "@codemirror/state";
+import { EditorView, GutterMarker, gutter } from "@codemirror/view";
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  type AskExample,
   type AskPhase,
   askedLines,
   DEFAULT_QUESTION,
+  findLines,
   linesLabel,
   nextPick,
   nextTicket,
@@ -22,6 +24,56 @@ import { Button } from "./ui";
 export interface Asker {
   ask: (lines: AskLines, question: string, ticket: number) => Promise<AskAnswer>;
   stop: (ticket: number) => void;
+  /** Prepared examples for the file shown: the online demo's (see `AskExample`). */
+  examples?: readonly AskExample[];
+}
+
+/** An example found in the file shown: the lines its dot opens the card about. */
+interface Found {
+  example: AskExample;
+  lines: AskLines;
+}
+
+/**
+ * The dot that marks an example, in a gutter next to the text: a button, so
+ * it is reached with Tab too.
+ */
+class ExampleDot extends GutterMarker {
+  constructor(
+    readonly found: Found,
+    readonly open: (found: Found) => void,
+  ) {
+    super();
+  }
+
+  eq(other: GutterMarker): boolean {
+    return other instanceof ExampleDot && other.found === this.found;
+  }
+
+  toDOM(): Node {
+    const dot = document.createElement("button");
+    dot.type = "button";
+    dot.className = "ask-dot";
+    const what = `Ask why, an example: ${this.found.example.question}`;
+    dot.title = what;
+    dot.setAttribute("aria-label", `${what} (${linesLabel(this.found.lines)})`);
+    dot.addEventListener("click", () => this.open(this.found));
+    return dot;
+  }
+}
+
+/**
+ * The examples found in each side, by the text of their lines: an example
+ * whose lines aren't in the side shown gets no dot.
+ */
+function findExamples(merge: MergeView, examples: readonly AskExample[]): Found[] {
+  const found: Found[] = [];
+  for (const example of examples) {
+    const editor = example.side === "a" ? merge.a : merge.b;
+    const range = findLines(editor.state.doc, example.lines);
+    if (range) found.push({ example, lines: { side: example.side, ...range } });
+  }
+  return found;
 }
 
 /** The card's widest, and its distance from the edges and the lines, in px. */
@@ -149,6 +201,49 @@ export function AskWhy({ merge, scroller, asker }: Props) {
       if (running.current !== null) askerNow.current.stop(running.current);
     };
   }, [merge, scroller]);
+
+  // The examples' dots, in a gutter of their own on the side they are about.
+  const examples = asker.examples;
+  useEffect(() => {
+    if (!examples?.length) return;
+    const found = findExamples(merge, examples);
+    const open = (one: Found) => {
+      if (running.current !== null) askerNow.current.stop(running.current);
+      setCard({
+        lines: one.lines,
+        question: one.example.question,
+        phase: {
+          kind: "answer",
+          answer: { text: one.example.answer, cutShort: false },
+          example: true,
+        },
+      });
+    };
+    const dots = new Compartment();
+    for (const side of ["a", "b"] as const) {
+      const editor = side === "a" ? merge.a : merge.b;
+      const here = found
+        .filter((one) => one.lines.side === side)
+        .sort((x, y) => x.lines.firstLine - y.lines.firstLine);
+      if (here.length === 0) continue;
+      const builder = new RangeSetBuilder<GutterMarker>();
+      for (const one of here) {
+        const { from } = editor.state.doc.line(one.lines.firstLine);
+        builder.add(from, from, new ExampleDot(one, open));
+      }
+      // The texts never change: the dots stay where they were found.
+      const markers = builder.finish();
+      editor.dispatch({
+        effects: StateEffect.appendConfig.of(
+          dots.of(gutter({ class: "cm-askDots", markers: () => markers })),
+        ),
+      });
+    }
+    return () => {
+      merge.a.dispatch({ effects: dots.reconfigure([]) });
+      merge.b.dispatch({ effects: dots.reconfigure([]) });
+    };
+  }, [merge, examples]);
 
   // The mark on the asked lines, while the card is open.
   const asked = card?.lines;
