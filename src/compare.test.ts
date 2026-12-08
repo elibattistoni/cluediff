@@ -19,6 +19,7 @@ import {
   textOf,
   visibleText,
 } from "./compare";
+import { lineFirstDiff } from "./lineDiff";
 import { sameDeps } from "./useAsync";
 
 const branch = (name: string, remote = false): Branch => ({
@@ -246,10 +247,21 @@ describe("changedWordRanges, edge cases", () => {
     expect(changedWordRanges(c, false).length).toBeGreaterThan(0);
   });
 
-  it("marks a one-character line that changed", () => {
+  it("marks no words in a chunk changed as a whole (the line tint says it)", () => {
     const c = chunks("a", "b");
-    expect(changedWordRanges(c, true)).toEqual([[0, 1]]);
-    expect(changedWordRanges(c, false)).toEqual([[0, 1]]);
+    expect(changedWordRanges(c, true)).toEqual([]);
+    expect(changedWordRanges(c, false)).toEqual([]);
+  });
+
+  it("marks the changed words next to a chunk changed as a whole", () => {
+    // A block too large for word marks, and a one-word edit further down.
+    const big = "x".repeat(30_000);
+    const [a, b] = [`${big}\nkeep\nkeep\nkeep\nold word\n`, `${big}y\nkeep\nkeep\nkeep\nnew word\n`];
+    const c = Chunk.build(Text.of(a.split("\n")), Text.of(b.split("\n")), { override: lineFirstDiff });
+    expect(c).toHaveLength(2);
+    const ranges = changedWordRanges(c, true);
+    expect(ranges).toHaveLength(1);
+    expect(ranges[0][1] - ranges[0][0]).toBe(3);
   });
 });
 

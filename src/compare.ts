@@ -271,14 +271,25 @@ function oneSided(chunk: Chunk): boolean {
 }
 
 /**
+ * Whether one change covers a chunk's whole text on both sides: every word
+ * changed, or the diff skipped the words (a rough or very large block).
+ */
+function allChanged(chunk: Chunk): boolean {
+  if (chunk.changes.length !== 1) return false;
+  const [c] = chunk.changes;
+  return c.fromA === 0 && c.fromB === 0 && c.toA >= chunk.endA - chunk.fromA && c.toB >= chunk.endB - chunk.fromB;
+}
+
+/**
  * The changed-word ranges of one side of a diff, as document offsets: the
- * parts of each chunk that differ. Chunks that are only added or only deleted
- * have none (every word changed there; the line tint says it).
+ * parts of each chunk that differ. Chunks that are only added or only deleted,
+ * or changed as a whole, have none (every word changed there; the line tint
+ * says it).
  */
 export function changedWordRanges(chunks: readonly Chunk[], isA: boolean): [number, number][] {
   const ranges: [number, number][] = [];
   for (const chunk of chunks) {
-    if (oneSided(chunk)) continue;
+    if (oneSided(chunk) || allChanged(chunk)) continue;
     const start = isA ? chunk.fromA : chunk.fromB;
     for (const change of chunk.changes) {
       const from = start + (isA ? change.fromA : change.fromB);
