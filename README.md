@@ -267,7 +267,7 @@ src/                  React + TypeScript UI (Vite)
   App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
   DemoIntro.tsx       The online demo's welcome screen (its story) and its note on phones
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
-  AskWhy.tsx          "Ask why" on a diff: the button under the selected lines, where the card goes, the ask
+  AskWhy.tsx          "Ask why" on a diff: the button under the selected lines, where the card goes, the ask, the online demo's example dots
   AskCard.tsx         The "ask why" card: the question, the wait, the answer (tested as HTML)
   ask.ts              "Ask why": the lines a selection covers, the card's texts, the mark on asked lines (no React; tested)
   scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
