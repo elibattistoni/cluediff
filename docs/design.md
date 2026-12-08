@@ -771,6 +771,60 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   diff) leaves it there: the live region announces it. Esc closes it from the card or the diff and returns the focus to
   the side it was about.
 
+## In code (T265, lines first)
+
+- **The diff compares lines first, then characters** (`src/lineDiff.ts`, given to
+  CodeMirror as `diffConfig.override`). CodeMirror's own diff works on characters and,
+  past 500 changed characters (`scanLimit`), falls back to a rough diff: a README with
+  14 separate changes showed as one block from the first to the last. Raising the limit
+  to 5,000 found them but took 273 ms for that file and would still break on larger ones.
+- **How:** the lines both files share at the start and the end are left out; each other
+  line becomes a number (the same text, the same number). On those numbers:
+  1. **Myers** (as `git diff`, the smallest diff), our own, with a budget of 500,000 steps
+     (about 5 ms): CodeMirror's `diff` on lines had no limit we could control (Codex
+     review round 2 of PR #60: 3 s on 120,000 repeated rows).
+  2. When Myers needs more (time grows with a range's length times its changes: 577 ms
+     for a 50,000-line file with 500 scattered edits), the range is **split at the lines
+     found exactly once on each side** (the "patience" step of `git diff --patience`), and
+     each piece tries Myers again. Only with at least one such line for 64 lines of the
+     range: otherwise a unique line moved among 1,100 `return null;` showed them all as
+     deleted and added again.
+  3. All runs and searches share a budget (2 million steps plus 16 a line) and a 500 ms
+     deadline; what is left past them is **one block**, as the old diff showed.
+
+  When a few lines moved past as many others (a statement and a `}` swapped), both readings
+  cost the same and Myers may keep the `}` unchanged; the longer side is kept instead, so
+  only the `}` shows as moved (Codex review round 3).
+
+  Inside each changed group, CodeMirror's character diff marks the changed words with its
+  old limits (500, and 2 s shared by the file). Its `halfMatch` runs before its time check
+  and takes time in proportion to the square of a group's length on similar, repetitive
+  text (12 ms at 10,000 characters, 41 ms at 20,000; two groups of 99,000 froze the window
+  for 1.8 s in round 3). So groups over 20,000 characters on either side, and groups past
+  a file budget (the sum of each group's longer side, squared, up to 20,000²), get no
+  changed words: at most about 50 ms in all.
+- **Word marks:** a chunk changed as a whole (one change over all its text, e.g. a rough or
+  too large block, or `a` → `b`) gets no word marks, only the line tint, as added-only and
+  deleted-only chunks already did (`changedWordRanges` in `src/compare.ts`).
+- **Blank lines:** CodeMirror's chunks start on the next line when a change starts at a
+  line end on both sides, so a blank line added or deleted next to blank lines can lose a
+  line on screen. Each added or deleted group of lines is checked the way CodeMirror makes
+  chunks (`fromLine`, `toLine`) and, if any of its lines wouldn't show, moved back one
+  character at a time while the text stays the same. Over every pair of files of up to 5
+  lines of `""`, `a` or `b` (528,529 pairs), no changed line is hidden and no chunk is
+  empty; CodeMirror's own diff gets 5,382 of them wrong. Changes empty on both sides are
+  dropped.
+- **Measured in Node** (8 Dec 2026, median of 5), against the old diff: the README 14
+  chunks in 3–6 ms (was 1 chunk); `Cargo.lock` 19 chunks in 1.5 ms and
+  `package-lock.json` 16 in 2 ms (each was 1); 50,000 lines with 500 edits 500 chunks in
+  31–38 ms; two different 1 MB single lines 1 chunk in 0.1 ms (13 ms before); 120,000
+  repeated rows between different first and last lines 16 ms; two 5 MiB files of blank
+  lines with different first lines 15 ms and 9 MiB of memory (327 MiB before the shared
+  ends were left out).
+- **Still rough:** a range with too many changes for Myers' budget and too few unique
+  lines to split, e.g. 30,000 identical lines with scattered edits (1 block, 7 ms); past
+  a million lines between the shared ends, one block.
+
 ## Not decided here
 
 - Navigation beyond the comparison screen: R0.4.
