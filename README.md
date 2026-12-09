@@ -34,8 +34,8 @@ Requirements:
   cargo --version
   ```
 
-- `git` 2.45 or newer on the `PATH` (`git --version`): ClueDiff needs its
-  `--no-lazy-fetch` switch and refuses older versions with a clear error. Recent macOS
+- `git` 2.45 or newer (`git --version`): ClueDiff needs its `--no-lazy-fetch` switch
+  and passes over older versions, with a clear error when none is left. Recent macOS
   (Xcode Command Line Tools) has a new enough git; some Linux distributions ship an older
   one (e.g. Ubuntu 24.04 has 2.43) and need a newer git first. The built app, started
   from Finder, may use another git than your terminal: see "Which git the app uses".
@@ -143,13 +143,18 @@ fails (`--fail --locked`) on a Rust licence that `about.toml` doesn't list in `a
 add it only after reading the licence. The file is always checked out with LF line endings
 (`.gitattributes`). There is no entry in the app to open the file yet.
 
-**Which git the app uses.** The app runs `git` from its `PATH`. Started from Finder or
-the Dock, an app gets the system's `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), not the
-one your shell sets up in `~/.zshrc`, so it uses `/usr/bin/git` (from the Xcode Command
-Line Tools). Check it with `/usr/bin/git --version`: it must be 2.45 or newer, else
-ClueDiff refuses to compare. If only a git you installed yourself (e.g. Homebrew) is new
-enough, start the app from Terminal, where it gets your shell's `PATH`:
-`/Applications/ClueDiff.app/Contents/MacOS/cluediff`.
+**Which git the app uses.** The start screen shows it, with its version. ClueDiff takes
+the first git that is 2.45 or newer and that nobody else on the Mac could replace, from
+the folders of the `PATH` it was started with, then `/opt/homebrew/bin`,
+`/usr/local/bin` and `/opt/local/bin` (Homebrew and MacPorts). Started from Finder or
+the Dock, an app gets the system's `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), not the one
+your shell sets up in `~/.zshrc`: so it uses `/usr/bin/git` (from the Xcode Command Line
+Tools) when that is new enough, else a Homebrew git. Started from Terminal it uses the
+git your shell uses. **Change git…** on the start screen picks another one (it must pass
+the same checks; in the file picker, ⌘⇧G opens a folder such as `/opt/homebrew/bin`), and
+**Use automatic** goes back. The choice is saved in `settings.json` in
+`~/Library/Application Support/dev.cluediff.desktop`. On Windows the app still runs the
+`git` its `PATH` names, and choosing one isn't available.
 
 ### Tested build (R0.1)
 
@@ -188,7 +193,8 @@ update this paragraph.
 To run the Rust tests with git 2.45.4 on a Mac, build it from the same tarball (check its
 sha256 against the one in `ci.yml`) with
 `make prefix=<folder> NO_TCLTK=1 NO_GETTEXT=1 NO_CURL=1 NO_EXPAT=1 NO_PERL=1 NO_PYTHON=1 install`,
-then put `<folder>/bin` first on the `PATH`.
+then put `<folder>/bin` first on the `PATH`: ClueDiff takes the `PATH`'s git before
+Homebrew's (`git/which.rs`), and CI's run with git 2.45.4 relies on that too.
 
 The tests that check that git never opens a file the repository names put a FIFO there
 (`Tripwire` in `src-tauri/src/git/tests.rs`): a helper thread records whether at least one
@@ -302,6 +308,7 @@ src/                  React + TypeScript UI (Vite)
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
   AskWhy.tsx          "Ask why" on a diff: the button under the selected lines, where the card goes, the ask, the online demo's example dots
   AskCard.tsx         The "ask why" card: the question, the wait, the answer (tested as HTML)
+  GitLine.tsx         The start screen's git line: which git, Change git…, Use automatic (tested as HTML)
   ask.ts              "Ask why": the lines a selection covers, the card's texts, the mark on asked lines (no React; tested)
   scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
   lineCounts.ts       "+/−" counts per changed file: asks for them after the list (and the demo's line diff)
@@ -329,10 +336,13 @@ src-tauri/            Tauri 2 app (Rust)
   src/git/runner.rs   The hardened git runner (every git call goes through it)
   src/git/submodule.rs A worktree submodule's checked-out commit, read without git
   src/git/temp.rs     Private temporary folders and their cleanup
+  src/git/which.rs    Which git runs: the user's choice, or the first safe git that is new enough
   src/git/tests.rs    Tests on a sample repo with two worktrees
   src/ask.rs          "Ask why": the prompt, its data blocks, one ask at a time
   src/ask/agent.rs    Starts Claude Code with no tools, outside the repository (the only place that starts it)
   src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
+  src/program.rs      Whether a program may run: nobody else on the computer could replace it
+  src/settings.rs     The user's settings (settings.json): for now, the git they chose
   src/repos.rs        Picked repositories behind opaque ids
   src/comparisons.rs  The latest comparisons behind opaque ids, for the previews
   src/watch.rs        Watches the compared worktrees and the git folder; which changes count, and when to tell
@@ -362,7 +372,8 @@ Decisions:
   remote helper with a protocol allowlist (`GIT_ALLOW_PROTOCOL`) holding one random,
   unguessable name per run, which the repository's config can't override; shows the
   repository's real objects, never replacements (`git replace` could make a commit or a
-  file show other content); ignores inherited `GIT_*` variables; caps output at 64 MiB;
+  file show other content); ignores inherited `GIT_*` variables; starts the git
+  `git/which.rs` checked, by its real path (see "Which git the app uses"); caps output at 64 MiB;
   and has one deadline for the whole call, never past the deadline of the request it is
   part of (next point), after which git and every process in its group are killed: on
   Unix its process group, on Windows its job object (git starts suspended, goes into the
@@ -885,13 +896,15 @@ Decisions:
   window may call only what `capabilities/default.json` grants: the app's own commands,
   no core permissions. No shell, filesystem or opener plugin. To add a command: register
   it in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the
-  capability. Grant only commands the UI calls. Four commands aren't read-only git:
+  capability. Grant only commands the UI calls. Six commands aren't read-only git:
   `ask_why` and `stop_ask` start and stop the user's Claude Code (see "Ask why"
   below); `watch_sides` watches folders (see "Refreshing on its own") and reports
   through a channel the page passes in, so the window needs no event permission;
   `pick_repo`
   opens the system folder picker (the `rfd` crate) and returns only an id and the
-  picked path. It replaces
+  picked path; `choose_git` opens the same picker for a file, checks the git picked and
+  saves the choice, and `use_automatic_git` forgets it (see "Which git the app uses").
+  It replaces
   `tauri-plugin-dialog`, which would add `tauri-plugin-fs` and a dialog API whose options
   the page controls. Add individual core permissions (e.g. `core:event:allow-listen`) only when
   the UI needs them, never `core:default`.
@@ -1037,8 +1050,9 @@ Decisions:
     owner can replace it), and a folder writable by an administrators' group (root's,
     and `admin` on macOS: Homebrew's `bin` is, and its members can become root). A
     `claude` that fails this is passed over; if no other is found, the error names it.
+    `git` goes through the same check (`git/which.rs`), the one the user chose too.
     This doesn't cover a `PATH` folder of the user's own inside a checkout (see "Known
-    limits"), which holds for `git` too.
+    limits").
   - **Limits per ask:** 120 s, then the process group is killed (also when the agent
     itself has exited and only a child of it still holds its output open; Stop does
     the same, and a Stop that comes before the agent starts means it never starts).
@@ -1253,16 +1267,16 @@ Ask why (a preview in 1.0):
   the change, so "why" is its best reading of that.
 - The card names B's commit message among what is sent only when B is a commit: a
   worktree has none (`Asker.commitMessage`, from B's side in `App.tsx`).
-- ClueDiff runs `git` and, after the usual install folders, `claude` from the `PATH` it
-  was started with. A `PATH` folder inside a checkout the user owns (an activated
+- ClueDiff looks for `git` first, and for `claude` after the usual install folders, in
+  the `PATH` it was started with. A `PATH` folder inside a checkout the user owns (an activated
   `.venv/bin`, say) is the user's own, so a program an agent put there would be
   started. From Finder or the Dock the `PATH` is the system's only.
-- The check of who could replace `claude` reads owners, permission bits and whether
+- The check of who could replace `claude` or `git` reads owners, permission bits and whether
   the volume ignores ownership. It doesn't read macOS access-control lists: an ACL
   entry that gives another account write access to the program or a folder on the way
   to it, set there directly or inherited from a folder above, isn't seen, so such a
-  `claude` is still started.
-- On Linux, a `claude` in a folder writable by the user's own group (the default on
+  program is still started.
+- On Linux, a `claude` or `git` in a folder writable by the user's own group (the default on
   systems with a umask of 002) is refused: only root's group counts as administrators
   there.
 - An ask still running when ClueDiff quits isn't stopped: with no tools it only ends
