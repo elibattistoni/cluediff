@@ -4,7 +4,9 @@ fn main() {
     // capability in `capabilities/` grants that permission.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
-            "git_version",
+            "git_info",
+            "choose_git",
+            "use_automatic_git",
             "list_branches",
             "list_commits",
             "branch_base",

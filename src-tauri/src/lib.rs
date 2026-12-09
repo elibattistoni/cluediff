@@ -543,7 +543,9 @@ mod tests {
         assert_eq!(
             capability["permissions"],
             serde_json::json!([
-                "allow-git-version",
+                "allow-git-info",
+                "allow-choose-git",
+                "allow-use-automatic-git",
                 "allow-list-branches",
                 "allow-list-commits",
                 "allow-branch-base",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-use-automatic-git"
+description = "Enables the use_automatic_git command without any pre-configured scope."
+commands.allow = ["use_automatic_git"]
+
+[[permission]]
+identifier = "deny-use-automatic-git"
+description = "Denies the use_automatic_git command without any pre-configured scope."
+commands.deny = ["use_automatic_git"]
