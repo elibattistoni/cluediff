@@ -1887,6 +1887,80 @@ fn deadline_covers_children_that_keep_the_output_open() {
     assert!(gone, "git's child (pid {pid}) is still running");
 }
 
+/// Windows has no process groups: git runs an alias through Git for
+/// Windows' shell, which starts PowerShell, and at the timeout all three
+/// must end, not only git.
+#[cfg(windows)]
+#[test]
+fn a_timeout_kills_the_processes_git_started() {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    // No path in the script or the alias: git runs the alias in `tmp`, and
+    // the script writes its process id next to itself (renamed into place,
+    // so it is never read half written). Both stay ASCII.
+    fs::write(
+        tmp.path().join("wait.ps1"),
+        "$tmp = Join-Path $PSScriptRoot 'pid.tmp'\n\
+         Set-Content -LiteralPath $tmp -Value $PID\n\
+         Move-Item -LiteralPath $tmp -Destination (Join-Path $PSScriptRoot 'pid')\n\
+         Start-Sleep -Seconds 60\n",
+    )
+    .unwrap();
+    let timeout = Duration::from_secs(10);
+    let dir = tmp.path().to_path_buf();
+    let git = std::thread::spawn(move || {
+        no_repo_git(&dir)
+            .args([
+                "-c",
+                "alias.slow=!powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+                 -File wait.ps1",
+                "slow",
+            ])
+            .timeout(timeout)
+            .run()
+    });
+
+    // PowerShell is held by a handle as soon as it says its id, so the id
+    // can't go to another process before the check.
+    let start = Instant::now();
+    let pid = loop {
+        if let Some(pid) = fs::read_to_string(tmp.path().join("pid"))
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+        {
+            break pid;
+        }
+        assert!(
+            start.elapsed() < timeout,
+            "PowerShell didn't start before the timeout"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // SAFETY: plain call; the handle is owned below.
+    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    assert!(
+        !raw.is_null(),
+        "PowerShell (pid {pid}) ended before the timeout"
+    );
+    // SAFETY: a valid handle that nothing else owns.
+    let powershell = unsafe { OwnedHandle::from_raw_handle(raw) };
+
+    let err = git.join().unwrap().unwrap_err();
+    assert!(err.contains("timed out"), "{err}");
+    // Well before PowerShell's own 60 s are over.
+    // SAFETY: a process handle we own, opened for waiting.
+    let ended = unsafe { WaitForSingleObject(powershell.as_raw_handle(), 5_000) };
+    assert_eq!(
+        ended, WAIT_OBJECT_0,
+        "PowerShell (pid {pid}), started by git, is still running"
+    );
+}
+
 /// True while `pid` runs. A killed process that nobody has reaped yet (a
 /// zombie, e.g. in a container whose first process doesn't reap) counts
 /// as gone.

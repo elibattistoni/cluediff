@@ -39,12 +39,13 @@
 //! - has **one deadline** for the whole call, output collection included
 //!   (and optionally a shared deadline for a series of calls), never later
 //!   than the deadline of the request it is part of (see
-//!   [`super::request`]); on timeout the process (on Unix its whole process
-//!   group) is killed;
+//!   [`super::request`]); on timeout git and every process in its group are
+//!   killed (its process group on Unix, its job object on Windows; see
+//!   `crate::process` for what each covers);
 //! - caps git's output, so a huge answer can't exhaust memory.
 
 use super::temp::private_dir;
-use crate::process::{Output, has_exited, kill, read_capped_in_thread};
+use crate::process::{Output, has_exited, kill, read_capped_in_thread, spawn};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::PathBuf;
@@ -291,12 +292,6 @@ impl Git {
         }
         cmd.arg("-c").arg(hooks);
         cmd.args(&self.args);
-        #[cfg(unix)]
-        {
-            // Own process group, so a timeout can kill git and any child.
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
         Ok(cmd)
     }
 
@@ -348,24 +343,26 @@ impl Git {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-        let mut child = cmd.spawn().map_err(|e| format!("could not run git: {e}"))?;
+        // In a process group (Unix) or job (Windows) of its own, so a
+        // timeout can kill git and any child.
+        let mut process = spawn(&mut cmd).map_err(|e| format!("could not run git: {e}"))?;
 
         // Pipes are drained in threads so git never blocks on a full pipe.
-        if let (Some(data), Some(mut pipe)) = (self.stdin, child.stdin.take()) {
+        if let (Some(data), Some(mut pipe)) = (self.stdin, process.child.stdin.take()) {
             thread::spawn(move || {
                 // Git may exit before reading everything; that's not an error here.
                 let _ = pipe.write_all(&data);
             });
         }
-        let stdout = read_capped_in_thread(child.stdout.take(), self.max_output);
-        let stderr = read_capped_in_thread(child.stderr.take(), self.max_output);
+        let stdout = read_capped_in_thread(process.child.stdout.take(), self.max_output);
+        let stderr = read_capped_in_thread(process.child.stderr.take(), self.max_output);
 
         // Git is not reaped until the end (see `has_exited`): its pid, which
         // is also its process group id, can't be reused meanwhile, so a kill
         // of the group never hits an unrelated process.
         let mut pause = Duration::from_millis(1);
         loop {
-            match has_exited(&mut child) {
+            match has_exited(&mut process) {
                 Ok(true) => break,
                 Ok(false) => {}
                 // Git's state is unknown (e.g. someone else reaped it): its
@@ -374,7 +371,7 @@ impl Git {
                 Err(e) => return Err(format!("git {name}: {e}")),
             }
             if Instant::now() >= deadline {
-                kill(child);
+                kill(process);
                 return Err(timed_out());
             }
             thread::sleep(pause);
@@ -387,11 +384,14 @@ impl Git {
             rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
         };
         let (Ok(stdout), Ok(stderr)) = (collect(&stdout), collect(&stderr)) else {
-            kill(child);
+            kill(process);
             return Err(timed_out());
         };
         // Git has exited: this only collects its status.
-        let status = child.wait().map_err(|e| format!("git {name}: {e}"))?;
+        let status = process
+            .child
+            .wait()
+            .map_err(|e| format!("git {name}: {e}"))?;
         if stdout.truncated || stderr.truncated {
             return Err(format!(
                 "git {name}: output larger than {} bytes",

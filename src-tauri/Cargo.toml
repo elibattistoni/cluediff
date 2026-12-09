@@ -48,8 +48,9 @@ libc = "0.2"
 
 # Windows system calls std lacks, for reading a worktree's files relative to
 # folder handles (`NtCreateFile` with a root folder, without following a
-# reparse point), file ids and link counts (Microsoft's bindings; already in
-# Cargo.lock through Tauri's dependencies, only more features).
+# reparse point), file ids and link counts, and for killing git's children
+# with a job object (Microsoft's bindings; already in Cargo.lock through
+# Tauri's dependencies, only more features).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Wdk_Foundation",
@@ -59,7 +60,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    "Win32_System_JobObjects",
     "Win32_System_SystemServices",
+    "Win32_System_Threading",
 ] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

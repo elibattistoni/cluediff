@@ -30,8 +30,10 @@
 //!   Claude Code uses by default: fast enough for a short answer, and
 //!   lighter on the user's quota than Opus (T292);
 //! - has **one deadline**, [`ASK_LIMIT`], and can be stopped: then the
-//!   process (on Unix its whole process group) is killed, also when only a
-//!   child of the agent is left holding its output open;
+//!   process and every process in its group are killed (its process group
+//!   on Unix, its job object on Windows; see `crate::process` for what each
+//!   covers), also when only a child of the agent is left holding its output
+//!   open;
 //! - has its output capped.
 //!
 //! The program itself is the user's: [`Agent::find`] takes only a `claude`
@@ -42,7 +44,7 @@
 //! the administrator's, not the repository's.
 
 use crate::git::{ASK_PREFIX, TempDir, private_dir};
-use crate::process::{Output, has_exited, kill, kill_group, read_capped_in_thread};
+use crate::process::{Output, has_exited, kill, kill_group, read_capped_in_thread, spawn};
 use serde::Deserialize;
 #[cfg(unix)]
 use std::ffi::OsString;
@@ -411,34 +413,28 @@ pub(crate) fn run(
             cmd.env(name, value);
         }
     }
-    #[cfg(unix)]
-    {
-        // Own process group, so a stop can kill the agent and any child.
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
     // A stop that came while the program was looked for: nothing starts.
     if stop.load(Ordering::Relaxed) {
         return Err(STOPPED.to_owned());
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("could not start Claude Code: {e}"))?;
+    // In a process group (Unix) or job (Windows) of its own, so a stop can
+    // kill the agent and any child.
+    let mut process = spawn(&mut cmd).map_err(|e| format!("could not start Claude Code: {e}"))?;
     // Nor does a stopped agent get the prompt.
     if stop.load(Ordering::Relaxed) {
-        kill(child);
+        kill(process);
         return Err(STOPPED.to_owned());
     }
 
     // Pipes are drained in threads so the agent never blocks on a full pipe.
-    if let Some(mut pipe) = child.stdin.take() {
+    if let Some(mut pipe) = process.child.stdin.take() {
         thread::spawn(move || {
             // It may exit before reading everything; not an error here.
             let _ = pipe.write_all(prompt.as_bytes());
         });
     }
-    let stdout = read_capped_in_thread(child.stdout.take(), MAX_OUTPUT);
-    let stderr = read_capped_in_thread(child.stderr.take(), MAX_OUTPUT);
+    let stdout = read_capped_in_thread(process.child.stdout.take(), MAX_OUTPUT);
+    let stderr = read_capped_in_thread(process.child.stderr.take(), MAX_OUTPUT);
 
     let too_long = || {
         format!(
@@ -450,17 +446,17 @@ pub(crate) fn run(
     // its group never hits an unrelated process.
     let mut pause = Duration::from_millis(1);
     loop {
-        match has_exited(&mut child) {
+        match has_exited(&mut process) {
             Ok(true) => break,
             Ok(false) => {}
             Err(e) => return Err(format!("Claude Code: {e}")),
         }
         if stop.load(Ordering::Relaxed) {
-            kill(child);
+            kill(process);
             return Err(STOPPED.to_owned());
         }
         if Instant::now() >= deadline {
-            kill(child);
+            kill(process);
             return Err(too_long());
         }
         thread::sleep(pause);
@@ -476,7 +472,7 @@ pub(crate) fn run(
         Err(ended) => {
             // The agent has exited but isn't reaped yet, so its group is
             // still its own: this ends whatever is left of it.
-            kill(child);
+            kill(process);
             return Err(match ended {
                 Ended::Stopped => STOPPED.to_owned(),
                 Ended::TooLong => too_long(),
@@ -487,9 +483,12 @@ pub(crate) fn run(
     // The answer is whole. A child the agent left behind (one that closed
     // its output) ends here too, while the unreaped agent still keeps the
     // group's id; with it goes whoever kept the prompt's pipe open.
-    kill_group(&child);
+    kill_group(&process);
     // The agent has exited: this only collects its status.
-    let status = child.wait().map_err(|e| format!("Claude Code: {e}"))?;
+    let status = process
+        .child
+        .wait()
+        .map_err(|e| format!("Claude Code: {e}"))?;
     if stdout.truncated {
         return Err(format!(
             "Claude Code's answer is larger than {} KiB",
