@@ -471,17 +471,22 @@ Decisions:
   the top of their disk (`/`; on Windows the root folder of the drive or share), without
   following a link (on Windows also a junction or mount point) and only through the
   approved folders (those on the paths to the worktree and to the git folder, and above
-  them), compared by disk and file id. The approved folders are opened first, for
-  lookups only, and held; each part is only looked up in the approved folder walked so
-  far (on Windows opened as itself for its attributes), and the walk goes on in the
-  matching approved folder's own handle, so no part is ever opened by its name (on Unix
-  that alone can mount a share), and no metadata file is read through a rejected path.
-  `..` goes back to the folder walked before, once the part before it was checked (a
+  them), compared by disk and file id (on Linux also by mount, since a bind mount shares
+  its folder's ids). The approved folders are opened first, for lookups only, and held;
+  each part is looked up in the approved folder walked so far (on Windows opened as
+  itself for its attributes) and never opened to go on: the walk goes on in the matching
+  approved folder's own handle, so a folder an agent named is never opened (on Unix that
+  alone can mount a share; only an automount an administrator set up right inside an
+  approved folder can still be triggered by the lookup, on macOS), and no metadata file
+  is read through a rejected path. `..` goes back to the folder walked before (a
   relative pointer is joined to its folder, and on Windows one starting with `\` or `/`
-  to its drive or share, without dropping that part). On Windows the path's drive or
-  share must also be the worktree's or the git folder's by name before anything is
-  opened, so another drive letter is never touched, and only the approved folders on
-  the pointer's own drive or share take part. So a pointer spelled through another name
+  to its drive or share, without dropping any part): on Unix only if the system's own
+  parent (`..` looked up in the held folder) is that folder, else the pointer is
+  refused; on Windows by its text, as Windows takes it, once the part before it was
+  checked. On Windows the path's drive or share must also be the git folder's by name
+  before anything is opened, so another drive letter is never touched, and only the
+  approved folders on that drive or share take part (the worktree's too when it is on
+  it). So a pointer spelled through another name
   for the same folder that leaves the approved folders is refused and the worktree left
   out, without a reason shown: on macOS, a `gitdir:` through the Data volume
   (`/System/Volumes/Data/Users/…`), which git writes only when it was given such a path
