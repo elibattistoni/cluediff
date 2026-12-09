@@ -295,7 +295,7 @@ fn linked_to(
     let Some(bytes) = top.read_small(".git".as_ref())? else {
         return Ok(false);
     };
-    let named = parse_pointer(&bytes, &file, worktree, "gitdir: ")?;
+    let named = walked_pointer(&bytes, &file, worktree, "gitdir: ")?;
     let record = MetaFolder::open(git_dir).map_err(invalid)?;
     if !record.reached_by(&named, worktree)?
         || record.kind("HEAD".as_ref()).map_err(invalid)? != Some(Kind::File)
@@ -305,7 +305,7 @@ fn linked_to(
     let Some(bytes) = record.read_small("commondir".as_ref())? else {
         return Ok(false);
     };
-    let named = parse_pointer(&bytes, &git_dir.join("commondir"), git_dir, "")?;
+    let named = walked_pointer(&bytes, &git_dir.join("commondir"), git_dir, "")?;
     common.reached_by(&named, git_dir)
 }
 
@@ -369,6 +369,44 @@ fn read_pointer(file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
 /// The path in the content `bytes` of the pointer file `file` (see
 /// [`read_pointer`]).
 fn parse_pointer(bytes: &[u8], file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
+    Ok(base.join(pointer_path(bytes, file, prefix)?))
+}
+
+/// The path in the content `bytes` of the pointer file `file`, relative to
+/// `base` unless absolute, as [`parse_pointer`] gives it but never taken by
+/// its text: for [`MetaFolder::reached_by`], which walks each part.
+///
+/// On Windows, `Path::join` onto a `\\?\` base (as canonical paths are)
+/// drops each `..` with the part before it right away, so a relative
+/// pointer through a junction or a folder off the approved paths
+/// (`link/../repo/.git/worktrees/x`) would reach the walk without that part,
+/// though git resolves the junction before the `..`. The relative path is
+/// appended as written instead (`/` as `\`, which a `\\?\` path needs), so
+/// the walk checks every part. A path with a root or a drive (`\x`, `C:x`)
+/// is joined as `Path::join` joins it.
+fn walked_pointer(bytes: &[u8], file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
+    let path = pointer_path(bytes, file, prefix)?;
+    #[cfg(windows)]
+    if !path.has_root()
+        && !matches!(
+            path.components().next(),
+            Some(std::path::Component::Prefix(_))
+        )
+    {
+        let mut joined = base.as_os_str().to_owned();
+        if !base.as_os_str().to_string_lossy().ends_with('\\') {
+            joined.push(r"\");
+        }
+        // Read as UTF-8 (see `bytes_path`), so nothing is lost.
+        joined.push(path.to_string_lossy().replace('/', r"\"));
+        return Ok(PathBuf::from(joined));
+    }
+    Ok(base.join(path))
+}
+
+/// The path in the content `bytes` of the pointer file `file`, not joined to
+/// anything (see [`parse_pointer`]).
+fn pointer_path(bytes: &[u8], file: &Path, prefix: &str) -> io::Result<PathBuf> {
     let mut text = bytes;
     while let [rest @ .., b'\n' | b'\r'] = text {
         text = rest;
@@ -379,7 +417,7 @@ fn parse_pointer(bytes: &[u8], file: &Path, base: &Path, prefix: &str) -> io::Re
         .ok_or_else(|| invalid(format!("{}: unexpected content", file.display())))?;
     let path = bytes_path(path).ok_or_else(|| invalid(format!("{}: bad path", file.display())))?;
     refuse_network_path(&path, file)?;
-    Ok(base.join(path))
+    Ok(path)
 }
 
 /// Windows: a path the repository names must not be on another computer
