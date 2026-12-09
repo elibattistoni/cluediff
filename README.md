@@ -119,7 +119,7 @@ with every copy. The file is generated and committed at
 - the Geist fonts' SIL OFL (`src/assets/fonts/OFL.txt`);
 - the licence files of the npm packages in the production bundle: a Vite build with
   source maps lists every module it bundled (20 packages; dev tools such as Vitest don't
-  ship), plus the MIT notices of Vite and Rolldown, whose helpers the build writes into
+  ship), plus the MIT notices of Vite, Rolldown and esbuild (Rolldown's runtime), whose helpers the build writes into
   the bundle;
 - `scripts/extra-notices.txt`, written by hand: notices that no package carries (the
   SHA-1 collision detection MIT licence behind `sha1-checked`, the Unicode data licence
