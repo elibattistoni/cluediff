@@ -1024,7 +1024,7 @@ Decisions:
     `/opt/homebrew/bin` and `/usr/local/bin`, then the absolute folders of the `PATH`,
     for an executable file named `claude`. It takes only one whose owners and permission
     bits let nobody else on the computer replace it (`look`, `resolve` and `guarded`
-    in `agent.rs`). The path is
+    in `program.rs`). The path is
     walked from `/` one name at a time, following each symlink where it stands, in a
     folder's name as in the file's (installers make `claude` a link): every folder
     really passed through, every link and the file itself must be owned by the user or

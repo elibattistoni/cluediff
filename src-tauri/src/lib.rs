@@ -2,6 +2,8 @@ mod ask;
 mod comparisons;
 mod git;
 mod process;
+#[cfg(unix)]
+mod program;
 mod repos;
 mod watch;
 
