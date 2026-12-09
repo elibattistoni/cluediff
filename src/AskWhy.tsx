@@ -295,11 +295,11 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   }, [merge, asked]);
 
   // Where the button or the card goes: measured before the paint, and again
-  // when the layout changes.
+  // when the layout changes or the card opens (with the scroll position then).
   const shown = asked ?? (selecting ? null : pick);
   useLayoutEffect(() => {
     setPlace(shown && host ? placeUnder(merge, scroller, shown) : null);
-  }, [merge, scroller, host, layout, shown?.side, shown?.firstLine, shown?.lastLine]);
+  }, [merge, scroller, host, layout, shown?.side, shown?.firstLine, shown?.lastLine, card !== null]);
 
   // The height of the button or the card, measured before the paint and
   // again when it changes (the answer arrives): near the end of the file, it
