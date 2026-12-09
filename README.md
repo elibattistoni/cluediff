@@ -332,11 +332,14 @@ Decisions:
   repository's real objects, never replacements (`git replace` could make a commit or a
   file show other content); ignores inherited `GIT_*` variables; caps output at 64 MiB;
   and has one deadline for the whole call, never past the deadline of the request it is
-  part of (next point), after which git and every process it started are killed: on
+  part of (next point), after which git and every process in its group are killed: on
   Unix its process group, on Windows its job object (git starts suspended, goes into the
-  job, then runs, so nothing it starts escapes; closing the job when the call returns
-  also ends whatever git left running). Git and the processes it starts get no console
-  window on Windows.
+  job, then runs, so every process it starts as its child is in the job and can't leave
+  it; closing the job when the call returns also ends whatever git left in it). Not
+  covered: a process that leaves the group (Unix `setsid`) or that a system service
+  starts (Windows), and on Windows a ClueDiff crash in the few system calls between
+  git's start and its job, which leaves git suspended. Git itself gets no console window
+  on Windows.
   Diffs also override the repository's config: paths always from the
   top (`diff.relative` could make the list and the preview name different files),
   submodule changes always listed, git's default rename limit, git's own order

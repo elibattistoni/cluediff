@@ -30,9 +30,10 @@
 //!   Claude Code uses by default: fast enough for a short answer, and
 //!   lighter on the user's quota than Opus (T292);
 //! - has **one deadline**, [`ASK_LIMIT`], and can be stopped: then the
-//!   process and every process it started are killed (its process group on
-//!   Unix, its job object on Windows), also when only a child of the agent
-//!   is left holding its output open;
+//!   process and every process in its group are killed (its process group
+//!   on Unix, its job object on Windows; see `crate::process` for what each
+//!   covers), also when only a child of the agent is left holding its output
+//!   open;
 //! - has its output capped.
 //!
 //! The program itself is the user's: [`Agent::find`] takes only a `claude`

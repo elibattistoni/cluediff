@@ -39,9 +39,9 @@
 //! - has **one deadline** for the whole call, output collection included
 //!   (and optionally a shared deadline for a series of calls), never later
 //!   than the deadline of the request it is part of (see
-//!   [`super::request`]); on timeout git and every process it started are
-//!   killed (its process group on Unix, its job object on Windows, see
-//!   `crate::process`);
+//!   [`super::request`]); on timeout git and every process in its group are
+//!   killed (its process group on Unix, its job object on Windows; see
+//!   `crate::process` for what each covers);
 //! - caps git's output, so a huge answer can't exhaust memory.
 
 use super::temp::private_dir;
