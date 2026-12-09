@@ -78,17 +78,24 @@ describe("nextPick", () => {
 describe("where the card goes", () => {
   // Under the lines at 400, above them ending at 300, the diff ends at 1000.
   it("goes under the lines when it fits before the diff's end", () => {
-    expect(cardTop(400, 300, 200, 1000)).toBe(400);
-    expect(cardTop(400, 300, 600, 1000)).toBe(400);
+    expect(cardTop(400, 300, 200, 1000, 0)).toBe(400);
+    expect(cardTop(400, 300, 600, 1000, 0)).toBe(400);
   });
 
   it("goes above the lines when it would reach past the diff's end", () => {
-    expect(cardTop(800, 700, 201, 1000)).toBe(499);
-    expect(cardTop(900, 880, 250, 1000)).toBe(630);
+    expect(cardTop(800, 700, 201, 1000, 0)).toBe(499);
+    expect(cardTop(900, 880, 250, 1000, 600)).toBe(630);
   });
 
   it("stays under the lines when it fits above them neither", () => {
-    expect(cardTop(120, 100, 250, 300)).toBe(120);
+    expect(cardTop(120, 100, 250, 300, 0)).toBe(120);
+  });
+
+  it("stays under a long selection whose start is out of view", () => {
+    // In view from 600 to 1000: the selection starts at 230, far above it.
+    expect(cardTop(1000, 230, 26, 1000, 600)).toBe(1000);
+    // Starting just in view, it goes above.
+    expect(cardTop(1000, 640, 26, 1000, 600)).toBe(614);
   });
 });
 

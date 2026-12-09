@@ -100,6 +100,8 @@ interface Place {
   over: number;
   /** The bottom of the diff, or of the scrolling area when the diff is shorter. */
   end: number;
+  /** The scroll position when it was placed: the top of what is in view. */
+  visibleTop: number;
   left: number;
   width: number;
 }
@@ -127,6 +129,7 @@ function placeUnder(merge: MergeView, scroller: HTMLElement, lines: AskLines): P
     top: Math.round(editor.documentTop + block.bottom - area.top + scroller.scrollTop + GAP / 2),
     over: Math.round(editor.documentTop + first.top - area.top + scroller.scrollTop - GAP / 2),
     end: Math.round(Math.max(diffEnd, scroller.clientHeight)),
+    visibleTop: Math.round(scroller.scrollTop),
     left: Math.round(Math.max(GAP, Math.min(start, room - width - GAP))),
     width: Math.round(width),
   };
@@ -382,7 +385,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   // One shape with or without the card, so the dots stay the same elements:
   // Close puts the focus back on one.
   const style: CSSProperties | null = place && {
-    top: cardTop(place.top, place.over, height, place.end),
+    top: cardTop(place.top, place.over, height, place.end, place.visibleTop),
     left: place.left,
   };
   return createPortal(

@@ -146,10 +146,18 @@ export function findLines(doc: Text, lines: readonly string[]): LineRange | null
  * The top of the card (or its button), in px of the scrolling area: under
  * the lines (`under`), unless it would reach past `end`, the bottom of the
  * diff, and so add empty room under the last line. Then above them, ending
- * at `over`, when it fits there; else under them all the same.
+ * at `over`, when it fits there and in view (from `visibleTop`, the
+ * scrolling area's scroll position): a long selection that starts off
+ * screen keeps it under its last line, where the user is.
  */
-export function cardTop(under: number, over: number, height: number, end: number): number {
-  if (under + height <= end || over - height < 0) return under;
+export function cardTop(
+  under: number,
+  over: number,
+  height: number,
+  end: number,
+  visibleTop: number,
+): number {
+  if (under + height <= end || over - height < Math.max(0, visibleTop)) return under;
   return over - height;
 }
 
