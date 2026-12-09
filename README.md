@@ -477,8 +477,10 @@ Decisions:
   approved folders are opened first and held, each part is opened only as itself for its
   attributes, and the walk goes on in the matching approved folder's own handle, so no
   part is ever opened by its name to go on; `..` goes back to the folder walked before,
-  once the part before it was checked (a relative pointer is joined to its folder
-  without dropping that part). So a pointer spelled through another name
+  once the part before it was checked (a relative pointer is joined to its folder, and
+  one starting with `\` or `/` to its drive or share, without dropping that part); only
+  the approved folders on the pointer's own drive or share take part. So a pointer
+  spelled through another name
   for the same folder that leaves the approved folders is refused and the worktree left
   out, without a reason shown: on macOS, a `gitdir:` through the Data volume
   (`/System/Volumes/Data/Users/…`), which git writes only when it was given such a path
