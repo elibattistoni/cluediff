@@ -1188,6 +1188,8 @@ Ask why (a preview in 1.0):
   default, and the card names it. The alias follows the newest Sonnet without an app
   update. Sonnet is fast enough for an answer of about 80 words and uses less of the
   user's quota than Opus (decided on 8 Dec 2026, T292). Each ask uses that account's quota.
+  An organisation's model allowlist can make Claude Code answer with another model; the
+  card still says Sonnet (ClueDiff doesn't read which model answered).
 - The answer comes whole, not as it is written (up to 120 s; 4.1 s in the one real
   ask through ClueDiff's code that was timed), and one ask runs at a time.
 - The card shows `` `code` ``, code blocks, `**bold**` and `*italic*` in an answer; any
