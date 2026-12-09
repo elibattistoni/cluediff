@@ -729,21 +729,12 @@ impl MetaFolder {
     /// the canonical folder `base` (already joined to it), leads to this
     /// folder; false when it leads elsewhere or nowhere.
     ///
-    /// Unix: walked without following a symlink and only through the
-    /// approved folders, nothing there opened for reading (see
-    /// [`Folder::reached_by`]): a symlink on the way means false, though
-    /// git would follow it. Windows: followed as git follows it, by
-    /// canonicalizing it, which opens what `path` names (see the README's
-    /// open points).
-    pub(crate) fn reached_by(&self, path: &Path, _base: &Path) -> io::Result<bool> {
-        #[cfg(unix)]
-        return self.folder.reached_by(path, _base);
-        #[cfg(not(unix))]
-        match fs::canonicalize(path) {
-            Ok(found) => Ok(found == fs::canonicalize(self.path())?),
-            Err(e) if is_absent(&e) => Ok(false),
-            Err(e) => Err(e),
-        }
+    /// Walked without following a link and only through the approved
+    /// folders, nothing there opened for reading (see
+    /// [`Folder::reached_by`]): a symlink (on Windows also a junction or
+    /// mount point) on the way means false, though git would follow it.
+    pub(crate) fn reached_by(&self, path: &Path, base: &Path) -> io::Result<bool> {
+        self.folder.reached_by(path, base)
     }
 }
 
