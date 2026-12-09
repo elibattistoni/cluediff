@@ -1887,6 +1887,61 @@ fn deadline_covers_children_that_keep_the_output_open() {
     assert!(gone, "git's child (pid {pid}) is still running");
 }
 
+/// Windows has no process groups: git runs an alias through Git for
+/// Windows' shell, which starts PowerShell, and at the timeout all three
+/// must end, not only git.
+#[cfg(windows)]
+#[test]
+fn a_timeout_kills_the_processes_git_started() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let pid_file = tmp.path().join("pid");
+    let script = tmp.path().join("wait.ps1");
+    fs::write(
+        &script,
+        format!(
+            "Set-Content -LiteralPath '{}' -Value $PID\nStart-Sleep -Seconds 60\n",
+            pid_file.display()
+        ),
+    )
+    .unwrap();
+    // In single quotes, the shell keeps the path's backslashes.
+    let alias = format!(
+        "alias.slow=!powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '{}'",
+        script.display()
+    );
+    // Long enough for PowerShell to start on a busy CI runner.
+    let err = no_repo_git(tmp.path())
+        .args(["-c", &alias, "slow"])
+        .timeout(Duration::from_secs(10))
+        .run()
+        .unwrap_err();
+    assert!(err.contains("timed out"), "{err}");
+
+    let pid = fs::read_to_string(&pid_file)
+        .expect("PowerShell didn't start before the timeout")
+        .trim()
+        .to_owned();
+    let gone = (0..100).any(|_| {
+        let alive = windows_process_runs(&pid);
+        std::thread::sleep(Duration::from_millis(20));
+        !alive
+    });
+    assert!(
+        gone,
+        "PowerShell (pid {pid}), started by git, is still running"
+    );
+}
+
+/// True while the Windows process `pid` runs, as `tasklist` lists it.
+#[cfg(windows)]
+fn windows_process_runs(pid: &str) -> bool {
+    let out = Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .output()
+        .expect("tasklist should run");
+    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+}
+
 /// True while `pid` runs. A killed process that nobody has reaped yet (a
 /// zombie, e.g. in a container whose first process doesn't reap) counts
 /// as gone.
