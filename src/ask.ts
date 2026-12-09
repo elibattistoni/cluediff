@@ -77,8 +77,8 @@ export function linesLabel(lines: AskLines): string {
  */
 export function sentNote(lines: AskLines, commitMessage: boolean): string {
   const what = commitMessage
-    ? `${linesLabel(lines)}, this file's diff, the file around them and B's commit message`
-    : `${linesLabel(lines)}, this file's diff and the file around them`;
+    ? `${linesLabel(lines)}, this file's diff, the file (or, if it's large, the part around them) and B's commit message`
+    : `${linesLabel(lines)}, this file's diff and the file (or, if it's large, the part around them)`;
   return `Sends ${what} to ${AGENT_WITH_MODEL}, on your own account. Nothing is sent until you ask.`;
 }
 

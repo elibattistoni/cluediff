@@ -6,10 +6,10 @@ ClueDiff never writes to a repository: no edit, stage, commit, checkout or merge
 even the index. Files come from git objects (`git cat-file`) or from the worktree on disk.
 
 Nothing leaves the computer, with one exception the user starts: **Ask why** sends the
-selected lines of a diff, with that file's diff, the file around them and, when B is a
-commit, its commit message, to the user's own Claude Code (and so to Anthropic), which
-answers with Sonnet and no tools. Ask why is a preview in 1.0 and works with Claude Code
-only (see "Ask why" under "Architecture").
+selected lines of a diff, with that file's diff, the file (or, if it's large, the part
+around them) and, when B is a commit, its commit message, to the user's own Claude Code
+(and so to Anthropic). ClueDiff asks it for Sonnet, with no tools. Ask why is a preview in
+1.0 and works with Claude Code only (see "Ask why" under "Architecture").
 
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
 build (see "Build the macOS app").
@@ -1184,8 +1184,8 @@ Ask why (a preview in 1.0):
   available on Windows yet, and not tried on Linux. An API key or a proxy set in the
   environment isn't passed on, so an ask behind a proxy that Claude Code doesn't know
   from its own settings fails.
-- The model is always Sonnet (`--model sonnet`), whatever the user's Claude Code uses by
-  default, and the card names it. The alias follows the newest Sonnet without an app
+- ClueDiff always asks for Sonnet (`--model sonnet`), whatever the user's Claude Code uses
+  by default, and the card names it. The alias follows the newest Sonnet without an app
   update. Sonnet is fast enough for an answer of about 80 words and uses less of the
   user's quota than Opus (decided on 8 Dec 2026, T292). Each ask uses that account's quota.
   An organisation's model allowlist can make Claude Code answer with another model; the

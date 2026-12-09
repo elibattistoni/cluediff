@@ -119,7 +119,8 @@ describe("the card's texts", () => {
 
   it("names no commit message when B is a worktree", () => {
     expect(sentNote(some, false)).toBe(
-      "Sends lines 12–18 of A, this file's diff and the file around them to Claude Code " +
+      "Sends lines 12–18 of A, this file's diff and the file (or, if it's large, the part around " +
+        "them) to Claude Code " +
         "(Sonnet), on your own account. Nothing is sent until you ask.",
     );
   });

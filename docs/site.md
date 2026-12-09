@@ -214,9 +214,9 @@ runs between them down the page. Top to bottom:
 6. **The comparison screen:** the app window, full width (drawn, see "The drawn app
    window").
 7. **The facts:** four added lines on the right side only, each with a key in monospace:
-   offline (with the Ask why exception: the selected lines, the file's diff, the text
-   around them and any commit message go through the user's own Claude Code to Anthropic,
-   T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255). Left: filler. Every row of the page keeps the two sides
+   offline (with the Ask why exception: the selected lines, the file's diff, the file
+   itself or, for a large one, the part around them, and any commit message go through the
+   user's own Claude Code to Anthropic, T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255). Left: filler. Every row of the page keeps the two sides
    (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
 8. **Coming next:** Pull requests, also on the right side only, "Free." (the PR tab is free,
    decided on 7 Dec 2026, T292). Line 32 is the demand test for Pro: "Pro is coming. Watch
