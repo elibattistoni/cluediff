@@ -208,27 +208,29 @@ runs between them down the page. Top to bottom:
    Under B: the lead paragraph, "Try the demo" (the main button) and the download button
    (secondary). Under A: filler, as in a real diff.
 4. **Section bars** look like the app's "unchanged lines" bar: `@@ what changes @@`.
-5. **What changes:** three rows, each a removed line on the left and an added line on the
-   right.
+5. **What changes:** four rows, each a removed line on the left and an added line on the
+   right. The fourth (line 15) is Ask why, with a "Preview" tag: it ships in 1.0 as a
+   preview, Claude Code only, with Sonnet (T292); the page says the same as the app's card.
 6. **The comparison screen:** the app window, full width (drawn, see "The drawn app
    window").
 7. **The facts:** four added lines on the right side only, each with a key in monospace:
-   offline, source, requires, price ("The diff viewer is free, forever.", T255). Left: filler. Every row of the page keeps the two sides
+   offline (with the Ask why exception: the lines the user picks go to their own Claude
+   Code, T292), source, requires, price ("The diff viewer is free, forever.", T255). Left: filler. Every row of the page keeps the two sides
    (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
-8. **Coming next:** Ask why and Pull requests, also on the right side only. Pull requests
-   says "Part of Pro, a one-time purchase." Line 33 is the demand test for Pro: "Pro is
-   coming. Watch releases on GitHub to hear first.", linking to the repo's releases.
+8. **Coming next:** Pull requests, also on the right side only, "Free." (the PR tab is free,
+   decided on 7 Dec 2026, T292). Line 32 is the demand test for Pro: "Pro is coming. Watch
+   releases on GitHub to hear first.", linking to the repo's releases.
 9. **Download:** "Merge and hope." on the left; "Read, then merge." and the same two buttons
    on the right.
 10. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
     (Elisa's line).
 11. **Footer:** copyright, licence, source link.
 
-Line numbers jump between sections (1–3, 12–14, 21–24, 31–33, 40–41), like the hunks of
+Line numbers jump between sections (1–3, 12–15, 21–24, 31–32, 40–41), like the hunks of
 a real diff.
 
-**Wording rules** (from the copy review): Ask why says "ask an agent why it changed", never
-"the agent that changed it", because the first version asks a fresh agent. Use "Coming
+**Wording rules** (from the copy review): Ask why says "ask your own Claude Code why they
+changed", never "the agent that changed it", because it asks a fresh agent. Use "Coming
 next", never a version number. Pricing (T255): "free, forever" promises the diff viewer,
 not everything in 1.0. Until R2.0 the page shows no price for Pro; at most it says Pro is a
 one-time purchase, never a subscription. No email form for Pro: the GitHub releases link
@@ -294,8 +296,9 @@ becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
   "Domain").
 - **Download target and size line**, see "Download button".
 - **Facts to verify:**
-  - "Works offline. Your code stays on your Mac.": check that the R1.0 app makes no
-    network request at all, an update check included.
+  - "Works offline. Your code stays on your Mac, unless you use Ask why…": check that the
+    R1.0 app makes no other network request, an update check included (Ask why's goes
+    through the user's own Claude Code).
   - The build's size (2.1 MB was measured on the R0.1 build).
   - The lowest macOS version, and whether it belongs in "requires".
   - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).

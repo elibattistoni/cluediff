@@ -845,6 +845,13 @@ figure {
   line-height: 28px;
 }
 
+/* "Preview" next to a feature's name (Ask why, T292). */
+.content h3 .tag {
+  margin-left: 6px;
+  vertical-align: 2px;
+  font-weight: 400;
+}
+
 /* ---------- Coming next ---------- */
 
 .coming-next {
