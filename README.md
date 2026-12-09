@@ -431,10 +431,7 @@ Decisions:
   -- --ignored --nocapture view_cost`); packs are a few files each. Still open: where the
   view falls back to folder links (another disk, no hard links) or on Windows, a checked
   loose object or pack that an agent swaps for a link while the review runs (git follows
-  links in the live object store); on Windows, the
-  `gitdir:` and `commondir` paths a worktree check compares, which it canonicalizes, so
-  it opens handles on what they name (on Unix they are walked without following a link,
-  and only folders on the approved paths are opened, for lookups); an agent that can
+  links in the live object store); an agent that can
   mount a file system (a disk image on macOS, FUSE on Linux) over a folder above the git
   folder can force that fallback; a metadata file that is a hard link to a file outside,
   whose name in the repository an agent removes between ClueDiff's open and its check of
@@ -469,17 +466,21 @@ Decisions:
   never followed: for the main worktree it must be the repository's git folder itself, a
   real folder; for a linked one a plain file (a symlink there, which could lead to a file
   outside the worktree, is refused) whose `gitdir:` path is the record, and the record's
-  `commondir` must name the repository. On Unix both paths are walked from `/` one part
-  at a time, without following a link and only through the approved folders (those on
-  the paths to the worktree and to the git folder, and above them), compared by disk and
-  file id: each part is looked up before it is opened, folders are opened for lookups
-  only, and no metadata file is read through a rejected path. So a pointer spelled
-  through another name for the same folder that leaves the approved folders is refused
-  and the worktree left out, without a reason shown: on macOS, a `gitdir:` through the
-  Data volume (`/System/Volumes/Data/Users/…`), which git writes only when it was given
-  such a path as an explicit `--git-dir`, is not supported. On Windows the path is
-  resolved (`canonicalize`), which opens a handle on what it names, and compared as a
-  resolved path (see "Still open" above). A `.git` that points to any other git folder is
+  `commondir` must name the repository. Both paths are walked one part at a time from
+  the top of their disk (`/`; on Windows the root folder of the drive or share), without
+  following a link (on Windows also a junction or mount point) and only through the
+  approved folders (those on the paths to the worktree and to the git folder, and above
+  them), compared by disk and file id: each part is looked up before it is opened,
+  folders are opened for lookups only, and no metadata file is read through a rejected
+  path. On Windows the path's drive or share must be the worktree's or the git folder's
+  by name before anything is opened, so another drive letter is never touched, and `..`
+  is taken by its text, as Windows takes it. So a pointer spelled through another name
+  for the same folder that leaves the approved folders is refused and the worktree left
+  out, without a reason shown: on macOS, a `gitdir:` through the Data volume
+  (`/System/Volumes/Data/Users/…`), which git writes only when it was given such a path
+  as an explicit `--git-dir`; on Windows, one through another drive letter for the same
+  folder (a `subst` drive, a mapped drive for a share opened by its `\\server\share`
+  path). Neither is supported. A `.git` that points to any other git folder is
   never read from. Git never runs in a listed folder: it would read that folder's config.
   Checking all listed worktrees has one 30-second budget: running out is an error, never a
   shorter list. The budget also covers resolving each listed path (`canonicalize`, which
