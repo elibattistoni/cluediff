@@ -295,7 +295,7 @@ fn linked_to(
     let Some(bytes) = top.read_small(".git".as_ref())? else {
         return Ok(false);
     };
-    let named = parse_pointer(&bytes, &file, worktree, "gitdir: ")?;
+    let named = walked_pointer(&bytes, &file, worktree, "gitdir: ")?;
     let record = MetaFolder::open(git_dir).map_err(invalid)?;
     if !record.reached_by(&named, worktree)?
         || record.kind("HEAD".as_ref()).map_err(invalid)? != Some(Kind::File)
@@ -305,7 +305,7 @@ fn linked_to(
     let Some(bytes) = record.read_small("commondir".as_ref())? else {
         return Ok(false);
     };
-    let named = parse_pointer(&bytes, &git_dir.join("commondir"), git_dir, "")?;
+    let named = walked_pointer(&bytes, &git_dir.join("commondir"), git_dir, "")?;
     common.reached_by(&named, git_dir)
 }
 
@@ -369,6 +369,55 @@ fn read_pointer(file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
 /// The path in the content `bytes` of the pointer file `file` (see
 /// [`read_pointer`]).
 fn parse_pointer(bytes: &[u8], file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
+    Ok(base.join(pointer_path(bytes, file, prefix)?))
+}
+
+/// The path in the content `bytes` of the pointer file `file`, relative to
+/// `base` unless absolute, as [`parse_pointer`] gives it but never taken by
+/// its text: for [`MetaFolder::reached_by`], which walks each part.
+///
+/// On Windows, `Path::join` onto a `\\?\` base (as canonical paths are)
+/// drops each `..` with the part before it right away, so a relative
+/// pointer through a junction or a folder off the approved paths
+/// (`link/../repo/.git/worktrees/x`) would reach the walk without that part,
+/// though git resolves the junction before the `..`. The path is appended as
+/// written instead (`/` as `\`, which a `\\?\` path needs), so the walk
+/// checks every part: a relative one to `base`, one with a root but no
+/// drive (`\x`, `/x`, which git takes on the current drive) to the root
+/// folder of `base`'s drive or share. A path with a drive (`C:\x`, `C:x`)
+/// is joined as `Path::join` joins it, which keeps every part of it.
+fn walked_pointer(bytes: &[u8], file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
+    let path = pointer_path(bytes, file, prefix)?;
+    #[cfg(windows)]
+    {
+        use std::path::Component;
+        let volume = match base.components().next() {
+            Some(Component::Prefix(volume)) => Some(volume.as_os_str()),
+            _ => None,
+        };
+        let drive = matches!(path.components().next(), Some(Component::Prefix(_)));
+        // Read as UTF-8 (see `bytes_path`), so nothing is lost.
+        let text = path.to_string_lossy();
+        let start = match (drive, path.has_root(), volume) {
+            (false, false, _) => Some((base.as_os_str(), text.as_ref())),
+            (false, true, Some(volume)) => Some((volume, text.trim_start_matches(['/', '\\']))),
+            _ => None,
+        };
+        if let Some((start, rest)) = start {
+            let mut joined = start.to_owned();
+            if !start.to_string_lossy().ends_with('\\') {
+                joined.push(r"\");
+            }
+            joined.push(rest.replace('/', r"\"));
+            return Ok(PathBuf::from(joined));
+        }
+    }
+    Ok(base.join(path))
+}
+
+/// The path in the content `bytes` of the pointer file `file`, not joined to
+/// anything (see [`parse_pointer`]).
+fn pointer_path(bytes: &[u8], file: &Path, prefix: &str) -> io::Result<PathBuf> {
     let mut text = bytes;
     while let [rest @ .., b'\n' | b'\r'] = text {
         text = rest;
@@ -379,7 +428,7 @@ fn parse_pointer(bytes: &[u8], file: &Path, base: &Path, prefix: &str) -> io::Re
         .ok_or_else(|| invalid(format!("{}: unexpected content", file.display())))?;
     let path = bytes_path(path).ok_or_else(|| invalid(format!("{}: bad path", file.display())))?;
     refuse_network_path(&path, file)?;
-    Ok(base.join(path))
+    Ok(path)
 }
 
 /// Windows: a path the repository names must not be on another computer
@@ -729,21 +778,12 @@ impl MetaFolder {
     /// the canonical folder `base` (already joined to it), leads to this
     /// folder; false when it leads elsewhere or nowhere.
     ///
-    /// Unix: walked without following a symlink and only through the
-    /// approved folders, nothing there opened for reading (see
-    /// [`Folder::reached_by`]): a symlink on the way means false, though
-    /// git would follow it. Windows: followed as git follows it, by
-    /// canonicalizing it, which opens what `path` names (see the README's
-    /// open points).
-    pub(crate) fn reached_by(&self, path: &Path, _base: &Path) -> io::Result<bool> {
-        #[cfg(unix)]
-        return self.folder.reached_by(path, _base);
-        #[cfg(not(unix))]
-        match fs::canonicalize(path) {
-            Ok(found) => Ok(found == fs::canonicalize(self.path())?),
-            Err(e) if is_absent(&e) => Ok(false),
-            Err(e) => Err(e),
-        }
+    /// Walked without following a link and only through the approved
+    /// folders, nothing there opened for reading (see
+    /// [`Folder::reached_by`]): a symlink (on Windows also a junction or
+    /// mount point) on the way means false, though git would follow it.
+    pub(crate) fn reached_by(&self, path: &Path, base: &Path) -> io::Result<bool> {
+        self.folder.reached_by(path, base)
     }
 }
 

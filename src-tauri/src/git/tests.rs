@@ -1603,6 +1603,117 @@ fn a_worktree_git_file_never_reaches_its_record_through_a_link() {
     }
 }
 
+/// Windows: a worktree's `.git` file whose `gitdir:` reaches the record
+/// the repository lists only through a junction is refused, though git
+/// follows it; so is one through a real folder off the repository's and
+/// the worktree's paths (`<elsewhere>/..`), which git also accepts (see
+/// `Folder::reached_by` in `disk.rs`, whose tests check which names the
+/// walk looks up: never one inside such a folder or junction). Relative
+/// pointers too, and ones with a root but no drive (`/…`, `\…`), where the
+/// part before a `..` must still be checked (`sub/../..`, with `sub` a
+/// junction in the worktree, is `..` by its text). The record's own path,
+/// as git writes it, in another case, is still accepted.
+#[cfg(windows)]
+#[test]
+fn windows_a_worktree_git_file_never_reaches_its_record_through_a_junction() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    let record = s.repo.join(".git").join("worktrees").join("agent");
+    let link = root.join("link");
+    junction(&s.repo.join(".git"), &link);
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir_all(elsewhere.join("deep")).unwrap();
+    junction(&elsewhere.join("deep"), &s.agent.join("sub"));
+    for named in [
+        format!("{}/worktrees/agent", git_path(&link)),
+        format!("{}/../repo/.git/worktrees/agent", git_path(&elsewhere)),
+        "../link/worktrees/agent".to_owned(),
+        "../elsewhere/../repo/.git/worktrees/agent".to_owned(),
+        "sub/../../repo/.git/worktrees/agent".to_owned(),
+        // On the current drive, without its letter (`C:`).
+        format!("{}/worktrees/agent", &git_path(&link)[2..]),
+        format!(
+            "{}/../repo/.git/worktrees/agent",
+            &git_path(&elsewhere)[2..]
+        )
+        .replace('/', "\\"),
+    ] {
+        write(&s.agent.join(".git"), format!("gitdir: {named}\n"));
+        let out = plain_git(&s.agent)
+            .args(["rev-parse", "--git-dir"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            fs::canonicalize(output_line(&out.stdout)).unwrap(),
+            record,
+            "sanity: git reaches the record through {named}"
+        );
+
+        assert_eq!(
+            kept_worktrees(&s.repo),
+            std::slice::from_ref(&s.repo),
+            "{named}"
+        );
+        let err = changed_files(&s.repo, &rev("main"), &wt(&s.agent)).unwrap_err();
+        assert!(err.contains("not a worktree"), "{named}: {err}");
+    }
+
+    write(
+        &s.agent.join(".git"),
+        format!("gitdir: {}\n", git_path(&record).to_uppercase()),
+    );
+    assert_eq!(kept_worktrees(&s.repo), [s.repo.clone(), s.agent.clone()]);
+}
+
+/// Windows: a record's `commondir` that reaches the repository's git folder
+/// only through a junction, or through a folder off the approved paths
+/// (`<elsewhere>/..`), is refused, though git follows it, by an absolute
+/// or a relative path. The same folder by a relative path or by its own
+/// path is accepted.
+#[cfg(windows)]
+#[test]
+fn windows_a_commondir_through_a_junction_is_refused() {
+    let s = sample();
+    let root = s.repo.parent().unwrap();
+    let common = s.repo.join(".git");
+    let commondir = common.join("worktrees").join("agent").join("commondir");
+    let link = root.join("link");
+    junction(&common, &link);
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    for named in [
+        git_path(&link),
+        format!("{}/../repo/.git", git_path(&elsewhere)),
+        "../../../../link".to_owned(),
+        "../../../../elsewhere/../repo/.git".to_owned(),
+    ] {
+        write(&commondir, format!("{named}\n"));
+        let out = plain_git(&s.agent)
+            .args(["rev-parse", "--git-common-dir"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            fs::canonicalize(output_line(&out.stdout)).unwrap(),
+            common,
+            "sanity: git reaches the common folder through {named}"
+        );
+        assert_eq!(
+            kept_worktrees(&s.repo),
+            std::slice::from_ref(&s.repo),
+            "{named}"
+        );
+    }
+
+    for reaching in ["../..".to_owned(), git_path(&common)] {
+        write(&commondir, format!("{reaching}\n"));
+        assert_eq!(
+            kept_worktrees(&s.repo),
+            [s.repo.clone(), s.agent.clone()],
+            "{reaching}"
+        );
+    }
+}
+
 /// Positive control for the read watch (`view::watch`): it sees an open
 /// made in another thread, here the agent's `commondir`, which only the
 /// worktree check reads, in its resolver helper thread (see `own_worktree`
