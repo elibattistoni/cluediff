@@ -26,16 +26,19 @@
 //!   `GIT_NO_LAZY_FETCH=1`, for git's own subprocesses) turns it off. Git
 //!   older than 2.45 lacks that switch, so ClueDiff refuses it (an older
 //!   git also writes to the repository's config while trying a lazy
-//!   fetch). As a second line: `GIT_ALLOW_PROTOCOL` allows only a random,
-//!   unguessable protocol name (see [`allowed_protocol`]) and overrides the
-//!   repository's config (which could re-enable a protocol with
-//!   `protocol.<name>.allow`); plus `protocol.allow=never` and
-//!   `GIT_TERMINAL_PROMPT=0`;
+//!   fetch); only `git --version`, which [`super::which`] runs to learn a
+//!   git's version, goes without it. As a second line: `GIT_ALLOW_PROTOCOL`
+//!   allows only a random, unguessable protocol name (see
+//!   [`allowed_protocol`]) and overrides the repository's config (which could
+//!   re-enable a protocol with `protocol.<name>.allow`); plus
+//!   `protocol.allow=never` and `GIT_TERMINAL_PROMPT=0`;
 //! - **shows the repository's real objects**: replacement objects
 //!   (`git replace`, `refs/replace/`) are off (`--no-replace-objects`,
 //!   `GIT_NO_REPLACE_OBJECTS=1`). Otherwise a repository could make a
 //!   commit or a file show content it doesn't have;
 //! - ignores `GIT_*` variables inherited from the environment;
+//! - starts **the git [`super::which`] checked**, by its real path: one
+//!   that nobody else on the computer could replace;
 //! - has **one deadline** for the whole call, output collection included
 //!   (and optionally a shared deadline for a series of calls), never later
 //!   than the deadline of the request it is part of (see
@@ -162,6 +165,9 @@ pub(crate) struct Git {
     fail_on_stderr: Option<fn(&str) -> bool>,
     /// Exit codes that count as success.
     success_codes: &'static [i32],
+    /// The git to start, for [`super::which`]'s version probe; otherwise
+    /// the one [`super::which::program`] gives.
+    program: Option<PathBuf>,
 }
 
 impl Git {
@@ -177,7 +183,15 @@ impl Git {
             max_output: MAX_OUTPUT,
             fail_on_stderr: None,
             success_codes: &[0],
+            program: None,
         }
+    }
+
+    /// Starts `program` instead of the git in use: only for
+    /// [`super::which`], to learn a git's version before it is used.
+    pub(super) fn program(mut self, program: impl Into<PathBuf>) -> Self {
+        self.program = Some(program.into());
+        self
     }
 
     pub(crate) fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
@@ -255,6 +269,12 @@ impl Git {
         needs_none || self.env.iter().any(|(key, _)| key == "GIT_DIR")
     }
 
+    /// True for `git --version` alone, which reads no repository and
+    /// fetches nothing.
+    fn only_version(&self) -> bool {
+        self.args.len() == 1 && self.args[0] == "--version"
+    }
+
     fn command(&self) -> Result<Command, String> {
         if !self.has_git_dir() {
             return Err(format!(
@@ -267,7 +287,11 @@ impl Git {
         let mut hooks = OsString::from("core.hooksPath=");
         hooks.push(private_dir()?.join("no-hooks"));
 
-        let mut cmd = Command::new("git");
+        let program = match &self.program {
+            Some(program) => program.clone(),
+            None => super::which::program()?,
+        };
+        let mut cmd = Command::new(program);
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("GIT_") {
                 cmd.env_remove(&key);
@@ -281,12 +305,13 @@ impl Git {
             cmd.env(key, value);
         }
         // `--no-lazy-fetch` also makes an older git fail loudly (unknown
-        // option) instead of fetching.
-        cmd.arg("--no-pager")
-            .arg("--no-lazy-fetch")
-            .arg("--no-replace-objects")
-            .arg("-C")
-            .arg(&self.dir);
+        // option) instead of fetching. Only `--version` goes without it, so
+        // that an older git still says which version it is.
+        cmd.arg("--no-pager");
+        if !self.only_version() {
+            cmd.arg("--no-lazy-fetch");
+        }
+        cmd.arg("--no-replace-objects").arg("-C").arg(&self.dir);
         for setting in HARDENED_CONFIG {
             cmd.arg("-c").arg(setting);
         }
@@ -322,7 +347,9 @@ impl Git {
         let mut cmd = self.command()?;
         #[cfg(test)]
         GIT_CALLS.with_borrow_mut(|calls| {
-            if let Some(calls) = calls {
+            // `which`'s version probe runs once, on whichever thread needs
+            // git first: it would make the record depend on test order.
+            if let Some(calls) = calls.as_mut().filter(|_| self.program.is_none()) {
                 calls.push(GitCall {
                     dir: self.dir.clone(),
                     args: self.args.clone(),
@@ -416,39 +443,11 @@ impl Git {
     }
 }
 
-/// Returns the output of `git --version`, e.g. `git version 2.50.1`.
-pub fn version() -> Result<String, String> {
-    let out = Git::new(".").arg("--version").run()?;
-    Ok(String::from_utf8_lossy(&out).trim().to_string())
-}
-
-/// Fails with a clear message when the installed git is older than
-/// [`MIN_GIT_VERSION`]. Only a success is remembered: after a failure
-/// (e.g. git not installed yet, or a timeout), the next call checks again.
+/// Fails with a clear message when no git can be used: none found, too
+/// old (older than [`MIN_GIT_VERSION`]) or one that someone else could
+/// replace (see [`super::which`]).
 pub(crate) fn ensure_supported_git() -> Result<(), String> {
-    static SUPPORTED: OnceLock<()> = OnceLock::new();
-    check_supported_git(&SUPPORTED, version)
-}
-
-/// [`ensure_supported_git`] with the cache and the version probe passed in.
-pub(crate) fn check_supported_git(
-    supported: &OnceLock<()>,
-    probe: impl FnOnce() -> Result<String, String>,
-) -> Result<(), String> {
-    if supported.get().is_some() {
-        return Ok(());
-    }
-    let v = probe()?;
-    let (major, minor) = MIN_GIT_VERSION;
-    match parse_version(&v) {
-        Some(found) if found >= MIN_GIT_VERSION => {
-            let _ = supported.set(());
-            Ok(())
-        }
-        _ => Err(format!(
-            "ClueDiff needs git {major}.{minor} or newer; found: {v}"
-        )),
-    }
+    super::which::program().map(drop)
 }
 
 /// `git version 2.54.0 (Apple Git-157)` or `git version 2.45.1.windows.1`

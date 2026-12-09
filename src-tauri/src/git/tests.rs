@@ -14,7 +14,6 @@ use super::view::VIEWS_BUILT;
 use super::*;
 use std::ffi::OsStr;
 use std::process::Command;
-use std::sync::OnceLock;
 use std::time::{Instant, SystemTime};
 
 const OLD_TXT: &str = "line one\nline two\nline three\nline four\nline five\n";
@@ -235,12 +234,6 @@ fn no_repo_git(dir: &Path) -> Git {
 }
 
 // --- Runner ---------------------------------------------------------------
-
-#[test]
-fn version_reports_git() {
-    let v = version().expect("git should be installed");
-    assert!(v.starts_with("git version "), "unexpected output: {v}");
-}
 
 #[test]
 fn runner_kills_git_after_the_timeout() {
@@ -2058,24 +2051,6 @@ fn parses_git_versions() {
     assert!((2, 44) < MIN_GIT_VERSION, "git 2.44 has no --no-lazy-fetch");
     assert!((2, 45) >= MIN_GIT_VERSION);
     ensure_supported_git().expect("the git on this machine is supported");
-}
-
-#[test]
-fn a_failed_git_check_is_retried_and_a_success_remembered() {
-    let cache = OnceLock::new();
-    let calls = std::cell::Cell::new(0);
-    // Runs the check with a probe that answers `answer`.
-    let check = |answer: Result<&str, &str>| {
-        check_supported_git(&cache, || {
-            calls.set(calls.get() + 1);
-            answer.map(str::to_string).map_err(str::to_string)
-        })
-    };
-    assert!(check(Err("git timed out")).is_err());
-    assert!(check(Ok("git version 2.30.0")).is_err());
-    assert!(check(Ok("git version 2.54.0")).is_ok());
-    assert!(check(Ok("git version 2.54.0")).is_ok());
-    assert_eq!(calls.get(), 3, "the last check must come from the cache");
 }
 
 #[test]

@@ -1,0 +1,557 @@
+//! Which git ClueDiff runs (T260).
+//!
+//! An app started from Finder or the Dock gets the system's `PATH`
+//! (`/usr/bin:/bin:/usr/sbin:/sbin`), so a plain `git` would be
+//! `/usr/bin/git`, which may be older than [`MIN_GIT_VERSION`] while a git
+//! the user installed (e.g. with Homebrew) is new enough. So, never through
+//! a shell:
+//!
+//! - **the git the user chose**, if any, and only that one: when it can't
+//!   be used the error says why, and nothing else is tried;
+//! - otherwise **the first usable git** in the folders of the `PATH` the
+//!   app was started with, then in Homebrew's and MacPorts' folders
+//!   ([`FOLDERS`]). The `PATH` comes first so that, started from Terminal,
+//!   ClueDiff uses the git the shell uses (CI's run with the oldest
+//!   supported git relies on it). Usable: a program that nobody else on the
+//!   computer could replace ([`crate::program::look`]) and whose
+//!   `git --version` is [`MIN_GIT_VERSION`] or newer.
+//!
+//! The git found is started by its real path. Before each call that path is
+//! checked again (a few `lstat`s): when the place now leads elsewhere (e.g.
+//! after `brew upgrade`) or no longer passes, git is looked for again.
+//! Only a success is remembered, so after a failure (git not installed
+//! yet, say) the next call looks again.
+//!
+//! On Windows git is still the one the `PATH` names, unchecked: the check
+//! of who could replace a program exists only for Unix, and choosing a git
+//! is refused there.
+
+use super::runner::{Git, MIN_GIT_VERSION, parse_version};
+use crate::settings::{self, Settings};
+use serde::Serialize;
+#[cfg(unix)]
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+#[cfg(unix)]
+use crate::program::{Found, look};
+
+/// Where git may be besides the `PATH`, after it: Homebrew on Apple
+/// silicon, Homebrew on Intel (and many hand-made installs), MacPorts.
+#[cfg(unix)]
+pub(crate) const FOLDERS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
+
+/// How long one `git --version` may take.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What [`look`] finds; on Windows, the `PATH`'s `git`, unchecked.
+#[cfg(not(unix))]
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Found {
+    Program(PathBuf),
+    Nothing,
+    Unguarded,
+}
+
+#[cfg(not(unix))]
+fn look(place: &Path) -> Found {
+    Found::Program(place.to_owned())
+}
+
+/// The git in use, for the start screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitInfo {
+    /// True when the user chose the git; false when ClueDiff looked for it.
+    pub chosen: bool,
+    /// The git, when one can be used.
+    pub git: Option<UsedGit>,
+    /// Why none can be used.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UsedGit {
+    /// Where it was found or chosen (e.g. `/opt/homebrew/bin/git`).
+    pub path: String,
+    /// What `git --version` said, e.g. `git version 2.54.0`.
+    pub version: String,
+}
+
+/// A git that passed the checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Checked {
+    /// Where it was found or chosen.
+    place: PathBuf,
+    /// The real path it is started by.
+    program: PathBuf,
+    /// What `git --version` said.
+    version: String,
+}
+
+/// The choice, the git it gave, and where the choice is saved.
+#[derive(Debug, Default)]
+struct State {
+    chosen: Option<PathBuf>,
+    checked: Option<Checked>,
+    /// The settings file; `None` (in tests) saves nothing.
+    settings: Option<PathBuf>,
+}
+
+static STATE: Mutex<State> = Mutex::new(State {
+    chosen: None,
+    checked: None,
+    settings: None,
+});
+
+fn state() -> MutexGuard<'static, State> {
+    // Nothing in the state can be left half-changed by a panic.
+    STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The real path of the git to start, or why none can be used.
+pub(crate) fn program() -> Result<PathBuf, String> {
+    state()
+        .current(&candidates_from_env(), &probe)
+        .map(|checked| checked.program)
+}
+
+/// The git in use, or why none can be used, for the start screen.
+pub fn info() -> GitInfo {
+    let mut state = state();
+    let found = state.current(&candidates_from_env(), &probe);
+    state.info(found)
+}
+
+/// Reads the choice saved in `file` (the app's settings file), once at
+/// start.
+pub fn load_settings(file: PathBuf) {
+    let saved = settings::load(&file);
+    let mut state = state();
+    state.chosen = saved.git;
+    state.checked = None;
+    state.settings = Some(file);
+}
+
+/// Uses `path` from now on, if it can be used, and saves the choice.
+/// Otherwise nothing changes and the error says why.
+pub fn choose(path: PathBuf) -> Result<GitInfo, String> {
+    if cfg!(not(unix)) {
+        return Err("Choosing git isn't available on Windows yet.".to_owned());
+    }
+    let mut state = state();
+    let checked = check_chosen(&path, &probe)?;
+    state.save(Some(path.clone()))?;
+    state.chosen = Some(path);
+    state.checked = Some(checked.clone());
+    Ok(state.info(Ok(checked)))
+}
+
+/// Goes back to looking for git, and saves that.
+pub fn use_automatic() -> Result<GitInfo, String> {
+    let mut state = state();
+    state.save(None)?;
+    state.chosen = None;
+    state.checked = None;
+    let found = state.current(&candidates_from_env(), &probe);
+    Ok(state.info(found))
+}
+
+/// The folder of the git in use, for the picker to start in.
+pub fn folder() -> Option<PathBuf> {
+    let state = state();
+    let place = state.checked.as_ref()?.place.parent()?;
+    Some(place.to_owned())
+}
+
+impl State {
+    /// The git to use: the remembered one if its place still leads to the
+    /// same program, else the chosen one or the first usable candidate.
+    fn current(
+        &mut self,
+        candidates: &[PathBuf],
+        probe: &dyn Fn(&Path) -> Result<String, String>,
+    ) -> Result<Checked, String> {
+        if let Some(checked) = &self.checked {
+            if look(&checked.place) == Found::Program(checked.program.clone()) {
+                return Ok(checked.clone());
+            }
+            self.checked = None;
+        }
+        let found = match &self.chosen {
+            Some(chosen) => check_chosen(chosen, probe)?,
+            None => search(candidates, probe)?,
+        };
+        self.checked = Some(found.clone());
+        Ok(found)
+    }
+
+    fn info(&self, found: Result<Checked, String>) -> GitInfo {
+        let (git, error) = match found {
+            Ok(checked) => (
+                Some(UsedGit {
+                    path: shown(&checked.place),
+                    version: checked.version,
+                }),
+                None,
+            ),
+            Err(e) => (None, Some(e)),
+        };
+        GitInfo {
+            chosen: self.chosen.is_some(),
+            git,
+            error,
+        }
+    }
+
+    fn save(&self, git: Option<PathBuf>) -> Result<(), String> {
+        match &self.settings {
+            Some(file) => settings::save(file, &Settings { git }),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A place as the start screen shows it.
+fn shown(place: &Path) -> String {
+    if cfg!(unix) {
+        place.display().to_string()
+    } else {
+        "git from the PATH".to_owned()
+    }
+}
+
+/// What `program --version` says.
+fn probe(program: &Path) -> Result<String, String> {
+    let out = Git::new(".")
+        .program(program)
+        .arg("--version")
+        .timeout(PROBE_TIMEOUT)
+        .run()?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// `Ok` when `version` (what `git --version` said) is new enough.
+fn supported(version: &str) -> Result<(), String> {
+    let (major, minor) = MIN_GIT_VERSION;
+    match parse_version(version) {
+        Some(found) if found >= MIN_GIT_VERSION => Ok(()),
+        Some(_) => Err(format!("{version}, older than {major}.{minor}")),
+        None => Err(format!("not git? `--version` said: {version}")),
+    }
+}
+
+/// The places git may be, in order: each absolute folder of the `PATH`,
+/// then [`FOLDERS`], each place once.
+#[cfg(unix)]
+fn candidates(path: Option<OsString>) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = path
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    folders.retain(|dir| dir.is_absolute());
+    folders.extend(FOLDERS.iter().map(PathBuf::from));
+    let mut places: Vec<PathBuf> = Vec::new();
+    for place in folders.into_iter().map(|dir| dir.join("git")) {
+        if !places.contains(&place) {
+            places.push(place);
+        }
+    }
+    places
+}
+
+#[cfg(unix)]
+fn candidates_from_env() -> Vec<PathBuf> {
+    candidates(std::env::var_os("PATH"))
+}
+
+/// On Windows, `git` as the `PATH` names it.
+#[cfg(not(unix))]
+fn candidates_from_env() -> Vec<PathBuf> {
+    vec![PathBuf::from("git")]
+}
+
+/// The first usable git of `candidates`, or an error that says what was
+/// found and why each one can't be used.
+fn search(
+    candidates: &[PathBuf],
+    probe: &dyn Fn(&Path) -> Result<String, String>,
+) -> Result<Checked, String> {
+    let mut passed_over = Vec::new();
+    let mut tried: Vec<PathBuf> = Vec::new();
+    for place in candidates {
+        let program = match look(place) {
+            Found::Program(program) => program,
+            Found::Nothing => continue,
+            Found::Unguarded => {
+                passed_over.push(format!(
+                    "{}: someone else on this computer could replace it",
+                    place.display()
+                ));
+                continue;
+            }
+        };
+        // Two places leading to the same program (a link) are one git.
+        if tried.contains(&program) {
+            continue;
+        }
+        tried.push(program.clone());
+        match probe(&program).and_then(|version| supported(&version).map(|()| version)) {
+            Ok(version) => {
+                return Ok(Checked {
+                    place: place.clone(),
+                    program,
+                    version,
+                });
+            }
+            Err(why) => passed_over.push(format!("{}: {why}", place.display())),
+        }
+    }
+    let (major, minor) = MIN_GIT_VERSION;
+    Err(if passed_over.is_empty() {
+        format!(
+            "git not found. ClueDiff looked for it in the PATH and in {}. Install git \
+             {major}.{minor} or newer, or choose one.",
+            folders_shown()
+        )
+    } else {
+        format!(
+            "ClueDiff needs git {major}.{minor} or newer, and can't use the ones it found \
+             ({}). Install a newer git (e.g. with Homebrew), or choose one.",
+            passed_over.join("; ")
+        )
+    })
+}
+
+#[cfg(unix)]
+fn folders_shown() -> String {
+    FOLDERS.join(", ")
+}
+
+#[cfg(not(unix))]
+fn folders_shown() -> String {
+    "no other folder".to_owned()
+}
+
+/// The git the user chose at `place`, if it can be used.
+fn check_chosen(
+    place: &Path,
+    probe: &dyn Fn(&Path) -> Result<String, String>,
+) -> Result<Checked, String> {
+    let shown = place.display();
+    let program = match look(place) {
+        Found::Program(program) => program,
+        Found::Nothing => {
+            return Err(format!(
+                "The git you chose, {shown}, isn't there, or isn't a program you may run. \
+                 Choose another, or use the one ClueDiff finds."
+            ));
+        }
+        Found::Unguarded => {
+            return Err(format!(
+                "ClueDiff doesn't run the git you chose, {shown}: someone else on this \
+                 computer could replace it (the file, or a folder on the way to it, isn't \
+                 owned by you or root, or others can write to it)."
+            ));
+        }
+    };
+    let version = probe(&program)
+        .and_then(|version| supported(&version).map(|()| version))
+        .map_err(|why| {
+            let (major, minor) = MIN_GIT_VERSION;
+            format!(
+                "ClueDiff can't use the git you chose, {shown} ({why}): it needs git \
+                 {major}.{minor} or newer."
+            )
+        })?;
+    Ok(Checked {
+        place: place.to_owned(),
+        program,
+        version,
+    })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::git::TempDir;
+    use std::cell::Cell;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A folder for fake gits.
+    fn folder() -> TempDir {
+        TempDir::new_in(&std::env::temp_dir(), "cluediff-which").unwrap()
+    }
+
+    /// A fake git in `dir/<name>/git` that answers `--version` with
+    /// `version`. Returns its place.
+    fn fake_git(dir: &TempDir, name: &str, version: &str) -> PathBuf {
+        let bin = dir.path().join(name);
+        fs::create_dir(&bin).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let git = bin.join("git");
+        fs::write(&git, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        git
+    }
+
+    fn real(path: &Path) -> PathBuf {
+        fs::canonicalize(path).unwrap()
+    }
+
+    #[test]
+    fn looks_in_the_path_then_in_the_usual_folders() {
+        let path = OsString::from("/usr/bin:relative/bin::/usr/local/bin:/opt/tools");
+        assert_eq!(
+            candidates(Some(path)),
+            [
+                "/usr/bin/git",
+                "/usr/local/bin/git",
+                "/opt/tools/git",
+                "/opt/homebrew/bin/git",
+                "/opt/local/bin/git",
+            ]
+            .map(PathBuf::from)
+        );
+        assert_eq!(candidates(None).len(), FOLDERS.len());
+    }
+
+    #[test]
+    fn takes_the_first_git_that_is_new_enough() {
+        let dir = folder();
+        let old = fake_git(&dir, "old", "git version 2.39.5 (Apple Git-154)");
+        let new = fake_git(&dir, "new", "git version 2.54.0");
+        let newer = fake_git(&dir, "newer", "git version 2.60.0");
+        let missing = dir.path().join("missing/git");
+        let places = [missing, old.clone(), new.clone(), newer];
+        let found = search(&places, &probe).unwrap();
+        assert_eq!(found.place, new);
+        assert_eq!(found.program, real(&new));
+        assert_eq!(found.version, "git version 2.54.0");
+
+        // Only too old, or something else: the error names each one.
+        let other = fake_git(&dir, "other", "something else");
+        let err = search(&[old.clone(), other], &probe).unwrap_err();
+        assert!(err.contains("needs git 2.45 or newer"), "{err}");
+        assert!(
+            err.contains("git version 2.39.5 (Apple Git-154), older than 2.45"),
+            "{err}"
+        );
+        assert!(err.contains("not git?"), "{err}");
+
+        let err = search(&[dir.path().join("none/git")], &probe).unwrap_err();
+        assert!(err.starts_with("git not found"), "{err}");
+        assert!(err.contains("/opt/homebrew/bin"), "{err}");
+    }
+
+    #[test]
+    fn a_git_others_could_replace_is_passed_over() {
+        let dir = folder();
+        let shared = fake_git(&dir, "shared", "git version 2.54.0");
+        let mine = fake_git(&dir, "mine", "git version 2.50.1");
+        fs::set_permissions(shared.parent().unwrap(), fs::Permissions::from_mode(0o777)).unwrap();
+        let found = search(&[shared.clone(), mine.clone()], &probe).unwrap();
+        assert_eq!(found.place, mine);
+        let err = search(std::slice::from_ref(&shared), &probe).unwrap_err();
+        assert!(err.contains("could replace it"), "{err}");
+        let err = check_chosen(&shared, &probe).unwrap_err();
+        assert!(err.contains("doesn't run the git you chose"), "{err}");
+    }
+
+    #[test]
+    fn a_link_to_a_git_already_tried_is_not_tried_again() {
+        let dir = folder();
+        let old = fake_git(&dir, "old", "git version 2.30.0");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&old, &link).unwrap();
+        let probes = Cell::new(0);
+        let counting = |program: &Path| {
+            probes.set(probes.get() + 1);
+            probe(program)
+        };
+        assert!(search(&[old, link], &counting).is_err());
+        assert_eq!(probes.get(), 1);
+    }
+
+    #[test]
+    fn a_chosen_git_is_the_only_one_tried() {
+        let dir = folder();
+        let found = fake_git(&dir, "found", "git version 2.54.0");
+        let chosen = fake_git(&dir, "chosen", "git version 2.30.0");
+        let mut state = State {
+            chosen: Some(chosen.clone()),
+            ..State::default()
+        };
+        let err = state
+            .current(std::slice::from_ref(&found), &probe)
+            .unwrap_err();
+        assert!(err.contains("can't use the git you chose"), "{err}");
+        assert!(err.contains("older than 2.45"), "{err}");
+        assert!(state.info(Err(err)).chosen);
+
+        let missing = dir.path().join("gone/git");
+        let err = check_chosen(&missing, &probe).unwrap_err();
+        assert!(err.contains("isn't there"), "{err}");
+
+        state.chosen = None;
+        assert_eq!(
+            state
+                .current(std::slice::from_ref(&found), &probe)
+                .unwrap()
+                .place,
+            found
+        );
+    }
+
+    #[test]
+    fn a_failure_is_retried_and_a_success_remembered_while_it_holds() {
+        let dir = folder();
+        let git = fake_git(&dir, "bin", "git version 2.54.0");
+        let probes = Cell::new(0);
+        let answer = Cell::new("git timed out");
+        let counting = |_: &Path| {
+            probes.set(probes.get() + 1);
+            match answer.get() {
+                "git timed out" => Err("git timed out".to_owned()),
+                version => Ok(version.to_owned()),
+            }
+        };
+        let mut state = State::default();
+        let places = [git.clone()];
+        assert!(state.current(&places, &counting).is_err());
+        answer.set("git version 2.54.0");
+        assert!(state.current(&places, &counting).is_ok());
+        assert!(state.current(&places, &counting).is_ok());
+        assert_eq!(probes.get(), 2, "the last one must be remembered");
+
+        // The place now leads to another program (an upgrade): looked for
+        // again.
+        fs::remove_file(&git).unwrap();
+        let upgraded = fake_git(&dir, "upgraded", "git version 2.55.0");
+        std::os::unix::fs::symlink(&upgraded, &git).unwrap();
+        let found = state.current(&places, &counting).unwrap();
+        assert_eq!(found.program, real(&upgraded));
+        assert_eq!(probes.get(), 3);
+
+        // Someone else could replace it now: not used any more.
+        fs::set_permissions(
+            upgraded.parent().unwrap(),
+            fs::Permissions::from_mode(0o777),
+        )
+        .unwrap();
+        assert!(state.current(&places, &counting).is_err());
+    }
+
+    #[test]
+    fn the_git_on_this_machine_is_found() {
+        let info = info();
+        let git = info.git.unwrap_or_else(|| panic!("{:?}", info.error));
+        assert!(git.version.starts_with("git version "), "{}", git.version);
+        assert!(Path::new(&git.path).is_absolute(), "{}", git.path);
+    }
+}
