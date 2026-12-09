@@ -20,8 +20,15 @@ export interface Backend {
    * picker.
    */
   pickRepo(): Promise<PickedRepo | null>;
-  /** Output of `git --version`, e.g. "git version 2.50.1". */
-  gitVersion(): Promise<string>;
+  /** The git the backend uses, or why none can be used. */
+  gitInfo(): Promise<GitInfo>;
+  /**
+   * Asks the user to pick the git program, and uses it from now on if it
+   * can be used (else it rejects with why). `null` when they cancel.
+   */
+  chooseGit(): Promise<GitInfo | null>;
+  /** Stops using the git the user chose: the backend looks for one again. */
+  useAutomaticGit(): Promise<GitInfo>;
   /** Local and remote-tracking branches. */
   listBranches(repo: RepoId): Promise<Branch[]>;
   /**
@@ -156,6 +163,16 @@ export type FolderId = string & { readonly __brand: "FolderId" };
 
 /** The top folder's id. */
 export const TOP_FOLDER = "" as FolderId;
+
+/** The git the backend uses (Rust `GitInfo`, in `git/which.rs`). */
+export interface GitInfo {
+  /** True when the user chose it; false when the backend looked for it. */
+  chosen: boolean;
+  /** The git in use; `null` when none can be used. */
+  git: { path: string; version: string } | null;
+  /** Why none can be used, else `null`. */
+  error: string | null;
+}
 
 export interface PickedRepo {
   /** Pass it as `repo` to the other methods. */

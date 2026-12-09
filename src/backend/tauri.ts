@@ -12,6 +12,7 @@ import type {
   LineCounts,
   MergedBranch,
   PickedRepo,
+  GitInfo,
   WatchSignal,
   Worktree,
 } from "./types";
@@ -24,7 +25,9 @@ export function createTauriBackend(): Backend {
   return {
     kind: "tauri",
     pickRepo: () => invoke<PickedRepo | null>("pick_repo"),
-    gitVersion: () => invoke<string>("git_version"),
+    gitInfo: () => invoke<GitInfo>("git_info"),
+    chooseGit: () => invoke<GitInfo | null>("choose_git"),
+    useAutomaticGit: () => invoke<GitInfo>("use_automatic_git"),
     listBranches: (repo) => invoke<Branch[]>("list_branches", { repo }),
     listCommits: (repo, rev, page) =>
       invoke<Commit[]>("list_commits", { repo, rev, skip: page?.skip, limit: page?.limit }),

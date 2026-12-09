@@ -95,6 +95,7 @@ import {
 } from "./ui";
 import { clampShare } from "./ui/splitterState";
 import { countsLabel, type CountsById, useLineCounts } from "./lineCounts";
+import { GitLine } from "./GitLine";
 import { type AsyncState, useAsync } from "./useAsync";
 import {
   AUTO_IDLE,
@@ -186,8 +187,6 @@ function App() {
     setWrap(on);
     saveWrap(on);
   };
-
-  const gitVersion = useAsync(() => backend.gitVersion(), [backend]);
 
   const openRepo = async () => {
     if (picking.current) return;
@@ -648,8 +647,7 @@ function App() {
             By default, A is the <code>main</code> branch and B is the worktree you open, with
             its uncommitted and untracked files.
           </p>
-          {gitVersion.status === "ok" && <p className="muted path">{gitVersion.data}</p>}
-          {gitVersion.status === "error" && <p className="error">{gitVersion.error}</p>}
+          <GitLine backend={backend} />
         </div>
       ) : (
         <div className="workspace">
