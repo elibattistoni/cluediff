@@ -25,6 +25,10 @@
 //!   so `ANTHROPIC_API_KEY` and the like are not passed on. (`--bare` would
 //!   be simpler, but it accepts only an API key.) A proxy set in the
 //!   environment isn't passed on either;
+//! - **always asks Sonnet** (`--model sonnet`, the alias, so it follows
+//!   the newest Sonnet without an app update), whatever model the user's
+//!   Claude Code uses by default: fast enough for a short answer, and
+//!   lighter on the user's quota than Opus (T292);
 //! - has **one deadline**, [`ASK_LIMIT`], and can be stopped: then the
 //!   process (on Unix its whole process group) is killed, also when only a
 //!   child of the agent is left holding its output open;
@@ -79,7 +83,14 @@ pub(crate) const OPTIONS: &[&str] = &[
     "none",
     "--output-format",
     "json",
+    "--model",
+    "sonnet",
 ];
+
+/// What to do when Claude Code isn't signed in. Its own message ("Not logged
+/// in · Please run /login") names a command of its own interactive mode.
+pub(crate) const NOT_SIGNED_IN: &str = "Claude Code isn't signed in. Run `claude` once in a \
+     terminal and sign in, then ask again.";
 
 /// The Claude Code program and the home folder it signs in from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -490,8 +501,9 @@ pub(crate) fn run(
 
 /// The answer in the agent's output: one JSON object,
 /// `{"type":"result","is_error":false,"result":"…"}`. With `is_error`,
-/// `result` is its message (e.g. that the user isn't signed in), and the
-/// exit code is 1.
+/// `result` is its message, and the exit code is 1. Without a sign-in,
+/// `api_error` is `"no_credential"` (Claude Code 2.1.340): then the error
+/// says what to do, see [`NOT_SIGNED_IN`].
 fn parse(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> Result<String, String> {
     #[derive(Deserialize)]
     struct Reply {
@@ -501,11 +513,16 @@ fn parse(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> Result<String, Stri
         is_error: bool,
         #[serde(default)]
         result: Option<String>,
+        #[serde(default)]
+        api_error: Option<String>,
     }
     match serde_json::from_slice::<Reply>(stdout) {
         Ok(reply) if reply.kind == "result" => match (reply.is_error, reply.result) {
             (false, Some(text)) if !text.trim().is_empty() => Ok(text),
             (false, _) => Err("Claude Code returned an empty answer".to_owned()),
+            (true, _) if reply.api_error.as_deref() == Some("no_credential") => {
+                Err(NOT_SIGNED_IN.to_owned())
+            }
             (true, message) => Err(format!(
                 "Claude Code: {}",
                 shortened(message.as_deref().unwrap_or("it reported an error"))
@@ -546,11 +563,16 @@ mod tests {
         assert_eq!(parse(ok, b"", Some(0)).unwrap(), "Because.");
 
         let failed =
-            br#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}"#;
+            br#"{"type":"result","subtype":"success","is_error":true,"result":"Overloaded"}"#;
         assert_eq!(
             parse(failed, b"log line", Some(1)).unwrap_err(),
-            "Claude Code: Not logged in"
+            "Claude Code: Overloaded"
         );
+
+        // Not signed in, as Claude Code 2.1.340 says it with an empty HOME:
+        // what to do instead of its own "/login".
+        let signed_out = br#"{"type":"result","subtype":"success","is_error":true,"api_error":"no_credential","result":"Not logged in, please run /login"}"#;
+        assert_eq!(parse(signed_out, b"", Some(1)).unwrap_err(), NOT_SIGNED_IN);
 
         let empty = br#"{"type":"result","is_error":false,"result":"  "}"#;
         assert!(
@@ -580,6 +602,12 @@ mod tests {
         assert_eq!(short.chars().count(), MAX_ERROR_CHARS + 1);
         assert!(short.ends_with('…'));
         assert_eq!(shortened("  short  "), "short");
+    }
+
+    #[test]
+    fn always_asks_sonnet() {
+        // The card names the model (`AGENT_MODEL` in `src/ask.ts`).
+        assert!(OPTIONS.windows(2).any(|pair| pair == ["--model", "sonnet"]));
     }
 
     #[cfg(unix)]
