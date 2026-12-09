@@ -90,6 +90,16 @@ struct FileId {
     legacy: bool,
 }
 
+/// A folder as [`Folder::reached_by`] tells folders apart: its disk and
+/// file id, and on Linux the id of the mount it is reached through
+/// (`None` elsewhere, and before Linux 5.8). A bind mount shares its
+/// folder's disk and file id but can show other mounts below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    id: FileId,
+    mount: Option<u64>,
+}
+
 /// An open folder: a descriptor on Unix, a handle on Windows.
 #[cfg(unix)]
 type Handle = std::os::fd::OwnedFd;
@@ -565,6 +575,40 @@ impl Folder {
 }
 
 impl Folder {
+    /// Where this folder is, as [`Folder::reached_by`] compares folders.
+    fn place(&self) -> io::Result<Place> {
+        #[cfg(target_os = "linux")]
+        let mount = sys::mount_id(&self.fd).map_err(|e| with_path(&self.path, e))?;
+        #[cfg(not(target_os = "linux"))]
+        let mount = None;
+        Ok(Place {
+            id: self.id()?,
+            mount,
+        })
+    }
+
+    /// What `name` in this folder is and where, looked up without following
+    /// a link (Linux: nor mounting an automount): the raw error, for
+    /// [`Folder::reached_by`] to sort.
+    fn look_up(&self, name: &std::ffi::OsStr) -> io::Result<(Kind, Place)> {
+        #[cfg(target_os = "linux")]
+        {
+            let (kind, id, mount) = sys::look_up_at(&self.fd, name)?;
+            Ok((kind, Place { id, mount }))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let found = sys::stat_at(&self.fd, name)?;
+            Ok((
+                found.kind,
+                Place {
+                    id: found.id,
+                    mount: None,
+                },
+            ))
+        }
+    }
+
     /// True when the absolute path `path`, which an agent may have written
     /// (a worktree's `gitdir:`, a `commondir`), leads to this folder; false
     /// when it leads elsewhere or can't be followed as below. Nothing at
@@ -578,29 +622,38 @@ impl Folder {
     /// volume's root folder), all opened first, for lookups only (see
     /// [`Folder::open_without_links`]), and held open. Each part is looked
     /// up in the approved folder walked so far, without following a link
-    /// (Unix: `fstatat` with `AT_SYMLINK_NOFOLLOW`; Windows: opened as
-    /// itself for its attributes), and must be a folder whose disk and file
-    /// id is one of the approved folders': the walk goes on in that approved
-    /// folder's own handle, so no part is ever opened by its name, and one
-    /// swapped since its lookup is never opened. It stops (false) at the
-    /// first part off them: a link anywhere, even one leading to this very
-    /// folder (git would follow it; ClueDiff refuses), or a folder off the
-    /// approved paths, which is never opened nor looked into, where that
-    /// alone can have effects (an automount such as `/net/<host>/…` mounts a
-    /// share, a hung network mount blocks the check). Parts are compared by
-    /// id, not by name, so a name that differs only in case on a
-    /// case-insensitive disk still matches. The top of the disk is never
-    /// compared by id (FAT gives a volume's root folder none, `0`): the walk
-    /// only starts there or returns there by `..`.
+    /// (Unix: `fstatat`, on Linux `statx`, not following a symlink; Windows:
+    /// opened as itself for its attributes), and must be a folder that is
+    /// one of the approved folders, by disk and file id and on Linux also
+    /// by mount (a bind mount of a folder shares its ids but can show other
+    /// mounts below it): the walk goes on in that approved folder's own
+    /// handle, so no part is ever opened to go on, and one swapped since
+    /// its lookup is never opened. It stops (false) at the first part off
+    /// them: a link anywhere, even one leading to this very folder (git
+    /// would follow it; ClueDiff refuses), or a folder off the approved
+    /// paths, which is never opened nor looked into, where that alone can
+    /// have effects (an automount such as `/net/<host>/…` mounts a share, a
+    /// hung network mount blocks the check). The lookup itself can still
+    /// mount a trigger an administrator set up right inside an approved
+    /// folder (a macOS direct automount map entry); Linux asks it not to.
+    /// Parts are compared by id, not by name, so a name that differs only
+    /// in case on a case-insensitive disk still matches. The top of the
+    /// disk is never compared by id (FAT gives a volume's root folder none,
+    /// `0`): the walk only starts there or returns there by `..`.
     ///
     /// `.` is skipped, and `..` goes back to the folder walked before (at
-    /// the top of the disk it stays there). That is the physical parent, as
-    /// the system takes `..`, so it is where git ends up: the part before it
-    /// was looked up in that folder and checked to be a real folder, not a
-    /// link (git resolves a link there first, which is refused here; a
-    /// mount point's `..` is the folder it is mounted on). Taking `..` by
-    /// its text from any part would not do: `a/link/..` is `a` as text but
-    /// the link target's parent for git. Relative pointers (`gitdir:
+    /// the top of the disk it stays there). On Unix only when the system's
+    /// own parent of the folder reached, looked up as `..` in its held
+    /// handle (`..` is never a link, and the lookup needs search permission
+    /// in it, as git's needs), is that folder: so where the system takes
+    /// `..` and where the walk goes back always agree, and a pointer where
+    /// they would differ means false (a macOS firmlink reached by its
+    /// `/System/Volumes/Data` spelling, an HFS+ folder hard link). Windows
+    /// takes `..` by its text, as Windows itself does; the part before it
+    /// was checked to be a real folder (git resolves a junction there
+    /// first, which is refused here). Taking `..` by its text from any part
+    /// would not do: `a/link/..` is `a` as text but the link target's
+    /// parent for git. Relative pointers (`gitdir:
     /// ../repo/.git/worktrees/x`, as `worktree.useRelativePaths` writes it)
     /// keep working: joined to their base without dropping any part (see
     /// `walked_pointer` in `view.rs`), each part before a `..` is checked
@@ -609,11 +662,10 @@ impl Folder {
     /// Git writes these pointers from the real paths, which always stay on
     /// the approved ones, unless it was given another spelling of the same
     /// folder as an explicit `--git-dir` (macOS: `/System/Volumes/Data/…`):
-    /// that one is refused (see the README's worktree point). Going on in
-    /// the approved folder's handle reads that folder through the mount it
-    /// was opened by: a second mount of it (a Linux bind mount, same disk
-    /// and file id) with other mounts below it could hold something else
-    /// under a name, which only an administrator can set up.
+    /// that one is refused (see the README's worktree point). Before Linux
+    /// 5.8 the system doesn't give a mount id: two mounts of one folder are
+    /// then told apart by nothing, so the walk can go on in the other one,
+    /// which only matters where other mounts sit below one of them.
     ///
     /// Windows: the pointer's volume must be this folder's, by name (`C:`
     /// is `\\?\C:`; a share's server and name ignore case), before anything
@@ -659,7 +711,7 @@ impl Folder {
             let mut chain = Self::chain(path)?.into_iter();
             top = top.or(chain.next());
             for folder in chain {
-                approved.push((folder.id()?, folder));
+                approved.push((folder.place()?, folder));
             }
         }
         let top = top.expect("this folder's own volume");
@@ -667,45 +719,63 @@ impl Folder {
         let target = if is_top(&self.path) {
             None
         } else {
-            Some(self.id()?)
+            Some(self.place()?)
         };
+        // Unix: where the top of the disk is, for a `..` back to it.
+        #[cfg(unix)]
+        let top_place = top.place()?;
         // The folders walked so far, from the top of the disk (no id), as
         // the path spells them and as the approved folder held open.
-        let mut folders: Vec<(PathBuf, &Folder, Option<FileId>)> =
+        let mut folders: Vec<(PathBuf, &Folder, Option<Place>)> =
             vec![(top.path.clone(), &top, None)];
         for part in parts {
             let name = match part {
                 Component::CurDir => continue,
-                Component::ParentDir => {
-                    if folders.len() > 1 {
-                        folders.pop();
-                    }
-                    continue;
-                }
+                // At the top of the disk, `..` stays there.
+                Component::ParentDir if folders.len() == 1 => continue,
+                Component::ParentDir => std::ffi::OsStr::new(".."),
                 Component::Normal(name) => name,
                 Component::RootDir | Component::Prefix(_) => return Ok(false),
             };
             let (above, folder, _) = folders.last().expect("the top of the disk stays");
+            // Windows takes `..` by its text: back to the folder walked
+            // before.
+            #[cfg(windows)]
+            if name == ".." {
+                folders.pop();
+                continue;
+            }
             let path = above.join(name);
-            // Looked up without following a link; nothing is ever opened by
-            // its name to go on.
-            let found = sys::stat_at(&folder.fd, name);
+            // Looked up without following a link (Unix: `..` too, which
+            // is never one); nothing is ever opened by its name to go on.
+            let found = folder.look_up(name);
             #[cfg(test)]
             walked(&path);
-            let found = match found {
+            let (kind, place) = match found {
                 Ok(found) => found,
                 Err(e) if is_gone(&e) => return Ok(false),
                 // Not one plain name (`a:b`, a NUL): never a folder there.
                 Err(e) if e.kind() == io::ErrorKind::InvalidInput => return Ok(false),
                 Err(e) => return Err(with_path(&path, e)),
             };
-            if found.kind != Kind::Folder {
+            if kind != Kind::Folder {
                 return Ok(false);
             }
-            let Some((id, next)) = approved.iter().find(|(id, _)| *id == found.id) else {
+            // Unix: `..` goes back to the folder walked before only if the
+            // system's own parent is that folder.
+            #[cfg(unix)]
+            if name == ".." {
+                let (_, _, before) = folders[folders.len() - 2];
+                if place != before.unwrap_or(top_place) {
+                    return Ok(false);
+                }
+                folders.pop();
+                continue;
+            }
+            let Some((place, next)) = approved.iter().find(|(id, _)| *id == place) else {
                 return Ok(false);
             };
-            folders.push((path, next, Some(*id)));
+            folders.push((path, next, Some(*place)));
         }
         let (_, _, reached) = folders.last().expect("the top of the disk stays");
         Ok(match (reached, target) {
@@ -1127,6 +1197,50 @@ mod sys {
             st.assume_init()
         };
         Ok((st.stx_mask & libc::STATX_MNT_ID != 0).then_some(st.stx_mnt_id))
+    }
+
+    /// Linux: what `name` in `parent` is (not followed if a symlink, and
+    /// never mounting an automount), its disk and file id, and the id of
+    /// the mount it is reached through (`None` before Linux 5.8), all from
+    /// one `statx`, so they describe the same entry.
+    #[cfg(target_os = "linux")]
+    pub(super) fn look_up_at(
+        parent: &OwnedFd,
+        name: &OsStr,
+    ) -> io::Result<(Kind, FileId, Option<u64>)> {
+        let name = c_name(name)?;
+        let mut st = MaybeUninit::<libc::statx>::uninit();
+        // SAFETY: an open descriptor, a valid C string and room for the
+        // result, which is only read on success.
+        let st = unsafe {
+            if libc::statx(
+                parent.as_raw_fd(),
+                name.as_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT,
+                libc::STATX_TYPE | libc::STATX_INO | libc::STATX_MNT_ID,
+                st.as_mut_ptr(),
+            ) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            st.assume_init()
+        };
+        let basic = libc::STATX_TYPE | libc::STATX_INO;
+        if st.stx_mask & basic != basic {
+            return Err(io::Error::other("no file type or id from statx"));
+        }
+        let kind = match libc::mode_t::from(st.stx_mode) & libc::S_IFMT {
+            libc::S_IFREG => Kind::File,
+            libc::S_IFLNK => Kind::Symlink,
+            libc::S_IFDIR => Kind::Folder,
+            _ => Kind::Other,
+        };
+        let id = FileId {
+            dev: libc::makedev(st.stx_dev_major, st.stx_dev_minor),
+            ino: st.stx_ino,
+        };
+        let mount = (st.stx_mask & libc::STATX_MNT_ID != 0).then_some(st.stx_mnt_id);
+        Ok((kind, id, mount))
     }
 
     #[cfg(target_os = "linux")]
@@ -2433,6 +2547,61 @@ mod tests {
         });
         assert!(reached, "{steps:?}");
         assert!(root.join("moved/x").is_dir() && repo.join("x").is_dir());
+    }
+
+    /// `..` all the way up from the record to `/` and back down reaches it:
+    /// each `..` is the system's own parent of the folder walked, across
+    /// whatever mounts and (macOS) firmlinks the temp folder's path has.
+    #[test]
+    fn a_pointer_walk_up_to_the_top_and_back() {
+        let (_tmp, root) = sample();
+        let path = root.join("repo/x");
+        let record = Folder::open(&path).unwrap();
+        let up = "..".to_owned() + &"/..".repeat(path.components().count() - 2);
+        let pointer = path.join(up).join(path.strip_prefix("/").unwrap());
+        let (reached, steps) = walk(&record, &pointer, &root.join("wt"), |_| {});
+        assert!(reached, "{}: {steps:?}", pointer.display());
+    }
+
+    /// `..` is looked up in the folder walked, which needs search
+    /// permission in it, as git's own walk does: without it, an error,
+    /// never a step back taken on trust. (Linux holds a folder it can't
+    /// search, with `O_PATH`, so only there it is the `..` that fails; on
+    /// macOS the folder isn't opened at all.)
+    #[test]
+    fn a_pointer_walk_needs_search_permission_for_dot_dot() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, root) = sample();
+        let record = Folder::open(&root.join("repo/x")).unwrap();
+        let locked = root.join("repo/x");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let reached = record.reached_by(&locked.join("../x"), &root.join("wt"));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let e = reached.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
+    }
+
+    /// macOS: `..` from a folder reached through the Data volume's spelling
+    /// of a firmlink (`/System/Volumes/Data/private`, which is `/private`)
+    /// is the firmlink's own parent `/`, not the folder walked before: the
+    /// pointer is refused, though the same path without the `..` is
+    /// reached.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_pointer_walk_refuses_dot_dot_where_the_system_goes_elsewhere() {
+        let (_tmp, root) = sample();
+        let Ok(rest) = root.strip_prefix("/private") else {
+            return; // Not the usual temp folder: nothing to check.
+        };
+        let data = Path::new("/System/Volumes/Data/private");
+        let record = Folder::open(&root.join("repo/x")).unwrap();
+        let base = data.join(rest).join("wt");
+        let direct = data.join(rest).join("repo/x");
+        let (reached, steps) = walk(&record, &direct, &base, |_| {});
+        assert!(reached, "{}: {steps:?}", direct.display());
+        let back = data.join("../private").join(rest).join("repo/x");
+        let (reached, steps) = walk(&record, &back, &base, |_| {});
+        assert!(!reached, "{}: {steps:?}", back.display());
     }
 
     /// A file or folder the app can't open because it holds as many files
