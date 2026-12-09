@@ -84,12 +84,19 @@ describe("the card's texts", () => {
   });
 
   it("says what is sent, where, and that nothing is sent before asking", () => {
-    const note = sentNote(some);
+    const note = sentNote(some, true);
     expect(note).toContain("lines 12–18 of A");
     expect(note).toContain("this file's diff");
-    expect(note).toContain("commit message");
-    expect(note).toContain("Claude Code, on your own account");
+    expect(note).toContain("and B's commit message");
+    expect(note).toContain("to Claude Code (Sonnet), on your own account");
     expect(note).toContain("Nothing is sent until you ask");
+  });
+
+  it("names no commit message when B is a worktree", () => {
+    expect(sentNote(some, false)).toBe(
+      "Sends lines 12–18 of A, this file's diff and the file around them to Claude Code " +
+        "(Sonnet), on your own account. Nothing is sent until you ask.",
+    );
   });
 
   it("refuses too many lines, no question and a too long one", () => {

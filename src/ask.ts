@@ -11,6 +11,12 @@ import type { AskAnswer, AskLines } from "./backend";
 
 /** The agent that answers, for the card's texts. */
 export const AGENT_NAME = "Claude Code";
+/** The model it is always asked with (`--model sonnet`, `OPTIONS` in `src-tauri/src/ask/agent.rs`). */
+export const AGENT_MODEL = "Sonnet";
+/** "Claude Code (Sonnet)": the agent, named with its model. */
+export const AGENT_WITH_MODEL = `${AGENT_NAME} (${AGENT_MODEL})`;
+/** Ask why is a preview in R1.0 (T292): said in the card's header and under the question. */
+export const PREVIEW_NOTE = `A preview: it works with ${AGENT_NAME} only for now.`;
 /** The question the card starts with. */
 export const DEFAULT_QUESTION = "Why was this changed?";
 /** Most lines one ask may be about, and most characters of its question: the backend's limits. */
@@ -65,12 +71,15 @@ export function linesLabel(lines: AskLines): string {
     : `lines ${lines.firstLine}–${lines.lastLine} of ${side}`;
 }
 
-/** What an ask sends and where, said before it is sent. */
-export function sentNote(lines: AskLines): string {
-  return (
-    `Sends ${linesLabel(lines)}, this file's diff, the file around them and B's commit ` +
-    `message to ${AGENT_NAME}, on your own account. Nothing is sent until you ask.`
-  );
+/**
+ * What an ask sends and where, said before it is sent. B's commit message
+ * goes only when B is a commit (`commitMessage`): a worktree has none.
+ */
+export function sentNote(lines: AskLines, commitMessage: boolean): string {
+  const what = commitMessage
+    ? `${linesLabel(lines)}, this file's diff, the file around them and B's commit message`
+    : `${linesLabel(lines)}, this file's diff and the file around them`;
+  return `Sends ${what} to ${AGENT_WITH_MODEL}, on your own account. Nothing is sent until you ask.`;
 }
 
 /** Why these lines and this question can't be asked, or `null` when they can. */
@@ -119,7 +128,7 @@ export interface AskExample {
 
 /** Under an example answer, in place of the note under an agent's answer. */
 export const EXAMPLE_NOTE =
-  `An example written for this demo. In the app, your own ${AGENT_NAME} answers here. It ` +
+  `An example written for this demo. In the app, your own ${AGENT_WITH_MODEL} answers here. It ` +
   `works the answer out from the diff, so treat it as a likely reason, not a fact.`;
 
 /** Where `lines` first appear in `doc`, one after another, or `null`. */

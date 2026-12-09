@@ -8,12 +8,14 @@ import {
 } from "react";
 import {
   AGENT_NAME,
+  AGENT_WITH_MODEL,
   type AskPhase,
   cannotAsk,
   cardTakesFocus,
   EXAMPLE_NOTE,
   linesLabel,
   MAX_QUESTION_CHARS,
+  PREVIEW_NOTE,
   sentNote,
 } from "./ask";
 import { answerBlocks, type Inline } from "./askAnswer";
@@ -25,6 +27,8 @@ interface Props {
   lines: AskLines;
   question: string;
   phase: AskPhase;
+  /** Whether an ask sends B's commit message: B is a commit, not a worktree. */
+  commitMessage: boolean;
   /** Where the card goes (see `AskWhy`). */
   style?: CSSProperties;
   onQuestion: (question: string) => void;
@@ -47,6 +51,7 @@ export function AskCard({
   lines,
   question,
   phase,
+  commitMessage,
   style,
   onQuestion,
   onAsk,
@@ -99,7 +104,10 @@ export function AskCard({
     >
       <header className="ask-card-header">
         <span className="ask-card-title">Ask why</span>
-        {example && <span className="ask-card-example">Example</span>}
+        <span className="ask-card-tag" title={PREVIEW_NOTE}>
+          Preview
+        </span>
+        {example && <span className="ask-card-tag ask-card-example">Example</span>}
         <span className="ask-card-lines muted">{linesLabel(lines)}</span>
         <IconButton
           className="ask-card-close"
@@ -127,7 +135,9 @@ export function AskCard({
             onChange={(event) => onQuestion(event.target.value)}
             onKeyDown={onKeyDown}
           />
-          <p className="ask-card-note muted">{sentNote(lines)}</p>
+          <p className="ask-card-note muted">
+            {sentNote(lines, commitMessage)} {PREVIEW_NOTE}
+          </p>
           {problem && <p className="ask-card-problem">{problem}</p>}
           <div className="ask-card-actions">
             <Button submit variant="primary" disabled={problem !== null}>
@@ -157,7 +167,7 @@ export function AskCard({
                     EXAMPLE_NOTE
                   ) : (
                     <>
-                      {AGENT_NAME} worked this out from the diff. It didn't write the change and
+                      {AGENT_WITH_MODEL} worked this out from the diff. It didn't write the change and
                       doesn't remember it, so treat it as a likely reason, not a fact.
                     </>
                   )}

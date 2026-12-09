@@ -536,13 +536,19 @@
   font-weight: 600;
 }
 
-/* An example answer, in the online demo (T220): said in the header too. */
-.ask-card-example {
+/* A tag in the header: "Preview" (T292), muted; "Example", an example answer
+   in the online demo (T220), in the accent. */
+.ask-card-tag {
   padding: 0 var(--space-6);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--border);
   border-radius: var(--radius-small);
-  color: var(--accent);
+  color: var(--muted);
   font: var(--text-label);
+}
+
+.ask-card-example {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .ask-card-lines {

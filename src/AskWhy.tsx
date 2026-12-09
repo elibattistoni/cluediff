@@ -24,6 +24,8 @@ import { Button } from "./ui";
 export interface Asker {
   ask: (lines: AskLines, question: string, ticket: number) => Promise<AskAnswer>;
   stop: (ticket: number) => void;
+  /** Whether an ask sends B's commit message: B is a commit, not a worktree. */
+  commitMessage: boolean;
   /** Prepared examples for the file shown: the online demo's (see `AskExample`). */
   examples?: readonly AskExample[];
 }
@@ -358,6 +360,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           lines={card.lines}
           question={card.question}
           phase={card.phase}
+          commitMessage={asker.commitMessage}
           style={{ ...style, width: place.width }}
           onQuestion={(question) => setCard({ ...card, question })}
           onAsk={ask}
