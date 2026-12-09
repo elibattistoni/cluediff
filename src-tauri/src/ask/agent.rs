@@ -513,14 +513,18 @@ fn parse(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> Result<String, Stri
         is_error: bool,
         #[serde(default)]
         result: Option<String>,
+        /// Any JSON value: only the string `"no_credential"` is read, so a
+        /// field of another shape never loses the reply's own message.
         #[serde(default)]
-        api_error: Option<String>,
+        api_error: Option<serde_json::Value>,
     }
     match serde_json::from_slice::<Reply>(stdout) {
         Ok(reply) if reply.kind == "result" => match (reply.is_error, reply.result) {
             (false, Some(text)) if !text.trim().is_empty() => Ok(text),
             (false, _) => Err("Claude Code returned an empty answer".to_owned()),
-            (true, _) if reply.api_error.as_deref() == Some("no_credential") => {
+            (true, _)
+                if reply.api_error.as_ref().and_then(|v| v.as_str()) == Some("no_credential") =>
+            {
                 Err(NOT_SIGNED_IN.to_owned())
             }
             (true, message) => Err(format!(
@@ -573,6 +577,17 @@ mod tests {
         // what to do instead of its own "/login".
         let signed_out = br#"{"type":"result","subtype":"success","is_error":true,"api_error":"no_credential","result":"Not logged in, please run /login"}"#;
         assert_eq!(parse(signed_out, b"", Some(1)).unwrap_err(), NOT_SIGNED_IN);
+
+        // Another `api_error`, of any shape: the reply's own message stays.
+        for other in [r#""overloaded""#, r#"{"code":"overloaded"}"#, "null", "3"] {
+            let reply = format!(
+                r#"{{"type":"result","is_error":true,"api_error":{other},"result":"Overloaded"}}"#
+            );
+            assert_eq!(
+                parse(reply.as_bytes(), b"", Some(1)).unwrap_err(),
+                "Claude Code: Overloaded"
+            );
+        }
 
         let empty = br#"{"type":"result","is_error":false,"result":"  "}"#;
         assert!(
