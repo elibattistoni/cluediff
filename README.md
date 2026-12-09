@@ -473,8 +473,12 @@ Decisions:
   them), compared by disk and file id: each part is looked up before it is opened,
   folders are opened for lookups only, and no metadata file is read through a rejected
   path. On Windows the path's drive or share must be the worktree's or the git folder's
-  by name before anything is opened, so another drive letter is never touched, and `..`
-  is taken by its text, as Windows takes it. So a pointer spelled through another name
+  by name before anything is opened, so another drive letter is never touched; the
+  approved folders are opened first and held, each part is opened only as itself for its
+  attributes, and the walk goes on in the matching approved folder's own handle, so no
+  part is ever opened by its name to go on; `..` goes back to the folder walked before,
+  once the part before it was checked (a relative pointer is joined to its folder
+  without dropping that part). So a pointer spelled through another name
   for the same folder that leaves the approved folders is refused and the worktree left
   out, without a reason shown: on macOS, a `gitdir:` through the Data volume
   (`/System/Volumes/Data/Users/…`), which git writes only when it was given such a path
