@@ -2,7 +2,8 @@
 # plus one Linux run with the oldest git ClueDiff supports, built from source,
 # and on Linux a test with a second user account (temporary folder owner).
 # Security: read-only token, no pull_request_target, actions pinned to commit
-# SHAs, checkout without stored credentials, downloads checked by sha256.
+# SHAs, checkout without stored credentials, downloads checked by sha256
+# (cargo-about is built from crates.io, pinned to a version, with its lock file).
 # Changes only to the product page (site/) skip it: site.yml checks those.
 # Safe while main requires no status checks (a skipped run would block one).
 name: CI
@@ -157,6 +158,26 @@ jobs:
 
       - name: Install npm packages
         run: npm ci
+
+      # THIRD-PARTY-NOTICES.txt must match the dependencies (see the README,
+      # "Licence notices"). One OS is enough: the file doesn't depend on it.
+      # cargo-about is a tool, built from crates.io with the lock file it ships
+      # with, and cached by version.
+      - name: Cache cargo-about
+        if: matrix.os == 'ubuntu-latest'
+        id: about-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-about
+          key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install cargo-about
+        if: matrix.os == 'ubuntu-latest' && steps.about-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
+
+      - name: Check the licence notices
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run notices:check
 
       - name: Frontend tests
         run: npm test

@@ -111,6 +111,38 @@ another Mac is blocked the first time, and since macOS 15 right-click → **Open
 longer gets past that: try to open the app once, then go to System Settings → Privacy &
 Security and click **Open Anyway** (only for a copy you trust).
 
+**Licence notices.** The app ships `THIRD-PARTY-NOTICES.txt` (inside `ClueDiff.app` at
+`Contents/Resources/resources/`), because MIT, ISC and OFL ask for their notice to go
+with every copy. The file is generated and committed at
+`src-tauri/resources/THIRD-PARTY-NOTICES.txt` (about 480 KB). It holds:
+
+- the icons' licences (`src/ui/icons-LICENSE.txt`: Lucide ISC, Feather MIT);
+- the Geist fonts' SIL OFL (`src/assets/fonts/OFL.txt`);
+- the licence files of the npm packages in the production bundle: a Vite build with
+  source maps lists every module it bundled (20 packages; dev tools such as Vitest don't
+  ship), plus the MIT notices of Vite, Rolldown and esbuild (Rolldown's runtime), whose helpers the build writes into
+  the bundle;
+- `scripts/extra-notices.txt`, written by hand: notices that no package carries (the
+  SHA-1 collision detection MIT licence behind `sha1-checked`, the Unicode data licence
+  behind `@marijn/find-cluster-break`, where to get the MPL 2.0 crates' source). Add an
+  entry when a dependency embeds code or data under a licence of its own;
+- the Rust crates (about 300), from `cargo about`, configured in `src-tauri/about.toml`
+  and `src-tauri/about.hbs`. ClueDiff itself is left out (`publish = false`).
+
+To regenerate it after changing dependencies (needs `npm ci` and
+`cargo install cargo-about --locked --version 0.9.3 --features cli`):
+
+```sh
+npm run notices
+```
+
+`npm run notices:check` fails if the committed file is out of date. CI runs it on Linux
+for every pull request, with cargo-about 0.9.3 (the script refuses another version). The
+script also fails on an npm package without a licence or a licence file, and `cargo about`
+fails (`--fail --locked`) on a Rust licence that `about.toml` doesn't list in `accepted`:
+add it only after reading the licence. The file is always checked out with LF line endings
+(`.gitattributes`). There is no entry in the app to open the file yet.
+
 **Which git the app uses.** The app runs `git` from its `PATH`. Started from Finder or
 the Dock, an app gets the system's `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), not the
 one your shell sets up in `~/.zshrc`, so it uses `/usr/bin/git` (from the Xcode Command
