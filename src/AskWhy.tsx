@@ -7,6 +7,7 @@ import {
   type AskExample,
   type AskPhase,
   askedLines,
+  cardTop,
   DEFAULT_QUESTION,
   findLines,
   linesLabel,
@@ -93,14 +94,20 @@ const GAP = 8;
 
 /** Where the button or the card goes, in px from the scrolling area's top left. */
 interface Place {
+  /** Under the last of the lines. */
   top: number;
+  /** Where it ends when it goes above the first of the lines instead (see `cardTop`). */
+  over: number;
+  /** The bottom of the diff, or of the scrolling area when the diff is shorter. */
+  end: number;
   left: number;
   width: number;
 }
 
 /**
  * Under the last of `lines`, at the start of that side's text: below and to
- * the side of the lines, never over them. Measured in the scrolling area's
+ * the side of the lines, never over them (or above the first of them, near
+ * the end of the file: see `cardTop`). Measured in the scrolling area's
  * own coordinates, so what is placed there scrolls with the lines.
  */
 function placeUnder(merge: MergeView, scroller: HTMLElement, lines: AskLines): Place {
@@ -108,14 +115,18 @@ function placeUnder(merge: MergeView, scroller: HTMLElement, lines: AskLines): P
   const doc = editor.state.doc;
   const line = doc.line(Math.min(Math.max(lines.lastLine, 1), doc.lines));
   const block = editor.lineBlockAt(line.from);
+  const first = editor.lineBlockAt(doc.line(Math.min(Math.max(lines.firstLine, 1), doc.lines)).from);
   const area = scroller.getBoundingClientRect();
   const side = editor.scrollDOM.getBoundingClientRect();
   const gutters = editor.dom.querySelector(".cm-gutters")?.getBoundingClientRect().width ?? 0;
   const room = scroller.clientWidth;
   const width = Math.max(0, Math.min(CARD_WIDTH, room - 2 * GAP));
   const start = side.left - area.left + scroller.scrollLeft + gutters + GAP;
+  const diffEnd = merge.dom.getBoundingClientRect().bottom - area.top + scroller.scrollTop;
   return {
     top: Math.round(editor.documentTop + block.bottom - area.top + scroller.scrollTop + GAP / 2),
+    over: Math.round(editor.documentTop + first.top - area.top + scroller.scrollTop - GAP / 2),
+    end: Math.round(Math.max(diffEnd, scroller.clientHeight)),
     left: Math.round(Math.max(GAP, Math.min(start, room - width - GAP))),
     width: Math.round(width),
   };
@@ -287,6 +298,25 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     setPlace(shown && host ? placeUnder(merge, scroller, shown) : null);
   }, [merge, scroller, host, layout, shown?.side, shown?.firstLine, shown?.lastLine]);
 
+  // The height of the button or the card, measured before the paint and
+  // again when it changes (the answer arrives): near the end of the file, it
+  // goes above the lines (see `cardTop`).
+  const [height, setHeight] = useState(0);
+  const isCard = card !== null;
+  const isPlaced = place !== null;
+  useLayoutEffect(() => {
+    const element = host?.querySelector<HTMLElement>(":scope > .ask-card, :scope > .ask-button");
+    if (!element) {
+      setHeight(0);
+      return;
+    }
+    const measure = () => setHeight(element.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [host, isCard, isPlaced]);
+
   const stop = useCallback(() => {
     if (running.current !== null) askerNow.current.stop(running.current);
   }, []);
@@ -351,7 +381,10 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   });
   // One shape with or without the card, so the dots stay the same elements:
   // Close puts the focus back on one.
-  const style: CSSProperties | null = place && { top: place.top, left: place.left };
+  const style: CSSProperties | null = place && {
+    top: cardTop(place.top, place.over, height, place.end),
+    left: place.left,
+  };
   return createPortal(
     <>
       {exampleDots}

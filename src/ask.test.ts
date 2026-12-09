@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   askedLines,
   cannotAsk,
+  cardTop,
   cardTakesFocus,
   findLines,
   linesLabel,
@@ -71,6 +72,23 @@ describe("nextPick", () => {
     // A click in B (a cursor, no selection) leaves A's selection picked.
     expect(nextPick(inA, "b", null)).toEqual(inA);
     expect(nextPick(null, "b", null)).toBeNull();
+  });
+});
+
+describe("where the card goes", () => {
+  // Under the lines at 400, above them ending at 300, the diff ends at 1000.
+  it("goes under the lines when it fits before the diff's end", () => {
+    expect(cardTop(400, 300, 200, 1000)).toBe(400);
+    expect(cardTop(400, 300, 600, 1000)).toBe(400);
+  });
+
+  it("goes above the lines when it would reach past the diff's end", () => {
+    expect(cardTop(800, 700, 201, 1000)).toBe(499);
+    expect(cardTop(900, 880, 250, 1000)).toBe(630);
+  });
+
+  it("stays under the lines when it fits above them neither", () => {
+    expect(cardTop(120, 100, 250, 300)).toBe(120);
   });
 });
 

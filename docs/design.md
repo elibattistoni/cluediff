@@ -740,9 +740,10 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   of B").
 - **The card** (`.ask-card`, `AskCard.tsx`) takes the button's place: at most 520 px
   wide, `raised` background, 1 px `border`, `radius`, the floating shadow of
-  "Elevation". It sits in the scrolling area, so it moves with the lines, below them,
-  and stays open while the diff is scrolled or the selection changes. One card at a
-  time.
+  "Elevation". It sits in the scrolling area, so it moves with the lines, below them
+  (above them when it would reach past the end of the diff and fits above: near the
+  end of a file it would otherwise add empty room under the last line), and stays
+  open while the diff is scrolled or the selection changes. One card at a time.
   - Header: "Ask why" (600), a "Preview" tag (`text-label`, `muted`, 1 px `border`,
     `radius-small`; its title says it works with Claude Code only for now), "Example"
     in the same tag in `accent` for the online demo's answers, the lines in `muted`
