@@ -6,9 +6,10 @@ ClueDiff never writes to a repository: no edit, stage, commit, checkout or merge
 even the index. Files come from git objects (`git cat-file`) or from the worktree on disk.
 
 Nothing leaves the computer, with one exception the user starts: **Ask why** sends the
-selected lines of a diff, with that file's diff and the commit message, to the user's own
-Claude Code (and so to Anthropic), which answers with no tools (see "Ask why" under
-"Architecture").
+selected lines of a diff, with that file's diff, the file (or, if it's large, the part
+around them) and, when B is a commit, its commit message, to the user's own Claude Code
+(and so to Anthropic). ClueDiff asks it for Sonnet, with no tools. Ask why is a preview in
+1.0 and works with Claude Code only (see "Ask why" under "Architecture").
 
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
 build (see "Build the macOS app").
@@ -924,8 +925,8 @@ Decisions:
   parser; that choice is `switchLanguage` in `src/syntax.ts`, not the component, so it is
   tested on plain `EditorState`s (the tests have no DOM, which `EditorView` needs).
 
-- **Ask why: the user's own Claude Code, with no tools, outside the repository** (T330,
-  first slice). Selecting lines in a diff offers "Ask why"; the answer is a
+- **Ask why: the user's own Claude Code, with no tools, outside the repository** (T330;
+  a preview in 1.0, T292: the card says "Preview" and "Claude Code only for now"). Selecting lines in a diff offers "Ask why"; the answer is a
   reconstruction from what the agent is sent, not the memory of the agent that wrote the
   change, and the card says so.
   - **What is sent**, read by the backend from the kept comparison (`git/context.rs`),
@@ -945,7 +946,7 @@ Decisions:
   - **The repository can't steer the agent's command line or tools.** The one place that
     starts it is `ask/agent.rs`: `claude -p --tools "" --strict-mcp-config --safe-mode
     --restricted --disable-slash-commands --no-session-persistence --permission-prompts
-    none --output-format json --system-prompt <ClueDiff's fixed text>`, the prompt on
+    none --output-format json --model sonnet --system-prompt <ClueDiff's fixed text>`, the prompt on
     standard input, in a new empty folder (`ask-…`) of ClueDiff's private folder, with
     only `HOME`, `USER`, `LOGNAME` and the system `PATH` in its environment. So: no
     shell, file, web or MCP tool; no hooks, plugins, skills, `CLAUDE.md` or settings of
@@ -958,7 +959,8 @@ Decisions:
     hooks and plugins ran too; with `--safe-mode --restricted` none did, and the prompt
     went from 10,904 to 2,256 input tokens (665 with our own system prompt). When
     changing these options, repeat that trial; the fake agent in `agent.rs`'s tests
-    checks only what ClueDiff passes.
+    checks only what ClueDiff passes. `--model sonnet` (T292) was tried with Claude Code
+    2.1.340 and all the other options: it answered with `claude-sonnet-5-5`.
   - **The prompt marks the repository's text as data** (`ask.rs`): each piece is between
     `BEGIN DATA <nonce>` and `END DATA <nonce>` lines, with a 128-bit random nonce per
     ask that the repository can't guess; the user's question comes last, outside the
@@ -1169,18 +1171,25 @@ The History tab guesses what git doesn't record:
 - The list and the diff show the worktree as it was when the list was made: press
   **Refresh** to see newer changes.
 
-Ask why (first slice):
+Ask why (a preview in 1.0):
 
 - An ask is about the diff on screen. When the app refreshes on its own, a file that
   changed stays on screen until Reload, and an ask there reads the comparison that
   diff came from. Only the latest 4 comparisons are kept: on an older one the ask
   fails with "this comparison is out of date; press Refresh".
-- Claude Code only, and it must be installed and signed in (`claude` once in a terminal);
-  not available on Windows yet, and not tried on Linux. An API key or a proxy set in the
+- Claude Code only, and it must be installed and signed in (`claude` once in a terminal).
+  Without a sign-in, Claude Code answers "Not logged in · Please run /login" with
+  `api_error` `no_credential` (2.1.340, tried with an empty `HOME`); the card says to run
+  `claude` in a terminal and sign in instead (`NOT_SIGNED_IN` in `ask/agent.rs`). Not
+  available on Windows yet, and not tried on Linux. An API key or a proxy set in the
   environment isn't passed on, so an ask behind a proxy that Claude Code doesn't know
   from its own settings fails.
-- The model is the one the user's Claude Code uses by default; ClueDiff doesn't choose
-  or show it. Each ask uses that account's quota.
+- ClueDiff always asks for Sonnet (`--model sonnet`), whatever the user's Claude Code uses
+  by default, and the card names it. The alias follows the newest Sonnet without an app
+  update. Sonnet is fast enough for an answer of about 80 words and uses less of the
+  user's quota than Opus (decided on 8 Dec 2026, T292). Each ask uses that account's quota.
+  An organisation's model allowlist can make Claude Code answer with another model; the
+  card still says Sonnet (ClueDiff doesn't read which model answered).
 - The answer comes whole, not as it is written (up to 120 s; 4.1 s in the one real
   ask through ClueDiff's code that was timed), and one ask runs at a time.
 - The card shows `` `code` ``, code blocks, `**bold**` and `*italic*` in an answer; any
@@ -1190,7 +1199,8 @@ Ask why (first slice):
 - The agent sees one file: the selected lines, that file's diff and B's commit message.
   It doesn't see the other changed files, the earlier commits or the session that made
   the change, so "why" is its best reading of that.
-- The card always says B's commit message is sent; when B is a worktree there is none.
+- The card names B's commit message among what is sent only when B is a commit: a
+  worktree has none (`Asker.commitMessage`, from B's side in `App.tsx`).
 - ClueDiff runs `git` and, after the usual install folders, `claude` from the `PATH` it
   was started with. A `PATH` folder inside a checkout the user owns (an activated
   `.venv/bin`, say) is the user's own, so a program an agent put there would be

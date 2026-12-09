@@ -193,6 +193,35 @@
             </div>
             <div class="side-a spacer"></div>
             <div class="side-b spacer"></div>
+
+            <div class="side-a removed">
+              <div class="line">
+                <span class="ln" aria-hidden="true">15</span>
+                <span class="mk mk-removed" aria-hidden="true">−</span>
+                <div class="content">
+                  <h3><span class="sr-only">Without ClueDiff: </span>The agent's reasons are gone</h3>
+                  <p>The diff shows what changed, not why. The session that made the change is closed.</p>
+                </div>
+              </div>
+            </div>
+            <div class="side-b added">
+              <div class="line">
+                <span class="ln" aria-hidden="true">15</span>
+                <span class="mk mk-added" aria-hidden="true">+</span>
+                <div class="content">
+                  <!-- Ask why ships in 1.0 as a preview, Claude Code only (T292): same words as the app's card. -->
+                  <h3>Ask why <span class="tag">Preview</span></h3>
+                  <p>
+                    Select lines in the diff and ask your own Claude Code why they changed. It sends them to Anthropic
+                    with the file's diff, the file itself (or the part around them) and the commit message, if there
+                    is one, and asks Sonnet, with no tools. Nothing is sent until you ask.
+                    <span class="muted">Works with Claude Code only, for now.</span>
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div class="side-a spacer"></div>
+            <div class="side-b spacer"></div>
           </div>
         </section>
 
@@ -330,7 +359,7 @@
             <dl class="side-b added facts">
               <div class="fact">
                 <dt><span class="ln" aria-hidden="true">21</span><span class="mk mk-added" aria-hidden="true">+</span><span class="fact-key">offline</span></dt>
-                <dd>Works offline. Your code stays on your Mac.</dd>
+                <dd>Works offline. Your code stays on your Mac, unless you use Ask why: then the selected lines, the file's diff, the file itself (or, for a large one, the part around them) and the commit message, if there is one, go through your own Claude Code to Anthropic.</dd>
               </div>
               <div class="fact">
                 <dt><span class="ln" aria-hidden="true">22</span><span class="mk mk-added" aria-hidden="true">+</span><span class="fact-key">source</span></dt>
@@ -358,21 +387,13 @@
                 <span class="ln" aria-hidden="true">31</span>
                 <span class="mk mk-added" aria-hidden="true">+</span>
                 <div class="content">
-                  <h3>Ask why</h3>
-                  <p>Select a line in the diff and ask an agent why it changed.</p>
-                </div>
-              </div>
-              <div class="line">
-                <span class="ln" aria-hidden="true">32</span>
-                <span class="mk mk-added" aria-hidden="true">+</span>
-                <div class="content">
                   <h3>Pull requests</h3>
-                  <p>Read a pull request as a diff, with its description and comments. <span class="muted">Part of Pro, a one-time purchase.</span></p>
+                  <p>Read a pull request as a diff, with its description and comments. <span class="muted">Free.</span></p>
                 </div>
               </div>
               <!-- The demand test for Pro (T255): no email form, no price before R2.0. -->
               <div class="line line-note">
-                <span class="ln" aria-hidden="true">33</span>
+                <span class="ln" aria-hidden="true">32</span>
                 <span class="mk mk-added" aria-hidden="true">+</span>
                 <p class="content note">Pro is coming. <a href="https://github.com/elibattistoni/cluediff/releases">Watch releases on GitHub</a> to hear first.</p>
               </div>

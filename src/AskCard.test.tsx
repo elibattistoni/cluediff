@@ -12,12 +12,18 @@ import type { AskLines } from "./backend";
 const lines: AskLines = { side: "b", firstLine: 12, lastLine: 18 };
 const nothing = () => {};
 
-function card(phase: AskPhase, question = "Why was this changed?", asked = lines): string {
+function card(
+  phase: AskPhase,
+  question = "Why was this changed?",
+  asked = lines,
+  commitMessage = true,
+): string {
   return renderToStaticMarkup(
     <AskCard
       lines={asked}
       question={question}
       phase={phase}
+      commitMessage={commitMessage}
       onQuestion={nothing}
       onAsk={nothing}
       onStop={nothing}
@@ -42,12 +48,30 @@ describe("AskCard", () => {
     expect(markup).toContain('aria-label="Close"');
   });
 
+  it("is marked as a preview in every state", () => {
+    for (const phase of [
+      { kind: "compose" },
+      { kind: "asking", ticket: 1 },
+      { kind: "answer", answer: { text: "Because.", cutShort: false } },
+      { kind: "error", error: "No." },
+    ] as AskPhase[]) {
+      expect(card(phase)).toContain(
+        '<span class="ask-card-tag" title="A preview: it works with Claude Code only for now.">Preview</span>',
+      );
+    }
+  });
+
   it("says what will be sent before the question is asked", () => {
     const markup = card({ kind: "compose" });
     expect(markup).toContain('aria-label="Your question"');
     expect(markup).toContain(">Why was this changed?</textarea>");
     expect(markup).toContain("Sends lines 12–18 of B");
+    expect(markup).toContain("and B&#x27;s commit message to Claude Code (Sonnet)");
     expect(markup).toContain("Nothing is sent until you ask");
+    expect(markup).toContain("A preview: it works with Claude Code only for now.");
+    // B a worktree: no commit message is sent, and the card doesn't say so.
+    const worktree = card({ kind: "compose" }, "Why?", lines, false);
+    expect(worktree).not.toContain("commit message");
     expect(buttons(markup)).toEqual(["", "Ask Claude Code"]);
     expect(markup).not.toContain("disabled");
   });
@@ -75,7 +99,7 @@ describe("AskCard", () => {
     const markup = card({ kind: "answer", answer: { text, cutShort: false } });
     // As text: markup in an answer is shown, never rendered.
     expect(markup).toContain("Because &lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot;.\nSecond line.");
-    expect(markup).toContain("Claude Code worked this out from the diff.");
+    expect(markup).toContain("Claude Code (Sonnet) worked this out from the diff.");
     expect(markup).toContain("so treat it as a likely reason, not a fact.");
     expect(markup).not.toContain("cut short");
     expect(buttons(markup)).toEqual(["", "Ask again"]);
@@ -87,12 +111,14 @@ describe("AskCard", () => {
   it("labels an example answer as one, in the header, the name and the note", () => {
     const markup = card({ kind: "answer", answer: { text: "Because.", cutShort: false }, example: true });
     expect(markup).toContain('aria-label="Ask why, an example: lines 12–18 of B"');
-    expect(markup).toContain('<span class="ask-card-example">Example</span>');
+    expect(markup).toContain('<span class="ask-card-tag ask-card-example">Example</span>');
     // The answer describes the card, so it is read when the card opens with it.
     const described = /aria-describedby="([^"]+)"/.exec(markup)?.[1];
     expect(described).toBeDefined();
     expect(markup).toContain(`<div class="ask-card-answer" id="${described}">`);
-    expect(markup).toContain("An example written for this demo. In the app, your own Claude Code");
+    expect(markup).toContain(
+      "An example written for this demo. In the app, your own Claude Code (Sonnet) answers here.",
+    );
     expect(markup).not.toContain("Claude Code worked this out");
     expect(buttons(markup)).toEqual(["", "Ask again"]);
     // An agent's answer is never labelled as an example.

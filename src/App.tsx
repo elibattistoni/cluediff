@@ -473,6 +473,8 @@ function App() {
       : null;
   const shownFile = heldNow ? heldDiff?.file.id : selected?.id;
   const shownPath = heldNow ? heldDiff?.file.path : selected?.path;
+  // A held diff has the same sides (see `choice`): B is the one chosen now.
+  const bIsCommit = b?.kind === "rev";
   const asker = useMemo<Asker | undefined>(
     () =>
       shownFrom && shownFile
@@ -481,6 +483,7 @@ function App() {
               backend.askWhy(shownFrom, shownFile, lines, question, ticket),
             // Nothing to do if it fails: the ask ends at its time limit.
             stop: (ticket) => void backend.stopAsk(ticket).catch(() => {}),
+            commitMessage: bIsCommit,
             // The online demo's prepared examples for this file (T220).
             examples:
               backend.kind === "demo"
@@ -488,7 +491,7 @@ function App() {
                 : undefined,
           }
         : undefined,
-    [backend, shownFrom, shownFile, shownPath],
+    [backend, shownFrom, shownFile, shownPath, bIsCommit],
   );
   const stale = heldNow ? staleness(heldNow.viewed, viewedNow(true)) : null;
   const note = stale ? staleNote(stale) : null;

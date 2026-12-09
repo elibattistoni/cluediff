@@ -740,15 +740,19 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   of B").
 - **The card** (`.ask-card`, `AskCard.tsx`) takes the button's place: at most 520 px
   wide, `raised` background, 1 px `border`, `radius`, the floating shadow of
-  "Elevation". It sits in the scrolling area, so it moves with the lines, below them,
-  and stays open while the diff is scrolled or the selection changes. One card at a
-  time.
-  - Header: "Ask why" (600), the lines in `muted` ("lines 12–18 of B"), a close icon
-    button (Lucide "x").
+  "Elevation". It sits in the scrolling area, so it moves with the lines, below them
+  (above them when it would reach past the end of the diff and fits above: near the
+  end of a file it would otherwise add empty room under the last line), and stays
+  open while the diff is scrolled or the selection changes. One card at a time.
+  - Header: "Ask why" (600), a "Preview" tag (`text-label`, `muted`, 1 px `border`,
+    `radius-small`; its title says it works with Claude Code only for now), "Example"
+    in the same tag in `accent` for the online demo's answers, the lines in `muted`
+    ("lines 12–18 of B"), a close icon button (Lucide "x").
   - Question: a two-row text field with "Why was this changed?" selected, so typing
     replaces it. Enter asks, Shift+Enter starts a new line. Under it, in `text-label`
-    and `muted`, what will be sent and where; a problem (too many lines, no question)
-    in `error`, with the primary button "Ask Claude Code" disabled.
+    and `muted`, what will be sent and where (B's commit message only when B is a
+    commit), then "A preview: it works with Claude Code only for now."; a problem (too
+    many lines, no question) in `error`, with the primary button "Ask Claude Code" disabled.
   - Waiting: the question in 600, "Asking Claude Code…", and "Stop", which goes back to
     the question.
   - Answer: text with its line breaks (`pre-wrap`), at most 320 px high, then
@@ -756,8 +760,8 @@ First slice; the look is deliberately plain until the later slices (drag, resize
     in `mono` at 12.5 px, bold in 600, italic, and a code block in `text-code` on `bg`
     with a 1 px `border` and `radius-small`, which scrolls sideways instead of
     wrapping. Paragraphs and code blocks are `space-8` apart. Under the answer, in
-    `text-label` and `muted`: "Claude Code worked this out from the diff. It didn't
-    write the change and doesn't remember it, so treat it as a likely reason, not a
+    `text-label` and `muted`: "Claude Code (Sonnet) worked this out from the diff. It
+    didn't write the change and doesn't remember it, so treat it as a likely reason, not a
     fact." "Ask again" goes back to the question. An error shows in `error` with "Back to the question".
 - **The asked lines** keep a 3 px accent line at their left edge while the card is open
   (`.wl-askedLine`, an inset shadow, so the diff's tints and the `+`/`−` markers stay):
