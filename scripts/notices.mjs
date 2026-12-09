@@ -35,14 +35,20 @@ function npmPackages() {
     );
     const assets = join(tmp, "assets");
     for (const f of readdirSync(assets).filter((n) => n.endsWith(".map"))) {
-      for (const src of JSON.parse(readFileSync(join(assets, f), "utf8")).sources) {
-        const at = src.lastIndexOf("node_modules/");
+      const mapFile = join(assets, f);
+      const map = JSON.parse(readFileSync(mapFile, "utf8"));
+      for (const src of map.sources) {
+        // Sources are relative to the map's folder (and its sourceRoot, if any).
+        const full = resolve(dirname(mapFile), map.sourceRoot ?? "", src).replace(/\\/g, "/");
+        const at = full.lastIndexOf("/node_modules/");
         if (at < 0) continue;
-        const rest = src.slice(at + "node_modules/".length).split("/");
+        const rest = full.slice(at + "/node_modules/".length).split("/");
         const name = rest[0].startsWith("@") ? `${rest[0]}/${rest[1]}` : rest[0];
-        // The path is relative to the map; the package folder is the one under this project.
-        const found = resolve(root, src.slice(0, at), "node_modules", name);
-        dirs.add(existsSync(found) ? found : join(root, "node_modules", name));
+        const dir = `${full.slice(0, at)}/node_modules/${name}`;
+        if (!existsSync(join(dir, "package.json"))) {
+          throw new Error(`the build bundled ${src}, but ${dir} has no package.json`);
+        }
+        dirs.add(dir);
       }
     }
   } finally {
@@ -72,29 +78,41 @@ function bundlerNotices() {
   const vite = readFileSync(join(root, "node_modules/vite/LICENSE.md"), "utf8");
   const viteCore = normalise(vite.slice(0, vite.indexOf("# Licenses of bundled dependencies")));
   const rolldown = normalise(readFileSync(join(root, "node_modules/rolldown/LICENSE"), "utf8"));
+  // Rolldown's runtime helpers come from esbuild: its own file carries that MIT notice.
+  const credits = normalise(readFileSync(join(root, "node_modules/rolldown/THIRD-PARTY-LICENSE"), "utf8"));
+  const esbuild = credits.split(/\n---\n/).map((b) => b.trim()).find((b) => b.includes("Copyright (c) 2020 Evan Wallace"));
+  if (!esbuild) throw new Error("rolldown's THIRD-PARTY-LICENSE has no esbuild notice any more");
   const v = JSON.parse(readFileSync(join(root, "node_modules/vite/package.json"), "utf8")).version;
   const r = JSON.parse(readFileSync(join(root, "node_modules/rolldown/package.json"), "utf8")).version;
   return [
     `vite@${v} (MIT): preload helper and modulepreload polyfill\n${"-".repeat(40)}\n${viteCore}`,
     `rolldown@${r} (MIT): bundle runtime\n${"-".repeat(40)}\n${rolldown}`,
+    `esbuild (MIT), code in rolldown@${r}'s runtime helpers\n${"-".repeat(40)}\n${esbuild}`,
   ];
 }
 
 const CARGO_ABOUT = "0.9.3";
 
 function rustNotices() {
-  const version = execFileSync("cargo", ["about", "--version"], { encoding: "utf8" });
-  if (!version.includes(`cargo-about ${CARGO_ABOUT}`)) {
-    throw new Error(`cargo-about ${CARGO_ABOUT} is needed, found: ${version.trim()}`);
+  const version = execFileSync("cargo", ["about", "--version"], { encoding: "utf8" }).trim();
+  if (version !== `cargo-about ${CARGO_ABOUT}`) {
+    throw new Error(`cargo-about ${CARGO_ABOUT} is needed, found: ${version}`);
   }
-  // --fail: stop on a crate whose licence can't be determined, instead of leaving it out.
-  // --locked: don't let cargo change Cargo.lock.
-  const out = execFileSync("cargo", ["about", "generate", "--fail", "--locked", "about.hbs"], {
-    cwd: join(root, "src-tauri"),
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return normalise(out);
+  const tmp = mkdtempSync(join(tmpdir(), "cluediff-about-"));
+  try {
+    // --output-file, not stdout: cargo-about refuses stdout when run from PowerShell.
+    // --fail: stop on a crate whose licence can't be determined, not leave it out.
+    // --locked: don't let cargo change Cargo.lock.
+    const file = join(tmp, "rust.txt");
+    execFileSync(
+      "cargo",
+      ["about", "generate", "--fail", "--locked", "--output-file", file, "about.hbs"],
+      { cwd: join(root, "src-tauri"), stdio: ["ignore", "ignore", "inherit"] },
+    );
+    return normalise(readFileSync(file, "utf8"));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 function build() {
@@ -103,7 +121,7 @@ function build() {
     "ClueDiff bundles the third-party software below. Each part lists what it covers.",
     `${BAR}\nICONS (Lucide and Feather)\n${BAR}\n\n${read("src/ui/icons-LICENSE.txt")}`,
     `${BAR}\nFONTS (Geist and Geist Mono)\n${BAR}\n\n${read("src/assets/fonts/OFL.txt")}`,
-    `${BAR}\nNPM PACKAGES (${npm.length + 2})\n${BAR}`,
+    `${BAR}\nNPM PACKAGES (${npm.length + 3})\n${BAR}`,
     ...bundlerNotices(),
     ...npm.map((p) => `${p.key} (${p.licence})\n${"-".repeat(40)}\n${p.text}`),
     `${BAR}\nADDITIONAL NOTICES\n${BAR}\n\n${read("scripts/extra-notices.txt")}`,
