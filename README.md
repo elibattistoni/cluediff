@@ -110,6 +110,32 @@ another Mac is blocked the first time, and since macOS 15 right-click → **Open
 longer gets past that: try to open the app once, then go to System Settings → Privacy &
 Security and click **Open Anyway** (only for a copy you trust).
 
+**Licence notices.** The app ships `THIRD-PARTY-NOTICES.txt` (inside `ClueDiff.app` at
+`Contents/Resources/resources/`), because MIT, ISC and OFL ask for their notice to go
+with every copy. The file is generated and committed at
+`src-tauri/resources/THIRD-PARTY-NOTICES.txt` (about 480 KB). It holds:
+
+- the icons' licences (`src/ui/icons-LICENSE.txt`: Lucide ISC, Feather MIT);
+- the Geist fonts' SIL OFL (`src/assets/fonts/OFL.txt`);
+- the licence files of the npm packages that end up in the build: the runtime
+  `dependencies` and what they need, read from `node_modules` (22 packages; dev tools
+  such as Vite and Vitest don't ship);
+- the Rust crates (about 300), from `cargo about`, configured in `src-tauri/about.toml`
+  and `src-tauri/about.hbs`. ClueDiff itself is left out (`publish = false`).
+
+To regenerate it after changing dependencies (needs `npm ci` and
+`cargo install cargo-about --locked --version 0.9.3 --features cli`):
+
+```sh
+npm run notices
+```
+
+`npm run notices:check` fails if the committed file is out of date: run it before every
+release (`npm run tauri build`). The script also fails on an npm package without a licence
+or a licence file, and `cargo about` fails on a Rust licence that `about.toml` doesn't list
+in `accepted`: add it only after reading the licence. There is no entry in the app to open
+the file yet.
+
 **Which git the app uses.** The app runs `git` from its `PATH`. Started from Finder or
 the Dock, an app gets the system's `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), not the
 one your shell sets up in `~/.zshrc`, so it uses `/usr/bin/git` (from the Xcode Command
