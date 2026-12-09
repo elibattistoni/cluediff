@@ -471,13 +471,14 @@ Decisions:
   the top of their disk (`/`; on Windows the root folder of the drive or share), without
   following a link (on Windows also a junction or mount point) and only through the
   approved folders (those on the paths to the worktree and to the git folder, and above
-  them), compared by disk and file id (on Linux also by mount, since a bind mount shares
-  its folder's ids). The approved folders are opened first, for lookups only, and held;
-  each part is looked up in the approved folder walked so far (on Windows opened as
-  itself for its attributes) and never opened to go on: the walk goes on in the matching
-  approved folder's own handle, so a folder an agent named is never opened (on Unix that
-  alone can mount a share; only an automount an administrator set up right inside an
-  approved folder can still be triggered by the lookup, on macOS), and no metadata file
+  them), compared by disk and file id (on Linux also by mount when the system gives
+  mount ids, from Linux 5.8, since a bind mount shares its folder's ids). The approved
+  folders are opened first, for lookups only, and held; each part is looked up in the
+  approved folder walked so far (on Windows opened as itself for its attributes only)
+  and never opened to go on: the walk goes on in the matching approved folder's own
+  handle (on Unix, opening a folder can mount a share; only an automount an
+  administrator set up right inside an approved folder can still be triggered by the
+  lookup, on macOS), and no metadata file
   is read through a rejected path. `..` goes back to the folder walked before (a
   relative pointer is joined to its folder, and on Windows one starting with `\` or `/`
   to its drive or share, without dropping any part): on Unix only if the system's own

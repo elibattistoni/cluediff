@@ -637,9 +637,10 @@ impl Folder {
     /// mount a trigger an administrator set up right inside an approved
     /// folder (a macOS direct automount map entry); Linux asks it not to.
     /// Parts are compared by id, not by name, so a name that differs only
-    /// in case on a case-insensitive disk still matches. The top of the
-    /// disk is never compared by id (FAT gives a volume's root folder none,
-    /// `0`): the walk only starts there or returns there by `..`.
+    /// in case on a case-insensitive disk still matches. A part is never
+    /// matched to the top of the disk: the walk only starts there or
+    /// returns there by `..` (on Windows, where FAT gives a volume's root
+    /// folder no id, `0`, never compared by id at all).
     ///
     /// `.` is skipped, and `..` goes back to the folder walked before (at
     /// the top of the disk it stays there). On Unix only when the system's
@@ -663,9 +664,12 @@ impl Folder {
     /// the approved ones, unless it was given another spelling of the same
     /// folder as an explicit `--git-dir` (macOS: `/System/Volumes/Data/…`):
     /// that one is refused (see the README's worktree point). Before Linux
-    /// 5.8 the system doesn't give a mount id: two mounts of one folder are
-    /// then told apart by nothing, so the walk can go on in the other one,
-    /// which only matters where other mounts sit below one of them.
+    /// 5.8 the system doesn't give a mount id: two mounts of one folder
+    /// (bind mounts) are then told apart by nothing, so the walk can go on
+    /// in the other one. That can read a name through the other mount,
+    /// which differs only where other mounts sit below one of them, and it
+    /// can refuse a valid `..` when the two mounts sit in different folders
+    /// (the system's parent then isn't the folder walked before).
     ///
     /// Windows: the pointer's volume must be this folder's, by name (`C:`
     /// is `\\?\C:`; a share's server and name ignore case), before anything
@@ -2575,6 +2579,12 @@ mod tests {
         let record = Folder::open(&root.join("repo/x")).unwrap();
         let locked = root.join("repo/x");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        // Root, or a process allowed to bypass folder permissions (Linux
+        // `CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH`), still searches it.
+        if fs::metadata(locked.join(".")).is_ok() {
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
         let reached = record.reached_by(&locked.join("../x"), &root.join("wt"));
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         let e = reached.unwrap_err();
