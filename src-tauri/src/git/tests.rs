@@ -1607,11 +1607,12 @@ fn a_worktree_git_file_never_reaches_its_record_through_a_link() {
 /// the repository lists only through a junction is refused, though git
 /// follows it; so is one through a real folder off the repository's and
 /// the worktree's paths (`<elsewhere>/..`), which git also accepts (see
-/// `Folder::reached_by` in `disk.rs`, whose tests check that nothing there
-/// is opened). Relative pointers too, where the part before a `..` must
-/// still be checked (`sub/../..`, with `sub` a junction in the worktree,
-/// is `..` by its text). The record's own path, as git writes it, in
-/// another case, is still accepted.
+/// `Folder::reached_by` in `disk.rs`, whose tests check which names the
+/// walk looks up: never one inside such a folder or junction). Relative
+/// pointers too, and ones with a root but no drive (`/…`, `\…`), where the
+/// part before a `..` must still be checked (`sub/../..`, with `sub` a
+/// junction in the worktree, is `..` by its text). The record's own path,
+/// as git writes it, in another case, is still accepted.
 #[cfg(windows)]
 #[test]
 fn windows_a_worktree_git_file_never_reaches_its_record_through_a_junction() {
@@ -1629,6 +1630,13 @@ fn windows_a_worktree_git_file_never_reaches_its_record_through_a_junction() {
         "../link/worktrees/agent".to_owned(),
         "../elsewhere/../repo/.git/worktrees/agent".to_owned(),
         "sub/../../repo/.git/worktrees/agent".to_owned(),
+        // On the current drive, without its letter (`C:`).
+        format!("{}/worktrees/agent", &git_path(&link)[2..]),
+        format!(
+            "{}/../repo/.git/worktrees/agent",
+            &git_path(&elsewhere)[2..]
+        )
+        .replace('/', "\\"),
     ] {
         write(&s.agent.join(".git"), format!("gitdir: {named}\n"));
         let out = plain_git(&s.agent)

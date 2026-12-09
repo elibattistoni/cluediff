@@ -380,26 +380,37 @@ fn parse_pointer(bytes: &[u8], file: &Path, base: &Path, prefix: &str) -> io::Re
 /// drops each `..` with the part before it right away, so a relative
 /// pointer through a junction or a folder off the approved paths
 /// (`link/../repo/.git/worktrees/x`) would reach the walk without that part,
-/// though git resolves the junction before the `..`. The relative path is
-/// appended as written instead (`/` as `\`, which a `\\?\` path needs), so
-/// the walk checks every part. A path with a root or a drive (`\x`, `C:x`)
-/// is joined as `Path::join` joins it.
+/// though git resolves the junction before the `..`. The path is appended as
+/// written instead (`/` as `\`, which a `\\?\` path needs), so the walk
+/// checks every part: a relative one to `base`, one with a root but no
+/// drive (`\x`, `/x`, which git takes on the current drive) to the root
+/// folder of `base`'s drive or share. A path with a drive (`C:\x`, `C:x`)
+/// is joined as `Path::join` joins it, which keeps every part of it.
 fn walked_pointer(bytes: &[u8], file: &Path, base: &Path, prefix: &str) -> io::Result<PathBuf> {
     let path = pointer_path(bytes, file, prefix)?;
     #[cfg(windows)]
-    if !path.has_root()
-        && !matches!(
-            path.components().next(),
-            Some(std::path::Component::Prefix(_))
-        )
     {
-        let mut joined = base.as_os_str().to_owned();
-        if !base.as_os_str().to_string_lossy().ends_with('\\') {
-            joined.push(r"\");
-        }
+        use std::path::Component;
+        let volume = match base.components().next() {
+            Some(Component::Prefix(volume)) => Some(volume.as_os_str()),
+            _ => None,
+        };
+        let drive = matches!(path.components().next(), Some(Component::Prefix(_)));
         // Read as UTF-8 (see `bytes_path`), so nothing is lost.
-        joined.push(path.to_string_lossy().replace('/', r"\"));
-        return Ok(PathBuf::from(joined));
+        let text = path.to_string_lossy();
+        let start = match (drive, path.has_root(), volume) {
+            (false, false, _) => Some((base.as_os_str(), text.as_ref())),
+            (false, true, Some(volume)) => Some((volume, text.trim_start_matches(['/', '\\']))),
+            _ => None,
+        };
+        if let Some((start, rest)) = start {
+            let mut joined = start.to_owned();
+            if !start.to_string_lossy().ends_with('\\') {
+                joined.push(r"\");
+            }
+            joined.push(rest.replace('/', r"\"));
+            return Ok(PathBuf::from(joined));
+        }
     }
     Ok(base.join(path))
 }
