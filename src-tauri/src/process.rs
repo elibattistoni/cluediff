@@ -5,17 +5,23 @@
 //!
 //! What holds a child and the processes it starts together:
 //!
-//! - Unix: a process group of its own; [`kill_group`] signals the group.
+//! - Unix: a process group of its own; [`kill_group`] signals the group. A
+//!   process that leaves it (e.g. a daemon that calls `setsid`) is out of
+//!   reach.
 //! - Windows (no process groups): a job object. The child starts suspended,
-//!   goes into the job, and only then runs, so every process it starts is in
-//!   the job too and can't leave it (the job doesn't allow breakaway).
-//!   [`kill_group`] ends the job's processes; closing the job's last handle
-//!   ends them too (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), so nothing the
-//!   child started outlives its [`Process`], even after a normal exit or a
-//!   crash of ClueDiff. (Starting the child straight in the job,
-//!   `PROC_THREAD_ATTRIBUTE_JOB_LIST`, needs `CommandExt::raw_attribute`,
-//!   not stable Rust yet.) Children start without a console window
-//!   (`CREATE_NO_WINDOW`): the app has none to share (`windows_subsystem`).
+//!   goes into the job, and only then runs, so every process it starts as its
+//!   own child is in the job too and can't leave it (the job doesn't allow
+//!   breakaway); one it has a system service start (e.g. the Task Scheduler)
+//!   is not. [`kill_group`] ends the job's processes; closing the job's last
+//!   handle ends them too (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), so nothing
+//!   in the job outlives its [`Process`], even after a normal exit or a crash
+//!   of ClueDiff. One gap: a crash between the start and the assignment (a
+//!   few system calls) leaves the child suspended, never running. Starting
+//!   the child straight in the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) would
+//!   close it, but needs `CommandExt::raw_attribute`, not stable Rust yet.
+//!   The child starts without a console window (`CREATE_NO_WINDOW`): the app
+//!   has none to share (`windows_subsystem`). A process it starts can still
+//!   open one of its own.
 
 use std::io::Read;
 use std::process::{Child, Command};
@@ -26,8 +32,9 @@ use std::thread;
 /// processes it starts.
 pub(crate) struct Process {
     pub(crate) child: Child,
-    /// Closed last, after `child` (fields drop in order): closing it ends
-    /// whatever the child left running.
+    /// Dropped after `child` (fields drop in order): closing it ends
+    /// whatever is left in the job. [`kill`] closes it before the child is
+    /// reaped, once every process in it was ended.
     #[cfg(windows)]
     job: windows::Job,
 }
@@ -171,17 +178,15 @@ pub(crate) fn kill_group(process: &Process) {
 mod windows {
     use std::io;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::os::windows::process::ChildExt;
     use std::process::Child;
     use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
-    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject, TerminateJobObject,
     };
-    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    use windows_sys::Win32::System::Threading::ResumeThread;
 
     /// An unnamed job object whose processes end when it is closed.
     pub(super) struct Job(OwnedHandle);
@@ -243,40 +248,12 @@ mod windows {
         }
     }
 
-    /// Lets a child started suspended run. std doesn't keep the handle of
-    /// its first thread, so the thread is found by its process id: still
-    /// the child's, since `Child` holds the process's handle open. A
-    /// suspended process has no other thread, and resuming a thread that
-    /// isn't suspended does nothing.
+    /// Lets a child started suspended run, through the handle of its first
+    /// (and, while suspended, only) thread, which `Child` keeps.
     pub(super) fn resume(child: &Child) -> io::Result<()> {
-        let pid = child.id();
-        // SAFETY: plain call; with TH32CS_SNAPTHREAD the process id is
-        // ignored and every thread of the system is listed.
-        let snapshot = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) })?;
-        // SAFETY: an all-zero THREADENTRY32 is valid; dwSize is set below.
-        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
-        entry.dwSize = size_of::<THREADENTRY32>() as u32;
-        let mut resumed = 0;
-        // SAFETY: a snapshot handle we own and an entry of the size given.
-        let mut more = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) } != 0;
-        while more {
-            if entry.th32OwnerProcessID == pid {
-                // SAFETY: plain call; the handle is owned and closed below.
-                let thread =
-                    owned(unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) })?;
-                // SAFETY: a thread handle we own, opened for resuming.
-                if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
-                    return Err(io::Error::last_os_error());
-                }
-                resumed += 1;
-            }
-            // SAFETY: as for Thread32First.
-            more = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) } != 0;
-        }
-        if resumed == 0 {
-            return Err(io::Error::other(format!(
-                "the new process {pid} has no thread to start"
-            )));
+        // SAFETY: a thread handle `Child` owns, open for the whole call.
+        if unsafe { ResumeThread(child.main_thread_handle().as_raw_handle()) } == u32::MAX {
+            return Err(io::Error::last_os_error());
         }
         Ok(())
     }
