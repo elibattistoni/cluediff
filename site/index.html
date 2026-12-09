@@ -212,8 +212,9 @@
                   <!-- Ask why ships in 1.0 as a preview, Claude Code only (T292): same words as the app's card. -->
                   <h3>Ask why <span class="tag">Preview</span></h3>
                   <p>
-                    Select lines in the diff and ask your own Claude Code why they changed. It answers with Sonnet and
-                    no tools, from the diff and the file. Nothing is sent until you ask.
+                    Select lines in the diff and ask your own Claude Code why they changed. It sends them, with the
+                    file's diff and the text around them, to Anthropic, and answers with Sonnet and no tools. Nothing
+                    is sent until you ask.
                     <span class="muted">Works with Claude Code only, for now.</span>
                   </p>
                 </div>
@@ -358,7 +359,7 @@
             <dl class="side-b added facts">
               <div class="fact">
                 <dt><span class="ln" aria-hidden="true">21</span><span class="mk mk-added" aria-hidden="true">+</span><span class="fact-key">offline</span></dt>
-                <dd>Works offline. Your code stays on your Mac, unless you use Ask why: then the lines you pick go to your own Claude Code.</dd>
+                <dd>Works offline. Your code stays on your Mac, unless you use Ask why: then the selected lines, the file's diff and the text around them (and the commit message, if there is one) go through your own Claude Code to Anthropic.</dd>
               </div>
               <div class="fact">
                 <dt><span class="ln" aria-hidden="true">22</span><span class="mk mk-added" aria-hidden="true">+</span><span class="fact-key">source</span></dt>
