@@ -5,7 +5,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { GitInfo } from "./backend";
-import { GitLineView } from "./GitLine";
+import { GitLineView, gitLineStays } from "./GitLine";
 
 const nothing = () => {};
 const found: GitInfo = {
@@ -25,6 +25,20 @@ function line(info: GitInfo | null, problem: string | null = null, busy = false)
 function buttons(markup: string): string[] {
   return [...markup.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]);
 }
+
+describe("git line under a repository's error", () => {
+  it("stays from the first error until the repository reads fine", () => {
+    // Not shown while the first read runs, or after it succeeds.
+    expect(gitLineStays(false, "loading")).toBe(false);
+    expect(gitLineStays(false, "ok")).toBe(false);
+    // An error shows it, and a retry keeps it (a picker may be open).
+    expect(gitLineStays(false, "error")).toBe(true);
+    expect(gitLineStays(true, "loading")).toBe(true);
+    expect(gitLineStays(true, "error")).toBe(true);
+    // A read that succeeds removes it.
+    expect(gitLineStays(true, "ok")).toBe(false);
+  });
+});
 
 describe("git line", () => {
   it("shows nothing while it loads", () => {

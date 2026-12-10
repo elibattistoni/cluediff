@@ -8,8 +8,20 @@
  */
 import { useEffect, useState } from "react";
 import type { Backend, GitInfo } from "./backend";
+import type { AsyncState } from "./useAsync";
 import { errorMessage } from "./compare";
 import { Button } from "./ui";
+
+/**
+ * Whether the git line under a repository's error stays on screen, given
+ * whether it is shown now and the state of reading the repository: from the
+ * first error until the repository reads fine again. A retry in between
+ * (Refresh, or refreshing on its own) must not remove it: a picker it opened
+ * would answer to nothing, and its error would be lost.
+ */
+export function gitLineStays(shown: boolean, read: AsyncState<unknown>["status"]): boolean {
+  return read === "error" || (shown && read !== "ok");
+}
 
 interface GitLineViewProps {
   /** `null` while it loads. */

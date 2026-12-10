@@ -95,7 +95,7 @@ import {
 } from "./ui";
 import { clampShare } from "./ui/splitterState";
 import { countsLabel, type CountsById, useLineCounts } from "./lineCounts";
-import { GitLine } from "./GitLine";
+import { GitLine, gitLineStays } from "./GitLine";
 import { type AsyncState, useAsync } from "./useAsync";
 import {
   AUTO_IDLE,
@@ -228,6 +228,11 @@ function App() {
   // Branches merged into `main` or `master`: tagged in the pickers, noted in
   // History. Without them (an error) the tags just don't show.
   const mergedInfo = useAsync(repo ? () => backend.mergedBranches(repo) : null, [backend, repo], listsReload);
+  // The git line under the repository's error stays through retries (see
+  // `gitLineStays`). Adjusted while rendering, so it is never removed for a frame.
+  const [gitLineShown, setGitLineShown] = useState(false);
+  const showGitLine = gitLineStays(gitLineShown, repoInfo.status);
+  if (showGitLine !== gitLineShown) setGitLineShown(showGitLine);
   const merged = useMemo(
     () => (mergedInfo.status === "ok" ? new Map(mergedInfo.data.map((m) => [m.refname, m])) : NO_MERGED),
     [mergedInfo],
@@ -633,9 +638,11 @@ function App() {
           Not watching for changes: {watchProblem}. Refreshing every {POLL_MS / 1000} s.
         </p>
       )}
-      {repoInfo.status === "error" && (
+      {showGitLine && (
         <div className="repo-error">
-          <p className="error">Couldn't read the repository: {repoInfo.error}</p>
+          {repoInfo.status === "error" && (
+            <p className="error">Couldn't read the repository: {repoInfo.error}</p>
+          )}
           {/* The git in use may be the cause: it can be changed here, and the repository is read again. */}
           <GitLine backend={backend} onChanged={refreshByHand} />
         </div>
