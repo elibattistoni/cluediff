@@ -168,9 +168,9 @@ pub fn choose(path: PathBuf) -> Result<GitInfo, String> {
         return Err(CANT_CHOOSE.to_owned());
     }
     let mut state = state();
-    let path = stable_place(&path, &candidates_from_env());
+    let place = stable_place(&path, &candidates_from_env());
     let probe = probe_until(Instant::now() + SEARCH_TIME);
-    let checked = check_chosen(&path, &probe)?;
+    let (path, checked) = checked_choice(&path, place, &probe)?;
     state.save(Some(path.clone()))?;
     state.chosen = Some(path);
     state.checked = Some(checked.clone());
@@ -402,21 +402,59 @@ fn folders_shown() -> String {
     "no other folder".to_owned()
 }
 
-/// Where to remember the git picked at `picked`: the first of `candidates`
-/// that leads to the same program, else `picked` itself. The macOS file
-/// picker may hand back the file a link leads to, e.g. Homebrew's
-/// `Cellar/git/2.54.0/bin/git` for `/opt/homebrew/bin/git`, which an upgrade
-/// removes; the link follows upgrades. A program no candidate leads to (a
-/// version picked on purpose) is kept as picked.
+/// Where to remember the git picked at `picked`. The macOS file picker may
+/// hand back the file a link leads to, e.g. Homebrew's
+/// `/opt/homebrew/Cellar/git/2.54.0/bin/git` for `/opt/homebrew/bin/git`,
+/// which an upgrade removes, while the link follows upgrades. So a file
+/// (not a link) is remembered by the first of `candidates`, `<prefix>/bin/git`,
+/// that leads to it from inside the same `<prefix>`, as an install's own
+/// link does. Anything else is kept as picked: a link the picker handed back,
+/// a version picked on purpose, or a link from another install, which could
+/// later lead somewhere else.
 fn stable_place(picked: &Path, candidates: &[PathBuf]) -> PathBuf {
+    let is_link = std::fs::symlink_metadata(picked).is_ok_and(|meta| meta.is_symlink());
     let Found::Program(program) = look(picked) else {
         return picked.to_owned();
     };
+    if is_link {
+        return picked.to_owned();
+    }
+    let same_install = |place: &&PathBuf| {
+        place
+            .parent()
+            .and_then(Path::parent)
+            .and_then(|prefix| std::fs::canonicalize(prefix).ok())
+            .is_some_and(|prefix| program.starts_with(prefix))
+    };
     candidates
         .iter()
+        .filter(same_install)
         .find(|place| look(place) == Found::Program(program.clone()))
         .cloned()
         .unwrap_or_else(|| picked.to_owned())
+}
+
+/// The place to save for the git picked at `picked`, and that git checked:
+/// `place` (from [`stable_place`]) if it still leads to the program picked,
+/// else `picked` itself (an upgrade may have moved the link in between).
+fn checked_choice(
+    picked: &Path,
+    place: PathBuf,
+    probe: &dyn Fn(&Path) -> Result<String, String>,
+) -> Result<(PathBuf, Checked), String> {
+    if place != picked {
+        let picked_program = match look(picked) {
+            Found::Program(program) => Some(program),
+            _ => None,
+        };
+        if let Ok(checked) = check_chosen(&place, probe)
+            && Some(&checked.program) == picked_program.as_ref()
+        {
+            return Ok((place, checked));
+        }
+    }
+    let checked = check_chosen(picked, probe)?;
+    Ok((picked.to_owned(), checked))
 }
 
 /// The git the user chose at `place`, if it can be used.
@@ -689,6 +727,54 @@ mod tests {
         assert_eq!(stable_place(&pinned, &candidates), pinned);
         let missing = dir.path().join("missing/git");
         assert_eq!(stable_place(&missing, &candidates), missing);
+
+        // A link from another install, even if it comes first, isn't used.
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o755)).unwrap();
+        let foreign_bin = elsewhere.join("bin");
+        fs::create_dir(&foreign_bin).unwrap();
+        fs::set_permissions(&foreign_bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let foreign = foreign_bin.join("git");
+        std::os::unix::fs::symlink(&versioned, &foreign).unwrap();
+        let both = [foreign.clone(), link.clone()];
+        assert_eq!(stable_place(&versioned, &both), link);
+        assert_eq!(
+            stable_place(&versioned, std::slice::from_ref(&foreign)),
+            versioned
+        );
+
+        // A link the picker handed back is kept, whatever comes first.
+        assert_eq!(stable_place(&link, &[foreign.clone(), link.clone()]), link);
+        assert_eq!(
+            stable_place(&foreign, &[link.clone(), foreign.clone()]),
+            foreign
+        );
+    }
+
+    #[test]
+    fn a_stable_place_that_now_leads_elsewhere_is_not_saved() {
+        let dir = folder();
+        let versioned = fake_git(&dir, "cellar", "git version 2.54.0");
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = bin.join("git");
+        std::os::unix::fs::symlink(&versioned, &link).unwrap();
+
+        let place = stable_place(&versioned, std::slice::from_ref(&link));
+        assert_eq!(place, link);
+        let (saved, checked) = checked_choice(&versioned, place.clone(), &probe_now).unwrap();
+        assert_eq!((saved, checked.program), (link.clone(), real(&versioned)));
+
+        // An upgrade moves the link between the two steps.
+        let newer = fake_git(&dir, "newer", "git version 2.55.0");
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&newer, &link).unwrap();
+        let (saved, checked) = checked_choice(&versioned, place, &probe_now).unwrap();
+        assert_eq!(saved, versioned);
+        assert_eq!(checked.program, real(&versioned));
+        assert_eq!(checked.version, "git version 2.54.0");
     }
 
     /// A fake git that hangs.
