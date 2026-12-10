@@ -65,6 +65,9 @@ async fn git_info() -> Result<GitInfo, String> {
 /// when the user cancels, the window is gone or a picker is already open.
 #[tauri::command]
 async fn choose_git(window: tauri::WebviewWindow) -> Result<Option<GitInfo>, String> {
+    if !git::CAN_CHOOSE_GIT {
+        return Err(git::CANT_CHOOSE_GIT.to_owned());
+    }
     if PICKER_OPEN.swap(true, Ordering::SeqCst) {
         return Ok(None);
     }

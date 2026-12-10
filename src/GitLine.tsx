@@ -31,11 +31,13 @@ export function GitLineView({ info, problem, busy, onChange, onAutomatic }: GitL
       )}
       {info?.error && <p className="error">{info.error}</p>}
       {problem && <p className="error">{problem}</p>}
-      {info && (
+      {info && (info.canChoose || info.chosen) && (
         <p className="git-actions">
-          <Button onClick={onChange} disabled={busy}>
-            Change git…
-          </Button>
+          {info.canChoose && (
+            <Button onClick={onChange} disabled={busy}>
+              Change git…
+            </Button>
+          )}
           {info.chosen && (
             <Button onClick={onAutomatic} disabled={busy} title="Let ClueDiff find git again">
               Use automatic

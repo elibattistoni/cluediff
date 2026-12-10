@@ -168,6 +168,8 @@ export const TOP_FOLDER = "" as FolderId;
 export interface GitInfo {
   /** True when the user chose it; false when the backend looked for it. */
   chosen: boolean;
+  /** Whether the user may choose a git here (not on Windows yet). */
+  canChoose: boolean;
   /** The git in use; `null` when none can be used. */
   git: { path: string; version: string } | null;
   /** Why none can be used, else `null`. */

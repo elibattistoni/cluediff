@@ -10,6 +10,7 @@ import { GitLineView } from "./GitLine";
 const nothing = () => {};
 const found: GitInfo = {
   chosen: false,
+  canChoose: true,
   git: { path: "/opt/homebrew/bin/git", version: "git version 2.54.0" },
   error: null,
 };
@@ -43,10 +44,17 @@ describe("git line", () => {
 
   it("says why no git can be used, and still offers a change", () => {
     const why = "ClueDiff needs git 2.45 or newer: /usr/bin/git is older";
-    const markup = line({ chosen: true, git: null, error: why });
+    const markup = line({ chosen: true, canChoose: true, git: null, error: why });
     expect(markup).toContain(`<p class="error">${why}</p>`);
     expect(markup).not.toContain("muted path");
     expect(buttons(markup)).toEqual(["Change git…", "Use automatic"]);
+  });
+
+  it("offers no change where choosing isn't available (Windows)", () => {
+    const markup = line({ ...found, canChoose: false });
+    expect(markup).toContain("git version 2.54.0");
+    expect(buttons(markup)).toEqual([]);
+    expect(markup).not.toContain("git-actions");
   });
 
   it("shows a failed change and waits during one", () => {

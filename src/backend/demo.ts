@@ -751,6 +751,7 @@ const KEPT = 4;
 /** The demo's git, as the desktop app reports the one it found. */
 const DEMO_GIT: GitInfo = {
   chosen: false,
+  canChoose: true,
   git: { path: "/opt/homebrew/bin/git", version: "git version 2.50.1 (demo)" },
   error: null,
 };

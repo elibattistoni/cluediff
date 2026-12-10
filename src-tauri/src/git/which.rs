@@ -43,6 +43,13 @@ use crate::program::{Found, look};
 #[cfg(unix)]
 pub(crate) const FOLDERS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
 
+/// Whether the user may choose a git: only where [`look`] checks it (Unix).
+/// Elsewhere the `PATH`'s git is used, and a saved choice is ignored.
+pub const CAN_CHOOSE: bool = cfg!(unix);
+
+/// Why choosing a git is refused where [`CAN_CHOOSE`] is false.
+pub const CANT_CHOOSE: &str = "Choosing git isn't available on Windows yet.";
+
 /// How long one search for git may take, every `git --version` in it
 /// together: a git that hangs can't hold the others (and the requests
 /// waiting for git) longer than that.
@@ -69,6 +76,8 @@ fn look(place: &Path) -> Found {
 pub struct GitInfo {
     /// True when the user chose the git; false when ClueDiff looked for it.
     pub chosen: bool,
+    /// [`CAN_CHOOSE`]: the start screen offers "Change git…" only then.
+    pub can_choose: bool,
     /// The git, when one can be used.
     pub git: Option<UsedGit>,
     /// Why none can be used.
@@ -141,7 +150,7 @@ pub fn info() -> GitInfo {
 pub fn load_settings(file: PathBuf) {
     let saved = settings::load(&file);
     let mut state = state();
-    state.chosen = saved.git;
+    state.chosen = chosen_from(saved);
     state.checked = None;
     state.settings = Some(file);
 }
@@ -149,8 +158,8 @@ pub fn load_settings(file: PathBuf) {
 /// Uses `path` from now on, if it can be used, and saves the choice.
 /// Otherwise nothing changes and the error says why.
 pub fn choose(path: PathBuf) -> Result<GitInfo, String> {
-    if cfg!(not(unix)) {
-        return Err("Choosing git isn't available on Windows yet.".to_owned());
+    if !CAN_CHOOSE {
+        return Err(CANT_CHOOSE.to_owned());
     }
     let mut state = state();
     let path = stable_place(&path, &candidates_from_env());
@@ -225,6 +234,7 @@ impl State {
         };
         GitInfo {
             chosen: self.chosen.is_some(),
+            can_choose: CAN_CHOOSE,
             git,
             error,
         }
@@ -236,6 +246,11 @@ impl State {
             None => Ok(()),
         }
     }
+}
+
+/// The git a saved choice names, where a choice is allowed.
+fn chosen_from(saved: Settings) -> Option<PathBuf> {
+    saved.git.filter(|_| CAN_CHOOSE)
 }
 
 /// A place as the start screen shows it.
@@ -419,6 +434,27 @@ fn check_chosen(
     })
 }
 
+#[cfg(test)]
+mod on_every_system {
+    use super::*;
+
+    #[test]
+    fn a_saved_choice_counts_only_where_choosing_is_allowed() {
+        let saved = Settings {
+            git: Some(PathBuf::from("/usr/bin/git")),
+        };
+        assert_eq!(chosen_from(saved).is_some(), CAN_CHOOSE);
+        assert_eq!(chosen_from(Settings::default()), None);
+        assert_eq!(
+            State::default().info(Err(String::new())).can_choose,
+            CAN_CHOOSE
+        );
+        if !CAN_CHOOSE {
+            assert_eq!(choose(PathBuf::from("git")), Err(CANT_CHOOSE.to_owned()));
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -579,7 +615,10 @@ mod tests {
         assert_eq!(probes.get(), 2, "the last one must be remembered");
         // The start screen asks again, and then remembers the new answer.
         answer.set("git version 2.54.1");
-        assert_eq!(state.fresh(&places, &counting).unwrap().version, "git version 2.54.1");
+        assert_eq!(
+            state.fresh(&places, &counting).unwrap().version,
+            "git version 2.54.1"
+        );
         assert_eq!(probes.get(), 3);
         assert!(state.current(&places, &counting).is_ok());
         assert_eq!(probes.get(), 3);
@@ -634,7 +673,11 @@ mod tests {
         let quick = probe_until(start + Duration::from_millis(300));
         let err = search(&[slow, fine], &quick).unwrap_err();
         assert!(err.contains("timed out"), "{err}");
-        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

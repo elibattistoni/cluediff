@@ -46,8 +46,8 @@ pub use request::{Request, detached};
 pub use temp::remove_stale_snapshots;
 pub(crate) use temp::{ASK_PREFIX, TempDir, private_dir};
 pub use which::{
-    GitInfo, choose as choose_git, folder as git_folder, info as git_info, load_settings,
-    use_automatic as use_automatic_git,
+    CAN_CHOOSE as CAN_CHOOSE_GIT, CANT_CHOOSE as CANT_CHOOSE_GIT, GitInfo, choose as choose_git,
+    folder as git_folder, info as git_info, load_settings, use_automatic as use_automatic_git,
 };
 
 use disk::{Kind, OpenWorktree, Stat};
