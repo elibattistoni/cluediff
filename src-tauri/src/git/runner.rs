@@ -275,7 +275,9 @@ impl Git {
         self.args.len() == 1 && self.args[0] == "--version"
     }
 
-    fn command(&self) -> Result<Command, String> {
+    /// The command to run, with git found (see [`super::which`]) by
+    /// `deadline` at the latest.
+    fn command(&self, deadline: Instant) -> Result<Command, String> {
         if !self.has_git_dir() {
             return Err(format!(
                 "git {}: refused, no private git folder given (git would read the repository's config)",
@@ -289,7 +291,7 @@ impl Git {
 
         let program = match &self.program {
             Some(program) => program.clone(),
-            None => super::which::program()?,
+            None => super::which::program(deadline)?,
         };
         let mut cmd = Command::new(program);
         for (key, _) in std::env::vars_os() {
@@ -344,7 +346,7 @@ impl Git {
         if allowed.is_zero() {
             return Err(timed_out());
         }
-        let mut cmd = self.command()?;
+        let mut cmd = self.command(deadline)?;
         // Finding git may have waited for another search (see `which`):
         // nothing starts once the deadline has passed.
         if Instant::now() >= deadline {
@@ -452,7 +454,8 @@ impl Git {
 /// old (older than [`MIN_GIT_VERSION`]) or one that someone else could
 /// replace (see [`super::which`]).
 pub(crate) fn ensure_supported_git() -> Result<(), String> {
-    super::which::program().map(drop)
+    let deadline = super::request::deadline_or(Instant::now() + DEFAULT_TIMEOUT);
+    super::which::program(deadline).map(drop)
 }
 
 /// `git version 2.54.0 (Apple Git-157)` or `git version 2.45.1.windows.1`

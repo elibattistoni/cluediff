@@ -55,6 +55,9 @@ pub const CANT_CHOOSE: &str = "Choosing git isn't available on Windows yet.";
 /// waiting for git) longer than that.
 const SEARCH_TIME: Duration = Duration::from_secs(10);
 
+/// Why no git is given once a search's time is up.
+const OUT_OF_TIME: &str = "ClueDiff ran out of time looking for git";
+
 /// How long one `git --version` may take within [`SEARCH_TIME`]: a git that
 /// hangs leaves time to try the places after it.
 const PROBE_TIME: Duration = Duration::from_secs(3);
@@ -129,10 +132,11 @@ fn state() -> MutexGuard<'static, State> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The real path of the git to start, or why none can be used.
-pub(crate) fn program() -> Result<PathBuf, String> {
+/// The real path of the git to start, or why none can be used, found by
+/// `deadline` (the git call's) at the latest.
+pub(crate) fn program(deadline: Instant) -> Result<PathBuf, String> {
     let mut state = state();
-    let until = Instant::now() + SEARCH_TIME;
+    let until = search_ends().min(deadline);
     let probe = probe_until(until);
     state
         .current(&candidates_from_env(), &probe, until)
@@ -145,7 +149,7 @@ pub(crate) fn program() -> Result<PathBuf, String> {
 /// Command Line Tools, keeps its path).
 pub fn info() -> GitInfo {
     let mut state = state();
-    let until = Instant::now() + SEARCH_TIME;
+    let until = search_ends();
     let probe = probe_until(until);
     let found = state.fresh(&candidates_from_env(), &probe, until);
     state.info(found)
@@ -169,7 +173,7 @@ pub fn choose(path: PathBuf) -> Result<GitInfo, String> {
     }
     let mut state = state();
     let place = stable_place(&path, &candidates_from_env());
-    let probe = probe_until(Instant::now() + SEARCH_TIME);
+    let probe = probe_until(search_ends());
     let (path, checked) = checked_choice(&path, place, &probe)?;
     state.save(Some(path.clone()))?;
     state.chosen = Some(path);
@@ -183,7 +187,7 @@ pub fn use_automatic() -> Result<GitInfo, String> {
     state.save(None)?;
     state.chosen = None;
     state.checked = None;
-    let until = Instant::now() + SEARCH_TIME;
+    let until = search_ends();
     let probe = probe_until(until);
     let found = state.current(&candidates_from_env(), &probe, until);
     Ok(state.info(found))
@@ -206,6 +210,11 @@ impl State {
         probe: &dyn Fn(&Path) -> Result<String, String>,
         until: Instant,
     ) -> Result<Checked, String> {
+        // Nothing is looked at once the time is up, not even the remembered
+        // place: a disk that stopped answering could hold the lock longer.
+        if Instant::now() >= until {
+            return Err(OUT_OF_TIME.to_owned());
+        }
         if let Some(checked) = &self.checked {
             if look(&checked.place) == Found::Program(checked.program.clone()) {
                 return Ok(checked.clone());
@@ -283,6 +292,12 @@ fn probe(program: &Path, until: Instant, each: Duration) -> Result<String, Strin
         .deadline(until)
         .run()?;
     Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// When a search for git that starts now ends: after [`SEARCH_TIME`], or
+/// at the deadline of the request on this thread if that is sooner.
+fn search_ends() -> Instant {
+    super::request::deadline_or(Instant::now() + SEARCH_TIME)
 }
 
 /// [`probe`] for one search, which ends at `until`.
@@ -832,6 +847,36 @@ mod tests {
             "{:?}",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn nothing_is_looked_at_once_the_time_is_up() {
+        let dir = folder();
+        let git = fake_git(&dir, "bin", "git version 2.54.0");
+        let probes = Cell::new(0);
+        let counting = |program: &Path| {
+            probes.set(probes.get() + 1);
+            probe_now(program)
+        };
+        let mut state = State::default();
+        let places = [git.clone()];
+        assert!(state.current(&places, &counting, later()).is_ok());
+        // A caller whose deadline has passed: not even the remembered git.
+        let past = Instant::now();
+        assert_eq!(
+            state.current(&places, &counting, past),
+            Err(OUT_OF_TIME.to_owned())
+        );
+        state.checked = None;
+        assert_eq!(
+            state.current(&places, &counting, past),
+            Err(OUT_OF_TIME.to_owned())
+        );
+        assert_eq!(probes.get(), 1);
+        // The search itself stops before its first place, too.
+        let err = search(&places, &counting, past).unwrap_err();
+        assert!(err.contains("not checked"), "{err}");
+        assert_eq!(probes.get(), 1);
     }
 
     #[test]
