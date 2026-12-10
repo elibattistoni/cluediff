@@ -150,11 +150,16 @@ the folders of the `PATH` it was started with, then `/opt/homebrew/bin`,
 the Dock, an app gets the system's `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), not the one
 your shell sets up in `~/.zshrc`: so it uses `/usr/bin/git` (from the Xcode Command Line
 Tools) when that is new enough, else a Homebrew git. Started from Terminal it uses the
-git your shell uses. **Change git…** on the start screen picks another one (it must pass
-the same checks; in the file picker, ⌘⇧G opens a folder such as `/opt/homebrew/bin`), and
-**Use automatic** goes back. The choice is saved in `settings.json` in
-`~/Library/Application Support/dev.cluediff.desktop`. On Windows the app still runs the
-`git` its `PATH` names, and choosing one isn't available.
+git your shell uses. **Change git…** picks another one: on the start screen, and under
+"Couldn't read the repository" (the repository is then read again). It must pass the same
+checks; in the file picker, ⌘⇧G opens a folder such as `/opt/homebrew/bin`. When a place
+ClueDiff searches leads to the file picked (the picker may hand back Homebrew's versioned
+`Cellar/git/<version>/bin/git` for `/opt/homebrew/bin/git`), that place is saved, so the
+choice survives `brew upgrade`. **Use automatic** goes back. The choice is saved in
+`settings.json` in `~/Library/Application Support/dev.cluediff.desktop`, written through
+a new file with a random name and then renamed. The start screen checks git again each time
+it shows it, so its version is the one installed now. On Windows the app still runs the
+`git` its `PATH` names: there is no **Change git…**, and a saved choice is ignored.
 
 ### Tested build (R0.1)
 
