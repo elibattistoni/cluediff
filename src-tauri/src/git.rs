@@ -1541,6 +1541,9 @@ impl Comparison {
             .and_then(|disk| Some((disk, disk.files.get(path)?)));
         match (outcome, found) {
             (Ok(FileContent::TooLarge { .. }) | Err(_), Some((disk, found))) => {
+                // A read that ran out of time says so, and opens nothing
+                // after the deadline.
+                request::check()?;
                 self.read_again(disk, found, &blob.oid, path)
             }
             (outcome, _) => outcome,
