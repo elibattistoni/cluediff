@@ -530,11 +530,13 @@ Decisions:
   and the list is never kept in the page's own storage, where a compromised page could
   add a path. Closing a tab also drops its kept comparisons (a preview reads files on
   demand, so a kept comparison is a way in too), including one that finishes after the
-  close, and refuses a watch still starting when the last tab closes. Each change to
-  the saved tabs is applied to `settings.json` as it is then, so a second ClueDiff
-  running at the same time can't save a tab back that this one closed; when a close
-  can't be saved, the folder is withdrawn all the same and the page says it may open
-  again at the next start. A saved tab is a path, resolved again by each request:
+  close (it is never kept: the check is made under the comparisons' lock), and refuses
+  a watch still starting when the last tab closes. Each change to the saved tabs is
+  applied to `settings.json` as it is then, under a lock on `settings.json.lock` that a
+  second ClueDiff running at the same time takes too, so it can't save a tab back that
+  this one closed; when a close can't be saved, the folder is withdrawn all the same,
+  every later save takes it out again, and the page says it may open again at the next
+  start until a close is saved. A saved tab is a path, resolved again by each request:
   see "Known limits". From there ClueDiff follows the repository's own pointers (the `.git` file of a
   linked worktree, `commondir`) to its git folder, and git sees only a private copy of it
   (previous point). Worktree sides still carry a path: it must be spelled exactly as
