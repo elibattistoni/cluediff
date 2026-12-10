@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   AskAnswer,
   Backend,
@@ -29,6 +30,7 @@ export function createTauriBackend(): Backend {
     openRepos: () => invoke<OpenRepos>("open_repos"),
     closeRepo: (repo) => invoke<void>("close_repo", { repo }),
     showRepo: (repo) => invoke<void>("show_repo", { repo }),
+    closeWindow: () => getCurrentWindow().close(),
     gitInfo: () => invoke<GitInfo>("git_info"),
     chooseGit: () => invoke<GitInfo | null>("choose_git"),
     useAutomaticGit: () => invoke<GitInfo>("use_automatic_git"),

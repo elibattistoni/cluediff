@@ -96,7 +96,18 @@ import {
   iconTabId,
 } from "./ui";
 import { clampShare } from "./ui/splitterState";
-import { NO_TABS, type RepoTabs, fromOpen, onMac, oneAtATime, tabKey, withClosed, withPicked } from "./repoTabs";
+import {
+  NO_TABS,
+  type RepoTabs,
+  type WindowKey,
+  fromOpen,
+  onMac,
+  oneAtATime,
+  tabKey,
+  windowKey,
+  withClosed,
+  withPicked,
+} from "./repoTabs";
 import { RepoTabRow } from "./RepoTabRow";
 import { countsLabel, type CountsById, useLineCounts } from "./lineCounts";
 import { GitLine, gitLineStays } from "./GitLine";
@@ -137,6 +148,8 @@ interface RepoViewProps {
   /** The tab panel's id and its tab's, for screen readers. */
   panelId: string;
   tabId: string;
+  /** ⌘R pressed (see `windowKey`): the tab it names refreshes like on Refresh, once per ask. */
+  refreshAsked: { repo: RepoId } | null;
 }
 
 /** A remembered setting shared by the tabs: `null` for the default. */
@@ -160,6 +173,7 @@ function RepoView({
   historyShare,
   panelId,
   tabId,
+  refreshAsked,
 }: RepoViewProps) {
   const repo = picked.id;
   /**
@@ -604,6 +618,13 @@ function RepoView({
     setHeld(null);
     setRefresh((n) => n + 1);
   };
+  // ⌘R: each ask is a new object, so it refreshes once; one for another tab
+  // (or made before this tab was put in the page) does nothing here.
+  useEffect(() => {
+    if (refreshAsked?.repo !== repo) return;
+    setHeld(null);
+    setRefresh((n) => n + 1);
+  }, [refreshAsked, repo]);
 
   return (
     <div className="repo-view" id={panelId} role="tabpanel" aria-labelledby={tabId} hidden={!active}>
@@ -1480,11 +1501,29 @@ function App() {
   };
   // The tab keys work anywhere in the window (see `tabKey`); the focus goes
   // to the tab, since what had it may be hidden with the tab before.
-  const keysRef = useRef({ state, showTab });
-  keysRef.current = { state, showTab };
+  // ⌘W and ⌘R, in the desktop app only (see `windowKey`; the menu leaves
+  // ⌘W to the page, see `menu.rs`).
+  const [refreshAsked, setRefreshAsked] = useState<{ repo: RepoId } | null>(null);
+  const onWindowKey = (key: WindowKey) => {
+    if (key === "refresh") {
+      if (state.shown !== null) setRefreshAsked({ repo: state.shown });
+    } else if (state.shown !== null) {
+      closeTab(state.shown, true);
+    } else {
+      backend.closeWindow().catch(() => {});
+    }
+  };
+  const keysRef = useRef({ state, showTab, onWindowKey });
+  keysRef.current = { state, showTab, onWindowKey };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { state, showTab } = keysRef.current;
+      const { state, showTab, onWindowKey } = keysRef.current;
+      const asked = backend.kind === "tauri" ? windowKey(event, mac) : null;
+      if (asked !== null) {
+        event.preventDefault();
+        onWindowKey(asked);
+        return;
+      }
       const current = state.tabs.findIndex((tab) => tab.id === state.shown);
       const to = tabKey(event, mac, state.tabs.length, current);
       if (to === null) return;
@@ -1494,7 +1533,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mac]);
+  }, [mac, backend]);
 
   const tabId = (id: RepoId) => `${ids}-tab-${id}`;
   const panelId = (id: RepoId) => `${ids}-panel-${id}`;
@@ -1536,6 +1575,7 @@ function App() {
               historyShare={historyShare}
               panelId={panelId(tab.id)}
               tabId={tabId(tab.id)}
+              refreshAsked={refreshAsked}
             />
           ),
       )}

@@ -10,6 +10,8 @@ const FakeChannel = vi.hoisted(
     },
 );
 vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: FakeChannel }));
+const close = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ close }) }));
 
 import { createTauriBackend } from "./tauri";
 
@@ -104,5 +106,11 @@ describe("tauri backend: repo tabs", () => {
     await backend.showRepo(repo);
     await backend.closeRepo(repo);
     expect(invoke.mock.calls).toEqual([["open_repos"], ["show_repo", { repo }], ["close_repo", { repo }]]);
+  });
+
+  it("closes the window through Tauri's window API (⌘W with no tab open)", async () => {
+    await createTauriBackend().closeWindow();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(invoke).not.toHaveBeenCalled();
   });
 });

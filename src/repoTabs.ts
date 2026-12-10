@@ -104,3 +104,26 @@ export function oneAtATime(): <T>(call: () => Promise<T>) => Promise<T> {
     return done;
   };
 }
+
+/** What ⌘W and ⌘R do in the desktop app (Ctrl+W and Ctrl+R elsewhere). */
+export type WindowKey = "close tab" | "refresh";
+
+/**
+ * The window key a key press is, or `null`: the system's command key (⌘ on
+ * a Mac, Ctrl elsewhere) with W closes the tab shown (the window, with none
+ * open), with R refreshes it like the Refresh button. Read by the letter the
+ * key types, as menus do, so ⌘W follows the keyboard's layout. Only the
+ * desktop app asks: a browser keeps those keys for its own tab.
+ */
+export function windowKey(event: TabKeyEvent, mac: boolean): WindowKey | null {
+  const command = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (!command || event.shiftKey || event.altKey) return null;
+  switch (event.key.toLowerCase()) {
+    case "w":
+      return "close tab";
+    case "r":
+      return "refresh";
+    default:
+      return null;
+  }
+}

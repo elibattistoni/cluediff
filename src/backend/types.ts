@@ -34,6 +34,11 @@ export interface Backend {
   closeRepo(repo: RepoId): Promise<void>;
   /** Remembers `repo` as the tab shown, for the next start. */
   showRepo(repo: RepoId): Promise<void>;
+  /**
+   * Closes the window (⌘W with no repo tab open). The demo can't: a page
+   * in a browser doesn't close the browser's tab.
+   */
+  closeWindow(): Promise<void>;
   /** The git the backend uses, or why none can be used. */
   gitInfo(): Promise<GitInfo>;
   /**

@@ -9,6 +9,7 @@ import {
   oneAtATime,
   tabKey,
   tabShortcutLabel,
+  windowKey,
   withClosed,
   withPicked,
 } from "./repoTabs";
@@ -159,5 +160,40 @@ describe("oneAtATime", () => {
     await expect(close).rejects.toThrow("couldn't save");
     await Promise.all([showNext, clicked]);
     expect(log).toEqual(["close starts", "close ends", "show next", "show clicked"]);
+  });
+});
+
+describe("windowKey", () => {
+  const press = (keys: Partial<TabKeyEvent>): TabKeyEvent => ({
+    key: "",
+    code: "",
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    ...keys,
+  });
+
+  it("reads ⌘W and ⌘R on a Mac, Ctrl+W and Ctrl+R elsewhere", () => {
+    expect(windowKey(press({ key: "w", code: "KeyW", metaKey: true }), true)).toBe("close tab");
+    expect(windowKey(press({ key: "r", code: "KeyR", metaKey: true }), true)).toBe("refresh");
+    expect(windowKey(press({ key: "w", code: "KeyW", ctrlKey: true }), false)).toBe("close tab");
+    expect(windowKey(press({ key: "R", code: "KeyR", ctrlKey: true }), false)).toBe("refresh");
+  });
+
+  it("follows the letter the key types, not where the key is", () => {
+    // AZERTY: W is where QWERTY has Z.
+    expect(windowKey(press({ key: "w", code: "KeyZ", metaKey: true }), true)).toBe("close tab");
+    expect(windowKey(press({ key: "z", code: "KeyW", metaKey: true }), true)).toBeNull();
+  });
+
+  it("leaves other keys alone: the other system's key, Shift (⌘⇧W closes the window), Alt, plain letters", () => {
+    expect(windowKey(press({ key: "w", ctrlKey: true }), true)).toBeNull();
+    expect(windowKey(press({ key: "w", metaKey: true }), false)).toBeNull();
+    expect(windowKey(press({ key: "W", metaKey: true, shiftKey: true }), true)).toBeNull();
+    expect(windowKey(press({ key: "r", metaKey: true, altKey: true }), true)).toBeNull();
+    expect(windowKey(press({ key: "w", metaKey: true, ctrlKey: true }), true)).toBeNull();
+    expect(windowKey(press({ key: "w" }), true)).toBeNull();
+    expect(windowKey(press({ key: "t", metaKey: true }), true)).toBeNull();
   });
 });
