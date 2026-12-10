@@ -419,7 +419,14 @@ function BranchLine({
   );
 }
 
+/**
+ * The bases a save couldn't store, shared by every History panel: what
+ * storage holds is older then. `null` once storage holds them all.
+ */
+let unsavedBases: ChosenBases | null = null;
+
 function loadBases(): ChosenBases {
+  if (unsavedBases) return unsavedBases;
   try {
     return readBases(localStorage.getItem(BASES_KEY));
   } catch {
@@ -430,7 +437,9 @@ function loadBases(): ChosenBases {
 function saveBases(bases: ChosenBases) {
   try {
     localStorage.setItem(BASES_KEY, JSON.stringify(bases));
+    unsavedBases = null;
   } catch {
-    // Storage full or off: the choice lasts until the app closes.
+    // Storage full or off: the choices last until the app closes.
+    unsavedBases = bases;
   }
 }

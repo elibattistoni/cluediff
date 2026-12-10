@@ -556,8 +556,9 @@ function RepoView({
     const watched = (JSON.parse(watchKey) as string[]).map((path): Side => ({ kind: "worktree", path }));
     let live = true;
     let stop: (() => void) | undefined;
+    // Still owed until this watch is ready: one replaced before (other
+    // sides chosen meanwhile) passes it on.
     const catchUp = wasHidden.current;
-    wasHidden.current = false;
     setWatchProblem(null);
     backend
       .watch(repo, watched, (signal) => {
@@ -570,11 +571,13 @@ function RepoView({
         (stopWatch) => {
           if (!live) return stopWatch();
           stop = stopWatch;
+          wasHidden.current = false;
           if (catchUp) autoStep("signal");
         },
         (error: unknown) => {
           if (!live) return;
           setWatchProblem(errorMessage(error));
+          wasHidden.current = false;
           if (catchUp) autoStep("signal");
         },
       );
@@ -1430,6 +1433,9 @@ function App() {
       if (chosen === null) return;
       if (file !== undefined) setStartFile({ repo: chosen.id, file });
       setState((before) => withPicked(before, chosen));
+      // The pick saved it as shown, maybe before a slow close's "show the
+      // next tab" still waiting in line: said again, after it.
+      inOrder(() => backend.showRepo(chosen.id)).catch(() => {});
     } catch (error) {
       setPickError(errorMessage(error));
     } finally {
@@ -1453,12 +1459,16 @@ function App() {
     const after = withClosed(state, id);
     setState(after);
     setMounted((before) => new Set([...before].filter((m) => m !== id)));
-    setSaveError(null);
     // The backend withdraws the folder, then hears which tab is shown now.
-    inOrder(() => backend.closeRepo(id)).catch((error: unknown) => {
-      const name = closed ? visibleText(splitPath(closed.path).name) : "The tab";
-      setSaveError(`${name} is closed, but the open tabs couldn't be saved (${errorMessage(error)}): it may open again at the next start.`);
-    });
+    // A close saved means every close before it is saved too (the backend
+    // tries those again): only then does the notice go.
+    inOrder(() => backend.closeRepo(id)).then(
+      () => setSaveError(null),
+      (error: unknown) => {
+        const name = closed ? visibleText(splitPath(closed.path).name) : "The tab";
+        setSaveError(`${name} is closed, but the open tabs couldn't be saved (${errorMessage(error)}): it may open again at the next start.`);
+      },
+    );
     const next = after.shown;
     if (next !== null) inOrder(() => backend.showRepo(next)).catch(() => {});
     if (fromKeyboard) {
