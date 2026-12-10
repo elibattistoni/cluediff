@@ -1126,7 +1126,8 @@ docs/design.md. The prototype and its benchmarks are in `prototypes/git-graph/`.
   demand. A Windows build stops with a compile error (`src-tauri/src/lib.rs`), so no build
   ships without that work. The Windows code already written (`cfg(windows)`, mainly in
   `git/disk.rs` and `process.rs`) stays but is no longer built or tested in CI; the
-  Windows notes in this README describe it as it was when CI last tested it. To bring
+  Windows notes in this README describe it as it was when CI last tested it: the git tag
+  `windows-last-tested` marks that commit. To bring
   Windows back: remove the compile error, add `windows-latest` to the CI matrix, fix what
   fails, then finish the open Windows tasks.
 
