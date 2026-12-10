@@ -130,6 +130,11 @@ describe("scrolling to show the button or the card", () => {
     expect(show(1031, 26)).toBe(0);
     expect(show(1804, 26)).toBe(0);
   });
+
+  it("scrolls to a card opened far below the view, with no limit", () => {
+    // Its button was above the lines, in view; the card goes under them.
+    expect(scrollToShow(1500, 168, 600, 400, Number.POSITIVE_INFINITY)).toBe(668);
+  });
 });
 
 describe("the card's texts", () => {

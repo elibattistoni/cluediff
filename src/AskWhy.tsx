@@ -326,33 +326,44 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     return () => observer.disconnect();
   }, [host, isCard, isPlaced]);
 
-  // Scrolls the button or the card into view when it would end just below
-  // the visible part of the diff (CD-369): once for each new selection's
-  // button, and once each time the card opens. WebKit doesn't scroll the
-  // card into view when its field takes the focus. Nothing else scrolls
-  // again: not layout changes, and not a click that only hides the button
-  // for a moment (a click in the other side keeps the same selection, see
-  // `nextPick`). The user may have scrolled away on purpose.
+  // Scrolls the button or the card into view when it would end below the
+  // visible part of the diff (CD-369): once for each new selection's button,
+  // and once each time a card opens (also an example's card over another
+  // card, or the same dot clicked again: `focus` counts the clicks). WebKit
+  // doesn't scroll the card into view when its field takes the focus.
+  // Nothing else scrolls again: not layout changes, not the answer arriving,
+  // and not a click that only hides the button for a moment (a click in the
+  // other side keeps the same selection, see `nextPick`). The user may have
+  // scrolled away on purpose.
   const scrolledButton = useRef<AskLines | null>(null);
-  const scrolledCard = useRef(false);
+  const scrolledCard = useRef<{ lines: AskLines; focus?: number } | null>(null);
+  const cardLines = card?.lines;
+  const cardFocus = card?.focus;
   useLayoutEffect(() => {
-    if (!isCard) scrolledCard.current = false;
+    if (!cardLines) scrolledCard.current = null;
     // Wait for the place measured for what is shown now.
     if (!shown || !place || place.for !== placedFor) return;
-    if (isCard ? scrolledCard.current : scrolledButton.current === shown) return;
+    const done = cardLines
+      ? scrolledCard.current?.lines === cardLines && scrolledCard.current.focus === cardFocus
+      : scrolledButton.current === shown;
+    if (done) return;
     const element = host?.querySelector<HTMLElement>(":scope > .ask-card, :scope > .ask-button");
     // Wait for the height measured for this element: it decides where it goes.
     if (!element || element.offsetHeight !== height) return;
-    if (isCard) scrolledCard.current = true;
+    if (cardLines) scrolledCard.current = { lines: cardLines, focus: cardFocus };
     else scrolledButton.current = shown;
     const top = cardTop(place.top, place.over, height, place.end, place.visibleTop);
-    // About one line below the view at most: right under lines at its bottom edge.
-    const reach = (shown.side === "a" ? merge.a : merge.b).defaultLineHeight + GAP;
+    // The button appears by itself: only when it is about one line below the
+    // view at most, right under lines at its bottom edge. The card opens on
+    // a click (its button may be above the lines, in view): always.
+    const reach = cardLines
+      ? Number.POSITIVE_INFINITY
+      : (shown.side === "a" ? merge.a : merge.b).defaultLineHeight + GAP;
     // At the very end of the diff, the scroll can stop up to `GAP` short: the
     // button itself ends the scrolling area there, and is still all in view.
     const by = scrollToShow(top, height + GAP, scroller.scrollTop, scroller.clientHeight, reach);
     if (by > 0) scroller.scrollTop += by;
-  }, [merge, host, scroller, shown, isCard, place, placedFor, height]);
+  }, [merge, host, scroller, shown, cardLines, cardFocus, place, placedFor, height]);
 
   const stop = useCallback(() => {
     if (running.current !== null) askerNow.current.stop(running.current);
