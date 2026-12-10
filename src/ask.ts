@@ -166,18 +166,25 @@ export function cardTop(
  * `height` px tall, ends in view (CD-369): 0 when it already does. Under the
  * last line of a selection that ends at the bottom edge of the view, the
  * button would otherwise wait out of sight. `visibleTop` and `visibleHeight`
- * are the scrolling area's scroll position and height. Never so far that its
- * top leaves the view, and never when its top is already above the view: the
- * user has scrolled away from it.
+ * are the scrolling area's scroll position and height.
+ *
+ * Only when its top is in view or at most `reach` px below it: right under
+ * lines at the bottom edge. Further down (under a long wrapped line, or a
+ * selection that ends far from where the user is), scrolling there would
+ * take the lines just selected out of view. Never so far that its top leaves
+ * the view, and never when its top is above the view: the user has scrolled
+ * away from it.
  */
 export function scrollToShow(
   top: number,
   height: number,
   visibleTop: number,
   visibleHeight: number,
+  reach: number,
 ): number {
-  const below = top + height - (visibleTop + visibleHeight);
-  if (below <= 0) return 0;
+  const bottom = visibleTop + visibleHeight;
+  const below = top + height - bottom;
+  if (below <= 0 || top > bottom + reach) return 0;
   return Math.max(0, Math.min(below, top - visibleTop));
 }
 

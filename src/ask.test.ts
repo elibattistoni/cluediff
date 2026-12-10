@@ -101,24 +101,34 @@ describe("where the card goes", () => {
 });
 
 describe("scrolling to show the button or the card", () => {
-  // In view from 600 to 1000.
+  // In view from 600 to 1000; a line is about 22 px, so up to 30 px below the view.
+  const show = (top: number, height: number) => scrollToShow(top, height, 600, 400, 30);
+
   it("doesn't scroll when it ends in view", () => {
-    expect(scrollToShow(900, 26, 600, 400)).toBe(0);
-    expect(scrollToShow(974, 26, 600, 400)).toBe(0);
+    expect(show(900, 26)).toBe(0);
+    expect(show(974, 26)).toBe(0);
   });
 
   it("scrolls by just what is missing when it ends below the view", () => {
     // Under a last line at the view's bottom edge (CD-369).
-    expect(scrollToShow(1004, 26, 600, 400)).toBe(30);
-    expect(scrollToShow(980, 26, 600, 400)).toBe(6);
+    expect(show(1004, 26)).toBe(30);
+    expect(show(980, 26)).toBe(6);
+    // Under a last line cut by the edge.
+    expect(show(1030, 26)).toBe(56);
   });
 
   it("keeps its top in view when it is taller than the view", () => {
-    expect(scrollToShow(900, 700, 600, 400)).toBe(300);
+    expect(show(900, 700)).toBe(300);
   });
 
   it("doesn't scroll when its top is above the view", () => {
-    expect(scrollToShow(500, 600, 600, 400)).toBe(0);
+    expect(show(500, 600)).toBe(0);
+  });
+
+  it("doesn't scroll to it far below the view", () => {
+    // Under a long wrapped line, or a selection that ends far from the user.
+    expect(show(1031, 26)).toBe(0);
+    expect(show(1804, 26)).toBe(0);
   });
 });
 
