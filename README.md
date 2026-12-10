@@ -59,7 +59,17 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | `npm run tauri build` | Builds the macOS app and disk image (see "Build the macOS app"). |
 | `npm run pages:build` | Builds what GitHub Pages publishes: the product page and the online demo, in `site/dist/` (see docs/site.md). |
 
-In the app: **Open repository…** picks a folder (any worktree of the repository). A
+In the app: **Open repository…** picks a folder (any worktree of the repository) and
+opens it in a **tab** of its own, in a row above the comparison bar; opening a folder that
+is already open shows its tab. Each tab keeps its own A and B, open file, folders,
+History and scroll; Wrap lines and the panels' sizes are the same in every tab. Switch
+with a click, the arrow keys on the tab row, Ctrl+Tab and Ctrl+Shift+Tab, ⌘1 to ⌘8 (Ctrl
+on Windows and Linux; ⌘9 is the last tab) or ⌘⇧] and ⌘⇧[; close with the tab's ×,
+Delete on the focused tab or ⌘W (Ctrl+W), which closes the window once no tab is left
+(⌘⇧W closes it at once). ⌘R (Ctrl+R) refreshes the tab shown, like **Refresh**. In the
+online demo the browser keeps ⌘W and ⌘R. The app reopens the tabs at the
+next start, with the one shown last. A tab not shown isn't watched: it refreshes when
+shown again. A
 defaults to the `main` branch (else `master`) and B to the worktree you opened, with its
 uncommitted and untracked files; both dropdowns also list the other worktrees and the
 local and remote branches. Pick a file in the **Files** tree on the left to see A and B
@@ -314,7 +324,9 @@ never `+0 −0`).
 
 ```
 src/                  React + TypeScript UI (Vite)
-  App.tsx             Comparison screen: open repo, A/B pickers, file list, refresh
+  App.tsx             The window (repo tabs, Open repository…) and one tab's comparison screen (RepoView): A/B pickers, file list, refresh
+  RepoTabRow.tsx      The row of repo tabs (tested as HTML)
+  repoTabs.ts         Repo tabs: opening, closing, the tab shown, the keys that switch, ⌘W and ⌘R (no React; tested)
   DemoIntro.tsx       The online demo's welcome screen (its story) and its note on phones
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
   AskWhy.tsx          "Ask why" on a diff: the button under the selected lines, where the card goes, the ask, the online demo's example dots
@@ -353,8 +365,9 @@ src-tauri/            Tauri 2 app (Rust)
   src/ask/agent.rs    Starts Claude Code with no tools, outside the repository (the only place that starts it)
   src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
-  src/settings.rs     The user's settings (settings.json): for now, the git they chose
-  src/repos.rs        Picked repositories behind opaque ids
+  src/settings.rs     The user's settings (settings.json): the git they chose, the open repo tabs
+  src/repos.rs        Open repositories (the repo tabs) behind opaque ids, saved for the next start
+  src/menu.rs         The app's menu: Tauri's default, with Close Window on ⌘⇧W (⌘W closes a repo tab)
   src/comparisons.rs  The latest comparisons behind opaque ids, for the previews
   src/watch.rs        Watches the compared worktrees and the git folder; which changes count, and when to tell
   src/lib.rs          Tauri commands, including the folder picker
@@ -511,9 +524,23 @@ Decisions:
   folder, where the repository's config is never read.
 - **The page names repositories by id, not path.** `pick_repo` keeps the folder the user
   picked in Rust (`repos.rs`) and returns an opaque id (`repo-1`, …) plus the path for
-  display. Every repository command takes that id and rejects ids it never issued, so a
-  compromised page can point git only at folders the user picked in this run, not at any
-  folder. From there ClueDiff follows the repository's own pointers (the `.git` file of a
+  display. Every repository command takes that id and rejects ids that aren't open, so a
+  compromised page can point git only at folders the user opened, not at any folder.
+  The open folders are the repo tabs (T170): Rust saves them in `settings.json` and
+  approves them again at the next start, so a folder stays approved while its tab is
+  open, across restarts. The page can only close a tab (`close_repo`, which withdraws
+  the folder) or say which one is shown (`show_repo`); only the folder picker adds one,
+  and the list is never kept in the page's own storage, where a compromised page could
+  add a path. Closing a tab also drops its kept comparisons (a preview reads files on
+  demand, so a kept comparison is a way in too), including one that finishes after the
+  close (it is never kept: the check is made under the comparisons' lock), and refuses
+  a watch still starting when the last tab closes. Each change to the saved tabs is
+  applied to `settings.json` as it is then, under a lock on `settings.json.lock` that a
+  second ClueDiff running at the same time takes too, so it can't save a tab back that
+  this one closed; when a close can't be saved, the folder is withdrawn all the same,
+  every later save takes it out again, and the page says it may open again at the next
+  start until a close is saved. A saved tab is a path, resolved again by each request:
+  see "Known limits". From there ClueDiff follows the repository's own pointers (the `.git` file of a
   linked worktree, `commondir`) to its git folder, and git sees only a private copy of it
   (previous point). Worktree sides still carry a path: it must be spelled exactly as
   `list_worktrees` returned it, and is matched as text before anything touches the disk,
@@ -908,15 +935,17 @@ Decisions:
 
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main
   window may call only what `capabilities/default.json` grants: the app's own commands,
-  no core permissions. No shell, filesystem or opener plugin. To add a command: register
-  it in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the
-  capability. Grant only commands the UI calls. Six commands aren't read-only git:
-  `ask_why` and `stop_ask` start and stop the user's Claude Code (see "Ask why"
-  below); `watch_sides` watches folders (see "Refreshing on its own") and reports
+  and one core permission, `core:window:allow-close` (⌘W with no repo tab open closes
+  the window; the app's menu leaves ⌘W to the page, see `src-tauri/src/menu.rs`). No
+  shell, filesystem or opener plugin. To add a command: register it in `lib.rs`, list it
+  in `build.rs`, and grant `allow-<command-name>` in the capability. Grant only commands
+  the UI calls. Nine commands aren't read-only git: `ask_why` and `stop_ask` start and
+  stop the user's Claude Code (see "Ask why" below); `watch_sides` watches folders (see "Refreshing on its own") and reports
   through a channel the page passes in, so the window needs no event permission;
   `pick_repo`
   opens the system folder picker (the `rfd` crate) and returns only an id and the
-  picked path; `choose_git` opens the same picker for a file, checks the git picked and
+  picked path; `open_repos` lists the repo tabs, and `close_repo` and `show_repo` change
+  them and save them in the settings file; `choose_git` opens the same picker for a file, checks the git picked and
   saves the choice, and `use_automatic_git` forgets it (see "Which git the app uses").
   It replaces
   `tauri-plugin-dialog`, which would add `tauri-plugin-fs` and a dialog API whose options
@@ -927,7 +956,11 @@ Decisions:
   worktree sides, checked as a comparison checks them, and the repository's shared git
   folder, for moved branches (the git folder alone while there are no sides yet, e.g. a
   repository with no commit). `watch_sides` starts one watch per call and replaces the
-  last (a slow call that finishes after a newer one is dropped). Decisions and why:
+  last (a slow call that finishes after a newer one is dropped). With repo tabs, only the
+  tab shown is watched: a tab not shown refreshes once when shown again, after its watch
+  is back (or has failed), so a change made while the watch starts isn't missed (its kept
+  comparison may also be gone by then, see `comparisons.rs`), and closing the last tab
+  stops the watch. Decisions and why:
   - **`notify` 8.2** (FSEvents on macOS, inotify on Linux, ReadDirectoryChangesW on
     Windows), not 9.0, released two weeks before (21 Nov 2026) and adding one more crate;
     our own debounce, not `notify-debouncer-full`. Checked on 7 Dec 2026: 219 M downloads,
@@ -968,7 +1001,7 @@ Decisions:
     again). Picking another file or other sides, switching All / Changed, or
     pressing Refresh, lets go too.
   - **A channel, not events**: `watch_sides` takes a Tauri `Channel`, so the window
-    still has no core permission (an event listener would need `core:event`).
+    needs no event permission (an event listener would need `core:event`).
   - **Polling as the fallback**: if the watch can't start (e.g. Linux's watch limit, a
     network drive, too many folders on Linux), or the system reports an error or dropped
     events later, the page refreshes every 10 s and says why under the toolbar.
@@ -1145,6 +1178,15 @@ The git core is a prototype:
   still starting (on Linux, counting the folders can take a few seconds in a large
   repository) shows at the next change or Refresh. On Windows a watch the system stops
   silently isn't noticed, nor a folder whose permissions alone change.
+- A repo tab is remembered by its folder's path, approved again at the next start and
+  resolved again by each request, as a folder picked in the same run already was: if
+  the folder is replaced by a link to another repository (which needs write access to
+  its parent folder), the tab shows that repository without a new pick. Checking the
+  folder's identity on each request was left out (Codex review of T170).
+- A tab not shown can still finish the requests it had started (the rest of a batch of
+  line counts, one comparison); it starts no new ones from its watch or poll. Ask why on
+  a diff whose comparison was dropped meanwhile (4 are kept for all tabs) says "press
+  Refresh", which works.
 - Line counts in the Files tab are shown for the first 300 changed files only (see "Line
   counts"); a file past that, a binary or a too large file shows none.
 - Content is compared without clean filters: Git LFS files compare as their real

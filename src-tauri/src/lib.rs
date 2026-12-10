@@ -1,6 +1,7 @@
 mod ask;
 mod comparisons;
 mod git;
+mod menu;
 mod process;
 #[cfg(unix)]
 mod program;
@@ -15,7 +16,7 @@ use git::{
     FolderListing, GitInfo, IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Selection,
     Side, Worktree,
 };
-use repos::{PickedRepo, RepoId, Repos};
+use repos::{OpenRepos, PickedRepo, RepoId, Repos};
 use serde::Serialize;
 use std::future::Future;
 use std::pin::Pin;
@@ -204,11 +205,11 @@ async fn changed_files(
     b: Side,
     show_ignored: Option<bool>,
 ) -> Result<ChangedFiles, String> {
-    let repo = repos.path(&repo)?;
+    let folder = repos.path(&repo)?;
     let ticket = comparisons.start();
     let options = compare_options(show_ignored);
     let mut comparison = request(Request::Comparison, move || {
-        git::compare_with(&repo, &a, &b, options)
+        git::compare_with(&folder, &a, &b, options)
     })
     .await?;
     let files = comparison.files().to_vec();
@@ -217,8 +218,16 @@ async fn changed_files(
     // Taken out before the comparison is kept for its previews.
     let ignored = comparison.take_ignored_files();
     let ignored_cut_short = comparison.ignored_cut_short();
-    let (id, dropped) = comparisons.add(ticket, comparison);
+    // Kept only if the tab is still open (see `Comparisons::add`).
+    let added = comparisons.add(ticket, repo, comparison, |repo| repos.path(repo).is_ok());
     // Dropping a comparison deletes its snapshot folder: off the async workers.
+    let (id, dropped) = match added {
+        Ok(added) => added,
+        Err(closed) => {
+            tauri::async_runtime::spawn_blocking(move || drop(closed));
+            return Err("unknown repository: open it again".to_owned());
+        }
+    };
     if let Some(dropped) = dropped {
         tauri::async_runtime::spawn_blocking(move || drop(dropped));
     }
@@ -352,8 +361,10 @@ async fn watch_sides(
     sides: Vec<Side>,
     on_change: Channel<Signal>,
 ) -> Result<(), String> {
-    let repo = repos.path(&repo)?;
+    // The ticket first: if the last tab closes after this, its `clear`
+    // refuses this watch; if before, the path below is already refused.
     let ticket = watching.start();
+    let repo = repos.path(&repo)?;
     // Checking the worktrees and, on Linux, adding a watch per folder touch
     // the disk: one request, with a listing's time limit.
     let started = request(Request::Listing, move || {
@@ -393,24 +404,72 @@ enum Pick {
 /// The page can't choose the dialog's options or starting folder. It gets
 /// back an id for the picked folder (the only way to name it in later calls)
 /// and its path, for display.
+///
+/// The folder opens as the tab shown (see `repos.rs`): a new one goes last,
+/// one already open keeps its tab.
 #[tauri::command]
-async fn pick_repo(
-    window: tauri::WebviewWindow,
-    repos: tauri::State<'_, Repos>,
-) -> Result<Option<PickedRepo>, String> {
+async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<PickedRepo>, String> {
     // One picker at a time: a second click before the first picker appears
     // would otherwise open another one, and the last answer would win.
     if PICKER_OPEN.swap(true, Ordering::SeqCst) {
         return Ok(None);
     }
     let _open = PickerOpen;
+    use tauri::Manager;
+    let app = window.app_handle().clone();
     let Some(picker) = start_picker(window, Pick::Repo).await? else {
         return Ok(None);
     };
     let Some(folder) = picker.await else {
         return Ok(None);
     };
-    repos.pick(folder.path()).map(Some)
+    let path = folder.path().to_owned();
+    // Saving the tabs writes the settings file: off the async workers.
+    blocking(move || app.state::<Repos>().pick(&path))
+        .await
+        .map(Some)
+}
+
+/// The open tabs, in order, and the one shown last: at first, those open
+/// when the app last quit (see `repos.rs`).
+#[tauri::command]
+async fn open_repos(repos: tauri::State<'_, Repos>) -> Result<OpenRepos, String> {
+    Ok(repos.open())
+}
+
+/// Closes the tab `repo`: its folder is no longer approved, its kept
+/// comparisons are dropped (no preview reads it any more), and the next
+/// start doesn't open it. An id that isn't open is ignored. With no tab
+/// left, the last tab's watch stops too (another tab shown starts its own,
+/// which replaces it). An error says only that the tabs couldn't be saved:
+/// the tab is closed all the same, but may open again at the next start.
+#[tauri::command]
+async fn close_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
+    use tauri::Manager;
+    // Off the async workers: saving the tabs writes the settings file, and
+    // dropping comparisons and a watch waits for the disk and the system.
+    blocking(move || {
+        let repos = app.state::<Repos>();
+        let saved = repos.close(&repo);
+        drop(app.state::<Comparisons<Comparison>>().drop_repo(&repo));
+        if repos.open().repos.is_empty() {
+            drop(app.state::<Watching>().clear());
+        }
+        saved
+    })
+    .await
+}
+
+/// Remembers `repo` as the tab shown, for the next start. An id that isn't
+/// open is ignored.
+#[tauri::command]
+async fn show_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
+    use tauri::Manager;
+    blocking(move || {
+        app.state::<Repos>().show(&repo);
+        Ok(())
+    })
+    .await
 }
 
 /// Set while a picker is open (from the click until it closes).
@@ -482,11 +541,17 @@ pub fn run() {
         .manage(Comparisons::<Comparison>::default())
         .manage(Asks::default())
         .manage(Watching::default())
+        // Tauri's default menu, but ⌘W is left to the page: it closes the
+        // repo tab shown (see `menu.rs`).
+        .menu(menu::build)
+        .on_menu_event(menu::on_event)
         .setup(|app| {
-            // The git the user chose, if any (see `git/which.rs`).
             use tauri::Manager;
+            // The git the user chose, if any (see `git/which.rs`), and the
+            // tabs open when the app last quit (see `repos.rs`).
             if let Ok(folder) = app.path().app_config_dir() {
                 git::load_settings(folder.join(settings::FILE_NAME));
+                app.state::<Repos>().load(folder.join(settings::FILE_NAME));
             }
             Ok(())
         })
@@ -507,6 +572,9 @@ pub fn run() {
             ask_why,
             stop_ask,
             pick_repo,
+            open_repos,
+            close_repo,
+            show_repo,
             watch_sides,
         ])
         .build(tauri::generate_context!())
@@ -562,7 +630,12 @@ mod tests {
                 "allow-ask-why",
                 "allow-stop-ask",
                 "allow-pick-repo",
+                "allow-open-repos",
+                "allow-close-repo",
+                "allow-show-repo",
                 "allow-watch-sides",
+                // ⌘W with no repo tab open closes the window (see `menu.rs`).
+                "core:window:allow-close",
             ])
         );
         assert_eq!(capability["windows"], serde_json::json!(["main"]));

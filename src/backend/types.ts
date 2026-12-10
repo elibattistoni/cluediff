@@ -8,18 +8,37 @@
  * Every method is read-only: ClueDiff never writes to a repository.
  * `pickRepo` only opens a folder picker; `askWhy` sends lines of a file to
  * the user's own Claude Code and returns its answer.
- * `repo` is the id `pickRepo` returned, never a path: the backend only reads
- * folders the user picked.
+ * `repo` is the id `pickRepo` or `openRepos` returned, never a path: the
+ * backend only reads folders the user opened (the app's tabs).
  * The types mirror the Rust ones in `src-tauri/src/git.rs` and `repos.rs`.
  */
 export interface Backend {
   readonly kind: BackendKind;
   /**
-   * Asks the user to pick a repository folder (any of its worktrees).
-   * `null` when they cancel. The desktop app shows the system's folder
-   * picker.
+   * Asks the user to pick a repository folder (any of its worktrees), and
+   * opens it as the tab shown: a new one goes last, one already open keeps
+   * its tab (and id). `null` when they cancel. The desktop app shows the
+   * system's folder picker.
    */
   pickRepo(): Promise<PickedRepo | null>;
+  /**
+   * The open tabs, in order, and the one shown last: at first, those open
+   * when the app last quit (the desktop app remembers them; the demo starts
+   * with none).
+   */
+  openRepos(): Promise<OpenRepos>;
+  /**
+   * Closes the tab `repo`: later calls with its id fail, and the next start
+   * doesn't open it. An id that isn't open is ignored.
+   */
+  closeRepo(repo: RepoId): Promise<void>;
+  /** Remembers `repo` as the tab shown, for the next start. */
+  showRepo(repo: RepoId): Promise<void>;
+  /**
+   * Closes the window (⌘W with no repo tab open). The demo can't: a page
+   * in a browser doesn't close the browser's tab.
+   */
+  closeWindow(): Promise<void>;
   /** The git the backend uses, or why none can be used. */
   gitInfo(): Promise<GitInfo>;
   /**
@@ -181,6 +200,14 @@ export interface PickedRepo {
   id: RepoId;
   /** The folder the user picked, for display only. */
   path: string;
+}
+
+/** The open tabs (`Backend.openRepos`). */
+export interface OpenRepos {
+  /** In the tabs' order. */
+  repos: PickedRepo[];
+  /** The tab shown last; `null` for none (then the first one shows). */
+  shown: RepoId | null;
 }
 
 export interface Branch {

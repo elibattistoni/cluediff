@@ -261,7 +261,7 @@ impl State {
 
     fn save(&self, git: Option<PathBuf>) -> Result<(), String> {
         match &self.settings {
-            Some(file) => settings::save(file, &Settings { git }),
+            Some(file) => settings::update(file, |saved| saved.git = git),
             None => Ok(()),
         }
     }
@@ -515,6 +515,7 @@ mod on_every_system {
     fn a_saved_choice_counts_only_where_choosing_is_allowed() {
         let saved = Settings {
             git: Some(PathBuf::from("/usr/bin/git")),
+            ..Settings::default()
         };
         assert_eq!(chosen_from(saved).is_some(), CAN_CHOOSE);
         assert_eq!(chosen_from(Settings::default()), None);

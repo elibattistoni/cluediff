@@ -12,6 +12,7 @@ import {
 import { createBackend } from "./backend";
 import { DEMO_ASK_EXAMPLES, DEMO_START_FILE } from "./backend/demo";
 import type {
+  Backend,
   ChangedFile,
   ChangedFiles,
   Commit,
@@ -19,6 +20,7 @@ import type {
   FolderId,
   LineCounts,
   PickedRepo,
+  RepoId,
   Side,
 } from "./backend";
 import {
@@ -94,6 +96,19 @@ import {
   iconTabId,
 } from "./ui";
 import { clampShare } from "./ui/splitterState";
+import {
+  NO_TABS,
+  type RepoTabs,
+  type WindowKey,
+  fromOpen,
+  onMac,
+  oneAtATime,
+  tabKey,
+  windowKey,
+  withClosed,
+  withPicked,
+} from "./repoTabs";
+import { RepoTabRow } from "./RepoTabRow";
 import { countsLabel, type CountsById, useLineCounts } from "./lineCounts";
 import { GitLine, gitLineStays } from "./GitLine";
 import { type AsyncState, useAsync } from "./useAsync";
@@ -111,17 +126,56 @@ import {
 } from "./autoRefresh";
 import "./App.css";
 
-function App() {
-  const backend = useMemo(() => createBackend(), []);
-  /** The picked repository: its id for backend calls, its path for display. */
-  const [picked, setPicked] = useState<PickedRepo | null>(null);
-  const repo = picked?.id ?? null;
-  const [pickError, setPickError] = useState<string | null>(null);
-  /** A folder picker is open: "Open repository…" waits for it. */
-  // The folder dialog is open: a second click does nothing. Not a disabled
-  // button: that would drop the keyboard focus to the page while the dialog
-  // is open, and it wouldn't come back when the dialog closes.
-  const picking = useRef(false);
+/** What a repo tab gets from the window (see `App`). */
+interface RepoViewProps {
+  backend: Backend;
+  /** The tab's repository: its id for backend calls, its path for display. */
+  picked: PickedRepo;
+  /**
+   * The tab is the one shown. A tab not shown stays in the page, hidden,
+   * so it keeps its comparison, file and scroll; it isn't watched (one
+   * watch at a time, see `Backend.watch`) and refreshes when shown again.
+   */
+  active: boolean;
+  /** The file to open first (the demo's welcome opens one). */
+  startFile?: string;
+  /** "Wrap lines", the same in every tab. */
+  wrap: boolean;
+  onWrap: (on: boolean) => void;
+  /** The left panel's width and the History split, the same in every tab. */
+  sidebarWidth: Pref<number>;
+  historyShare: Pref<number>;
+  /** The tab panel's id and its tab's, for screen readers. */
+  panelId: string;
+  tabId: string;
+  /** ⌘R pressed (see `windowKey`): the tab it names refreshes like on Refresh, once per ask. */
+  refreshAsked: { repo: RepoId } | null;
+}
+
+/** A remembered setting shared by the tabs: `null` for the default. */
+interface Pref<T> {
+  chosen: T | null;
+  setChosen: (value: T | null) => void;
+}
+
+/**
+ * One repo tab: the comparison bar (A and B), the left panel (Files,
+ * History) and the diff. Everything here belongs to the tab's repository.
+ */
+function RepoView({
+  backend,
+  picked,
+  active,
+  startFile,
+  wrap,
+  onWrap,
+  sidebarWidth,
+  historyShare,
+  panelId,
+  tabId,
+  refreshAsked,
+}: RepoViewProps) {
+  const repo = picked.id;
   /**
    * Bumped by "Refresh": every list and the open diff load again. What they
    * show stays on screen meanwhile (`useAsync`'s `reload`), so the tree keeps
@@ -145,12 +199,13 @@ function App() {
   /** The user's A/B choice; `null` means the default. */
   const [chosenA, setChosenA] = useState<string | null>(null);
   const [chosenB, setChosenB] = useState<string | null>(null);
-  const [chosenFile, setChosenFile] = useState<string | null>(null);
+  const [chosenFile, setChosenFile] = useState<string | null>(startFile ?? null);
   /** Folders of the Files tab the user closed, by path; every other one is open. */
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   /**
    * The Files tab shows ignored names (the "Ignored" toggle). Elisa's choice:
-   * off by default, and off again each time a repository is opened.
+   * off by default, and off again each time a repository is opened (each
+   * tab starts with it off).
    */
   const [showIgnored, setShowIgnored] = useState(false);
   /**
@@ -182,40 +237,6 @@ function App() {
    * dropdown is used or a repository opened.
    */
   const [back, setBack] = useState<BackTo | null>(null);
-  const [wrap, setWrap] = useState(loadWrap);
-  const toggleWrap = (on: boolean) => {
-    setWrap(on);
-    saveWrap(on);
-  };
-
-  const openRepo = async () => {
-    if (picking.current) return;
-    picking.current = true;
-    setPickError(null);
-    try {
-      const chosen = await backend.pickRepo();
-      if (chosen === null) return;
-      setPicked(chosen);
-      setChosenA(null);
-      setChosenB(null);
-      setChosenFile(null);
-      setClosed(new Set());
-      setShowIgnored(false);
-      setAllFiles(false);
-      setOpened(new Set());
-      // Listings of another repository never show, even for the same branch names.
-      setListed({ comparison: null, folders: new Map() });
-      setHistoryRev(null);
-      setCommitA(null);
-      setCommitB(null);
-      setPickedCommit(null);
-      setBack(null);
-    } catch (error) {
-      setPickError(errorMessage(error));
-    } finally {
-      picking.current = false;
-    }
-  };
 
   // Branches and worktrees of the repository: the A/B choices.
   const repoInfo = useAsync(
@@ -248,7 +269,7 @@ function App() {
   // The bases chosen by hand in History belong to the repository, whichever
   // of its worktrees is opened.
   const repoKey =
-    (repoInfo.status === "ok" ? repoInfo.data[0].find((w) => w.main)?.path : undefined) ?? picked?.path ?? "";
+    (repoInfo.status === "ok" ? repoInfo.data[0].find((w) => w.main)?.path : undefined) ?? picked.path;
   const defaults =
     repoInfo.status === "ok" ? defaultSides(...repoInfo.data) : { a: null, b: null };
   // A clicked commit (or its parent) heads its side's dropdown, in a "Commits" group.
@@ -347,9 +368,10 @@ function App() {
     );
   }, [backend, comparison, listings, listed, rows, sides]);
 
-  const sidebar = useSidebarWidth();
-  const split = useHistorySplit();
+  const sidebar = useSidebarWidth(sidebarWidth);
+  const split = useHistorySplit(historyShare);
   const viewIds = useId();
+  const filesHeading = useId();
 
   // A commit of the History tab: A = its first parent, B = the commit
   // (Elisa's choice). Picking a branch in a dropdown replaces its side.
@@ -524,14 +546,19 @@ function App() {
   useEffect(() => {
     if (!listsBusy) autoStep("done");
   }, [listsBusy, autoRefresh, autoStep]);
-  // Hidden (e.g. minimised), the window refreshes nothing; shown again,
-  // once if something changed meanwhile.
+  // Hidden (the window minimised, or another tab shown), the tab refreshes
+  // nothing; shown again, once if something changed meanwhile.
+  const windowShown = useWindowShown();
+  const onScreenNow = active && windowShown;
+  useEffect(() => autoStep(onScreenNow ? "shown" : "hidden"), [onScreenNow, autoStep]);
+  // A tab not shown isn't watched: anything may change meanwhile, so it
+  // refreshes once when shown again, after its watch is back (below): a
+  // change made while the watch starts is then in the comparison or in a
+  // signal, never in neither.
+  const wasHidden = useRef(false);
   useEffect(() => {
-    const onVisibility = () => autoStep(document.hidden ? "hidden" : "shown");
-    onVisibility();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [autoStep]);
+    if (!active) wasHidden.current = true;
+  }, [active]);
   // The worktree sides, as one key: only they add folders to watch (the
   // git folder, watched even without sides, covers branches), and a
   // refresh builds new side objects, which mustn't start another watch.
@@ -539,10 +566,13 @@ function App() {
     [...new Set([a, b].flatMap((side) => (side?.kind === "worktree" ? [side.path] : [])))].sort(),
   );
   useEffect(() => {
-    if (!repo) return;
+    if (!active) return;
     const watched = (JSON.parse(watchKey) as string[]).map((path): Side => ({ kind: "worktree", path }));
     let live = true;
     let stop: (() => void) | undefined;
+    // Still owed until this watch is ready: one replaced before (other
+    // sides chosen meanwhile) passes it on.
+    const catchUp = wasHidden.current;
     setWatchProblem(null);
     backend
       .watch(repo, watched, (signal) => {
@@ -553,24 +583,29 @@ function App() {
       })
       .then(
         (stopWatch) => {
-          if (live) stop = stopWatch;
-          else stopWatch();
+          if (!live) return stopWatch();
+          stop = stopWatch;
+          wasHidden.current = false;
+          if (catchUp) autoStep("signal");
         },
         (error: unknown) => {
-          if (live) setWatchProblem(errorMessage(error));
+          if (!live) return;
+          setWatchProblem(errorMessage(error));
+          wasHidden.current = false;
+          if (catchUp) autoStep("signal");
         },
       );
     return () => {
       live = false;
       stop?.();
     };
-  }, [backend, repo, watchKey, autoStep]);
-  // Without a (complete) watch: every 10 s.
+  }, [backend, repo, active, watchKey, autoStep]);
+  // Without a (complete) watch: every 10 s, while the tab is shown.
   useEffect(() => {
-    if (!repo || watchProblem === null) return;
+    if (!active || watchProblem === null) return;
     const timer = setInterval(() => autoStep("signal"), POLL_MS);
     return () => clearInterval(timer);
-  }, [repo, watchProblem, autoStep]);
+  }, [active, watchProblem, autoStep]);
   // "Reload" goes away once clicked: the focus goes to the file it shows.
   const viewer = useRef<HTMLElement>(null);
   const reloadHeld = () => {
@@ -583,57 +618,49 @@ function App() {
     setHeld(null);
     setRefresh((n) => n + 1);
   };
+  // ⌘R: each ask is a new object, so it refreshes once; one for another tab
+  // (or made before this tab was put in the page) does nothing here.
+  useEffect(() => {
+    if (refreshAsked?.repo !== repo) return;
+    setHeld(null);
+    setRefresh((n) => n + 1);
+  }, [refreshAsked, repo]);
 
   return (
-    <div className="app">
+    <div className="repo-view" id={panelId} role="tabpanel" aria-labelledby={tabId} hidden={!active}>
       <Toolbar>
-        <Button icon={<RepoIcon />} onClick={openRepo}>
-          Open repository…
+        <SidePicker
+          label="A"
+          options={optionsA}
+          value={optionA}
+          other={optionB}
+          loading={repoInfo.status === "loading"}
+          onChange={chooseA}
+        />
+        <span className="arrow">
+          <ArrowIcon />
+        </span>
+        <SidePicker
+          label="B"
+          options={optionsB}
+          value={optionB}
+          other={optionA}
+          loading={repoInfo.status === "loading"}
+          onChange={chooseB}
+        />
+        <ToolbarSpacer />
+        <Button icon={<WrapIcon />} pressed={wrap} onClick={() => onWrap(!wrap)}>
+          Wrap lines
         </Button>
-        {picked && (
-          <span className="repo-path" title={visibleText(picked.path)}>
-            {visibleText(splitPath(picked.path).name)}
-          </span>
-        )}
-        {repo && (
-          <>
-            <SidePicker
-              label="A"
-              options={optionsA}
-              value={optionA}
-              other={optionB}
-              loading={repoInfo.status === "loading"}
-              onChange={chooseA}
-            />
-            <span className="arrow">
-              <ArrowIcon />
-            </span>
-            <SidePicker
-              label="B"
-              options={optionsB}
-              value={optionB}
-              other={optionA}
-              loading={repoInfo.status === "loading"}
-              onChange={chooseB}
-            />
-            <ToolbarSpacer />
-            <Button icon={<WrapIcon />} pressed={wrap} onClick={() => toggleWrap(!wrap)}>
-              Wrap lines
-            </Button>
-            <IconButton
-              icon={<RefreshIcon />}
-              label="Refresh"
-              className={reloading ? "refreshing" : undefined}
-              onClick={refreshByHand}
-            />
-          </>
-        )}
-        {backend.kind === "demo" && <span className="demo-badge">demo data</span>}
+        <IconButton
+          icon={<RefreshIcon />}
+          label="Refresh"
+          className={reloading ? "refreshing" : undefined}
+          onClick={refreshByHand}
+        />
       </Toolbar>
-      {backend.kind === "demo" && <PhoneNote />}
 
-      {pickError && <p className="error">Couldn't open the folder picker: {pickError}</p>}
-      {repo && watchProblem !== null && (
+      {watchProblem !== null && (
         <p className="notice watch-problem" role="status">
           Not watching for changes: {watchProblem}. Refreshing every {POLL_MS / 1000} s.
         </p>
@@ -648,19 +675,6 @@ function App() {
         </div>
       )}
 
-      {!repo && backend.kind === "demo" ? (
-        <DemoWelcome onOpen={() => void openRepo().then(() => setChosenFile(DEMO_START_FILE))} />
-      ) : !repo ? (
-        <div className="empty">
-          <h1 className="empty-title">Compare two versions of a repository</h1>
-          <p>Open a git repository to see two of its versions side by side.</p>
-          <p className="muted">
-            By default, A is the <code>main</code> branch and B is the worktree you open, with
-            its uncommitted and untracked files.
-          </p>
-          <GitLine backend={backend} />
-        </div>
-      ) : (
         <div className="workspace">
           <IconTabs
             label="Views"
@@ -704,8 +718,8 @@ function App() {
                 </section>
               )}
               {view === "history" && split.splitter}
-              <section className="files-section" aria-labelledby="files-heading">
-                <h2 className="files-header" id="files-heading">
+              <section className="files-section" aria-labelledby={filesHeading}>
+                <h2 className="files-header" id={filesHeading}>
                   Files
                   {files.status === "ok" && (
                     <CountPill
@@ -815,7 +829,6 @@ function App() {
             </section>
           </div>
         </div>
-      )}
     </div>
   );
 }
@@ -1246,15 +1259,35 @@ function saveSidebarWidth(width: number | null) {
 }
 
 /**
+ * A setting remembered across restarts in the page's storage, the same in
+ * every tab: `null` for the default.
+ */
+function usePref<T>(load: () => T | null, save: (value: T | null) => void): Pref<T> {
+  const [chosen, setChosen] = useState<T | null>(load);
+  useEffect(() => save(chosen), [save, chosen]);
+  return { chosen, setChosen };
+}
+
+/** Whether the window is shown (not minimised or hidden). */
+function useWindowShown(): boolean {
+  const [shown, setShown] = useState(() => !document.hidden);
+  useEffect(() => {
+    const onVisibility = () => setShown(!document.hidden);
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+  return shown;
+}
+
+/**
  * The left panel's width (Elisa's choice: resizable, remembered across
- * restarts): dragged or moved with the keys on the splitter at its right
+ * restarts, the same in every tab): dragged or moved with the keys on the splitter at its right
  * edge, from 200 px to half the window. Enter or a double-click puts it back
  * to 272 px. `body` goes on the element holding the panel and the diff: the
  * splitter is placed over it.
  */
-function useSidebarWidth() {
-  /** The width set by hand, in px; `null` for the default. */
-  const [chosen, setChosen] = useState<number | null>(loadSidebarWidth);
+function useSidebarWidth({ chosen, setChosen }: Pref<number>) {
   const [bodyWidth, setBodyWidth] = useState(0);
   // A callback ref: the element comes and goes with the open repository.
   const [element, body] = useState<HTMLDivElement | null>(null);
@@ -1270,8 +1303,6 @@ function useSidebarWidth() {
     observer.observe(element);
     return () => observer.disconnect();
   }, [element]);
-
-  useEffect(() => saveSidebarWidth(chosen), [chosen]);
 
   const limits = { width: bodyWidth, minPane: MIN_SIDEBAR, maxShare: MAX_SIDEBAR_SHARE };
   const wanted = chosen ?? SIDEBAR_WIDTH;
@@ -1319,15 +1350,14 @@ function saveHistoryShare(share: number | null) {
 
 /**
  * The History view's split between the commits and the Files part (Elisa's
- * choice, after trying half and half: draggable, like the panel's width).
+ * choice, after trying half and half: draggable, like the panel's width;
+ * the same in every tab).
  * Dragged or moved with Up and Down on the line between them, each half at
  * least 120 px; Enter or a double-click puts it back to half each. A share
  * of the panel's height, remembered across restarts. `panel` goes on the
  * left panel: the splitter is placed over it.
  */
-function useHistorySplit() {
-  /** The share set by hand; `null` for the default. */
-  const [chosen, setChosen] = useState<number | null>(loadHistoryShare);
+function useHistorySplit({ chosen, setChosen }: Pref<number>) {
   const [panelHeight, setPanelHeight] = useState(0);
   // A callback ref: the panel comes and goes with the open repository.
   const [element, panel] = useState<HTMLElement | null>(null);
@@ -1343,8 +1373,6 @@ function useHistorySplit() {
     observer.observe(element);
     return () => observer.disconnect();
   }, [element]);
-
-  useEffect(() => saveHistoryShare(chosen), [chosen]);
 
   const limits = { width: panelHeight, minPane: MIN_HISTORY_HALF };
   const share = clampShare(chosen ?? HISTORY_SHARE, limits);
@@ -1364,6 +1392,208 @@ function useHistorySplit() {
       />
     ) : null;
   return { panel, id, height, splitter };
+}
+
+/**
+ * The window: a row of repo tabs (T170), one per open repository, and the
+ * tab shown (see `RepoView`). The backend keeps the open tabs, so the next
+ * start opens them again; without any, the start screen.
+ */
+function App() {
+  const backend = useMemo(() => createBackend(), []);
+  const mac = useMemo(() => onMac(navigator.platform), []);
+  const [state, setState] = useState<RepoTabs>(NO_TABS);
+  /** The tabs are known (asked from the backend once, at start). */
+  const [ready, setReady] = useState(false);
+  /** Tabs shown once: they stay in the page. A tab of the last run waits to be shown. */
+  const [mounted, setMounted] = useState<ReadonlySet<RepoId>>(() => new Set());
+  /** The file a new tab opens first (the demo's welcome opens one). */
+  const [startFile, setStartFile] = useState<{ repo: RepoId; file: string } | null>(null);
+  const [pickError, setPickError] = useState<string | null>(null);
+  // The folder dialog is open: a second click does nothing. Not a disabled
+  // button: that would drop the keyboard focus to the page while the dialog
+  // is open, and it wouldn't come back when the dialog closes.
+  const picking = useRef(false);
+  const [wrap, setWrap] = useState(loadWrap);
+  const onWrap = useCallback((on: boolean) => {
+    setWrap(on);
+    saveWrap(on);
+  }, []);
+  const sidebarWidth = usePref(loadSidebarWidth, saveSidebarWidth);
+  const historyShare = usePref(loadHistoryShare, saveHistoryShare);
+  const ids = useId();
+  const openId = useId();
+  const tabRow = useRef<HTMLDivElement>(null);
+  /** Why the open tabs couldn't be saved, after a close. */
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // Changes to the tabs reach the backend one at a time, in the order they
+  // were made: a close's "show the next tab" can't land after a later click.
+  const inOrder = useMemo(() => oneAtATime(), []);
+
+  useEffect(() => {
+    let live = true;
+    backend.openRepos().then(
+      (open) => live && setState(fromOpen(open)),
+      // Not remembered: the app starts with no tab.
+      () => {},
+    ).finally(() => live && setReady(true));
+    return () => {
+      live = false;
+    };
+  }, [backend]);
+  // A tab is put in the page the first time it is shown.
+  const shown = state.shown;
+  if (shown !== null && !mounted.has(shown)) setMounted(new Set([...mounted, shown]));
+
+  const openRepo = async (file?: string) => {
+    if (picking.current) return;
+    picking.current = true;
+    setPickError(null);
+    try {
+      const chosen = await backend.pickRepo();
+      if (chosen === null) return;
+      if (file !== undefined) setStartFile({ repo: chosen.id, file });
+      setState((before) => withPicked(before, chosen));
+      // The pick saved it as shown, maybe before a slow close's "show the
+      // next tab" still waiting in line: said again, after it.
+      inOrder(() => backend.showRepo(chosen.id)).catch(() => {});
+    } catch (error) {
+      setPickError(errorMessage(error));
+    } finally {
+      picking.current = false;
+    }
+  };
+  const showTab = useCallback(
+    (id: RepoId) => {
+      setState((before) => (before.tabs.some((tab) => tab.id === id) ? { ...before, shown: id } : before));
+      // Only for the next start: nothing to do if it fails.
+      inOrder(() => backend.showRepo(id)).catch(() => {});
+    },
+    [backend, inOrder],
+  );
+  /**
+   * Closes a tab. From the keyboard, the focus goes to the tab shown next,
+   * or to "Open repository…" after the last one.
+   */
+  const closeTab = (id: RepoId, fromKeyboard: boolean) => {
+    const closed = state.tabs.find((tab) => tab.id === id);
+    const after = withClosed(state, id);
+    setState(after);
+    setMounted((before) => new Set([...before].filter((m) => m !== id)));
+    // The backend withdraws the folder, then hears which tab is shown now.
+    // A close saved means every close before it is saved too (the backend
+    // tries those again): only then does the notice go.
+    inOrder(() => backend.closeRepo(id)).then(
+      () => setSaveError(null),
+      (error: unknown) => {
+        const name = closed ? visibleText(splitPath(closed.path).name) : "The tab";
+        setSaveError(`${name} is closed, but the open tabs couldn't be saved (${errorMessage(error)}): it may open again at the next start.`);
+      },
+    );
+    const next = after.shown;
+    if (next !== null) inOrder(() => backend.showRepo(next)).catch(() => {});
+    if (fromKeyboard) {
+      requestAnimationFrame(() => {
+        const tab = tabRow.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]');
+        (tab ?? document.getElementById(openId))?.focus();
+      });
+    }
+  };
+  // The tab keys work anywhere in the window (see `tabKey`); the focus goes
+  // to the tab, since what had it may be hidden with the tab before.
+  // ⌘W and ⌘R, in the desktop app only (see `windowKey`; the menu leaves
+  // ⌘W to the page, see `menu.rs`).
+  const [refreshAsked, setRefreshAsked] = useState<{ repo: RepoId } | null>(null);
+  const onWindowKey = (key: WindowKey) => {
+    if (key === "refresh") {
+      if (state.shown !== null) setRefreshAsked({ repo: state.shown });
+    } else if (state.shown !== null) {
+      closeTab(state.shown, true);
+    } else {
+      backend.closeWindow().catch(() => {});
+    }
+  };
+  const keysRef = useRef({ state, showTab, onWindowKey });
+  keysRef.current = { state, showTab, onWindowKey };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const { state, showTab, onWindowKey } = keysRef.current;
+      const asked = backend.kind === "tauri" ? windowKey(event, mac) : null;
+      if (asked !== null) {
+        event.preventDefault();
+        onWindowKey(asked);
+        return;
+      }
+      const current = state.tabs.findIndex((tab) => tab.id === state.shown);
+      const to = tabKey(event, mac, state.tabs.length, current);
+      if (to === null) return;
+      event.preventDefault();
+      showTab(state.tabs[to].id);
+      tabRow.current?.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mac, backend]);
+
+  const tabId = (id: RepoId) => `${ids}-tab-${id}`;
+  const panelId = (id: RepoId) => `${ids}-panel-${id}`;
+
+  return (
+    <div className="app">
+      <div className="repo-tabs-row">
+        <RepoTabRow
+          tabs={state.tabs}
+          shown={shown}
+          mac={mac}
+          tabId={tabId}
+          panelId={panelId}
+          onShow={showTab}
+          onClose={closeTab}
+          rowRef={tabRow}
+        />
+        <Button id={openId} icon={<RepoIcon />} onClick={() => void openRepo()}>
+          Open repository…
+        </Button>
+        {backend.kind === "demo" && <span className="demo-badge">demo data</span>}
+      </div>
+      {backend.kind === "demo" && <PhoneNote />}
+      {pickError && <p className="error">Couldn't open the folder picker: {pickError}</p>}
+      {saveError && <p className="error">{saveError}</p>}
+
+      {state.tabs.map(
+        (tab) =>
+          mounted.has(tab.id) && (
+            <RepoView
+              key={tab.id}
+              backend={backend}
+              picked={tab}
+              active={tab.id === shown}
+              startFile={startFile?.repo === tab.id ? startFile.file : undefined}
+              wrap={wrap}
+              onWrap={onWrap}
+              sidebarWidth={sidebarWidth}
+              historyShare={historyShare}
+              panelId={panelId(tab.id)}
+              tabId={tabId(tab.id)}
+              refreshAsked={refreshAsked}
+            />
+          ),
+      )}
+      {!ready ? null : state.tabs.length > 0 ? null : backend.kind === "demo" ? (
+        <DemoWelcome onOpen={() => void openRepo(DEMO_START_FILE)} />
+      ) : (
+        <div className="empty">
+          <h1 className="empty-title">Compare two versions of a repository</h1>
+          <p>Open a git repository to see two of its versions side by side.</p>
+          <p className="muted">
+            By default, A is the <code>main</code> branch and B is the worktree you open, with
+            its uncommitted and untracked files. Each repository opens in its own tab.
+          </p>
+          <GitLine backend={backend} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default App;
