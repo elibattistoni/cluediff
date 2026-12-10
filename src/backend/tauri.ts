@@ -11,6 +11,7 @@ import type {
   FolderListing,
   LineCounts,
   MergedBranch,
+  OpenRepos,
   PickedRepo,
   GitInfo,
   WatchSignal,
@@ -25,6 +26,9 @@ export function createTauriBackend(): Backend {
   return {
     kind: "tauri",
     pickRepo: () => invoke<PickedRepo | null>("pick_repo"),
+    openRepos: () => invoke<OpenRepos>("open_repos"),
+    closeRepo: (repo) => invoke<void>("close_repo", { repo }),
+    showRepo: (repo) => invoke<void>("show_repo", { repo }),
     gitInfo: () => invoke<GitInfo>("git_info"),
     chooseGit: () => invoke<GitInfo | null>("choose_git"),
     useAutomaticGit: () => invoke<GitInfo>("use_automatic_git"),

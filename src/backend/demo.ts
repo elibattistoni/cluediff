@@ -772,7 +772,12 @@ export function createDemoBackend(): Backend {
   let asking: { ticket: number; stop: () => void } | null = null;
   return {
     kind: "demo",
+    // One fake repository, so one tab (Elisa's choice, T170): picking it
+    // again shows its tab. The demo starts with none, at its welcome.
     pickRepo: async (): Promise<PickedRepo> => ({ id: AGENT_REPO_ID, path: AGENT_WORKTREE }),
+    openRepos: async () => ({ repos: [], shown: null }),
+    closeRepo: async () => {},
+    showRepo: async () => {},
     gitInfo: async () => DEMO_GIT,
     // The demo has no git of its own to change.
     chooseGit: async () => DEMO_GIT,

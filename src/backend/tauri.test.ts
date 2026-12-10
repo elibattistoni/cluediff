@@ -94,3 +94,15 @@ describe("tauri backend: watch", () => {
     );
   });
 });
+
+describe("tauri backend: repo tabs", () => {
+  beforeEach(() => invoke.mockReset());
+
+  it("asks for the open tabs, and names a tab by its id only", async () => {
+    const backend = createTauriBackend();
+    await backend.openRepos();
+    await backend.showRepo(repo);
+    await backend.closeRepo(repo);
+    expect(invoke.mock.calls).toEqual([["open_repos"], ["show_repo", { repo }], ["close_repo", { repo }]]);
+  });
+});

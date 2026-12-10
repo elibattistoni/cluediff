@@ -4,12 +4,112 @@
   height: 100%;
 }
 
-.repo-path {
-  font-weight: 600;
+/*
+ * The repo tabs (T170): a row above the comparison bar, one tab per open
+ * repository, then "Open repository…". The tab shown has the accent
+ * underline, as the app's other tabs; its close button shows always, the
+ * others' on hover. Many tabs scroll sideways rather than wrap.
+ */
+.repo-tabs-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 40px;
+  padding: 0 var(--space-16) 0 var(--space-8);
+  box-sizing: border-box;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.repo-tabs {
+  display: flex;
+  align-self: stretch;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.repo-tab {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
   max-width: 28ch;
+  border-bottom: 2px solid transparent;
+}
+
+.repo-tab.shown {
+  border-bottom-color: var(--accent);
+}
+
+.repo-tab-name {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0 var(--space-4) 0 var(--space-12);
+  font: var(--text-body);
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.repo-tab-name:hover,
+.repo-tab.shown .repo-tab-name {
+  color: var(--text);
+}
+
+.repo-tab.shown .repo-tab-name {
+  font-weight: 600;
+}
+
+.repo-tab-name:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--radius-small);
+}
+
+.repo-tab-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.repo-tab-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: var(--space-6);
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+  visibility: hidden;
+}
+
+.repo-tab.shown .repo-tab-close,
+.repo-tab:hover .repo-tab-close {
+  visibility: visible;
+}
+
+.repo-tab-close:hover {
+  color: var(--text);
+  background: var(--selected);
+}
+
+/* One tab's comparison bar, panels and diff; a tab not shown stays in the page, hidden. */
+.repo-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.repo-view[hidden] {
+  display: none;
 }
 
 .arrow {
