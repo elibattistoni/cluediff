@@ -528,8 +528,14 @@ Decisions:
   open, across restarts. The page can only close a tab (`close_repo`, which withdraws
   the folder) or say which one is shown (`show_repo`); only the folder picker adds one,
   and the list is never kept in the page's own storage, where a compromised page could
-  add a path. A closed tab's comparisons stay readable by their id until newer ones
-  replace them (the latest 4 are kept): what they hold was read while the tab was open. From there ClueDiff follows the repository's own pointers (the `.git` file of a
+  add a path. Closing a tab also drops its kept comparisons (a preview reads files on
+  demand, so a kept comparison is a way in too), including one that finishes after the
+  close, and refuses a watch still starting when the last tab closes. Each change to
+  the saved tabs is applied to `settings.json` as it is then, so a second ClueDiff
+  running at the same time can't save a tab back that this one closed; when a close
+  can't be saved, the folder is withdrawn all the same and the page says it may open
+  again at the next start. A saved tab is a path, resolved again by each request:
+  see "Known limits". From there ClueDiff follows the repository's own pointers (the `.git` file of a
   linked worktree, `commondir`) to its git folder, and git sees only a private copy of it
   (previous point). Worktree sides still carry a path: it must be spelled exactly as
   `list_worktrees` returned it, and is matched as text before anything touches the disk,
@@ -945,9 +951,10 @@ Decisions:
   folder, for moved branches (the git folder alone while there are no sides yet, e.g. a
   repository with no commit). `watch_sides` starts one watch per call and replaces the
   last (a slow call that finishes after a newer one is dropped). With repo tabs, only the
-  tab shown is watched: a tab not shown counts as changed and refreshes once when shown
-  again (its kept comparison may also be gone by then, see `comparisons.rs`), and closing
-  the last tab stops the watch. Decisions and why:
+  tab shown is watched: a tab not shown refreshes once when shown again, after its watch
+  is back (or has failed), so a change made while the watch starts isn't missed (its kept
+  comparison may also be gone by then, see `comparisons.rs`), and closing the last tab
+  stops the watch. Decisions and why:
   - **`notify` 8.2** (FSEvents on macOS, inotify on Linux, ReadDirectoryChangesW on
     Windows), not 9.0, released two weeks before (21 Nov 2026) and adding one more crate;
     our own debounce, not `notify-debouncer-full`. Checked on 7 Dec 2026: 219 M downloads,
@@ -1165,6 +1172,15 @@ The git core is a prototype:
   still starting (on Linux, counting the folders can take a few seconds in a large
   repository) shows at the next change or Refresh. On Windows a watch the system stops
   silently isn't noticed, nor a folder whose permissions alone change.
+- A repo tab is remembered by its folder's path, approved again at the next start and
+  resolved again by each request, as a folder picked in the same run already was: if
+  the folder is replaced by a link to another repository (which needs write access to
+  its parent folder), the tab shows that repository without a new pick. Checking the
+  folder's identity on each request was left out (Codex review of T170).
+- A tab not shown can still finish the requests it had started (the rest of a batch of
+  line counts, one comparison); it starts no new ones from its watch or poll. Ask why on
+  a diff whose comparison was dropped meanwhile (4 are kept for all tabs) says "press
+  Refresh", which works.
 - Line counts in the Files tab are shown for the first 300 changed files only (see "Line
   counts"); a file past that, a binary or a too large file shows none.
 - Content is compared without clean filters: Git LFS files compare as their real
