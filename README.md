@@ -152,13 +152,17 @@ your shell sets up in `~/.zshrc`: so it uses `/usr/bin/git` (from the Xcode Comm
 Tools) when that is new enough, else a Homebrew git. Started from Terminal it uses the
 git your shell uses. **Change git…** picks another one: on the start screen, and under
 "Couldn't read the repository" (the repository is then read again). It must pass the same
-checks; in the file picker, ⌘⇧G opens a folder such as `/opt/homebrew/bin`. When a place
-ClueDiff searches leads to the file picked (the picker may hand back Homebrew's versioned
-`Cellar/git/<version>/bin/git` for `/opt/homebrew/bin/git`), that place is saved, so the
-choice survives `brew upgrade`. **Use automatic** goes back. The choice is saved in
-`settings.json` in `~/Library/Application Support/dev.cluediff.desktop`, written through
-a new file with a random name and then renamed. The start screen checks git again each time
-it shows it, so its version is the one installed now. On Windows the app still runs the
+checks; in the file picker, ⌘⇧G opens a folder such as `/opt/homebrew/bin`. The picker
+may hand back the file a link leads to, such as Homebrew's versioned
+`/opt/homebrew/Cellar/git/<version>/bin/git` for `/opt/homebrew/bin/git`: when a place
+ClueDiff searches, `<prefix>/bin/git`, leads to that file from inside the same `<prefix>`,
+that place is saved instead, so the choice survives `brew upgrade`; a link picked is kept
+as it is. **Use automatic** goes back. The choice is saved in `settings.json` in
+`~/Library/Application Support/dev.cluediff.desktop` (a folder ClueDiff creates is
+private to the user), written through a new file with a random name and then renamed. The
+start screen checks git again each time it shows it, so its version is the one installed
+now. One search for git takes at most 10 s, each `git --version` at most 3 s of it, so a
+git that hangs leaves time for the next one. On Windows the app still runs the
 `git` its `PATH` names: there is no **Change git…**, and a saved choice is ignored.
 
 ### Tested build (R0.1)
