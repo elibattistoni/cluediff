@@ -12,7 +12,7 @@ around them) and, when B is a commit, its commit message, to the user's own Clau
 1.0 and works with Claude Code only (see "Ask why" under "Architecture").
 
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
-build (see "Build the macOS app").
+build (see "Build the macOS app"). Linux is next; Windows is paused (see "Platforms").
 
 Licence: [FSL-1.1-ALv2](LICENSE.md), source-available (see "Licence").
 
@@ -193,7 +193,7 @@ git 2.54.0, from commit `62030f7` plus this build's changes:
 | `npm audit` | npm advisory scan. |
 
 CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the
-Rust tests (not the advisory scans) on macOS, Linux and Windows with each runner's own
+Rust tests (not the advisory scans) on macOS and Linux with each runner's own
 git, plus once on Ubuntu 24.04 with git 2.45.4, the latest patch of 2.45, the oldest
 series ClueDiff supports, built from kernel.org's source (checked by sha256, then cached). When
 `MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs` changes, change that run's version and
@@ -1114,6 +1114,21 @@ The git graph of the History tab (R0.5, T210) is drawn by a lane layout of our o
 library (`src/graph/`): why, the measurements and the choices made (commit order, lane
 limit, colours) are in [docs/git-graph.md](docs/git-graph.md); its look is in
 docs/design.md. The prototype and its benchmarks are in `prototypes/git-graph/`.
+
+## Platforms
+
+- **macOS:** the first release (R1.0).
+- **Linux:** next (R1.1). It shares the Unix code paths, and their security checks, with
+  macOS.
+- **Windows: paused** (10 Dec 2026). Every security check in the git core needs its own
+  Windows version, and the remaining Windows work (temp folder owner check, ClueDiff's own
+  folder picker, installer, signing, checks by hand on a Windows machine) is waiting for
+  demand. A Windows build stops with a compile error (`src-tauri/src/lib.rs`), so no build
+  ships without that work. The Windows code already written (`cfg(windows)`, mainly in
+  `git/disk.rs` and `process.rs`) stays but is no longer built or tested in CI; the
+  Windows notes in this README describe it as it was when CI last tested it. To bring
+  Windows back: remove the compile error, add `windows-latest` to the CI matrix, fix what
+  fails, then finish the open Windows tasks.
 
 ## Known limits
 
