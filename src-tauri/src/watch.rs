@@ -448,9 +448,13 @@ impl Watching {
         (true, std::mem::replace(&mut current.watch, watch))
     }
 
-    /// Stops watching (no repo tab is left, or the app is quitting).
+    /// Stops watching (no repo tab is left, or the app is quitting). A
+    /// `watch_sides` call still starting is refused when it ends (`keep`),
+    /// so it can't start watching again after this.
     pub fn clear(&self) -> Option<Watch> {
-        self.lock().watch.take()
+        let mut current = self.lock();
+        current.kept = current.started;
+        current.watch.take()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Current> {
@@ -644,6 +648,18 @@ mod tests {
         assert!(!kept(&watching, first));
         let third = watching.start();
         assert!(kept(&watching, third));
+    }
+
+    /// The last tab closed while a watch was starting: it isn't kept, and
+    /// one started after is.
+    #[test]
+    fn a_watch_starting_when_cleared_is_refused() {
+        let watching = Watching::default();
+        let starting = watching.start();
+        assert!(watching.clear().is_none());
+        assert!(!kept(&watching, starting));
+        let next = watching.start();
+        assert!(kept(&watching, next));
     }
 
     /// Runs the debounce thread on its own state, counting what it tells.

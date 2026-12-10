@@ -65,17 +65,15 @@ impl Inner {
         id
     }
 
-    /// Saves the tabs and the tab shown in the settings file.
-    fn save(&self) -> Result<(), String> {
-        let Some(file) = &self.settings else {
-            return Ok(());
-        };
-        let repos = self.open.iter().map(|(_, path)| path.clone()).collect();
-        let shown = self.shown.as_ref().and_then(|id| self.path(id));
-        settings::update(file, |saved| {
-            saved.repos = repos;
-            saved.shown_repo = shown;
-        })
+    /// Applies one change to the tabs saved in the settings file, as the
+    /// file is now: another ClueDiff running at the same time may have
+    /// saved its own changes, which a whole list written from this one's
+    /// memory would undo (e.g. bring back a tab it closed).
+    fn save(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        match &self.settings {
+            Some(file) => settings::update(file, change),
+            None => Ok(()),
+        }
     }
 
     fn path(&self, id: &RepoId) -> Option<PathBuf> {
@@ -138,7 +136,7 @@ impl Repos {
     /// the path, and git's other paths are sent to it as text too.
     ///
     /// A failed save doesn't stop the tab from opening: it is just not
-    /// remembered, and the next save writes the whole list again.
+    /// remembered.
     pub fn pick(&self, path: &Path) -> Result<PickedRepo, String> {
         let display = path
             .to_str()
@@ -147,35 +145,55 @@ impl Repos {
         let mut inner = self.lock();
         let id = inner.add(path.to_path_buf());
         inner.shown = Some(id.clone());
-        let _ = inner.save();
+        let picked = path.to_path_buf();
+        let _ = inner.save(|saved| {
+            if !saved.repos.contains(&picked) {
+                saved.repos.push(picked.clone());
+            }
+            saved.shown_repo = Some(picked);
+        });
         Ok(PickedRepo { id, path: display })
     }
 
     /// Closes the tab `id`: its folder is no longer approved, and later
-    /// calls with `id` fail. An id that isn't open is ignored. Saved as
-    /// `pick` is.
-    pub fn close(&self, id: &RepoId) {
+    /// calls with `id` fail, even if the save fails. An id that isn't open
+    /// is ignored. The error says the save failed: the tab would then open
+    /// again at the next start, approved, so the page tells the user.
+    pub fn close(&self, id: &RepoId) -> Result<(), String> {
         let mut inner = self.lock();
-        let before = inner.open.len();
+        let Some(closed) = inner.path(id) else {
+            return Ok(());
+        };
         inner.open.retain(|(open, _)| open != id);
-        if inner.open.len() == before {
-            return;
-        }
         if inner.shown.as_ref() == Some(id) {
             inner.shown = None;
         }
-        let _ = inner.save();
+        inner.save(|saved| {
+            saved.repos.retain(|path| *path != closed);
+            if saved.shown_repo.as_ref() == Some(&closed) {
+                saved.shown_repo = None;
+            }
+        })
     }
 
     /// Remembers `id` as the tab shown, for the next start. An id that
-    /// isn't open is ignored. Saved as `pick` is.
+    /// isn't open is ignored, as is a failed save (the next start then shows
+    /// another tab).
     pub fn show(&self, id: &RepoId) {
         let mut inner = self.lock();
-        if inner.shown.as_ref() == Some(id) || inner.path(id).is_none() {
+        let Some(shown) = inner.path(id) else {
+            return;
+        };
+        if inner.shown.as_ref() == Some(id) {
             return;
         }
         inner.shown = Some(id.clone());
-        let _ = inner.save();
+        let _ = inner.save(|saved| {
+            // Not a tab another ClueDiff closed meanwhile.
+            if saved.repos.contains(&shown) {
+                saved.shown_repo = Some(shown);
+            }
+        });
     }
 
     /// A panic while the lock was held can't leave the list half-written
@@ -259,7 +277,7 @@ mod tests {
         let repos = Repos::default();
         let a = repos.pick(Path::new("/work/a")).unwrap().id;
         let b = repos.pick(Path::new("/work/b")).unwrap().id;
-        repos.close(&a);
+        repos.close(&a).unwrap();
         assert!(repos.path(&a).unwrap_err().contains("unknown repository"));
         assert_eq!(repos.path(&b).unwrap(), PathBuf::from("/work/b"));
         // Opened again, it is a new tab with a new id, at the end.
@@ -268,7 +286,7 @@ mod tests {
         let order: Vec<RepoId> = repos.open().repos.into_iter().map(|r| r.id).collect();
         assert_eq!(order, [b, again]);
         // Closing an id that isn't open changes nothing.
-        repos.close(&RepoId("repo-99".to_owned()));
+        repos.close(&RepoId("repo-99".to_owned())).unwrap();
         assert_eq!(repos.open().repos.len(), 2);
     }
 
@@ -287,7 +305,7 @@ mod tests {
         // An id that isn't open is never the shown one.
         repos.show(&RepoId("repo-99".to_owned()));
         assert_eq!(repos.open().shown, Some(b.clone()));
-        repos.close(&b);
+        repos.close(&b).unwrap();
         assert_eq!(repos.open().shown, None);
     }
 
@@ -304,7 +322,7 @@ mod tests {
         let b = first.pick(Path::new("/work/b")).unwrap().id;
         first.pick(Path::new("/work/c")).unwrap();
         first.show(&a);
-        first.close(&b);
+        first.close(&b).unwrap();
 
         let saved = settings::load(&file);
         assert_eq!(
@@ -325,6 +343,49 @@ mod tests {
             next.path(&open.repos[1].id).unwrap(),
             PathBuf::from("/work/c")
         );
+    }
+
+    /// Two ClueDiffs running at once: each change applies to the file as it
+    /// is, so a tab one closed never comes back through the other's save.
+    #[test]
+    fn a_tab_closed_by_one_app_is_not_saved_back_by_another() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-repos").unwrap();
+        let file = dir.path().join(settings::FILE_NAME);
+        let first = Repos::default();
+        first.load(file.clone());
+        first.pick(Path::new("/work/a")).unwrap();
+        let b = first.pick(Path::new("/work/b")).unwrap().id;
+
+        let second = Repos::default();
+        second.load(file.clone());
+        let in_second = second.open().repos;
+        first.close(&b).unwrap();
+        // The second still shows both: it shows a tab, then opens another.
+        second.show(&in_second[0].id);
+        second.show(&in_second[1].id);
+        second.pick(Path::new("/work/c")).unwrap();
+
+        let saved = settings::load(&file);
+        assert_eq!(
+            saved.repos,
+            [PathBuf::from("/work/a"), PathBuf::from("/work/c")]
+        );
+        assert_eq!(saved.shown_repo, Some(PathBuf::from("/work/c")));
+    }
+
+    #[test]
+    fn a_close_that_cant_be_saved_says_so_and_still_withdraws_the_folder() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-repos").unwrap();
+        // The settings folder is a file: nothing can be saved there.
+        let blocked = dir.path().join("config");
+        std::fs::write(&blocked, "not a folder").unwrap();
+        let repos = Repos::default();
+        repos.load(blocked.join(settings::FILE_NAME));
+        let a = repos.pick(Path::new("/work/a")).unwrap().id;
+        let err = repos.close(&a).unwrap_err();
+        assert!(err.contains("couldn't save"), "{err}");
+        assert!(repos.path(&a).is_err());
+        assert_eq!(repos.open().repos, []);
     }
 
     #[test]

@@ -204,11 +204,11 @@ async fn changed_files(
     b: Side,
     show_ignored: Option<bool>,
 ) -> Result<ChangedFiles, String> {
-    let repo = repos.path(&repo)?;
+    let folder = repos.path(&repo)?;
     let ticket = comparisons.start();
     let options = compare_options(show_ignored);
     let mut comparison = request(Request::Comparison, move || {
-        git::compare_with(&repo, &a, &b, options)
+        git::compare_with(&folder, &a, &b, options)
     })
     .await?;
     let files = comparison.files().to_vec();
@@ -217,10 +217,18 @@ async fn changed_files(
     // Taken out before the comparison is kept for its previews.
     let ignored = comparison.take_ignored_files();
     let ignored_cut_short = comparison.ignored_cut_short();
-    let (id, dropped) = comparisons.add(ticket, comparison);
+    let (id, dropped) = comparisons.add(ticket, repo.clone(), comparison);
     // Dropping a comparison deletes its snapshot folder: off the async workers.
     if let Some(dropped) = dropped {
         tauri::async_runtime::spawn_blocking(move || drop(dropped));
+    }
+    // The tab closed while this compared: `close_repo` dropped the tab's
+    // comparisons before this one was kept, so drop it now. (Kept after the
+    // tab closed means checked after too: one of the two always drops it.)
+    if repos.path(&repo).is_err() {
+        let closed = comparisons.drop_repo(&repo);
+        tauri::async_runtime::spawn_blocking(move || drop(closed));
+        return Err("unknown repository: open it again".to_owned());
     }
     // Newer comparisons already took every place: the page has moved on.
     let id = id.ok_or("this comparison is out of date; press Refresh")?;
@@ -426,22 +434,25 @@ async fn open_repos(repos: tauri::State<'_, Repos>) -> Result<OpenRepos, String>
     Ok(repos.open())
 }
 
-/// Closes the tab `repo`: its folder is no longer approved, and the next
+/// Closes the tab `repo`: its folder is no longer approved, its kept
+/// comparisons are dropped (no preview reads it any more), and the next
 /// start doesn't open it. An id that isn't open is ignored. With no tab
 /// left, the last tab's watch stops too (another tab shown starts its own,
-/// which replaces it).
+/// which replaces it). An error says only that the tabs couldn't be saved:
+/// the tab is closed all the same, but may open again at the next start.
 #[tauri::command]
 async fn close_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
     use tauri::Manager;
     // Off the async workers: saving the tabs writes the settings file, and
-    // stopping a watch waits for the system.
+    // dropping comparisons and a watch waits for the disk and the system.
     blocking(move || {
         let repos = app.state::<Repos>();
-        repos.close(&repo);
+        let saved = repos.close(&repo);
+        drop(app.state::<Comparisons<Comparison>>().drop_repo(&repo));
         if repos.open().repos.is_empty() {
             drop(app.state::<Watching>().clear());
         }
-        Ok(())
+        saved
     })
     .await
 }
