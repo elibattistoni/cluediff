@@ -128,6 +128,15 @@
   gap: var(--space-8);
 }
 
+/* Under "Couldn't read the repository": in line with the error above. */
+.repo-error .git-line {
+  margin: 0 12px;
+}
+
+.repo-error .git-actions {
+  justify-content: flex-start;
+}
+
 /* The online demo's note on phone-sized screens (DemoIntro.tsx, a modal
    <dialog> it opens only there): over the whole app, which has no phone
    layout. Closed, the browser hides it. */

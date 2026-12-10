@@ -634,7 +634,11 @@ function App() {
         </p>
       )}
       {repoInfo.status === "error" && (
-        <p className="error">Couldn't read the repository: {repoInfo.error}</p>
+        <div className="repo-error">
+          <p className="error">Couldn't read the repository: {repoInfo.error}</p>
+          {/* The git in use may be the cause: it can be changed here, and the repository is read again. */}
+          <GitLine backend={backend} onChanged={refreshByHand} />
+        </div>
       )}
 
       {!repo && backend.kind === "demo" ? (
