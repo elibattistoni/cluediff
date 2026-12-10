@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window: only the app's own commands that the UI uses: the read-only git ones, the folder picker, the choice of git (a file picker), and ask why (which starts the user's Claude Code with no tools). Add individual core permissions when the UI needs them.",
+  "description": "Capability for the main window: only the app's own commands that the UI uses: the read-only git ones, the folder picker and the open tabs, the choice of git (a file picker), and ask why (which starts the user's Claude Code with no tools). Add individual core permissions when the UI needs them.",
   "windows": [
     "main"
   ],
@@ -22,6 +22,9 @@
     "allow-ask-why",
     "allow-stop-ask",
     "allow-pick-repo",
+    "allow-open-repos",
+    "allow-close-repo",
+    "allow-show-repo",
     "allow-watch-sides"
   ]
 }

@@ -16,6 +16,11 @@ pub(crate) struct Settings {
     /// The git the user chose, as picked (e.g. `/opt/homebrew/bin/git`,
     /// a link that follows upgrades); `None`: ClueDiff looks for one.
     pub(crate) git: Option<PathBuf>,
+    /// The repositories open as tabs, in the tabs' order, as picked (see
+    /// `repos.rs`).
+    pub(crate) repos: Vec<PathBuf>,
+    /// The tab shown last: one of `repos`.
+    pub(crate) shown_repo: Option<PathBuf>,
 }
 
 /// The settings in `file`, or the defaults when it is missing or can't be
@@ -25,6 +30,20 @@ pub(crate) fn load(file: &Path) -> Settings {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
+}
+
+/// Reads the settings in `file`, applies `change` and saves them, one
+/// update at a time: the choice of git and the open tabs are saved by
+/// different parts of the app, and neither may undo the other's.
+pub(crate) fn update(file: &Path, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    static UPDATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // Nothing is held in the lock: a panic can't leave it half-changed.
+    let _one_at_a_time = UPDATING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut settings = load(file);
+    change(&mut settings);
+    save(file, &settings)
 }
 
 /// Writes `settings` to `file`, creating its folder if needed (only the user
@@ -109,6 +128,7 @@ mod tests {
 
         let chosen = Settings {
             git: Some(PathBuf::from("/opt/homebrew/bin/git")),
+            ..Settings::default()
         };
         save(&file, &chosen).unwrap();
         assert_eq!(load(&file), chosen);
@@ -120,6 +140,29 @@ mod tests {
         // A setting this version doesn't know is ignored.
         fs::write(&file, r#"{"git": "/usr/bin/git", "later": 1}"#).unwrap();
         assert_eq!(load(&file).git, Some(PathBuf::from("/usr/bin/git")));
+    }
+
+    #[test]
+    fn an_update_keeps_the_other_settings() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-settings").unwrap();
+        let file = dir.path().join(FILE_NAME);
+        update(&file, |s| s.git = Some(PathBuf::from("/usr/bin/git"))).unwrap();
+        update(&file, |s| {
+            s.repos = vec![PathBuf::from("/work/a"), PathBuf::from("/work/b")];
+            s.shown_repo = Some(PathBuf::from("/work/b"));
+        })
+        .unwrap();
+        update(&file, |s| s.git = None).unwrap();
+        let saved = load(&file);
+        assert_eq!(saved.git, None);
+        assert_eq!(
+            saved.repos,
+            [PathBuf::from("/work/a"), PathBuf::from("/work/b")]
+        );
+        assert_eq!(saved.shown_repo, Some(PathBuf::from("/work/b")));
+        // Saved as the app's other names are: camelCase.
+        let json = fs::read_to_string(&file).unwrap();
+        assert!(json.contains("\"shownRepo\""), "{json}");
     }
 
     #[cfg(unix)]
@@ -134,6 +177,7 @@ mod tests {
 
         let chosen = Settings {
             git: Some(PathBuf::from("/usr/bin/git")),
+            ..Settings::default()
         };
         save(&file, &chosen).unwrap();
         assert_eq!(load(&file), chosen);

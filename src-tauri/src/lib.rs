@@ -15,7 +15,7 @@ use git::{
     FolderListing, GitInfo, IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Selection,
     Side, Worktree,
 };
-use repos::{PickedRepo, RepoId, Repos};
+use repos::{OpenRepos, PickedRepo, RepoId, Repos};
 use serde::Serialize;
 use std::future::Future;
 use std::pin::Pin;
@@ -393,24 +393,69 @@ enum Pick {
 /// The page can't choose the dialog's options or starting folder. It gets
 /// back an id for the picked folder (the only way to name it in later calls)
 /// and its path, for display.
+///
+/// The folder opens as the tab shown (see `repos.rs`): a new one goes last,
+/// one already open keeps its tab.
 #[tauri::command]
-async fn pick_repo(
-    window: tauri::WebviewWindow,
-    repos: tauri::State<'_, Repos>,
-) -> Result<Option<PickedRepo>, String> {
+async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<PickedRepo>, String> {
     // One picker at a time: a second click before the first picker appears
     // would otherwise open another one, and the last answer would win.
     if PICKER_OPEN.swap(true, Ordering::SeqCst) {
         return Ok(None);
     }
     let _open = PickerOpen;
+    use tauri::Manager;
+    let app = window.app_handle().clone();
     let Some(picker) = start_picker(window, Pick::Repo).await? else {
         return Ok(None);
     };
     let Some(folder) = picker.await else {
         return Ok(None);
     };
-    repos.pick(folder.path()).map(Some)
+    let path = folder.path().to_owned();
+    // Saving the tabs writes the settings file: off the async workers.
+    blocking(move || app.state::<Repos>().pick(&path))
+        .await
+        .map(Some)
+}
+
+/// The open tabs, in order, and the one shown last: at first, those open
+/// when the app last quit (see `repos.rs`).
+#[tauri::command]
+async fn open_repos(repos: tauri::State<'_, Repos>) -> Result<OpenRepos, String> {
+    Ok(repos.open())
+}
+
+/// Closes the tab `repo`: its folder is no longer approved, and the next
+/// start doesn't open it. An id that isn't open is ignored. With no tab
+/// left, the last tab's watch stops too (another tab shown starts its own,
+/// which replaces it).
+#[tauri::command]
+async fn close_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
+    use tauri::Manager;
+    // Off the async workers: saving the tabs writes the settings file, and
+    // stopping a watch waits for the system.
+    blocking(move || {
+        let repos = app.state::<Repos>();
+        repos.close(&repo);
+        if repos.open().repos.is_empty() {
+            drop(app.state::<Watching>().clear());
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Remembers `repo` as the tab shown, for the next start. An id that isn't
+/// open is ignored.
+#[tauri::command]
+async fn show_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
+    use tauri::Manager;
+    blocking(move || {
+        app.state::<Repos>().show(&repo);
+        Ok(())
+    })
+    .await
 }
 
 /// Set while a picker is open (from the click until it closes).
@@ -483,10 +528,12 @@ pub fn run() {
         .manage(Asks::default())
         .manage(Watching::default())
         .setup(|app| {
-            // The git the user chose, if any (see `git/which.rs`).
             use tauri::Manager;
+            // The git the user chose, if any (see `git/which.rs`), and the
+            // tabs open when the app last quit (see `repos.rs`).
             if let Ok(folder) = app.path().app_config_dir() {
                 git::load_settings(folder.join(settings::FILE_NAME));
+                app.state::<Repos>().load(folder.join(settings::FILE_NAME));
             }
             Ok(())
         })
@@ -507,6 +554,9 @@ pub fn run() {
             ask_why,
             stop_ask,
             pick_repo,
+            open_repos,
+            close_repo,
+            show_repo,
             watch_sides,
         ])
         .build(tauri::generate_context!())
@@ -562,6 +612,9 @@ mod tests {
                 "allow-ask-why",
                 "allow-stop-ask",
                 "allow-pick-repo",
+                "allow-open-repos",
+                "allow-close-repo",
+                "allow-show-repo",
                 "allow-watch-sides",
             ])
         );

@@ -20,6 +20,9 @@ fn main() {
             "ask_why",
             "stop_ask",
             "pick_repo",
+            "open_repos",
+            "close_repo",
+            "show_repo",
             "watch_sides",
         ]),
     ))

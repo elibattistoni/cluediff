@@ -410,7 +410,7 @@ fn git_path_counts(path: &Path) -> bool {
     }
 }
 
-/// The page's current watch (at most one: one window, one repository).
+/// The page's current watch (at most one: one window, the repo tab shown).
 #[derive(Default)]
 pub struct Watching(Mutex<Current>);
 
@@ -448,7 +448,7 @@ impl Watching {
         (true, std::mem::replace(&mut current.watch, watch))
     }
 
-    /// Stops watching (the app is quitting).
+    /// Stops watching (no repo tab is left, or the app is quitting).
     pub fn clear(&self) -> Option<Watch> {
         self.lock().watch.take()
     }
