@@ -13,6 +13,7 @@ import {
   linesLabel,
   nextPick,
   nextTicket,
+  scrollToShow,
   selectedLines,
   setAskedLines,
 } from "./ask";
@@ -173,7 +174,8 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   const [host, setHost] = useState<HTMLElement | null>(null);
   /** Counts the times the editors' layout changed (Wrap lines, the divider, the window). */
   const [layout, setLayout] = useState(0);
-  const [place, setPlace] = useState<Place | null>(null);
+  /** Where the button or the card goes, and what it was measured for (see `placedFor`). */
+  const [place, setPlace] = useState<(Place & { for: string }) | null>(null);
   /** The examples found in the file shown, and where their dots go. */
   const [found, setFound] = useState<Found[]>([]);
   const [dotPlaces, setDotPlaces] = useState<({ top: number; left: number } | null)[]>([]);
@@ -297,15 +299,19 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   // Where the button or the card goes: measured before the paint, and again
   // when the layout changes or the card opens (with the scroll position then).
   const shown = asked ?? (selecting ? null : pick);
+  const isCard = card !== null;
+  /** The button or the card, and the lines it is about. */
+  const placedFor = shown ? `${shown.side}:${shown.firstLine}:${shown.lastLine}:${isCard}` : null;
   useLayoutEffect(() => {
-    setPlace(shown && host ? placeUnder(merge, scroller, shown) : null);
-  }, [merge, scroller, host, layout, shown?.side, shown?.firstLine, shown?.lastLine, card !== null]);
+    setPlace(
+      shown && host && placedFor ? { ...placeUnder(merge, scroller, shown), for: placedFor } : null,
+    );
+  }, [merge, scroller, host, layout, placedFor]);
 
   // The height of the button or the card, measured before the paint and
   // again when it changes (the answer arrives): near the end of the file, it
   // goes above the lines (see `cardTop`).
   const [height, setHeight] = useState(0);
-  const isCard = card !== null;
   const isPlaced = place !== null;
   useLayoutEffect(() => {
     const element = host?.querySelector<HTMLElement>(":scope > .ask-card, :scope > .ask-button");
@@ -319,6 +325,45 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     observer.observe(element);
     return () => observer.disconnect();
   }, [host, isCard, isPlaced]);
+
+  // Scrolls the button or the card into view when it would end below the
+  // visible part of the diff (CD-369): once for each new selection's button,
+  // and once each time a card opens (also an example's card over another
+  // card, or the same dot clicked again: `focus` counts the clicks). WebKit
+  // doesn't scroll the card into view when its field takes the focus.
+  // Nothing else scrolls again: not layout changes, not the answer arriving,
+  // and not a click that only hides the button for a moment (a click in the
+  // other side keeps the same selection, see `nextPick`). The user may have
+  // scrolled away on purpose.
+  const scrolledButton = useRef<AskLines | null>(null);
+  const scrolledCard = useRef<{ lines: AskLines; focus?: number } | null>(null);
+  const cardLines = card?.lines;
+  const cardFocus = card?.focus;
+  useLayoutEffect(() => {
+    if (!cardLines) scrolledCard.current = null;
+    // Wait for the place measured for what is shown now.
+    if (!shown || !place || place.for !== placedFor) return;
+    const done = cardLines
+      ? scrolledCard.current?.lines === cardLines && scrolledCard.current.focus === cardFocus
+      : scrolledButton.current === shown;
+    if (done) return;
+    const element = host?.querySelector<HTMLElement>(":scope > .ask-card, :scope > .ask-button");
+    // Wait for the height measured for this element: it decides where it goes.
+    if (!element || element.offsetHeight !== height) return;
+    if (cardLines) scrolledCard.current = { lines: cardLines, focus: cardFocus };
+    else scrolledButton.current = shown;
+    const top = cardTop(place.top, place.over, height, place.end, place.visibleTop);
+    // The button appears by itself: only when it is about one line below the
+    // view at most, right under lines at its bottom edge. The card opens on
+    // a click (its button may be above the lines, in view): always.
+    const reach = cardLines
+      ? Number.POSITIVE_INFINITY
+      : (shown.side === "a" ? merge.a : merge.b).defaultLineHeight + GAP;
+    // At the very end of the diff, the scroll can stop up to `GAP` short: the
+    // button itself ends the scrolling area there, and is still all in view.
+    const by = scrollToShow(top, height + GAP, scroller.scrollTop, scroller.clientHeight, reach);
+    if (by > 0) scroller.scrollTop += by;
+  }, [merge, host, scroller, shown, cardLines, cardFocus, place, placedFor, height]);
 
   const stop = useCallback(() => {
     if (running.current !== null) askerNow.current.stop(running.current);
