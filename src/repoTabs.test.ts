@@ -6,6 +6,7 @@ import {
   type TabKeyEvent,
   fromOpen,
   onMac,
+  oneAtATime,
   tabKey,
   tabShortcutLabel,
   withClosed,
@@ -132,5 +133,31 @@ describe("tab labels", () => {
     expect(tabShortcutLabel(0, true)).toBe("⌘1");
     expect(tabShortcutLabel(7, false)).toBe("Ctrl+8");
     expect(tabShortcutLabel(8, true)).toBeNull();
+  });
+});
+
+describe("oneAtATime", () => {
+  it("runs each call after the one before, even a slow or failed one", async () => {
+    const inOrder = oneAtATime();
+    const log: string[] = [];
+    let finishClose!: () => void;
+    const close = inOrder(
+      () =>
+        new Promise<void>((_, reject) => {
+          log.push("close starts");
+          finishClose = () => {
+            log.push("close ends");
+            reject(new Error("couldn't save"));
+          };
+        }),
+    );
+    const showNext = inOrder(async () => void log.push("show next"));
+    const clicked = inOrder(async () => void log.push("show clicked"));
+    await Promise.resolve();
+    expect(log).toEqual(["close starts"]);
+    finishClose();
+    await expect(close).rejects.toThrow("couldn't save");
+    await Promise.all([showNext, clicked]);
+    expect(log).toEqual(["close starts", "close ends", "show next", "show clicked"]);
   });
 });

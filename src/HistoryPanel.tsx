@@ -107,7 +107,9 @@ export function HistoryPanel({
   const chosenBase = kept !== undefined && revs.some((r) => r.key === kept && isBranchRev(r)) ? kept : undefined;
   const chooseBase = (key: string) => {
     if (!revKey) return;
-    const next = withBase(bases, repoKey, revKey, key === AUTO_BASE ? null : key);
+    // From what is saved now, not this panel's copy: another repo tab's
+    // History may have saved its own choice since this one loaded.
+    const next = withBase(loadBases(), repoKey, revKey, key === AUTO_BASE ? null : key);
     setBases(next);
     saveBases(next);
   };

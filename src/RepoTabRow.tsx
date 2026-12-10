@@ -9,7 +9,8 @@ import { nextIndex, tabStopIndex } from "./ui/keyboard";
  * The repo tabs: one per open repository, named after its folder (the full
  * path in the tooltip), with a close button. A WAI-ARIA tab list with one
  * Tab stop: Left/Right (wrapping), Home and End move and show a tab at
- * once; Delete or Backspace closes the focused one. The close buttons are
+ * once; Delete or Backspace closes the focused one (the caller moves the
+ * focus). The close buttons are
  * for the pointer only (no Tab stop), so the list holds only tabs.
  */
 export function RepoTabRow({
@@ -28,7 +29,8 @@ export function RepoTabRow({
   tabId: (id: RepoId) => string;
   panelId: (id: RepoId) => string;
   onShow: (id: RepoId) => void;
-  onClose: (id: RepoId) => void;
+  /** Closes a tab; `fromKeyboard` when Delete or Backspace did (the caller then moves the focus). */
+  onClose: (id: RepoId, fromKeyboard: boolean) => void;
   rowRef: RefObject<HTMLDivElement | null>;
 }) {
   if (tabs.length === 0) return null;
@@ -40,12 +42,7 @@ export function RepoTabRow({
     if (focused < 0) return;
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
-      onClose(tabs[focused].id);
-      // The focus goes to the tab shown next, or the button after the row.
-      requestAnimationFrame(() => {
-        const left = buttons();
-        (left[Math.min(focused, left.length - 1)] ?? rowRef.current?.nextElementSibling)?.focus?.();
-      });
+      onClose(tabs[focused].id, true);
       return;
     }
     const to = nextIndex(event.key, focused, tabs.length, "horizontal", true);
@@ -81,7 +78,7 @@ export function RepoTabRow({
               tabIndex={-1}
               aria-label={`Close ${name}`}
               title={`Close ${name}`}
-              onClick={() => onClose(tab.id)}
+              onClick={() => onClose(tab.id, false)}
             >
               <CloseIcon size={12} />
             </button>

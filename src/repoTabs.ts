@@ -90,3 +90,17 @@ export function tabShortcutLabel(index: number, mac: boolean): string | null {
   if (index < 0 || index > 7) return null;
   return mac ? `⌘${index + 1}` : `Ctrl+${index + 1}`;
 }
+
+/**
+ * Runs the calls it is given one at a time, in the order given, whatever
+ * each one's result: changes to the open tabs reach the backend in the
+ * order the user made them (a slow close, then a click on another tab).
+ */
+export function oneAtATime(): <T>(call: () => Promise<T>) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (call) => {
+    const done = last.then(call, call);
+    last = done.catch(() => {});
+    return done;
+  };
+}

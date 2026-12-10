@@ -31,6 +31,7 @@ import {
   ignoredOnlyIn,
   ignoredTooltip,
   sideOptions,
+  splitPath,
   visibleText,
 } from "./compare";
 import type { Asker } from "./AskWhy";
@@ -95,7 +96,7 @@ import {
   iconTabId,
 } from "./ui";
 import { clampShare } from "./ui/splitterState";
-import { NO_TABS, type RepoTabs, fromOpen, onMac, tabKey, withClosed, withPicked } from "./repoTabs";
+import { NO_TABS, type RepoTabs, fromOpen, onMac, oneAtATime, tabKey, withClosed, withPicked } from "./repoTabs";
 import { RepoTabRow } from "./RepoTabRow";
 import { countsLabel, type CountsById, useLineCounts } from "./lineCounts";
 import { GitLine, gitLineStays } from "./GitLine";
@@ -537,10 +538,13 @@ function RepoView({
   const onScreenNow = active && windowShown;
   useEffect(() => autoStep(onScreenNow ? "shown" : "hidden"), [onScreenNow, autoStep]);
   // A tab not shown isn't watched: anything may change meanwhile, so it
-  // refreshes once when shown again (after "hidden" above, this only waits).
+  // refreshes once when shown again, after its watch is back (below): a
+  // change made while the watch starts is then in the comparison or in a
+  // signal, never in neither.
+  const wasHidden = useRef(false);
   useEffect(() => {
-    if (!active) autoStep("signal");
-  }, [active, autoStep]);
+    if (!active) wasHidden.current = true;
+  }, [active]);
   // The worktree sides, as one key: only they add folders to watch (the
   // git folder, watched even without sides, covers branches), and a
   // refresh builds new side objects, which mustn't start another watch.
@@ -552,6 +556,8 @@ function RepoView({
     const watched = (JSON.parse(watchKey) as string[]).map((path): Side => ({ kind: "worktree", path }));
     let live = true;
     let stop: (() => void) | undefined;
+    const catchUp = wasHidden.current;
+    wasHidden.current = false;
     setWatchProblem(null);
     backend
       .watch(repo, watched, (signal) => {
@@ -562,11 +568,14 @@ function RepoView({
       })
       .then(
         (stopWatch) => {
-          if (live) stop = stopWatch;
-          else stopWatch();
+          if (!live) return stopWatch();
+          stop = stopWatch;
+          if (catchUp) autoStep("signal");
         },
         (error: unknown) => {
-          if (live) setWatchProblem(errorMessage(error));
+          if (!live) return;
+          setWatchProblem(errorMessage(error));
+          if (catchUp) autoStep("signal");
         },
       );
     return () => {
@@ -1389,7 +1398,13 @@ function App() {
   const sidebarWidth = usePref(loadSidebarWidth, saveSidebarWidth);
   const historyShare = usePref(loadHistoryShare, saveHistoryShare);
   const ids = useId();
+  const openId = useId();
   const tabRow = useRef<HTMLDivElement>(null);
+  /** Why the open tabs couldn't be saved, after a close. */
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // Changes to the tabs reach the backend one at a time, in the order they
+  // were made: a close's "show the next tab" can't land after a later click.
+  const inOrder = useMemo(() => oneAtATime(), []);
 
   useEffect(() => {
     let live = true;
@@ -1425,19 +1440,33 @@ function App() {
     (id: RepoId) => {
       setState((before) => (before.tabs.some((tab) => tab.id === id) ? { ...before, shown: id } : before));
       // Only for the next start: nothing to do if it fails.
-      backend.showRepo(id).catch(() => {});
+      inOrder(() => backend.showRepo(id)).catch(() => {});
     },
-    [backend],
+    [backend, inOrder],
   );
-  const closeTab = (id: RepoId) => {
+  /**
+   * Closes a tab. From the keyboard, the focus goes to the tab shown next,
+   * or to "Open repository…" after the last one.
+   */
+  const closeTab = (id: RepoId, fromKeyboard: boolean) => {
+    const closed = state.tabs.find((tab) => tab.id === id);
     const after = withClosed(state, id);
     setState(after);
     setMounted((before) => new Set([...before].filter((m) => m !== id)));
+    setSaveError(null);
     // The backend withdraws the folder, then hears which tab is shown now.
-    backend
-      .closeRepo(id)
-      .then(() => (after.shown !== null ? backend.showRepo(after.shown) : undefined))
-      .catch(() => {});
+    inOrder(() => backend.closeRepo(id)).catch((error: unknown) => {
+      const name = closed ? visibleText(splitPath(closed.path).name) : "The tab";
+      setSaveError(`${name} is closed, but the open tabs couldn't be saved (${errorMessage(error)}): it may open again at the next start.`);
+    });
+    const next = after.shown;
+    if (next !== null) inOrder(() => backend.showRepo(next)).catch(() => {});
+    if (fromKeyboard) {
+      requestAnimationFrame(() => {
+        const tab = tabRow.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]');
+        (tab ?? document.getElementById(openId))?.focus();
+      });
+    }
   };
   // The tab keys work anywhere in the window (see `tabKey`); the focus goes
   // to the tab, since what had it may be hidden with the tab before.
@@ -1473,13 +1502,14 @@ function App() {
           onClose={closeTab}
           rowRef={tabRow}
         />
-        <Button icon={<RepoIcon />} onClick={() => void openRepo()}>
+        <Button id={openId} icon={<RepoIcon />} onClick={() => void openRepo()}>
           Open repository…
         </Button>
         {backend.kind === "demo" && <span className="demo-badge">demo data</span>}
       </div>
       {backend.kind === "demo" && <PhoneNote />}
       {pickError && <p className="error">Couldn't open the folder picker: {pickError}</p>}
+      {saveError && <p className="error">{saveError}</p>}
 
       {state.tabs.map(
         (tab) =>
