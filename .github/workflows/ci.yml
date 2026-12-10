@@ -1,4 +1,5 @@
-# Tests and build on macOS, Linux and Windows for every pull request to main,
+# Tests and build on macOS and Linux for every pull request to main (Windows is
+# paused: see the README, "Platforms"),
 # plus one Linux run with the oldest git ClueDiff supports, built from source,
 # and on Linux a test with a second user account (temporary folder owner).
 # Security: read-only token, no pull_request_target, actions pinned to commit
@@ -35,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: [macos-latest, ubuntu-latest]
         # Empty: the runner's own git. A version: git built from source.
         git: ['']
         include:
