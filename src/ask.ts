@@ -161,6 +161,26 @@ export function cardTop(
   return over - height;
 }
 
+/**
+ * How far to scroll the scrolling area down so that what is placed at `top`,
+ * `height` px tall, ends in view (CD-369): 0 when it already does. Under the
+ * last line of a selection that ends at the bottom edge of the view, the
+ * button would otherwise wait out of sight. `visibleTop` and `visibleHeight`
+ * are the scrolling area's scroll position and height. Never so far that its
+ * top leaves the view, and never when its top is already above the view: the
+ * user has scrolled away from it.
+ */
+export function scrollToShow(
+  top: number,
+  height: number,
+  visibleTop: number,
+  visibleHeight: number,
+): number {
+  const below = top + height - (visibleTop + visibleHeight);
+  if (below <= 0) return 0;
+  return Math.max(0, Math.min(below, top - visibleTop));
+}
+
 /** What `cardTakesFocus` needs of an element. */
 interface Holder {
   contains(other: never): boolean;

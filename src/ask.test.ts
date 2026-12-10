@@ -11,6 +11,7 @@ import {
   MAX_QUESTION_CHARS,
   nextPick,
   nextTicket,
+  scrollToShow,
   selectedLines,
   sentNote,
   setAskedLines,
@@ -96,6 +97,28 @@ describe("where the card goes", () => {
     expect(cardTop(1000, 230, 26, 1000, 600)).toBe(1000);
     // Starting just in view, it goes above.
     expect(cardTop(1000, 640, 26, 1000, 600)).toBe(614);
+  });
+});
+
+describe("scrolling to show the button or the card", () => {
+  // In view from 600 to 1000.
+  it("doesn't scroll when it ends in view", () => {
+    expect(scrollToShow(900, 26, 600, 400)).toBe(0);
+    expect(scrollToShow(974, 26, 600, 400)).toBe(0);
+  });
+
+  it("scrolls by just what is missing when it ends below the view", () => {
+    // Under a last line at the view's bottom edge (CD-369).
+    expect(scrollToShow(1004, 26, 600, 400)).toBe(30);
+    expect(scrollToShow(980, 26, 600, 400)).toBe(6);
+  });
+
+  it("keeps its top in view when it is taller than the view", () => {
+    expect(scrollToShow(900, 700, 600, 400)).toBe(300);
+  });
+
+  it("doesn't scroll when its top is above the view", () => {
+    expect(scrollToShow(500, 600, 600, 400)).toBe(0);
   });
 });
 
