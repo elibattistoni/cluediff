@@ -55,6 +55,10 @@ pub const CANT_CHOOSE: &str = "Choosing git isn't available on Windows yet.";
 /// waiting for git) longer than that.
 const SEARCH_TIME: Duration = Duration::from_secs(10);
 
+/// How long one `git --version` may take within [`SEARCH_TIME`]: a git that
+/// hangs leaves time to try the places after it.
+const PROBE_TIME: Duration = Duration::from_secs(3);
+
 /// What [`look`] finds; on Windows, the `PATH`'s `git`, unchecked.
 #[cfg(not(unix))]
 #[allow(dead_code)]
@@ -128,9 +132,10 @@ fn state() -> MutexGuard<'static, State> {
 /// The real path of the git to start, or why none can be used.
 pub(crate) fn program() -> Result<PathBuf, String> {
     let mut state = state();
-    let probe = probe_until(Instant::now() + SEARCH_TIME);
+    let until = Instant::now() + SEARCH_TIME;
+    let probe = probe_until(until);
     state
-        .current(&candidates_from_env(), &probe)
+        .current(&candidates_from_env(), &probe, until)
         .map(|checked| checked.program)
 }
 
@@ -140,8 +145,9 @@ pub(crate) fn program() -> Result<PathBuf, String> {
 /// Command Line Tools, keeps its path).
 pub fn info() -> GitInfo {
     let mut state = state();
-    let probe = probe_until(Instant::now() + SEARCH_TIME);
-    let found = state.fresh(&candidates_from_env(), &probe);
+    let until = Instant::now() + SEARCH_TIME;
+    let probe = probe_until(until);
+    let found = state.fresh(&candidates_from_env(), &probe, until);
     state.info(found)
 }
 
@@ -177,8 +183,9 @@ pub fn use_automatic() -> Result<GitInfo, String> {
     state.save(None)?;
     state.chosen = None;
     state.checked = None;
-    let probe = probe_until(Instant::now() + SEARCH_TIME);
-    let found = state.current(&candidates_from_env(), &probe);
+    let until = Instant::now() + SEARCH_TIME;
+    let probe = probe_until(until);
+    let found = state.current(&candidates_from_env(), &probe, until);
     Ok(state.info(found))
 }
 
@@ -192,10 +199,12 @@ pub fn folder() -> Option<PathBuf> {
 impl State {
     /// The git to use: the remembered one if its place still leads to the
     /// same program, else the chosen one or the first usable candidate.
+    /// A search for git ends at `until`.
     fn current(
         &mut self,
         candidates: &[PathBuf],
         probe: &dyn Fn(&Path) -> Result<String, String>,
+        until: Instant,
     ) -> Result<Checked, String> {
         if let Some(checked) = &self.checked {
             if look(&checked.place) == Found::Program(checked.program.clone()) {
@@ -205,7 +214,7 @@ impl State {
         }
         let found = match &self.chosen {
             Some(chosen) => check_chosen(chosen, probe)?,
-            None => search(candidates, probe)?,
+            None => search(candidates, probe, until)?,
         };
         self.checked = Some(found.clone());
         Ok(found)
@@ -216,9 +225,10 @@ impl State {
         &mut self,
         candidates: &[PathBuf],
         probe: &dyn Fn(&Path) -> Result<String, String>,
+        until: Instant,
     ) -> Result<Checked, String> {
         self.checked = None;
-        self.current(candidates, probe)
+        self.current(candidates, probe, until)
     }
 
     fn info(&self, found: Result<Checked, String>) -> GitInfo {
@@ -262,12 +272,14 @@ fn shown(place: &Path) -> String {
     }
 }
 
-/// What `program --version` says, asked before `until`.
-fn probe(program: &Path, until: Instant) -> Result<String, String> {
+/// What `program --version` says, within `each` and before `until`. On the
+/// thread of a request, never past the request's own deadline either (see
+/// `Git::run`).
+fn probe(program: &Path, until: Instant, each: Duration) -> Result<String, String> {
     let out = Git::new(".")
         .program(program)
         .arg("--version")
-        .timeout(SEARCH_TIME)
+        .timeout(each)
         .deadline(until)
         .run()?;
     Ok(String::from_utf8_lossy(&out).trim().to_string())
@@ -275,7 +287,7 @@ fn probe(program: &Path, until: Instant) -> Result<String, String> {
 
 /// [`probe`] for one search, which ends at `until`.
 fn probe_until(until: Instant) -> impl Fn(&Path) -> Result<String, String> {
-    move |program| probe(program, until)
+    move |program| probe(program, until, PROBE_TIME)
 }
 
 /// `Ok` when `version` (what `git --version` said) is new enough.
@@ -318,14 +330,25 @@ fn candidates_from_env() -> Vec<PathBuf> {
 }
 
 /// The first usable git of `candidates`, or an error that says what was
-/// found and why each one can't be used.
+/// found and why each one can't be used. Places left at `until` aren't
+/// looked at (a folder on a disk that stopped answering could hold the
+/// search, and every git call waiting for it, much longer).
 fn search(
     candidates: &[PathBuf],
     probe: &dyn Fn(&Path) -> Result<String, String>,
+    until: Instant,
 ) -> Result<Checked, String> {
     let mut passed_over = Vec::new();
     let mut tried: Vec<PathBuf> = Vec::new();
     for place in candidates {
+        if Instant::now() >= until {
+            passed_over.push(format!(
+                "{} and the places after it: not checked, the search took over {} s",
+                place.display(),
+                SEARCH_TIME.as_secs()
+            ));
+            break;
+        }
         let program = match look(place) {
             Found::Program(program) => program,
             Found::Nothing => continue,
@@ -482,7 +505,12 @@ mod tests {
 
     /// The real probe, with a whole search's time.
     fn probe_now(program: &Path) -> Result<String, String> {
-        probe(program, Instant::now() + SEARCH_TIME)
+        probe(program, later(), PROBE_TIME)
+    }
+
+    /// When a search that starts now ends.
+    fn later() -> Instant {
+        Instant::now() + SEARCH_TIME
     }
 
     fn real(path: &Path) -> PathBuf {
@@ -514,14 +542,14 @@ mod tests {
         let newer = fake_git(&dir, "newer", "git version 2.60.0");
         let missing = dir.path().join("missing/git");
         let places = [missing, old.clone(), new.clone(), newer];
-        let found = search(&places, &probe_now).unwrap();
+        let found = search(&places, &probe_now, later()).unwrap();
         assert_eq!(found.place, new);
         assert_eq!(found.program, real(&new));
         assert_eq!(found.version, "git version 2.54.0");
 
         // Only too old, or something else: the error names each one.
         let other = fake_git(&dir, "other", "something else");
-        let err = search(&[old.clone(), other], &probe_now).unwrap_err();
+        let err = search(&[old.clone(), other], &probe_now, later()).unwrap_err();
         assert!(err.contains("needs git 2.45 or newer"), "{err}");
         assert!(
             err.contains("git version 2.39.5 (Apple Git-154), older than 2.45"),
@@ -529,7 +557,7 @@ mod tests {
         );
         assert!(err.contains("not git?"), "{err}");
 
-        let err = search(&[dir.path().join("none/git")], &probe_now).unwrap_err();
+        let err = search(&[dir.path().join("none/git")], &probe_now, later()).unwrap_err();
         assert!(err.starts_with("git not found"), "{err}");
         assert!(err.contains("/opt/homebrew/bin"), "{err}");
     }
@@ -540,9 +568,9 @@ mod tests {
         let shared = fake_git(&dir, "shared", "git version 2.54.0");
         let mine = fake_git(&dir, "mine", "git version 2.50.1");
         fs::set_permissions(shared.parent().unwrap(), fs::Permissions::from_mode(0o777)).unwrap();
-        let found = search(&[shared.clone(), mine.clone()], &probe_now).unwrap();
+        let found = search(&[shared.clone(), mine.clone()], &probe_now, later()).unwrap();
         assert_eq!(found.place, mine);
-        let err = search(std::slice::from_ref(&shared), &probe_now).unwrap_err();
+        let err = search(std::slice::from_ref(&shared), &probe_now, later()).unwrap_err();
         assert!(err.contains("could replace it"), "{err}");
         let err = check_chosen(&shared, &probe_now).unwrap_err();
         assert!(err.contains("doesn't run the git you chose"), "{err}");
@@ -559,7 +587,7 @@ mod tests {
             probes.set(probes.get() + 1);
             probe_now(program)
         };
-        assert!(search(&[old, link], &counting).is_err());
+        assert!(search(&[old, link], &counting, later()).is_err());
         assert_eq!(probes.get(), 1);
     }
 
@@ -573,7 +601,7 @@ mod tests {
             ..State::default()
         };
         let err = state
-            .current(std::slice::from_ref(&found), &probe_now)
+            .current(std::slice::from_ref(&found), &probe_now, later())
             .unwrap_err();
         assert!(err.contains("can't use the git you chose"), "{err}");
         assert!(err.contains("older than 2.45"), "{err}");
@@ -586,7 +614,7 @@ mod tests {
         state.chosen = None;
         assert_eq!(
             state
-                .current(std::slice::from_ref(&found), &probe_now)
+                .current(std::slice::from_ref(&found), &probe_now, later())
                 .unwrap()
                 .place,
             found
@@ -608,19 +636,19 @@ mod tests {
         };
         let mut state = State::default();
         let places = [git.clone()];
-        assert!(state.current(&places, &counting).is_err());
+        assert!(state.current(&places, &counting, later()).is_err());
         answer.set("git version 2.54.0");
-        assert!(state.current(&places, &counting).is_ok());
-        assert!(state.current(&places, &counting).is_ok());
+        assert!(state.current(&places, &counting, later()).is_ok());
+        assert!(state.current(&places, &counting, later()).is_ok());
         assert_eq!(probes.get(), 2, "the last one must be remembered");
         // The start screen asks again, and then remembers the new answer.
         answer.set("git version 2.54.1");
         assert_eq!(
-            state.fresh(&places, &counting).unwrap().version,
+            state.fresh(&places, &counting, later()).unwrap().version,
             "git version 2.54.1"
         );
         assert_eq!(probes.get(), 3);
-        assert!(state.current(&places, &counting).is_ok());
+        assert!(state.current(&places, &counting, later()).is_ok());
         assert_eq!(probes.get(), 3);
 
         // The place now leads to another program (an upgrade): looked for
@@ -628,7 +656,7 @@ mod tests {
         fs::remove_file(&git).unwrap();
         let upgraded = fake_git(&dir, "upgraded", "git version 2.55.0");
         std::os::unix::fs::symlink(&upgraded, &git).unwrap();
-        let found = state.current(&places, &counting).unwrap();
+        let found = state.current(&places, &counting, later()).unwrap();
         assert_eq!(found.program, real(&upgraded));
         assert_eq!(probes.get(), 4);
 
@@ -638,7 +666,7 @@ mod tests {
             fs::Permissions::from_mode(0o777),
         )
         .unwrap();
-        assert!(state.current(&places, &counting).is_err());
+        assert!(state.current(&places, &counting, later()).is_err());
     }
 
     #[test]
@@ -663,18 +691,49 @@ mod tests {
         assert_eq!(stable_place(&missing, &candidates), missing);
     }
 
+    /// A fake git that hangs.
+    fn hanging_git(dir: &TempDir, name: &str) -> PathBuf {
+        let git = fake_git(dir, name, "git version 2.54.0");
+        fs::write(&git, "#!/bin/sh\nsleep 30\n").unwrap();
+        git
+    }
+
     #[test]
-    fn a_git_that_hangs_ends_the_search_at_its_deadline() {
+    fn a_git_that_hangs_leaves_time_for_the_next_one() {
         let dir = folder();
-        let slow = fake_git(&dir, "slow", "git version 2.54.0");
-        fs::write(&slow, "#!/bin/sh\nsleep 30\n").unwrap();
+        let slow = hanging_git(&dir, "slow");
         let fine = fake_git(&dir, "fine", "git version 2.54.0");
         let start = Instant::now();
-        let quick = probe_until(start + Duration::from_millis(300));
-        let err = search(&[slow, fine], &quick).unwrap_err();
+        // Each probe gets 2 s: enough for the fine one even while many
+        // tests run at once (300 ms wasn't), and the search 10 s.
+        let until = start + SEARCH_TIME;
+        let each = |program: &Path| probe(program, until, Duration::from_secs(2));
+        let found = search(&[slow, fine.clone()], &each, until).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(found.place, fine);
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_search_stops_at_its_deadline() {
+        let dir = folder();
+        let slow = hanging_git(&dir, "slow");
+        let slower = hanging_git(&dir, "slower");
+        let fine = fake_git(&dir, "fine", "git version 2.54.0");
+        let start = Instant::now();
+        let until = start + Duration::from_millis(500);
+        let quick = |program: &Path| probe(program, until, Duration::from_millis(300));
+        let err = search(&[slow, slower.clone(), fine], &quick, until).unwrap_err();
         assert!(err.contains("timed out"), "{err}");
         assert!(
-            start.elapsed() < Duration::from_secs(5),
+            err.contains("not checked, the search took over 10 s"),
+            "{err}"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
             "{:?}",
             start.elapsed()
         );
