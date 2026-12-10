@@ -2,15 +2,18 @@ mod ask;
 mod comparisons;
 mod git;
 mod process;
+#[cfg(unix)]
+mod program;
 mod repos;
+mod settings;
 mod watch;
 
 use ask::{Answer, Asks};
 use comparisons::{ComparisonId, Comparisons};
 use git::{
     AskSide, Branch, BranchBase, ChangedFile, Commit, Comparison, FileContent, FileContents,
-    FolderListing, IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Selection, Side,
-    Worktree,
+    FolderListing, GitInfo, IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Selection,
+    Side, Worktree,
 };
 use repos::{PickedRepo, RepoId, Repos};
 use serde::Serialize;
@@ -50,10 +53,40 @@ where
     blocking(move || git::detached(kind, work)).await
 }
 
-/// Version of the `git` command the app uses.
+/// The git the app uses (where and which version), or why none can be
+/// used (see `git/which.rs`).
 #[tauri::command]
-async fn git_version() -> Result<String, String> {
-    blocking(git::version).await
+async fn git_info() -> Result<GitInfo, String> {
+    blocking(|| Ok(git::git_info())).await
+}
+
+/// Asks the user to pick the git program with the system's file picker, and
+/// uses it from now on if it can be used (else the error says why). `None`
+/// when the user cancels, the window is gone or a picker is already open.
+#[tauri::command]
+async fn choose_git(window: tauri::WebviewWindow) -> Result<Option<GitInfo>, String> {
+    if !git::CAN_CHOOSE_GIT {
+        return Err(git::CANT_CHOOSE_GIT.to_owned());
+    }
+    if PICKER_OPEN.swap(true, Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let _open = PickerOpen;
+    let start = blocking(|| Ok(git::git_folder())).await?;
+    let Some(picker) = start_picker(window, Pick::Git(start)).await? else {
+        return Ok(None);
+    };
+    let Some(file) = picker.await else {
+        return Ok(None);
+    };
+    let path = file.path().to_owned();
+    blocking(move || git::choose_git(path)).await.map(Some)
+}
+
+/// Stops using the git the user chose: ClueDiff looks for one again.
+#[tauri::command]
+async fn use_automatic_git() -> Result<GitInfo, String> {
+    blocking(git::use_automatic_git).await
 }
 
 // Every git command takes a `RepoId` from `pick_repo`, never a path: see
@@ -342,8 +375,16 @@ async fn watch_sides(
     result
 }
 
-/// The folder picker's result, once the user closes it.
-type FolderPicker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
+/// The picker's result, once the user closes it.
+type Picker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
+
+/// What a picker asks for.
+enum Pick {
+    /// A repository folder.
+    Repo,
+    /// The git program, starting in the folder of the git in use.
+    Git(Option<std::path::PathBuf>),
+}
 
 /// Asks the user to pick a repository folder with the system's folder
 /// picker. `None` when the user cancels, the window is gone or a picker is
@@ -363,7 +404,7 @@ async fn pick_repo(
         return Ok(None);
     }
     let _open = PickerOpen;
-    let Some(picker) = start_folder_picker(window).await? else {
+    let Some(picker) = start_picker(window, Pick::Repo).await? else {
         return Ok(None);
     };
     let Some(folder) = picker.await else {
@@ -372,10 +413,10 @@ async fn pick_repo(
     repos.pick(folder.path()).map(Some)
 }
 
-/// Set while a folder picker is open (from the click until it closes).
+/// Set while a picker is open (from the click until it closes).
 static PICKER_OPEN: AtomicBool = AtomicBool::new(false);
 
-/// Clears [`PICKER_OPEN`] however `pick_repo` ends.
+/// Clears [`PICKER_OPEN`] however `pick_repo` or `choose_git` ends.
 struct PickerOpen;
 
 impl Drop for PickerOpen {
@@ -384,7 +425,7 @@ impl Drop for PickerOpen {
     }
 }
 
-/// Creates the folder picker on the main thread and returns it, to be awaited
+/// Creates a picker on the main thread and returns it, to be awaited
 /// anywhere. `None` when the window is no longer open.
 ///
 /// rfd reads the parent window as soon as the picker is created (on macOS it
@@ -392,28 +433,36 @@ impl Drop for PickerOpen {
 /// AppKit allows that only on the main thread, and commands run on Tauri's
 /// worker threads. On the main thread the window can't close at the same
 /// time, so checking that it is still visible first is reliable.
-async fn start_folder_picker(window: tauri::WebviewWindow) -> Result<Option<FolderPicker>, String> {
+async fn start_picker(window: tauri::WebviewWindow, pick: Pick) -> Result<Option<Picker>, String> {
     let (sender, receiver) = std::sync::mpsc::channel();
     let parent = window.clone();
     window
         .run_on_main_thread(move || {
             let picker = matches!(parent.is_visible(), Ok(true)).then(|| {
-                Box::pin(
-                    rfd::AsyncFileDialog::new()
-                        .set_title("Open a git repository")
-                        .set_parent(&parent)
-                        .pick_folder(),
-                ) as FolderPicker
+                let dialog = rfd::AsyncFileDialog::new().set_parent(&parent);
+                match pick {
+                    Pick::Repo => {
+                        Box::pin(dialog.set_title("Open a git repository").pick_folder()) as Picker
+                    }
+                    Pick::Git(start) => {
+                        let dialog = dialog.set_title("Choose the git program");
+                        let dialog = match start {
+                            Some(folder) => dialog.set_directory(folder),
+                            None => dialog,
+                        };
+                        Box::pin(dialog.pick_file()) as Picker
+                    }
+                }
             });
             // The receiver is waiting below; if it's gone, there is no one to tell.
             let _ = sender.send(picker);
         })
-        .map_err(|e| format!("couldn't open the folder picker: {e}"))?;
+        .map_err(|e| format!("couldn't open the picker: {e}"))?;
     // Waiting for the main thread is short, but blocking: off the async workers.
     tauri::async_runtime::spawn_blocking(move || receiver.recv())
         .await
-        .map_err(|e| format!("couldn't open the folder picker: {e}"))?
-        .map_err(|_| "the folder picker didn't start".to_owned())
+        .map_err(|e| format!("couldn't open the picker: {e}"))?
+        .map_err(|_| "the picker didn't start".to_owned())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -433,8 +482,18 @@ pub fn run() {
         .manage(Comparisons::<Comparison>::default())
         .manage(Asks::default())
         .manage(Watching::default())
+        .setup(|app| {
+            // The git the user chose, if any (see `git/which.rs`).
+            use tauri::Manager;
+            if let Ok(folder) = app.path().app_config_dir() {
+                git::load_settings(folder.join(settings::FILE_NAME));
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
-            git_version,
+            git_info,
+            choose_git,
+            use_automatic_git,
             list_branches,
             list_commits,
             branch_base,
@@ -487,7 +546,9 @@ mod tests {
         assert_eq!(
             capability["permissions"],
             serde_json::json!([
-                "allow-git-version",
+                "allow-git-info",
+                "allow-choose-git",
+                "allow-use-automatic-git",
                 "allow-list-branches",
                 "allow-list-commits",
                 "allow-branch-base",

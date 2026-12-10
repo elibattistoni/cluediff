@@ -56,7 +56,9 @@ describe("demo backend", () => {
 
   it("returns fake data without Tauri", async () => {
     expect(backend.kind).toBe("demo");
-    expect(await backend.gitVersion()).toMatch(/^git version /);
+    const info = await backend.gitInfo();
+    expect(info.git?.version).toMatch(/^git version /);
+    expect(info).toMatchObject({ chosen: false, error: null });
   });
 
   it("finds where a branch split off, like the desktop app", async () => {

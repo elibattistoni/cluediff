@@ -117,6 +117,26 @@
   letter-spacing: -0.01em;
 }
 
+/* The start screen's git line (GitLine.tsx): which git, and its buttons. */
+.git-line .error {
+  text-align: left;
+}
+
+.git-actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-8);
+}
+
+/* Under "Couldn't read the repository": in line with the error above. */
+.repo-error .git-line {
+  margin: 0 12px;
+}
+
+.repo-error .git-actions {
+  justify-content: flex-start;
+}
+
 /* The online demo's note on phone-sized screens (DemoIntro.tsx, a modal
    <dialog> it opens only there): over the whole app, which has no phone
    layout. Closed, the browser hides it. */

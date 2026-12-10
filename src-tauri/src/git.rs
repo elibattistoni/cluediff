@@ -35,6 +35,7 @@ mod runner;
 mod submodule;
 mod temp;
 mod view;
+mod which;
 
 pub use browse::FolderListing;
 pub use context::{AskContext, AskSide, CommitNote, Selection};
@@ -42,9 +43,12 @@ pub use context::{AskContext, AskSide, CommitNote, Selection};
 pub use context::{Excerpt, FileExcerpt};
 pub use lineage::{BranchBase, MergedBranch, branch_base, merged_branches};
 pub use request::{Request, detached};
-pub use runner::version;
 pub use temp::remove_stale_snapshots;
 pub(crate) use temp::{ASK_PREFIX, TempDir, private_dir};
+pub use which::{
+    CAN_CHOOSE as CAN_CHOOSE_GIT, CANT_CHOOSE as CANT_CHOOSE_GIT, GitInfo, choose as choose_git,
+    folder as git_folder, info as git_info, load_settings, use_automatic as use_automatic_git,
+};
 
 use disk::{Kind, OpenWorktree, Stat};
 use runner::{DEFAULT_TIMEOUT, DIFF_FLAGS, Git, ensure_supported_git};

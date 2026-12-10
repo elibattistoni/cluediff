@@ -11,6 +11,7 @@ import type {
   FolderEntry,
   FolderId,
   FolderListing,
+  GitInfo,
   MergedBranch,
   PickedRepo,
   RepoId,
@@ -747,6 +748,14 @@ interface Kept {
 /** How many comparisons are kept, as in the desktop app. */
 const KEPT = 4;
 
+/** The demo's git, as the desktop app reports the one it found. */
+const DEMO_GIT: GitInfo = {
+  chosen: false,
+  canChoose: true,
+  git: { path: "/opt/homebrew/bin/git", version: "git version 2.50.1 (demo)" },
+  error: null,
+};
+
 /** How long the demo's "ask why" takes to answer, in ms. */
 export const DEMO_ANSWER_MS = 700;
 
@@ -764,7 +773,10 @@ export function createDemoBackend(): Backend {
   return {
     kind: "demo",
     pickRepo: async (): Promise<PickedRepo> => ({ id: AGENT_REPO_ID, path: AGENT_WORKTREE }),
-    gitVersion: async () => "git version 2.50.1 (demo)",
+    gitInfo: async () => DEMO_GIT,
+    // The demo has no git of its own to change.
+    chooseGit: async () => DEMO_GIT,
+    useAutomaticGit: async () => DEMO_GIT,
     listBranches: async (repo) => {
       pickedPath(repo);
       return BRANCHES;

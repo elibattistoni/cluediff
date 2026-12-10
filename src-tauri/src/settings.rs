@@ -1,0 +1,168 @@
+//! The user's settings: `settings.json` in the app's config folder
+//! (`~/Library/Application Support/dev.cluediff.desktop` on macOS). Only
+//! the app writes it; a file that is missing or can't be read means the
+//! defaults.
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Name of the settings file in the app's config folder.
+pub(crate) const FILE_NAME: &str = "settings.json";
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Settings {
+    /// The git the user chose, as picked (e.g. `/opt/homebrew/bin/git`,
+    /// a link that follows upgrades); `None`: ClueDiff looks for one.
+    pub(crate) git: Option<PathBuf>,
+}
+
+/// The settings in `file`, or the defaults when it is missing or can't be
+/// read.
+pub(crate) fn load(file: &Path) -> Settings {
+    fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Writes `settings` to `file`, creating its folder if needed (only the user
+/// may read or change a folder ClueDiff creates, on Unix: on Linux the
+/// config folder can be set elsewhere with `XDG_CONFIG_HOME`). Written to a
+/// new file next to it first, then moved into place, so a crash never
+/// leaves half a file. That file has a random name and must not exist yet
+/// (`create_new`): a file or link already at that name is never written
+/// through, and two ClueDiff windows saving at once can't mix their files.
+pub(crate) fn save(file: &Path, settings: &Settings) -> Result<(), String> {
+    let failed = |e: &dyn std::fmt::Display| format!("couldn't save the settings: {e}");
+    let folder = file.parent().ok_or_else(|| failed(&"no folder"))?;
+    private_folder().create(folder).map_err(|e| failed(&e))?;
+    let json = serde_json::to_vec_pretty(settings).map_err(|e| failed(&e))?;
+    replace_through(file, &new_file_name(file), &json).map_err(|e| failed(&e))
+}
+
+/// Writes `bytes` to a new file at `next`, then renames it to `file`. If
+/// that fails after `next` was created, `next` is removed; a file that was
+/// already at `next` (the create is refused) is never touched.
+fn replace_through(file: &Path, next: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let new = open_new(next)?;
+    let written = write_all_to(new, bytes).and_then(|()| fs::rename(next, file));
+    if written.is_err() {
+        let _ = fs::remove_file(next);
+    }
+    written
+}
+
+/// Creates a folder and those above it that are missing, each one private
+/// to the user on Unix. A folder that exists is left as it is.
+fn private_folder() -> fs::DirBuilder {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+}
+
+/// `<file>.<random>.new`, next to `file`.
+fn new_file_name(file: &Path) -> PathBuf {
+    // `RandomState` is seeded from the OS's random generator.
+    use std::hash::BuildHasher;
+    let random = std::collections::hash_map::RandomState::new().hash_one(0u8);
+    let mut name = file.as_os_str().to_owned();
+    name.push(format!(".{random:016x}.new"));
+    PathBuf::from(name)
+}
+
+/// A new file at `path`, which must not exist yet, readable only by the
+/// user on Unix.
+fn open_new(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+fn write_all_to(mut file: fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::TempDir;
+
+    #[test]
+    fn settings_are_kept_and_a_bad_file_means_the_defaults() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-settings").unwrap();
+        let file = dir.path().join("config").join(FILE_NAME);
+        assert_eq!(load(&file), Settings::default());
+
+        let chosen = Settings {
+            git: Some(PathBuf::from("/opt/homebrew/bin/git")),
+        };
+        save(&file, &chosen).unwrap();
+        assert_eq!(load(&file), chosen);
+        save(&file, &Settings::default()).unwrap();
+        assert_eq!(load(&file), Settings::default());
+
+        fs::write(&file, "not json").unwrap();
+        assert_eq!(load(&file), Settings::default());
+        // A setting this version doesn't know is ignored.
+        fs::write(&file, r#"{"git": "/usr/bin/git", "later": 1}"#).unwrap();
+        assert_eq!(load(&file).git, Some(PathBuf::from("/usr/bin/git")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_writes_through_no_link_and_leaves_no_file_behind() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-settings").unwrap();
+        let file = dir.path().join(FILE_NAME);
+        // A link where the old code wrote its new file: left alone.
+        let elsewhere = dir.path().join("elsewhere");
+        fs::write(&elsewhere, "untouched").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.path().join("settings.json.new")).unwrap();
+
+        let chosen = Settings {
+            git: Some(PathBuf::from("/usr/bin/git")),
+        };
+        save(&file, &chosen).unwrap();
+        assert_eq!(load(&file), chosen);
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "untouched");
+        let mut names: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["elsewhere", "settings.json", "settings.json.new"]);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&file), 0o600);
+        // A folder the save creates is private too.
+        let nested = dir.path().join("config/cluediff").join(FILE_NAME);
+        save(&nested, &chosen).unwrap();
+        assert_eq!(mode(nested.parent().unwrap()), 0o700);
+        assert_eq!(mode(&dir.path().join("config")), 0o700);
+        assert_ne!(new_file_name(&file), new_file_name(&file));
+    }
+
+    #[test]
+    fn a_file_already_at_the_new_name_is_left_alone() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-settings").unwrap();
+        let file = dir.path().join(FILE_NAME);
+        let taken = dir.path().join("taken.new");
+        fs::write(&taken, "someone else's").unwrap();
+        assert!(replace_through(&file, &taken, b"{}").is_err());
+        assert_eq!(fs::read_to_string(&taken).unwrap(), "someone else's");
+        assert!(!file.exists());
+    }
+}
