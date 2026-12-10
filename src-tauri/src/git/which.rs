@@ -125,11 +125,14 @@ pub(crate) fn program() -> Result<PathBuf, String> {
         .map(|checked| checked.program)
 }
 
-/// The git in use, or why none can be used, for the start screen.
+/// The git in use, or why none can be used, for the start screen: always
+/// checked again, so the version shown is the one installed now (a git
+/// replaced at the same path, or `/usr/bin/git` after an update of the
+/// Command Line Tools, keeps its path).
 pub fn info() -> GitInfo {
     let mut state = state();
     let probe = probe_until(Instant::now() + SEARCH_TIME);
-    let found = state.current(&candidates_from_env(), &probe);
+    let found = state.fresh(&candidates_from_env(), &probe);
     state.info(found)
 }
 
@@ -196,6 +199,16 @@ impl State {
         };
         self.checked = Some(found.clone());
         Ok(found)
+    }
+
+    /// [`State::current`], without the remembered git: checked again.
+    fn fresh(
+        &mut self,
+        candidates: &[PathBuf],
+        probe: &dyn Fn(&Path) -> Result<String, String>,
+    ) -> Result<Checked, String> {
+        self.checked = None;
+        self.current(candidates, probe)
     }
 
     fn info(&self, found: Result<Checked, String>) -> GitInfo {
@@ -546,6 +559,12 @@ mod tests {
         assert!(state.current(&places, &counting).is_ok());
         assert!(state.current(&places, &counting).is_ok());
         assert_eq!(probes.get(), 2, "the last one must be remembered");
+        // The start screen asks again, and then remembers the new answer.
+        answer.set("git version 2.54.1");
+        assert_eq!(state.fresh(&places, &counting).unwrap().version, "git version 2.54.1");
+        assert_eq!(probes.get(), 3);
+        assert!(state.current(&places, &counting).is_ok());
+        assert_eq!(probes.get(), 3);
 
         // The place now leads to another program (an upgrade): looked for
         // again.
@@ -554,7 +573,7 @@ mod tests {
         std::os::unix::fs::symlink(&upgraded, &git).unwrap();
         let found = state.current(&places, &counting).unwrap();
         assert_eq!(found.program, real(&upgraded));
-        assert_eq!(probes.get(), 3);
+        assert_eq!(probes.get(), 4);
 
         // Someone else could replace it now: not used any more.
         fs::set_permissions(
