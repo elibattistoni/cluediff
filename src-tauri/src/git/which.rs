@@ -153,6 +153,7 @@ pub fn choose(path: PathBuf) -> Result<GitInfo, String> {
         return Err("Choosing git isn't available on Windows yet.".to_owned());
     }
     let mut state = state();
+    let path = stable_place(&path, &candidates_from_env());
     let probe = probe_until(Instant::now() + SEARCH_TIME);
     let checked = check_chosen(&path, &probe)?;
     state.save(Some(path.clone()))?;
@@ -361,6 +362,23 @@ fn folders_shown() -> String {
 #[cfg(not(unix))]
 fn folders_shown() -> String {
     "no other folder".to_owned()
+}
+
+/// Where to remember the git picked at `picked`: the first of `candidates`
+/// that leads to the same program, else `picked` itself. The macOS file
+/// picker may hand back the file a link leads to, e.g. Homebrew's
+/// `Cellar/git/2.54.0/bin/git` for `/opt/homebrew/bin/git`, which an upgrade
+/// removes; the link follows upgrades. A program no candidate leads to (a
+/// version picked on purpose) is kept as picked.
+fn stable_place(picked: &Path, candidates: &[PathBuf]) -> PathBuf {
+    let Found::Program(program) = look(picked) else {
+        return picked.to_owned();
+    };
+    candidates
+        .iter()
+        .find(|place| look(place) == Found::Program(program.clone()))
+        .cloned()
+        .unwrap_or_else(|| picked.to_owned())
 }
 
 /// The git the user chose at `place`, if it can be used.
@@ -582,6 +600,28 @@ mod tests {
         )
         .unwrap();
         assert!(state.current(&places, &counting).is_err());
+    }
+
+    #[test]
+    fn a_picked_git_is_remembered_by_the_link_that_leads_to_it() {
+        let dir = folder();
+        // Homebrew's layout: `bin/git` is a link into the versioned folder.
+        let versioned = fake_git(&dir, "cellar", "git version 2.54.0");
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = bin.join("git");
+        std::os::unix::fs::symlink(&versioned, &link).unwrap();
+        let other = fake_git(&dir, "other", "git version 2.50.1");
+        let candidates = [other.clone(), link.clone()];
+
+        assert_eq!(stable_place(&versioned, &candidates), link);
+        // Already a candidate, or no candidate leads there: kept as picked.
+        assert_eq!(stable_place(&other, &candidates), other);
+        let pinned = fake_git(&dir, "pinned", "git version 2.49.0");
+        assert_eq!(stable_place(&pinned, &candidates), pinned);
+        let missing = dir.path().join("missing/git");
+        assert_eq!(stable_place(&missing, &candidates), missing);
     }
 
     #[test]
