@@ -848,7 +848,11 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   Ctrl+Tab and Ctrl+Shift+Tab; ⌘1 to ⌘8, ⌘9 the last tab, ⌘⇧] and ⌘⇧[ (Ctrl+1 to Ctrl+9
   on Windows and Linux), read from the key's place (`code`), so other keyboard layouts
   work too. After a key, the focus goes to the tab shown: what had it may be hidden with
-  the tab before. No ⌘W: on macOS it closes the window.
+  the tab before. ⌘W (Ctrl+W) closes the tab shown, and the window once no tab is left;
+  ⌘R (Ctrl+R) refreshes the tab shown like Refresh; desktop app only, the browser demo
+  keeps both keys. The app's menu is Tauri's default with Close Window moved to ⌘⇧W
+  (`src-tauri/src/menu.rs`), so ⌘W reaches the page. Elisa's choice after the visual
+  test on 10 Dec, replacing "no ⌘W".
 - **Each tab keeps its own state** (`RepoView` in `src/App.tsx`): a tab not shown stays in
   the page, hidden, with its A and B, file, folders, History and scroll. A tab of the last
   run is put in the page only when first shown, so a start with many tabs compares only

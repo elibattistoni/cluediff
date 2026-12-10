@@ -64,8 +64,10 @@ opens it in a **tab** of its own, in a row above the comparison bar; opening a f
 is already open shows its tab. Each tab keeps its own A and B, open file, folders,
 History and scroll; Wrap lines and the panels' sizes are the same in every tab. Switch
 with a click, the arrow keys on the tab row, Ctrl+Tab and Ctrl+Shift+Tab, ⌘1 to ⌘8 (Ctrl
-on Windows and Linux; ⌘9 is the last tab) or ⌘⇧] and ⌘⇧[; close with the tab's × or
-Delete on the focused tab (⌘W still closes the window). The app reopens the tabs at the
+on Windows and Linux; ⌘9 is the last tab) or ⌘⇧] and ⌘⇧[; close with the tab's ×,
+Delete on the focused tab or ⌘W (Ctrl+W), which closes the window once no tab is left
+(⌘⇧W closes it at once). ⌘R (Ctrl+R) refreshes the tab shown, like **Refresh**. In the
+online demo the browser keeps ⌘W and ⌘R. The app reopens the tabs at the
 next start, with the one shown last. A tab not shown isn't watched: it refreshes when
 shown again. A
 defaults to the `main` branch (else `master`) and B to the worktree you opened, with its
@@ -324,7 +326,7 @@ never `+0 −0`).
 src/                  React + TypeScript UI (Vite)
   App.tsx             The window (repo tabs, Open repository…) and one tab's comparison screen (RepoView): A/B pickers, file list, refresh
   RepoTabRow.tsx      The row of repo tabs (tested as HTML)
-  repoTabs.ts         Repo tabs: opening, closing, the tab shown, the keys that switch (no React; tested)
+  repoTabs.ts         Repo tabs: opening, closing, the tab shown, the keys that switch, ⌘W and ⌘R (no React; tested)
   DemoIntro.tsx       The online demo's welcome screen (its story) and its note on phones
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
   AskWhy.tsx          "Ask why" on a diff: the button under the selected lines, where the card goes, the ask, the online demo's example dots
@@ -365,6 +367,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
   src/settings.rs     The user's settings (settings.json): the git they chose, the open repo tabs
   src/repos.rs        Open repositories (the repo tabs) behind opaque ids, saved for the next start
+  src/menu.rs         The app's menu: Tauri's default, with Close Window on ⌘⇧W (⌘W closes a repo tab)
   src/comparisons.rs  The latest comparisons behind opaque ids, for the previews
   src/watch.rs        Watches the compared worktrees and the git folder; which changes count, and when to tell
   src/lib.rs          Tauri commands, including the folder picker
@@ -932,11 +935,12 @@ Decisions:
 
 - **Minimal Tauri permissions.** Every app command is listed in `build.rs`, and the main
   window may call only what `capabilities/default.json` grants: the app's own commands,
-  no core permissions. No shell, filesystem or opener plugin. To add a command: register
-  it in `lib.rs`, list it in `build.rs`, and grant `allow-<command-name>` in the
-  capability. Grant only commands the UI calls. Nine commands aren't read-only git:
-  `ask_why` and `stop_ask` start and stop the user's Claude Code (see "Ask why"
-  below); `watch_sides` watches folders (see "Refreshing on its own") and reports
+  and one core permission, `core:window:allow-close` (⌘W with no repo tab open closes
+  the window; the app's menu leaves ⌘W to the page, see `src-tauri/src/menu.rs`). No
+  shell, filesystem or opener plugin. To add a command: register it in `lib.rs`, list it
+  in `build.rs`, and grant `allow-<command-name>` in the capability. Grant only commands
+  the UI calls. Nine commands aren't read-only git: `ask_why` and `stop_ask` start and
+  stop the user's Claude Code (see "Ask why" below); `watch_sides` watches folders (see "Refreshing on its own") and reports
   through a channel the page passes in, so the window needs no event permission;
   `pick_repo`
   opens the system folder picker (the `rfd` crate) and returns only an id and the
@@ -997,7 +1001,7 @@ Decisions:
     again). Picking another file or other sides, switching All / Changed, or
     pressing Refresh, lets go too.
   - **A channel, not events**: `watch_sides` takes a Tauri `Channel`, so the window
-    still has no core permission (an event listener would need `core:event`).
+    needs no event permission (an event listener would need `core:event`).
   - **Polling as the fallback**: if the watch can't start (e.g. Linux's watch limit, a
     network drive, too many folders on Linux), or the system reports an error or dropped
     events later, the page refreshes every 10 s and says why under the toolbar.
