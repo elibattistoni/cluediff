@@ -70,6 +70,10 @@ use view::{Budget, Location, MetaFolder, Repo, View, git_text, is_network_path};
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Larger files are reported as too large instead of being returned.
 pub const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
+/// Most bytes a preview reads to check a file too large to show: its size
+/// is reported only once its content hashes to its object id. Git's output
+/// limit for one call (see [`runner::MAX_OUTPUT`]).
+const MAX_CHECKED_SIZE: u64 = runner::MAX_OUTPUT as u64;
 /// Content with a NUL byte in its first 8000 bytes is binary: git's own
 /// check, without the repository's attributes (see [`classify`]).
 const BINARY_CHECK_BYTES: usize = 8000;
@@ -1402,11 +1406,11 @@ impl Comparison {
     /// what the list shows. One request (see [`request`]), with a deadline
     /// of its own.
     pub fn file_contents(&self, id: &str) -> Result<FileContents, String> {
-        request::scoped(Request::Preview, || self.contents(id))
+        request::scoped(Request::Preview, || self.contents(id, ReadFor::Preview))
     }
 
     /// [`file_contents`](Self::file_contents), inside its request.
-    fn contents(&self, id: &str) -> Result<FileContents, String> {
+    fn contents(&self, id: &str, purpose: ReadFor) -> Result<FileContents, String> {
         let Some(file) = self.files.iter().find(|f| f.id() == id) else {
             return Err(format!("{id:?} is not a changed file of this comparison"));
         };
@@ -1417,8 +1421,8 @@ impl Comparison {
         let old_path = file.old_path.as_deref().unwrap_or(&file.path);
         let contents = (|| {
             Ok(FileContents {
-                old: self.read(&self.a, &file.old, old_path)?,
-                new: self.read(&self.b, &file.new, &file.path)?,
+                old: self.read(&self.a, &file.old, old_path, purpose)?,
+                new: self.read(&self.b, &file.new, &file.path, purpose)?,
             })
         })();
         contents.map_err(|e: String| self.explain(e))
@@ -1459,7 +1463,7 @@ impl Comparison {
                 request::check()?;
                 // A file that can't be read has no counts; a request that ran
                 // out of time fails at the next check.
-                match self.contents(id) {
+                match self.contents(id, ReadFor::Counts) {
                     Ok(contents) => count_lines(tmp.path(), &git_dir, &contents),
                     Err(_) => Ok(None),
                 }
@@ -1492,8 +1496,14 @@ impl Comparison {
     }
 
     /// The content of one side of a changed file: `blob` is that side as the
-    /// diff listed it, at `path` in that side's tree.
-    fn read(&self, side: &Resolved, blob: &Blob, path: &[u8]) -> Result<FileContent, String> {
+    /// diff listed it, at `path` in that side's tree, read for `purpose`.
+    fn read(
+        &self,
+        side: &Resolved,
+        blob: &Blob,
+        path: &[u8],
+        purpose: ReadFor,
+    ) -> Result<FileContent, String> {
         match blob.mode.as_str() {
             NO_MODE => return Ok(FileContent::Missing),
             "160000" => {
@@ -1519,7 +1529,7 @@ impl Comparison {
             info = Some(found);
         }
         let from_repository = store.is_none();
-        let outcome = self.read_object(store, info, blob, path);
+        let outcome = self.read_object(store, info, blob, path, purpose);
         // The repository's copy of a worktree file's object: the repository
         // can put other bytes, or another size, under that id (also after
         // the comparison). The file on disk is still the one the snapshot
@@ -1531,6 +1541,9 @@ impl Comparison {
             .and_then(|disk| Some((disk, disk.files.get(path)?)));
         match (outcome, found) {
             (Ok(FileContent::TooLarge { .. }) | Err(_), Some((disk, found))) => {
+                // A read that ran out of time says so, and opens nothing
+                // after the deadline.
+                request::check()?;
                 self.read_again(disk, found, &blob.oid, path)
             }
             (outcome, _) => outcome,
@@ -1540,13 +1553,22 @@ impl Comparison {
     /// [`read`](Self::read) from `store` (see [`object_info`]), where git
     /// found `info`, if already asked.
     ///
+    /// The size git reports comes from the object store, which the
+    /// repository can fill (see [`read_blob`]): a planted object could make a
+    /// small file look too large. So a file is "too large" only once its
+    /// content, up to [`MAX_CHECKED_SIZE`] bytes, hashed to the listed id;
+    /// past that, its preview isn't available, without a size. Line counts
+    /// don't need the size: for them such a file isn't read at all.
+    ///
     /// [`object_info`]: Self::object_info
+    /// [`read_blob`]: Self::read_blob
     fn read_object(
         &self,
         store: Option<&Path>,
         info: Option<Info>,
         blob: &Blob,
         path: &[u8],
+        purpose: ReadFor,
     ) -> Result<FileContent, String> {
         let info = match info {
             Some(info) => info,
@@ -1558,11 +1580,27 @@ impl Comparison {
             Info::Missing => return Err(not_available(path)),
             Info::Other(line) => return Err(format!("unexpected git cat-file output: {line:?}")),
         };
-        if size > MAX_FILE_SIZE {
-            return Ok(FileContent::TooLarge { size });
+        if size > MAX_FILE_SIZE && purpose == ReadFor::Counts {
+            // An error, not a size: the size is unchecked. A small worktree
+            // file is still read again from disk (see `read`).
+            return Err(format!("{}: too large to count", label(path)));
         }
+        if size > MAX_CHECKED_SIZE {
+            return Err(too_large_to_check(path));
+        }
+        let limit = if size > MAX_FILE_SIZE {
+            MAX_CHECKED_SIZE
+        } else {
+            MAX_FILE_SIZE
+        };
         let changed = || format!("{} changed while being read; press Refresh", label(path));
-        match self.read_blob(store, &blob.oid)? {
+        match self.read_blob(store, &blob.oid, limit)? {
+            // Checked: its real size.
+            Answer::Blob(bytes) if bytes.len() as u64 > MAX_FILE_SIZE => {
+                Ok(FileContent::TooLarge {
+                    size: bytes.len() as u64,
+                })
+            }
             Answer::Blob(bytes) => Ok(classify(bytes)),
             Answer::Missing => Err(not_available(path)),
             Answer::Invalid => Err(changed()),
@@ -1620,8 +1658,8 @@ impl Comparison {
 
     /// The content of blob `oid` from `store` (see [`object_info`]), only
     /// if it really is that blob: [`Answer::Invalid`] when git returns
-    /// another type, more than [`MAX_FILE_SIZE`] bytes, or bytes that don't
-    /// hash to `oid`; an error when git fails.
+    /// another type, more than `limit` bytes, or bytes that don't hash to
+    /// `oid`; an error when git fails.
     ///
     /// Git doesn't check that an object's content matches its id when it
     /// reads it, and it looks in the repository's own object store before
@@ -1629,31 +1667,38 @@ impl Comparison {
     /// the same id, also after the size was checked. `cat-file --batch`
     /// returns type, size and content in one answer and never follows a tag
     /// (`cat-file blob` would); hashing the content again proves it is the
-    /// object the comparison listed.
+    /// object the comparison listed. The hash is ClueDiff's own (as for a
+    /// file read from disk, see [`disk::blob_id`]): no copy of up to
+    /// `limit` bytes for another git, and content crafted to collide is
+    /// refused.
     ///
     /// [`object_info`]: Self::object_info
-    fn read_blob(&self, store: Option<&Path>, oid: &str) -> Result<Answer, String> {
+    fn read_blob(&self, store: Option<&Path>, oid: &str, limit: u64) -> Result<Answer, String> {
         // "<oid> <type> <size>\n<content>\n"; the header is under 100 bytes.
-        let out = self
+        let mut out = self
             .git_in(store)
             .args(["cat-file", "--batch"])
             .stdin(format!("{oid}\n").into_bytes())
-            .max_output(MAX_FILE_SIZE as usize + 256)
+            .max_output(limit as usize + 256)
             .run()?;
-        let content = match parse_batch(&out, oid) {
-            Answer::Blob(content) => content,
-            other => return Ok(other),
+        let content = match batch_payload(&out, oid, limit) {
+            Ok(content) => content,
+            Err(other) => return Ok(other),
         };
-        let hashed = self
-            .git()
-            .args(["hash-object", "--no-filters", "--stdin"])
-            .stdin(content.clone())
-            .run()?;
-        Ok(if output_line(&hashed) == oid {
-            Answer::Blob(content)
-        } else {
-            Answer::Invalid
-        })
+        // Within the request's deadline, like any git call.
+        let mut timed = request::Timed::new(&out[content.clone()]);
+        let len = content.len() as u64;
+        match disk::blob_id(self.view.object_format(), len, &mut timed) {
+            Ok(hashed) if hashed == oid => {
+                // The content, in git's own output: no second copy.
+                out.truncate(content.end);
+                out.drain(..content.start);
+                Ok(Answer::Blob(out))
+            }
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => Err(e.to_string()),
+            // Another object, or content crafted to collide.
+            _ => Ok(Answer::Invalid),
+        }
     }
 
     /// Git in the repository's view, also reading the snapshots' objects.
@@ -1674,6 +1719,15 @@ impl Comparison {
     }
 }
 
+/// What a file's content is read for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadFor {
+    /// A preview: a file too large to show gets its checked size.
+    Preview,
+    /// Line counts: a file too large to show has none, so it isn't read.
+    Counts,
+}
+
 /// What `cat-file --batch-check` says about an object.
 enum Info {
     Blob(u64),
@@ -1685,7 +1739,7 @@ enum Info {
 /// What `cat-file --batch` returned for an object.
 #[derive(Debug, PartialEq, Eq)]
 enum Answer {
-    /// A blob of at most [`MAX_FILE_SIZE`] bytes, complete.
+    /// A blob within the size limit asked for, complete.
     Blob(Vec<u8>),
     /// Git doesn't have it (any more).
     Missing,
@@ -1694,26 +1748,39 @@ enum Answer {
 }
 
 /// Parses a `cat-file --batch` answer for `oid`: "<oid> <type> <size>\n"
-/// then the content and a newline, or "<oid> missing\n".
+/// then the content and a newline, or "<oid> missing\n". A blob of more
+/// than [`MAX_FILE_SIZE`] bytes is [`Answer::Invalid`].
 fn parse_batch(out: &[u8], oid: &str) -> Answer {
+    match batch_payload(out, oid, MAX_FILE_SIZE) {
+        Ok(content) => Answer::Blob(out[content].to_vec()),
+        Err(answer) => answer,
+    }
+}
+
+/// Where the content of a blob of up to `limit` bytes is in `out`, a
+/// `cat-file --batch` answer for `oid` (see [`parse_batch`]); any other
+/// answer as [`Answer::Missing`] or [`Answer::Invalid`].
+fn batch_payload(out: &[u8], oid: &str, limit: u64) -> Result<std::ops::Range<usize>, Answer> {
     let Some(newline) = out.iter().position(|b| *b == b'\n') else {
-        return Answer::Invalid;
+        return Err(Answer::Invalid);
     };
     let Ok(header) = std::str::from_utf8(&out[..newline]) else {
-        return Answer::Invalid;
+        return Err(Answer::Invalid);
     };
     let size = match header.split(' ').collect::<Vec<_>>()[..] {
-        [found, "missing"] if found == oid && out.len() == newline + 1 => return Answer::Missing,
+        [found, "missing"] if found == oid && out.len() == newline + 1 => {
+            return Err(Answer::Missing);
+        }
         [found, "blob", size] if found == oid => size,
-        _ => return Answer::Invalid,
+        _ => return Err(Answer::Invalid),
     };
     // The limit first: a declared size can be anything.
     match size.parse::<u64>() {
-        Ok(size) if size <= MAX_FILE_SIZE => match out[newline + 1..].strip_suffix(b"\n") {
-            Some(content) if content.len() as u64 == size => Answer::Blob(content.to_vec()),
-            _ => Answer::Invalid,
+        Ok(size) if size <= limit => match out[newline + 1..].strip_suffix(b"\n") {
+            Some(content) if content.len() as u64 == size => Ok(newline + 1..out.len() - 1),
+            _ => Err(Answer::Invalid),
         },
-        _ => Answer::Invalid,
+        _ => Err(Answer::Invalid),
     }
 }
 
@@ -4269,6 +4336,17 @@ impl Drop for Staging {
 // ---------------------------------------------------------------------------
 // Reading files
 // ---------------------------------------------------------------------------
+
+/// A file whose object git reports as larger than [`MAX_CHECKED_SIZE`]:
+/// the size can't be checked, so it isn't shown (the object store can
+/// report any size, see [`Comparison::read_object`]).
+fn too_large_to_check(path: &[u8]) -> String {
+    format!(
+        "{}: no preview: git reports more than {} MiB for this file, too much to check",
+        label(path),
+        MAX_CHECKED_SIZE / (1024 * 1024)
+    )
+}
 
 fn not_available(path: &[u8]) -> String {
     format!(

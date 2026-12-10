@@ -124,7 +124,7 @@ impl Comparison {
     /// [`ask_context`](Self::ask_context), inside its request.
     fn context(&self, id: &str, selection: Selection) -> Result<AskContext, String> {
         // Refuses any id that isn't in the list, before reading anything.
-        let contents = self.contents(id)?;
+        let contents = self.contents(id, super::ReadFor::Preview)?;
         let Some(file) = self.files.iter().find(|f| f.id() == id) else {
             return Err(format!("{id:?} is not a changed file of this comparison"));
         };

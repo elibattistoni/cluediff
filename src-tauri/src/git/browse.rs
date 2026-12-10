@@ -422,7 +422,7 @@ impl Comparison {
                     mode: mode.to_owned(),
                     oid: record.oid(),
                 };
-                self.read(&self.b, &blob, &path)
+                self.read(&self.b, &blob, &path, super::ReadFor::Preview)
                     .map_err(|e| self.explain(e))
             }
         }
