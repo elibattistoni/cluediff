@@ -406,11 +406,11 @@ fn folders_shown() -> String {
 /// hand back the file a link leads to, e.g. Homebrew's
 /// `/opt/homebrew/Cellar/git/2.54.0/bin/git` for `/opt/homebrew/bin/git`,
 /// which an upgrade removes, while the link follows upgrades. So a file
-/// (not a link) is remembered by the first of `candidates`, `<prefix>/bin/git`,
-/// that leads to it from inside the same `<prefix>`, as an install's own
-/// link does. Anything else is kept as picked: a link the picker handed back,
-/// a version picked on purpose, or a link from another install, which could
-/// later lead somewhere else.
+/// (not a link) in Homebrew's layout, `<prefix>/Cellar/git/…`, is
+/// remembered by the first of `candidates` that is that prefix's own link,
+/// `<prefix>/bin/git`, and leads to it. Anything else is kept as picked: a
+/// link the picker handed back, a version picked on purpose, or a link of
+/// the user's own (e.g. `~/bin/git`), which could later lead elsewhere.
 fn stable_place(picked: &Path, candidates: &[PathBuf]) -> PathBuf {
     let is_link = std::fs::symlink_metadata(picked).is_ok_and(|meta| meta.is_symlink());
     let Found::Program(program) = look(picked) else {
@@ -424,7 +424,7 @@ fn stable_place(picked: &Path, candidates: &[PathBuf]) -> PathBuf {
             .parent()
             .and_then(Path::parent)
             .and_then(|prefix| std::fs::canonicalize(prefix).ok())
-            .is_some_and(|prefix| program.starts_with(prefix))
+            .is_some_and(|prefix| program.starts_with(prefix.join("Cellar/git")))
     };
     candidates
         .iter()
@@ -434,26 +434,23 @@ fn stable_place(picked: &Path, candidates: &[PathBuf]) -> PathBuf {
         .unwrap_or_else(|| picked.to_owned())
 }
 
-/// The place to save for the git picked at `picked`, and that git checked:
-/// `place` (from [`stable_place`]) if it still leads to the program picked,
-/// else `picked` itself (an upgrade may have moved the link in between).
+/// The place to save for the git picked at `picked`, and that git checked.
+/// Only the program picked is run (`--version`); `place` (from
+/// [`stable_place`]) is then saved if it still leads to that program, else
+/// `picked` itself (an upgrade may have moved the link in between).
 fn checked_choice(
     picked: &Path,
     place: PathBuf,
     probe: &dyn Fn(&Path) -> Result<String, String>,
 ) -> Result<(PathBuf, Checked), String> {
-    if place != picked {
-        let picked_program = match look(picked) {
-            Found::Program(program) => Some(program),
-            _ => None,
-        };
-        if let Ok(checked) = check_chosen(&place, probe)
-            && Some(&checked.program) == picked_program.as_ref()
-        {
-            return Ok((place, checked));
-        }
-    }
     let checked = check_chosen(picked, probe)?;
+    if place != picked && look(&place) == Found::Program(checked.program.clone()) {
+        let checked = Checked {
+            place: place.clone(),
+            ..checked
+        };
+        return Ok((place, checked));
+    }
     Ok((picked.to_owned(), checked))
 }
 
@@ -707,16 +704,36 @@ mod tests {
         assert!(state.current(&places, &counting, later()).is_err());
     }
 
-    #[test]
-    fn a_picked_git_is_remembered_by_the_link_that_leads_to_it() {
-        let dir = folder();
-        // Homebrew's layout: `bin/git` is a link into the versioned folder.
-        let versioned = fake_git(&dir, "cellar", "git version 2.54.0");
-        let bin = dir.path().join("bin");
-        fs::create_dir(&bin).unwrap();
-        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-        let link = bin.join("git");
+    /// A folder (mode 755) at `path`, with the folders above it.
+    fn private_tree(path: &Path) {
+        fs::create_dir_all(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Homebrew's layout under `prefix`: `Cellar/git/<version>/bin/git`, and
+    /// `bin/git` a link to it. Returns (the versioned file, the link).
+    fn homebrew(prefix: &Path, version: &str) -> (PathBuf, PathBuf) {
+        let keg_bin = prefix.join("Cellar/git").join(version).join("bin");
+        private_tree(&keg_bin);
+        let versioned = keg_bin.join("git");
+        fs::write(
+            &versioned,
+            format!("#!/bin/sh\necho 'git version {version}'\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&versioned, fs::Permissions::from_mode(0o755)).unwrap();
+        private_tree(&prefix.join("bin"));
+        let link = prefix.join("bin/git");
+        let _ = fs::remove_file(&link);
         std::os::unix::fs::symlink(&versioned, &link).unwrap();
+        (versioned, link)
+    }
+
+    #[test]
+    fn a_picked_git_is_remembered_by_homebrews_own_link() {
+        let dir = folder();
+        let prefix = dir.path().join("homebrew");
+        let (versioned, link) = homebrew(&prefix, "2.54.0");
         let other = fake_git(&dir, "other", "git version 2.50.1");
         let candidates = [other.clone(), link.clone()];
 
@@ -729,13 +746,8 @@ mod tests {
         assert_eq!(stable_place(&missing, &candidates), missing);
 
         // A link from another install, even if it comes first, isn't used.
-        let elsewhere = dir.path().join("elsewhere");
-        fs::create_dir(&elsewhere).unwrap();
-        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o755)).unwrap();
-        let foreign_bin = elsewhere.join("bin");
-        fs::create_dir(&foreign_bin).unwrap();
-        fs::set_permissions(&foreign_bin, fs::Permissions::from_mode(0o755)).unwrap();
-        let foreign = foreign_bin.join("git");
+        private_tree(&dir.path().join("elsewhere/bin"));
+        let foreign = dir.path().join("elsewhere/bin/git");
         std::os::unix::fs::symlink(&versioned, &foreign).unwrap();
         let both = [foreign.clone(), link.clone()];
         assert_eq!(stable_place(&versioned, &both), link);
@@ -753,28 +765,47 @@ mod tests {
     }
 
     #[test]
-    fn a_stable_place_that_now_leads_elsewhere_is_not_saved() {
+    fn a_link_of_ones_own_is_not_taken_for_an_install() {
+        // `~/bin/git` leads to `~/tools/git-stable/bin/git`: both under the
+        // same folder, but not an install's own link. Picking the file keeps
+        // the file, so repointing `~/bin/git` later doesn't change the choice.
         let dir = folder();
-        let versioned = fake_git(&dir, "cellar", "git version 2.54.0");
-        let bin = dir.path().join("bin");
-        fs::create_dir(&bin).unwrap();
-        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-        let link = bin.join("git");
-        std::os::unix::fs::symlink(&versioned, &link).unwrap();
+        private_tree(&dir.path().join("tools/git-stable/bin"));
+        let stable = dir.path().join("tools/git-stable/bin/git");
+        fs::write(&stable, "#!/bin/sh\necho 'git version 2.54.0'\n").unwrap();
+        fs::set_permissions(&stable, fs::Permissions::from_mode(0o755)).unwrap();
+        private_tree(&dir.path().join("bin"));
+        let alias = dir.path().join("bin/git");
+        std::os::unix::fs::symlink(&stable, &alias).unwrap();
+        assert_eq!(stable_place(&stable, std::slice::from_ref(&alias)), stable);
+    }
+
+    #[test]
+    fn only_the_picked_git_is_run_and_a_moved_link_is_not_saved() {
+        let dir = folder();
+        let prefix = dir.path().join("homebrew");
+        let (versioned, link) = homebrew(&prefix, "2.54.0");
+        let ran = std::cell::RefCell::new(Vec::new());
+        let recording = |program: &Path| {
+            ran.borrow_mut().push(program.to_owned());
+            probe_now(program)
+        };
 
         let place = stable_place(&versioned, std::slice::from_ref(&link));
         assert_eq!(place, link);
-        let (saved, checked) = checked_choice(&versioned, place.clone(), &probe_now).unwrap();
-        assert_eq!((saved, checked.program), (link.clone(), real(&versioned)));
-
-        // An upgrade moves the link between the two steps.
-        let newer = fake_git(&dir, "newer", "git version 2.55.0");
-        fs::remove_file(&link).unwrap();
-        std::os::unix::fs::symlink(&newer, &link).unwrap();
-        let (saved, checked) = checked_choice(&versioned, place, &probe_now).unwrap();
-        assert_eq!(saved, versioned);
+        let (saved, checked) = checked_choice(&versioned, place.clone(), &recording).unwrap();
+        assert_eq!(saved, link);
+        assert_eq!(checked.place, link);
         assert_eq!(checked.program, real(&versioned));
+
+        // An upgrade moves the link between the two steps: the new git is
+        // never run, and the pick itself is saved.
+        let (newer, _) = homebrew(&prefix, "2.55.0");
+        assert_eq!(fs::read_link(&link).unwrap(), newer);
+        let (saved, checked) = checked_choice(&versioned, place, &recording).unwrap();
+        assert_eq!(saved, versioned);
         assert_eq!(checked.version, "git version 2.54.0");
+        assert_eq!(*ran.borrow(), [real(&versioned), real(&versioned)]);
     }
 
     /// A fake git that hangs.
