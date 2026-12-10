@@ -217,18 +217,18 @@ async fn changed_files(
     // Taken out before the comparison is kept for its previews.
     let ignored = comparison.take_ignored_files();
     let ignored_cut_short = comparison.ignored_cut_short();
-    let (id, dropped) = comparisons.add(ticket, repo.clone(), comparison);
+    // Kept only if the tab is still open (see `Comparisons::add`).
+    let added = comparisons.add(ticket, repo, comparison, |repo| repos.path(repo).is_ok());
     // Dropping a comparison deletes its snapshot folder: off the async workers.
+    let (id, dropped) = match added {
+        Ok(added) => added,
+        Err(closed) => {
+            tauri::async_runtime::spawn_blocking(move || drop(closed));
+            return Err("unknown repository: open it again".to_owned());
+        }
+    };
     if let Some(dropped) = dropped {
         tauri::async_runtime::spawn_blocking(move || drop(dropped));
-    }
-    // The tab closed while this compared: `close_repo` dropped the tab's
-    // comparisons before this one was kept, so drop it now. (Kept after the
-    // tab closed means checked after too: one of the two always drops it.)
-    if repos.path(&repo).is_err() {
-        let closed = comparisons.drop_repo(&repo);
-        tauri::async_runtime::spawn_blocking(move || drop(closed));
-        return Err("unknown repository: open it again".to_owned());
     }
     // Newer comparisons already took every place: the page has moved on.
     let id = id.ok_or("this comparison is out of date; press Refresh")?;
@@ -360,8 +360,10 @@ async fn watch_sides(
     sides: Vec<Side>,
     on_change: Channel<Signal>,
 ) -> Result<(), String> {
-    let repo = repos.path(&repo)?;
+    // The ticket first: if the last tab closes after this, its `clear`
+    // refuses this watch; if before, the path below is already refused.
     let ticket = watching.start();
+    let repo = repos.path(&repo)?;
     // Checking the worktrees and, on Linux, adding a watch per folder touch
     // the disk: one request, with a listing's time limit.
     let started = request(Request::Listing, move || {

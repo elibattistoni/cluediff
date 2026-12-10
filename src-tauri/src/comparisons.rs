@@ -63,13 +63,24 @@ impl<T> Comparisons<T> {
     /// place), plus the comparison that started first if room was needed
     /// (possibly this one). The caller drops it where deleting its snapshot
     /// folder can't block anything.
+    ///
+    /// `open` says whether `repo`'s tab is still open; it is asked under
+    /// this list's lock, so a comparison whose tab closed while it was
+    /// computed is never kept, not even for a moment, and pushes out no
+    /// other: it comes back as the error, to be dropped the same way.
+    /// (`drop_repo`, called after the tab closes, waits for this lock: a
+    /// comparison kept before is dropped there.)
     pub fn add(
         &self,
         ticket: Ticket,
         repo: RepoId,
         comparison: T,
-    ) -> (Option<ComparisonId>, Option<Arc<T>>) {
+        open: impl FnOnce(&RepoId) -> bool,
+    ) -> Result<(Option<ComparisonId>, Option<Arc<T>>), T> {
         let mut inner = self.lock();
+        if !open(&repo) {
+            return Err(comparison);
+        }
         let id = ComparisonId(format!("comparison-{}", ticket.0));
         let at = inner.kept.partition_point(|(t, ..)| *t < ticket);
         inner
@@ -78,12 +89,12 @@ impl<T> Comparisons<T> {
         let dropped = (inner.kept.len() > KEPT)
             .then(|| inner.kept.pop_front())
             .flatten();
-        match dropped {
+        Ok(match dropped {
             Some((oldest, _, _, comparison)) => {
                 ((oldest != ticket).then_some(id), Some(comparison))
             }
             None => (Some(id), None),
-        }
+        })
     }
 
     /// The comparison behind `id`; an error once it is no longer kept, or
@@ -141,6 +152,11 @@ mod tests {
         serde_json::from_str(&format!("{name:?}")).unwrap()
     }
 
+    /// Every tab is still open.
+    fn open(_: &RepoId) -> bool {
+        true
+    }
+
     /// Starts and keeps a comparison of `repo-1` at once.
     fn add<T>(kept: &Comparisons<T>, comparison: T) -> (ComparisonId, Option<Arc<T>>) {
         add_for(kept, "repo-1", comparison)
@@ -152,7 +168,10 @@ mod tests {
         comparison: T,
     ) -> (ComparisonId, Option<Arc<T>>) {
         let ticket = kept.start();
-        let (id, dropped) = kept.add(ticket, repo(owner), comparison);
+        let (id, dropped) = kept
+            .add(ticket, repo(owner), comparison, open)
+            .ok()
+            .unwrap();
         (id.expect("the newest comparison is kept"), dropped)
     }
 
@@ -189,13 +208,18 @@ mod tests {
     fn comparisons_finishing_late_never_push_out_a_newer_one() {
         let kept = Comparisons::default();
         let tickets: Vec<Ticket> = (0..=KEPT).map(|_| kept.start()).collect();
-        let (newest, _) = kept.add(tickets[KEPT], repo("repo-1"), "newest");
+        let (newest, _) = kept
+            .add(tickets[KEPT], repo("repo-1"), "newest", open)
+            .unwrap();
         let newest = newest.unwrap();
         for ticket in &tickets[1..KEPT] {
-            assert!(kept.add(*ticket, repo("repo-1"), "older").0.is_some());
+            let (id, _) = kept.add(*ticket, repo("repo-1"), "older", open).unwrap();
+            assert!(id.is_some());
         }
         // The oldest finishes last: out of date at once, and said so.
-        let (id, dropped) = kept.add(tickets[0], repo("repo-1"), "oldest");
+        let (id, dropped) = kept
+            .add(tickets[0], repo("repo-1"), "oldest", open)
+            .unwrap();
         assert_eq!(id, None);
         assert_eq!(dropped.as_deref(), Some(&"oldest"));
         assert_eq!(*kept.get(&newest).unwrap(), "newest");
@@ -242,6 +266,25 @@ mod tests {
         }
         assert_eq!(*kept.get(&b).unwrap(), "b");
         assert!(kept.drop_repo(&repo("repo-1")).is_empty());
+    }
+
+    /// Its tab closed while it compared: never kept, and no other pushed out.
+    #[test]
+    fn a_comparison_of_a_closed_tab_is_never_kept() {
+        let kept = Comparisons::default();
+        let ids: Vec<ComparisonId> = (0..KEPT).map(|n| add_for(&kept, "repo-2", n).0).collect();
+        let ticket = kept.start();
+        let back = kept.add(ticket, repo("repo-1"), KEPT, |repo| {
+            *repo != super::tests::repo("repo-1")
+        });
+        assert_eq!(back.err(), Some(KEPT));
+        assert!(
+            kept.get(&ComparisonId(format!("comparison-{}", ticket.0)))
+                .is_err()
+        );
+        for (n, id) in ids.iter().enumerate() {
+            assert_eq!(*kept.get(id).unwrap(), n);
+        }
     }
 
     #[test]

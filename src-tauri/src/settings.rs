@@ -34,16 +34,41 @@ pub(crate) fn load(file: &Path) -> Settings {
 
 /// Reads the settings in `file`, applies `change` and saves them, one
 /// update at a time: the choice of git and the open tabs are saved by
-/// different parts of the app, and neither may undo the other's.
+/// different parts of the app, and neither may undo the other's. One at a
+/// time across apps too: two ClueDiffs running at once take turns through a
+/// lock on `settings.json.lock` next to the file, so neither saves over a
+/// change the other made between its read and its write.
 pub(crate) fn update(file: &Path, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
     static UPDATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     // Nothing is held in the lock: a panic can't leave it half-changed.
     let _one_at_a_time = UPDATING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _across_apps =
+        lock_between_apps(file).map_err(|e| format!("couldn't save the settings: {e}"))?;
     let mut settings = load(file);
     change(&mut settings);
     save(file, &settings)
+}
+
+/// Takes the lock that two ClueDiffs share for `file` (see `update`); it
+/// is let go when the returned file is dropped, or the app ends. The lock
+/// file holds nothing, and is never followed if it is a link (on Unix).
+fn lock_between_apps(file: &Path) -> std::io::Result<fs::File> {
+    let folder = file.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    private_folder().create(folder)?;
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(".lock");
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let lock = options.open(folder.join(name))?;
+    lock.lock()?;
+    Ok(lock)
 }
 
 /// Writes `settings` to `file`, creating its folder if needed (only the user
@@ -119,6 +144,32 @@ fn write_all_to(mut file: fs::File, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::git::TempDir;
+
+    /// Another app holding the lock (here another handle on the lock file,
+    /// which `flock` and `LockFileEx` treat alike): an update waits for it.
+    #[test]
+    fn an_update_waits_for_another_app_holding_the_lock() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-settings").unwrap();
+        let file = dir.path().join("config").join(FILE_NAME);
+        let other = lock_between_apps(&file).unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        let saving = file.clone();
+        let updater = std::thread::spawn(move || {
+            update(&saving, |s| s.git = Some(PathBuf::from("/usr/bin/git"))).unwrap();
+            done.send(()).unwrap();
+        });
+        let waited = std::time::Duration::from_millis(200);
+        assert!(
+            finished.recv_timeout(waited).is_err(),
+            "saved under another app's lock"
+        );
+        drop(other);
+        finished
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        updater.join().unwrap();
+        assert_eq!(load(&file).git, Some(PathBuf::from("/usr/bin/git")));
+    }
 
     #[test]
     fn settings_are_kept_and_a_bad_file_means_the_defaults() {

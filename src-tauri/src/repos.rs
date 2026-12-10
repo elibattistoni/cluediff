@@ -50,6 +50,9 @@ struct Inner {
     next: u64,
     /// The settings file; `None` (in tests) saves nothing.
     settings: Option<PathBuf>,
+    /// Folders closed whose close couldn't be saved: the settings file may
+    /// still list them. Every later save takes them out too.
+    unsaved_closes: Vec<PathBuf>,
 }
 
 impl Inner {
@@ -69,11 +72,25 @@ impl Inner {
     /// file is now: another ClueDiff running at the same time may have
     /// saved its own changes, which a whole list written from this one's
     /// memory would undo (e.g. bring back a tab it closed).
-    fn save(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
-        match &self.settings {
-            Some(file) => settings::update(file, change),
-            None => Ok(()),
+    /// Closes that couldn't be saved before are saved with it.
+    fn save(&mut self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        let Some(file) = &self.settings else {
+            return Ok(());
+        };
+        let closed = &self.unsaved_closes;
+        let saved = settings::update(file, |saved| {
+            change(saved);
+            for path in closed {
+                saved.repos.retain(|open| open != path);
+                if saved.shown_repo.as_ref() == Some(path) {
+                    saved.shown_repo = None;
+                }
+            }
+        });
+        if saved.is_ok() {
+            self.unsaved_closes.clear();
         }
+        saved
     }
 
     fn path(&self, id: &RepoId) -> Option<PathBuf> {
@@ -146,6 +163,8 @@ impl Repos {
         let id = inner.add(path.to_path_buf());
         inner.shown = Some(id.clone());
         let picked = path.to_path_buf();
+        // Opened again: no longer a close to save.
+        inner.unsaved_closes.retain(|closed| *closed != picked);
         let _ = inner.save(|saved| {
             if !saved.repos.contains(&picked) {
                 saved.repos.push(picked.clone());
@@ -158,7 +177,8 @@ impl Repos {
     /// Closes the tab `id`: its folder is no longer approved, and later
     /// calls with `id` fail, even if the save fails. An id that isn't open
     /// is ignored. The error says the save failed: the tab would then open
-    /// again at the next start, approved, so the page tells the user.
+    /// again at the next start, approved, so the page tells the user. Every
+    /// later save tries again; `Ok` means no close is left unsaved.
     pub fn close(&self, id: &RepoId) -> Result<(), String> {
         let mut inner = self.lock();
         let Some(closed) = inner.path(id) else {
@@ -168,12 +188,11 @@ impl Repos {
         if inner.shown.as_ref() == Some(id) {
             inner.shown = None;
         }
-        inner.save(|saved| {
-            saved.repos.retain(|path| *path != closed);
-            if saved.shown_repo.as_ref() == Some(&closed) {
-                saved.shown_repo = None;
-            }
-        })
+        if !inner.unsaved_closes.contains(&closed) {
+            inner.unsaved_closes.push(closed);
+        }
+        // The close itself is one of the unsaved closes `save` takes out.
+        inner.save(|_| {})
     }
 
     /// Remembers `id` as the tab shown, for the next start. An id that
@@ -386,6 +405,40 @@ mod tests {
         assert!(err.contains("couldn't save"), "{err}");
         assert!(repos.path(&a).is_err());
         assert_eq!(repos.open().repos, []);
+    }
+
+    /// A close that couldn't be saved is saved with the next close (or any
+    /// later save), and a folder opened again is no longer taken out.
+    #[test]
+    fn a_close_that_couldnt_be_saved_is_saved_later() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-repos").unwrap();
+        let config = dir.path().join("config");
+        let file = config.join(settings::FILE_NAME);
+        let repos = Repos::default();
+        repos.load(file.clone());
+        let a = repos.pick(Path::new("/work/a")).unwrap().id;
+        let b = repos.pick(Path::new("/work/b")).unwrap().id;
+        repos.pick(Path::new("/work/c")).unwrap();
+        // The config folder can't be written for a while: a file in its way.
+        let away = dir.path().join("config-away");
+        std::fs::rename(&config, &away).unwrap();
+        std::fs::write(&config, "in the way").unwrap();
+        assert!(repos.close(&a).is_err());
+        std::fs::remove_file(&config).unwrap();
+        std::fs::rename(&away, &config).unwrap();
+        repos.close(&b).unwrap();
+        assert_eq!(settings::load(&file).repos, [PathBuf::from("/work/c")]);
+
+        // Closed unsaved, then opened again: it stays saved.
+        let away = dir.path().join("config-away");
+        std::fs::rename(&config, &away).unwrap();
+        std::fs::write(&config, "in the way").unwrap();
+        let c = repos.open().repos[0].id.clone();
+        assert!(repos.close(&c).is_err());
+        std::fs::remove_file(&config).unwrap();
+        std::fs::rename(&away, &config).unwrap();
+        repos.pick(Path::new("/work/c")).unwrap();
+        assert_eq!(settings::load(&file).repos, [PathBuf::from("/work/c")]);
     }
 
     #[test]
