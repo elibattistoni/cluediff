@@ -345,6 +345,11 @@ impl Git {
             return Err(timed_out());
         }
         let mut cmd = self.command()?;
+        // Finding git may have waited for another search (see `which`):
+        // nothing starts once the deadline has passed.
+        if Instant::now() >= deadline {
+            return Err(timed_out());
+        }
         #[cfg(test)]
         GIT_CALLS.with_borrow_mut(|calls| {
             // `which`'s version probe runs once, on whichever thread needs
