@@ -1,6 +1,7 @@
 mod ask;
 mod comparisons;
 mod git;
+mod menu;
 mod process;
 #[cfg(unix)]
 mod program;
@@ -540,6 +541,10 @@ pub fn run() {
         .manage(Comparisons::<Comparison>::default())
         .manage(Asks::default())
         .manage(Watching::default())
+        // Tauri's default menu, but ⌘W is left to the page: it closes the
+        // repo tab shown (see `menu.rs`).
+        .menu(menu::build)
+        .on_menu_event(menu::on_event)
         .setup(|app| {
             use tauri::Manager;
             // The git the user chose, if any (see `git/which.rs`), and the
@@ -629,6 +634,8 @@ mod tests {
                 "allow-close-repo",
                 "allow-show-repo",
                 "allow-watch-sides",
+                // ⌘W with no repo tab open closes the window (see `menu.rs`).
+                "core:window:allow-close",
             ])
         );
         assert_eq!(capability["windows"], serde_json::json!(["main"]));
