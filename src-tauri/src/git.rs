@@ -1672,23 +1672,30 @@ impl Comparison {
     /// [`object_info`]: Self::object_info
     fn read_blob(&self, store: Option<&Path>, oid: &str, limit: u64) -> Result<Answer, String> {
         // "<oid> <type> <size>\n<content>\n"; the header is under 100 bytes.
-        let out = self
+        let mut out = self
             .git_in(store)
             .args(["cat-file", "--batch"])
             .stdin(format!("{oid}\n").into_bytes())
             .max_output(limit as usize + 256)
             .run()?;
-        let content = match parse_batch_up_to(&out, oid, limit) {
-            Answer::Blob(content) => content,
-            other => return Ok(other),
+        let content = match batch_payload(&out, oid, limit) {
+            Ok(content) => content,
+            Err(other) => return Ok(other),
         };
+        // Within the request's deadline, like any git call.
+        let mut timed = request::Timed::new(&out[content.clone()]);
         let len = content.len() as u64;
-        let hashed = disk::blob_id(self.view.object_format(), len, &mut content.as_slice());
-        Ok(match hashed {
-            Ok(hashed) if hashed == oid => Answer::Blob(content),
+        match disk::blob_id(self.view.object_format(), len, &mut timed) {
+            Ok(hashed) if hashed == oid => {
+                // The content, in git's own output: no second copy.
+                out.truncate(content.end);
+                out.drain(..content.start);
+                Ok(Answer::Blob(out))
+            }
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => Err(e.to_string()),
             // Another object, or content crafted to collide.
-            _ => Answer::Invalid,
-        })
+            _ => Ok(Answer::Invalid),
+        }
     }
 
     /// Git in the repository's view, also reading the snapshots' objects.
@@ -1741,29 +1748,36 @@ enum Answer {
 /// then the content and a newline, or "<oid> missing\n". A blob of more
 /// than [`MAX_FILE_SIZE`] bytes is [`Answer::Invalid`].
 fn parse_batch(out: &[u8], oid: &str) -> Answer {
-    parse_batch_up_to(out, oid, MAX_FILE_SIZE)
+    match batch_payload(out, oid, MAX_FILE_SIZE) {
+        Ok(content) => Answer::Blob(out[content].to_vec()),
+        Err(answer) => answer,
+    }
 }
 
-/// [`parse_batch`], for a blob of up to `limit` bytes.
-fn parse_batch_up_to(out: &[u8], oid: &str, limit: u64) -> Answer {
+/// Where the content of a blob of up to `limit` bytes is in `out`, a
+/// `cat-file --batch` answer for `oid` (see [`parse_batch`]); any other
+/// answer as [`Answer::Missing`] or [`Answer::Invalid`].
+fn batch_payload(out: &[u8], oid: &str, limit: u64) -> Result<std::ops::Range<usize>, Answer> {
     let Some(newline) = out.iter().position(|b| *b == b'\n') else {
-        return Answer::Invalid;
+        return Err(Answer::Invalid);
     };
     let Ok(header) = std::str::from_utf8(&out[..newline]) else {
-        return Answer::Invalid;
+        return Err(Answer::Invalid);
     };
     let size = match header.split(' ').collect::<Vec<_>>()[..] {
-        [found, "missing"] if found == oid && out.len() == newline + 1 => return Answer::Missing,
+        [found, "missing"] if found == oid && out.len() == newline + 1 => {
+            return Err(Answer::Missing);
+        }
         [found, "blob", size] if found == oid => size,
-        _ => return Answer::Invalid,
+        _ => return Err(Answer::Invalid),
     };
     // The limit first: a declared size can be anything.
     match size.parse::<u64>() {
         Ok(size) if size <= limit => match out[newline + 1..].strip_suffix(b"\n") {
-            Some(content) if content.len() as u64 == size => Answer::Blob(content.to_vec()),
-            _ => Answer::Invalid,
+            Some(content) if content.len() as u64 == size => Ok(newline + 1..out.len() - 1),
+            _ => Err(Answer::Invalid),
         },
-        _ => Answer::Invalid,
+        _ => Err(Answer::Invalid),
     }
 }
 
