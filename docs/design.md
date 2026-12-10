@@ -389,7 +389,8 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
 - **The window never scrolls:** `html` and `body` are `overflow: hidden`; only the
   panels scroll. Without it, Space with nothing focused scrolled the whole app in WebKit.
 - **Open repository** stays enabled while the folder dialog is open (a second click is
-  ignored): a disabled button loses the keyboard focus, and it didn't come back.
+  ignored): a disabled button loses the keyboard focus, and it didn't come back. Since
+  T170 it sits in the repo tab row, after the tabs.
 - **File list:** a "Changed files" heading with a `CountPill`, as tall as the diff
   headers; it names the sidebar for screen readers.
 - **Diff headers:** side badge, the side's name, then the path in muted Geist Mono.
@@ -828,6 +829,35 @@ First slice; the look is deliberately plain until the later slices (drag, resize
 - **Still rough:** a range with too many changes for Myers' budget and too few unique
   lines to split, e.g. 30,000 identical lines with scattered edits (1 block, 7 ms); past
   a million lines between the shared ends, one block.
+
+## In code (T170, repo tabs)
+
+- **A row of tabs above the comparison bar** (Elisa's choice, 10 Dec 2026), not in it as
+  the Project brief's Layout first drew: a row has room for many tabs, and each tab keeps
+  its own comparison bar. 40 px, the `panel` background, one tab per open repository named
+  after its folder (the full path and the tab's shortcut in the tooltip), then **Open
+  repository…** and, in the demo, "demo data". The tab shown has the app's tab look: text
+  colour, 600 weight and a 2 px `accent` underline; the others are `muted`. Too many tabs
+  scroll sideways (no scrollbar drawn); a name past 28 characters is cut with "…".
+- **Close button:** a 20 px × (12 px icon) after the name, always on the tab shown and on
+  hover on the others; `selected` background on hover.
+- **Keyboard:** the row is a WAI-ARIA tab list with one Tab stop: Left/Right (wrapping),
+  Home and End move and show a tab at once; Delete or Backspace closes the focused tab and
+  the focus goes to the tab shown next. The close buttons have no Tab stop, so the list
+  holds only tabs (each tab's wrapper is `role="presentation"`). Anywhere in the window:
+  Ctrl+Tab and Ctrl+Shift+Tab; ⌘1 to ⌘8, ⌘9 the last tab, ⌘⇧] and ⌘⇧[ (Ctrl+1 to Ctrl+9
+  on Windows and Linux), read from the key's place (`code`), so other keyboard layouts
+  work too. After a key, the focus goes to the tab shown: what had it may be hidden with
+  the tab before. No ⌘W: on macOS it closes the window.
+- **Each tab keeps its own state** (`RepoView` in `src/App.tsx`): a tab not shown stays in
+  the page, hidden, with its A and B, file, folders, History and scroll. A tab of the last
+  run is put in the page only when first shown, so a start with many tabs compares only
+  one repository. Wrap lines, the left panel's width and the History split are the same
+  in every tab.
+- **Closing:** the tab after the closed one is shown, else the one before (as browsers
+  do); the last one closed brings back the start screen.
+- **The demo** keeps one tab (Elisa's choice): its one fake repository opens again in the
+  same tab.
 
 ## Not decided here
 
