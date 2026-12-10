@@ -27,7 +27,9 @@ pub(crate) fn load(file: &Path) -> Settings {
         .unwrap_or_default()
 }
 
-/// Writes `settings` to `file`, creating its folder if needed. Written to a
+/// Writes `settings` to `file`, creating its folder if needed (only the user
+/// may read or change a folder ClueDiff creates, on Unix: on Linux the
+/// config folder can be set elsewhere with `XDG_CONFIG_HOME`). Written to a
 /// new file next to it first, then moved into place, so a crash never
 /// leaves half a file. That file has a random name and must not exist yet
 /// (`create_new`): a file or link already at that name is never written
@@ -35,7 +37,7 @@ pub(crate) fn load(file: &Path) -> Settings {
 pub(crate) fn save(file: &Path, settings: &Settings) -> Result<(), String> {
     let failed = |e: &dyn std::fmt::Display| format!("couldn't save the settings: {e}");
     let folder = file.parent().ok_or_else(|| failed(&"no folder"))?;
-    fs::create_dir_all(folder).map_err(|e| failed(&e))?;
+    private_folder().create(folder).map_err(|e| failed(&e))?;
     let json = serde_json::to_vec_pretty(settings).map_err(|e| failed(&e))?;
     replace_through(file, &new_file_name(file), &json).map_err(|e| failed(&e))
 }
@@ -50,6 +52,19 @@ fn replace_through(file: &Path, next: &Path, bytes: &[u8]) -> std::io::Result<()
         let _ = fs::remove_file(next);
     }
     written
+}
+
+/// Creates a folder and those above it that are missing, each one private
+/// to the user on Unix. A folder that exists is left as it is.
+fn private_folder() -> fs::DirBuilder {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
 }
 
 /// `<file>.<random>.new`, next to `file`.
@@ -130,10 +145,13 @@ mod tests {
         names.sort();
         assert_eq!(names, ["elsewhere", "settings.json", "settings.json.new"]);
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&file), 0o600);
+        // A folder the save creates is private too.
+        let nested = dir.path().join("config/cluediff").join(FILE_NAME);
+        save(&nested, &chosen).unwrap();
+        assert_eq!(mode(nested.parent().unwrap()), 0o700);
+        assert_eq!(mode(&dir.path().join("config")), 0o700);
         assert_ne!(new_file_name(&file), new_file_name(&file));
     }
 
