@@ -705,7 +705,10 @@ Decisions:
   already had them) come from the repository. A preview reads type, size and content in
   one `cat-file --batch` answer (never following a tag), at most 5 MiB, and hashes the
   content again: if it isn't the listed object, the preview says the file changed and
-  asks for a Refresh. For a worktree file, the repository's copy can be planted too
+  asks for a Refresh. The size git reports comes from the same store, so a file over
+  5 MiB is "too large" only once its content (up to 64 MiB, git's output limit) hashed
+  to the listed id, with that size; past 64 MiB the preview isn't available, without a
+  size. For a worktree file, the repository's copy can be planted too
   (before the comparison, so that the snapshot copies nothing, or after it; the agent
   can also stage its change first): when it is too large or doesn't hash to the listed
   id, the preview reads the file again from disk (with the checks below) and shows it
@@ -1171,9 +1174,9 @@ The git core is a prototype:
 - A tracked file whose name on disk differs from git's other than by git's own macOS
   conversion (e.g. only in letter case: `README.md` to `Readme.md` on macOS) shows as
   deleted; `git status` shows it as unchanged.
-- For a branch or commit side, and for a worktree file over 5 MiB whose content the
-  repository already had, "too large" shows the size the repository reports for the
-  object; a repository could report a false one.
+- A file over 64 MiB (as git reports it) has no preview and no size: ClueDiff can't
+  check a size it doesn't read (see "A preview shows only the object the comparison
+  listed").
 - A repository can make two unrelated files show as one rename (git scores renames by
   content, which the repository can swap). The preview still shows both real files.
 - Comparisons copy the revision sides' trees (and a sparse index's folders) through

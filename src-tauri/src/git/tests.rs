@@ -4486,6 +4486,72 @@ fn a_planted_blob_cannot_hide_a_worktree_file() {
     assert_eq!(seen, expected);
 }
 
+/// The size git reports for an object comes from the object store too: a
+/// large object planted under a revision's small file must not make it
+/// "too large", with a size it doesn't have. A size is shown only once the
+/// content hashed to the listed id; past what a preview checks, none.
+#[test]
+fn a_planted_blob_cannot_give_a_file_its_size() {
+    let big = "x".repeat(MAX_FILE_SIZE as usize + 1);
+    let huge = "y".repeat(MAX_CHECKED_SIZE as usize + 1);
+    let changed = "a.txt changed while being read; press Refresh";
+    let unchecked = format!(
+        "a.txt: no preview: git reports more than {} MiB for this file, too much to check",
+        MAX_CHECKED_SIZE / (1024 * 1024)
+    );
+    // Writing a pack of 64 MiB is slow: the huge decoy only loose.
+    for (how, decoy, expected) in [
+        (Plant::Loose, &big, changed),
+        (Plant::Packed, &big, changed),
+        (Plant::Loose, &huge, unchecked.as_str()),
+    ] {
+        let s = sample();
+        let listed = setup_git(&s.repo, &["rev-parse", "feature:a.txt"]);
+        // Before the comparison: its view doesn't see a pack added later.
+        plant(&s.repo, &listed, &blob(&s.repo, decoy), how);
+        let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+        assert_eq!(
+            setup_git(&s.repo, &["cat-file", "-s", &listed]),
+            decoy.len().to_string(),
+            "sanity: git reports the decoy's size"
+        );
+        let a = c.file_contents_at("a.txt", None).map(|f| f.new);
+        assert_eq!(
+            a,
+            Err(expected.to_string()),
+            "{how:?}, {} bytes",
+            decoy.len()
+        );
+    }
+}
+
+/// A file larger than a preview shows is reported with its size once its
+/// content hashed to the listed id: only then, and the hash is ClueDiff's
+/// own. Content just over the limit and well past it.
+#[test]
+fn a_file_is_too_large_only_with_a_checked_size() {
+    let s = sample();
+    let sizes = [MAX_FILE_SIZE + 1, 3 * MAX_FILE_SIZE];
+    let files: Vec<(String, String)> = sizes
+        .iter()
+        .enumerate()
+        .map(|(i, size)| (format!("large{i}.bin"), "z".repeat(*size as usize)))
+        .collect();
+    let add: Vec<(&[u8], &str)> = files
+        .iter()
+        .map(|(name, content)| (name.as_bytes(), content.as_str()))
+        .collect();
+    commit_names(&s.repo, "main", "large", &[], &add);
+    let c = compare(&s.repo, &rev("main"), &rev("large")).unwrap();
+    for ((name, _), size) in files.iter().zip(sizes) {
+        assert_eq!(
+            c.file_contents_at(name, None).unwrap().new,
+            FileContent::TooLarge { size },
+            "{name}"
+        );
+    }
+}
+
 /// The list comes from the private diff; the repository's diff only pairs
 /// renames, and only a deleted and an added file of that list, with the
 /// same content on each side.
