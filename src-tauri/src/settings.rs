@@ -29,16 +29,46 @@ pub(crate) fn load(file: &Path) -> Settings {
 
 /// Writes `settings` to `file`, creating its folder if needed. Written to a
 /// new file next to it first, then moved into place, so a crash never
-/// leaves half a file.
+/// leaves half a file. That file has a random name and must not exist yet
+/// (`create_new`): a file or link already at that name is never written
+/// through, and two ClueDiff windows saving at once can't mix their files.
 pub(crate) fn save(file: &Path, settings: &Settings) -> Result<(), String> {
     let failed = |e: &dyn std::fmt::Display| format!("couldn't save the settings: {e}");
     let folder = file.parent().ok_or_else(|| failed(&"no folder"))?;
     fs::create_dir_all(folder).map_err(|e| failed(&e))?;
     let json = serde_json::to_vec_pretty(settings).map_err(|e| failed(&e))?;
-    let mut next = file.as_os_str().to_owned();
-    next.push(".new");
-    fs::write(&next, json).map_err(|e| failed(&e))?;
-    fs::rename(&next, file).map_err(|e| failed(&e))
+    let next = new_file_name(file);
+    let written = write_new(&next, &json).and_then(|()| fs::rename(&next, file));
+    if written.is_err() {
+        let _ = fs::remove_file(&next);
+    }
+    written.map_err(|e| failed(&e))
+}
+
+/// `<file>.<random>.new`, next to `file`.
+fn new_file_name(file: &Path) -> PathBuf {
+    // `RandomState` is seeded from the OS's random generator.
+    use std::hash::BuildHasher;
+    let random = std::collections::hash_map::RandomState::new().hash_one(0u8);
+    let mut name = file.as_os_str().to_owned();
+    name.push(format!(".{random:016x}.new"));
+    PathBuf::from(name)
+}
+
+/// Writes `bytes` to a file at `path` that doesn't exist yet, readable only
+/// by the user on Unix.
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut new = options.open(path)?;
+    new.write_all(bytes)?;
+    new.sync_all()
 }
 
 #[cfg(test)]
@@ -65,5 +95,35 @@ mod tests {
         // A setting this version doesn't know is ignored.
         fs::write(&file, r#"{"git": "/usr/bin/git", "later": 1}"#).unwrap();
         assert_eq!(load(&file).git, Some(PathBuf::from("/usr/bin/git")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_writes_through_no_link_and_leaves_no_file_behind() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-settings").unwrap();
+        let file = dir.path().join(FILE_NAME);
+        // A link where the old code wrote its new file: left alone.
+        let elsewhere = dir.path().join("elsewhere");
+        fs::write(&elsewhere, "untouched").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.path().join("settings.json.new")).unwrap();
+
+        let chosen = Settings {
+            git: Some(PathBuf::from("/usr/bin/git")),
+        };
+        save(&file, &chosen).unwrap();
+        assert_eq!(load(&file), chosen);
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "untouched");
+        let mut names: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["elsewhere", "settings.json", "settings.json.new"]);
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_ne!(new_file_name(&file), new_file_name(&file));
     }
 }
