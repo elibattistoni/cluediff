@@ -154,15 +154,17 @@ git your shell uses. **Change git…** picks another one: on the start screen, a
 "Couldn't read the repository" (the repository is then read again). It must pass the same
 checks; in the file picker, ⌘⇧G opens a folder such as `/opt/homebrew/bin`. The picker
 may hand back the file a link leads to, such as Homebrew's versioned
-`/opt/homebrew/Cellar/git/<version>/bin/git` for `/opt/homebrew/bin/git`: when a place
-ClueDiff searches, `<prefix>/bin/git`, leads to that file from inside the same `<prefix>`,
-that place is saved instead, so the choice survives `brew upgrade`; a link picked is kept
+`/opt/homebrew/Cellar/git/<version>/bin/git` for `/opt/homebrew/bin/git`. Only the git
+picked is run; then, for a file in Homebrew's layout (`<prefix>/Cellar/git/…`), the link
+`<prefix>/bin/git` is saved instead if it is a place ClueDiff searches and still leads to
+that file, so the choice survives `brew upgrade`. A link picked, or any other file, is kept
 as it is. **Use automatic** goes back. The choice is saved in `settings.json` in
 `~/Library/Application Support/dev.cluediff.desktop` (a folder ClueDiff creates is
 private to the user), written through a new file with a random name and then renamed. The
 start screen checks git again each time it shows it, so its version is the one installed
 now. One search for git takes at most 10 s, each `git --version` at most 3 s of it, so a
-git that hangs leaves time for the next one. On Windows the app still runs the
+git that hangs leaves time for the next one; it ends sooner when the request or git call
+it is part of has less time left. On Windows the app still runs the
 `git` its `PATH` names: there is no **Change git…**, and a saved choice is ignored.
 
 ### Tested build (R0.1)
@@ -1280,6 +1282,9 @@ Ask why (a preview in 1.0):
   the `PATH` it was started with. A `PATH` folder inside a checkout the user owns (an activated
   `.venv/bin`, say) is the user's own, so a program an agent put there would be
   started. From Finder or the Dock the `PATH` is the system's only.
+- When a repository that couldn't be read reads fine again (a Refresh, or refreshing on
+  its own) while the file picker of **Change git…** under its error is open, the git line
+  goes away: a git picked then that can't be used is refused without a message.
 - The check of who could replace `claude` or `git` reads owners, permission bits and whether
   the volume ignores ownership. It doesn't read macOS access-control lists: an ACL
   entry that gives another account write access to the program or a folder on the way
