@@ -37,12 +37,19 @@ pub(crate) fn save(file: &Path, settings: &Settings) -> Result<(), String> {
     let folder = file.parent().ok_or_else(|| failed(&"no folder"))?;
     fs::create_dir_all(folder).map_err(|e| failed(&e))?;
     let json = serde_json::to_vec_pretty(settings).map_err(|e| failed(&e))?;
-    let next = new_file_name(file);
-    let written = write_new(&next, &json).and_then(|()| fs::rename(&next, file));
+    replace_through(file, &new_file_name(file), &json).map_err(|e| failed(&e))
+}
+
+/// Writes `bytes` to a new file at `next`, then renames it to `file`. If
+/// that fails after `next` was created, `next` is removed; a file that was
+/// already at `next` (the create is refused) is never touched.
+fn replace_through(file: &Path, next: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let new = open_new(next)?;
+    let written = write_all_to(new, bytes).and_then(|()| fs::rename(next, file));
     if written.is_err() {
-        let _ = fs::remove_file(&next);
+        let _ = fs::remove_file(next);
     }
-    written.map_err(|e| failed(&e))
+    written
 }
 
 /// `<file>.<random>.new`, next to `file`.
@@ -55,10 +62,9 @@ fn new_file_name(file: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Writes `bytes` to a file at `path` that doesn't exist yet, readable only
-/// by the user on Unix.
-fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
+/// A new file at `path`, which must not exist yet, readable only by the
+/// user on Unix.
+fn open_new(path: &Path) -> std::io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -66,9 +72,13 @@ fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut new = options.open(path)?;
-    new.write_all(bytes)?;
-    new.sync_all()
+    options.open(path)
+}
+
+fn write_all_to(mut file: fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 #[cfg(test)]
@@ -125,5 +135,16 @@ mod tests {
             0o600
         );
         assert_ne!(new_file_name(&file), new_file_name(&file));
+    }
+
+    #[test]
+    fn a_file_already_at_the_new_name_is_left_alone() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-settings").unwrap();
+        let file = dir.path().join(FILE_NAME);
+        let taken = dir.path().join("taken.new");
+        fs::write(&taken, "someone else's").unwrap();
+        assert!(replace_through(&file, &taken, b"{}").is_err());
+        assert_eq!(fs::read_to_string(&taken).unwrap(), "someone else's");
+        assert!(!file.exists());
     }
 }
