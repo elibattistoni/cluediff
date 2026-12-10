@@ -1406,11 +1406,11 @@ impl Comparison {
     /// what the list shows. One request (see [`request`]), with a deadline
     /// of its own.
     pub fn file_contents(&self, id: &str) -> Result<FileContents, String> {
-        request::scoped(Request::Preview, || self.contents(id))
+        request::scoped(Request::Preview, || self.contents(id, ReadFor::Preview))
     }
 
     /// [`file_contents`](Self::file_contents), inside its request.
-    fn contents(&self, id: &str) -> Result<FileContents, String> {
+    fn contents(&self, id: &str, purpose: ReadFor) -> Result<FileContents, String> {
         let Some(file) = self.files.iter().find(|f| f.id() == id) else {
             return Err(format!("{id:?} is not a changed file of this comparison"));
         };
@@ -1421,8 +1421,8 @@ impl Comparison {
         let old_path = file.old_path.as_deref().unwrap_or(&file.path);
         let contents = (|| {
             Ok(FileContents {
-                old: self.read(&self.a, &file.old, old_path)?,
-                new: self.read(&self.b, &file.new, &file.path)?,
+                old: self.read(&self.a, &file.old, old_path, purpose)?,
+                new: self.read(&self.b, &file.new, &file.path, purpose)?,
             })
         })();
         contents.map_err(|e: String| self.explain(e))
@@ -1463,7 +1463,7 @@ impl Comparison {
                 request::check()?;
                 // A file that can't be read has no counts; a request that ran
                 // out of time fails at the next check.
-                match self.contents(id) {
+                match self.contents(id, ReadFor::Counts) {
                     Ok(contents) => count_lines(tmp.path(), &git_dir, &contents),
                     Err(_) => Ok(None),
                 }
@@ -1496,8 +1496,14 @@ impl Comparison {
     }
 
     /// The content of one side of a changed file: `blob` is that side as the
-    /// diff listed it, at `path` in that side's tree.
-    fn read(&self, side: &Resolved, blob: &Blob, path: &[u8]) -> Result<FileContent, String> {
+    /// diff listed it, at `path` in that side's tree, read for `purpose`.
+    fn read(
+        &self,
+        side: &Resolved,
+        blob: &Blob,
+        path: &[u8],
+        purpose: ReadFor,
+    ) -> Result<FileContent, String> {
         match blob.mode.as_str() {
             NO_MODE => return Ok(FileContent::Missing),
             "160000" => {
@@ -1523,7 +1529,7 @@ impl Comparison {
             info = Some(found);
         }
         let from_repository = store.is_none();
-        let outcome = self.read_object(store, info, blob, path);
+        let outcome = self.read_object(store, info, blob, path, purpose);
         // The repository's copy of a worktree file's object: the repository
         // can put other bytes, or another size, under that id (also after
         // the comparison). The file on disk is still the one the snapshot
@@ -1548,7 +1554,8 @@ impl Comparison {
     /// repository can fill (see [`read_blob`]): a planted object could make a
     /// small file look too large. So a file is "too large" only once its
     /// content, up to [`MAX_CHECKED_SIZE`] bytes, hashed to the listed id;
-    /// past that, its preview isn't available, without a size.
+    /// past that, its preview isn't available, without a size. Line counts
+    /// don't need the size: for them such a file isn't read at all.
     ///
     /// [`object_info`]: Self::object_info
     /// [`read_blob`]: Self::read_blob
@@ -1558,6 +1565,7 @@ impl Comparison {
         info: Option<Info>,
         blob: &Blob,
         path: &[u8],
+        purpose: ReadFor,
     ) -> Result<FileContent, String> {
         let info = match info {
             Some(info) => info,
@@ -1569,6 +1577,11 @@ impl Comparison {
             Info::Missing => return Err(not_available(path)),
             Info::Other(line) => return Err(format!("unexpected git cat-file output: {line:?}")),
         };
+        if size > MAX_FILE_SIZE && purpose == ReadFor::Counts {
+            // An error, not a size: the size is unchecked. A small worktree
+            // file is still read again from disk (see `read`).
+            return Err(format!("{}: too large to count", label(path)));
+        }
         if size > MAX_CHECKED_SIZE {
             return Err(too_large_to_check(path));
         }
@@ -1694,6 +1707,15 @@ impl Comparison {
             None => self.git(),
         }
     }
+}
+
+/// What a file's content is read for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadFor {
+    /// A preview: a file too large to show gets its checked size.
+    Preview,
+    /// Line counts: a file too large to show has none, so it isn't read.
+    Counts,
 }
 
 /// What `cat-file --batch-check` says about an object.

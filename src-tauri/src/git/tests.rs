@@ -4552,6 +4552,36 @@ fn a_file_is_too_large_only_with_a_checked_size() {
     }
 }
 
+/// Line counts need no size: a file git reports as too large to show isn't
+/// read for them (it has none), and a small worktree file under a large
+/// planted object is still read again from disk and counted.
+#[test]
+fn line_counts_never_read_a_file_too_large_to_show() {
+    let s = sample();
+    let big = "z".repeat(3 * MAX_FILE_SIZE as usize);
+    commit_names(&s.repo, "main", "large", &[], &[(b"large.bin", &big)]);
+    let c = compare(&s.repo, &rev("main"), &rev("large")).unwrap();
+    GIT_CALLS.set(Some(Vec::new()));
+    let counts = line_counts(&c);
+    let calls = GIT_CALLS.take().unwrap();
+    assert_eq!(counts.into_values().collect::<Vec<_>>(), [None]);
+    let asked = |call: &GitCall| call.args.iter().any(|a| a == "--batch-check");
+    assert!(
+        calls.iter().any(asked),
+        "sanity: git was asked for the size"
+    );
+    let read = |call: &GitCall| call.args.iter().any(|a| a == "--batch");
+    assert!(!calls.iter().any(read), "a large blob was read");
+
+    let s = sample();
+    write(&s.agent.join("a.txt"), "bravo\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let bravo = setup_git(&s.repo, &["rev-parse", "main:b.txt"]);
+    plant(&s.repo, &bravo, &blob(&s.repo, &big), Plant::Loose);
+    let a = c.files.iter().find(|f| f.path == b"a.txt").unwrap().id();
+    assert_eq!(c.line_counts(&[a]).unwrap(), [lines(1, 1)]);
+}
+
 /// The list comes from the private diff; the repository's diff only pairs
 /// renames, and only a deleted and an added file of that list, with the
 /// same content on each side.
