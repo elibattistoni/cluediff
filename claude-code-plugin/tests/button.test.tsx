@@ -58,8 +58,6 @@ function answer(w: ReturnType<typeof world>, argv: readonly string[], cwd: strin
       return ok((w.changed[top] ?? []).map(file => `${file}\n`).join(''))
     case 'ls-files':
       return ok('')
-    case 'worktree':
-      return ok(w.worktrees.map(path => `worktree ${path}\nHEAD head\n\n`).join(''))
   }
   return no
 }
@@ -130,52 +128,24 @@ test('an edit outside any repository changes nothing', async ($, on) => {
   expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
 })
 
-test('a shell command that names a worktree with changes: that worktree', async ($, on) => {
+test("a shell command doesn't move the button, even one that names a worktree with changes", async ($, on) => {
   const w = world()
-  w.changed[MAIN] = ['a.ts']
-  await start($, on, w, () => {
-    w.changed[WORK] = ['b.ts']
-    return { result: {} }
-  })
-  await $.tool.call({ tool: 'Bash', command: 'cd ../app-work && make' })
-  expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
-})
-
-test("another session's change in a worktree the command doesn't name: not followed", async ($, on) => {
-  const w = world()
-  w.changed[MAIN] = ['a.ts']
-  await start($, on, w, () => {
-    w.changed[WORK] = ['b.ts']
-    return { result: {} }
-  })
-  await $.tool.call({ tool: 'Bash', command: 'make app-workshop' })
-  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
-})
-
-test('a read-only command, or one naming a worktree without changes: not followed', async ($, on) => {
-  const w = world()
-  w.changed[MAIN] = ['a.ts']
-  let isReadOnly: true | undefined
-  await start($, on, w, () => ({ result: {}, isReadOnly }))
-  await $.tool.call({ tool: 'Bash', command: `make -C ${WORK}` })
-  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
-  w.changed[WORK] = ['b.ts']
-  isReadOnly = true
-  await $.tool.call({ tool: 'Bash', command: `cat ${WORK}/b.ts` })
-  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
-})
-
-test('two worktrees with the same folder name: only by full path', async ($, on) => {
-  const w = world()
-  const other = '/other/app-work'
-  w.worktrees.push(other)
-  w.changed = { [MAIN]: ['a.ts'], [WORK]: ['b.ts'], [other]: ['c.ts'] }
-  w.branch[other] = 'other'
+  w.changed = { [MAIN]: ['a.ts'], [WORK]: ['b.ts'] }
   await start($, on, w)
-  await $.tool.call({ tool: 'Bash', command: 'make -C ../app-work' })
+  await $.tool.call({ tool: 'Bash', command: `git -C ${WORK} status` })
   expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
-  await $.tool.call({ tool: 'Bash', command: `make -C ${WORK}` })
-  expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
+})
+
+test('a shell command updates the count, also when it fails', async ($, on) => {
+  const w = world()
+  w.changed[MAIN] = ['a.ts']
+  await start($, on, w, () => {
+    w.changed[MAIN] = ['a.ts', 'b.ts']
+    return { result: 'exit 1', isError: true, text: 'exit 1' }
+  })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+  await $.tool.call({ tool: 'Bash', command: 'make' })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 2 files')
 })
 
 test("the followed worktree is removed: back to the session's folder", async ($, on) => {

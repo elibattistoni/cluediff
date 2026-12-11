@@ -136,11 +136,9 @@ Claude Code reads an added folder in place: after a `git pull` here, `/reload-pl
 loads the new version. Without a copy of this repository, in Claude Code:
 `/plugin install open-in-cluediff --marketplace elibattistoni/cluediff`.
 
-- **Which worktree:** that of the last file Claude edited. A shell command doesn't say
-  what it changed: one that isn't read-only moves the button to the worktree it names (by
-  path or folder), if that has changes. A command that names none, or runs in the
-  background, doesn't move it. Before any of these, or when that worktree is removed, it's
-  the session's folder.
+- **Which worktree:** that of the last file Claude changed with its edit tools. A shell
+  command doesn't say what it changed, so it only updates the number of files. Before the
+  first edit, or when that worktree is removed, it's the session's folder.
 - **How many files:** those changed since the branch split off from `main` or `master`
   (local or `origin`'s), with uncommitted and new ones; on `main` itself, since the last
   commit. The app also looks at the other branches, so for a branch made from another

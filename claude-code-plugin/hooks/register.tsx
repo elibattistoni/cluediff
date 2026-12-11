@@ -106,28 +106,6 @@ function refresh($: EngineInterface, find?: () => Promise<string | null>) {
 const edited = ($: EngineInterface, file: string) =>
   refresh($, () => topOf($, file.slice(0, file.lastIndexOf('/')) || '/'))
 
-/** Whether a command has the path, or the folder's name, as a part of its own. */
-function has(command: string, text: string) {
-  const exact = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(^|[\\s"'=/(])${exact}($|[\\s"'/;&|)])`).test(command)
-}
-
-/** The worktree with changes that a shell command names, by full path or folder name. */
-async function namedIn($: EngineInterface, command: string) {
-  const all = lines(await git($, await $.session.cwd(), ['worktree', 'list', '--porcelain']))
-    .filter(line => line.startsWith('worktree '))
-    .map(line => line.slice('worktree '.length))
-  const isOnly = (name: string) => all.filter(path => nameOf(path) === name).length === 1
-  const named = all.filter(
-    path => has(command, path) || (isOnly(nameOf(path)) && has(command, nameOf(path))),
-  )
-  // The last one: the main worktree comes first, and its path can hold the others.
-  for (const path of named.reverse()) {
-    if ((await look($, path)).files > 0) return path
-  }
-  return null
-}
-
 /** The branch name, cut to leave room for the rest of the button. */
 function label({ name, files }: Shown, columns: number) {
   const before = 'Open in ClueDiff: '
@@ -186,13 +164,11 @@ export const register: Register = on => {
     return ran
   })
 
-  // A shell command doesn't say what it changed, so: the worktree it names.
+  // A shell command doesn't say what it changed, so it only updates the count.
   // One that failed may have changed files before that.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const ran = await next(e)
-    if (ran.deny === undefined && (ran.isError || !ran.isReadOnly)) {
-      refresh($, () => namedIn($, e.command))
-    }
+    if (ran.deny === undefined && !ran.isReadOnly) refresh($)
     return ran
   })
 
