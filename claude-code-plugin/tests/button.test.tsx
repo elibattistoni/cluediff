@@ -171,6 +171,27 @@ test("a slow git holds no tool up, and its old answer doesn't replace a newer on
   expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
 })
 
+test("a check an edit overtakes doesn't show its worktree", async ($, on) => {
+  const w = world()
+  w.changed = { [MAIN]: ['a.ts'], [WORK]: ['b.ts'] }
+  let releaseMain = () => {}
+  let releaseWork = () => {}
+  const main = new Promise<void>(resolve => (releaseMain = resolve))
+  const work = new Promise<void>(resolve => (releaseWork = resolve))
+  w.hold = e => (!e.argv.includes('diff') ? undefined : e.init?.cwd === MAIN ? main : work)
+  await start($, on, w)
+  const ui = await $.ui.mount(BAND)
+  await settle(ui)
+  await $.tool.call({ tool: 'Write', file_path: `${WORK}/b.ts`, content: '' })
+  releaseMain()
+  await settle(ui)
+  expect(await ui.find({ key: 'open' })).toBe(undefined)
+  releaseWork()
+  await settle(ui)
+  expect((await ui.find({ key: 'open' }))?.text).toBe('Open in ClueDiff: feat/work · 1 file')
+  await ui.unmount()
+})
+
 test('the changes are gone after a command: no button', async ($, on) => {
   const w = world()
   w.changed[MAIN] = ['a.ts']

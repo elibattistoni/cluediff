@@ -65,19 +65,16 @@ async function look($: EngineInterface, path: string) {
 }
 
 /**
- * Puts the button on the followed worktree, or on the session's when there is
+ * What the button shows: the followed worktree, or the session's when there is
  * none or it's gone (e.g. removed after a merge).
  */
-async function show($: EngineInterface) {
+async function toShow($: EngineInterface): Promise<Shown | null> {
   const saved = await read($, followed)
   const path =
     (saved === null ? null : await topOf($, saved)) ?? (await topOf($, await $.session.cwd()))
-  let next: Shown | null = null
-  if (path !== null) {
-    const { name, files } = await look($, path)
-    if (files > 0) next = { path, name, files }
-  }
-  await update($, shown, () => next)
+  if (path === null) return null
+  const { name, files } = await look($, path)
+  return files > 0 ? { path, name, files } : null
 }
 
 let asked = 0
@@ -97,7 +94,9 @@ function refresh($: EngineInterface, find?: () => Promise<string | null>) {
       // Kept with the conversation, so a resumed session has it.
       if (path !== null) await update($, followed, () => path, { lasts: 'transcript' })
       // With another one waiting, that one shows the result.
-      if (mine === asked) await show($)
+      if (mine !== asked) return
+      const next = await toShow($)
+      if (mine === asked) await update($, shown, () => next)
     })
     .catch(() => {})
 }
