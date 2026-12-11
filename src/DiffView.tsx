@@ -1,6 +1,6 @@
 import { type Chunk, getChunks, MergeView } from "@codemirror/merge";
 import type { LanguageDescription } from "@codemirror/language";
-import { EditorState, type Extension, RangeSetBuilder } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, RangeSetBuilder } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -32,7 +32,6 @@ import {
 } from "./compare";
 import { styleNonce } from "./cspNonce";
 import { lineFirstDiff } from "./lineDiff";
-import { wrapExtension, wrapping } from "./lineWrap";
 import { readFocus, readTop, restoreAnchor, type ViewAnchor } from "./scrollAnchor";
 import {
   diffLanguages,
@@ -180,6 +179,16 @@ function colorScheme(): Extension {
 }
 
 /**
+ * Each editor view keeps its own wrap compartment in state, not one for the
+ * file: a view answers only to the compartment it was built with, and a hot
+ * reload (`npm run tauri dev`) runs the file again while the view stays
+ * (CD-380).
+ */
+function wrapExtension(wrap: boolean): Extension {
+  return wrap ? EditorView.lineWrapping : [];
+}
+
+/**
  * Lines first, then characters inside each changed group (see `lineDiff.ts`).
  * CodeMirror's own character diff fell back to one rough block for a file with
  * many separate changes; its limits still guard each group, so two very
@@ -310,6 +319,8 @@ export function FileView({
 function TextFile({ text, path, wrap }: { text: string; path: string; wrap: boolean }) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  // Holds line wrapping, so the toggle changes it without rebuilding the view.
+  const [wrapping] = useState(() => new Compartment());
   const wrapNow = useRef(wrap);
   wrapNow.current = wrap;
   const language = diffLanguages({ path, text }, { path, text }).b;
@@ -465,6 +476,8 @@ function TextDiff({
   /** Where the last view was, read as it was destroyed. */
   const anchor = useRef<ViewAnchor | null>(null);
   const paths = `${oldPath}\0${newPath}`;
+  // Holds line wrapping, so the toggle changes it without rebuilding the view.
+  const [wrapping] = useState(() => new Compartment());
   // Read when the view is built; later changes go through the effects below.
   const wrapNow = useRef(wrap);
   wrapNow.current = wrap;

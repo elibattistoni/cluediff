@@ -353,7 +353,6 @@ src/                  React + TypeScript UI (Vite)
   repoTabs.ts         Repo tabs: opening, closing, the tab shown, the keys that switch, ⌘W and ⌘R (no React; tested)
   DemoIntro.tsx       The online demo's welcome screen (its story) and its note on phones
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
-  lineWrap.ts         Wrap lines in the editors, kept out of DiffView.tsx so a hot reload doesn't break the toggle (tested)
   AskWhy.tsx          "Ask why" on a diff: the button under the selected lines, where the card goes, the ask, the online demo's example dots
   AskCard.tsx         The "ask why" card: the question, the wait, the answer (tested as HTML)
   GitLine.tsx         The start screen's git line: which git, Change git…, Use automatic (tested as HTML)
