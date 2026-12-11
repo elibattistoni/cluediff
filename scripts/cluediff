@@ -50,11 +50,15 @@ fi
 # ClueDiff looks for the worktree too; here the answer reaches the terminal.
 # Without git, which would read the repository's own config: only the app's
 # hardened calls run it there (README, "One hardened git runner").
-cd -P -- "$folder" || fail "couldn't open the folder of $path"
-until [ -e .git ] || [ -L .git ]; do
-  [ "$PWD" != / ] || fail "not in a git repository: $path"
-  cd -P .. || fail "couldn't look for a git repository above $path"
-done
+# In a subshell: what runs after it must not run from inside the repository,
+# where a relative entry in PATH would find the repository's own `open`.
+(
+  cd -P -- "$folder" || fail "couldn't open the folder of $path"
+  until [ -e .git ] || [ -L .git ]; do
+    [ "$PWD" != / ] || fail "not in a git repository: $path"
+    cd -P .. || fail "couldn't look for a git repository above $path"
+  done
+) || exit 1
 
 # The installed app, not any other copy macOS knows of (e.g. a test build).
 app=${CLUEDIFF_APP:-}
