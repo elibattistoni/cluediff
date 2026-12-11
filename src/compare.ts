@@ -95,14 +95,40 @@ export function sideOptions(
 }
 
 /**
+ * A for a worktree without commits: no files at all, so everything in the
+ * worktree shows as added.
+ */
+export const NO_COMMITS: SideOption = {
+  key: sideKey({ kind: "empty" }),
+  label: "Nothing (no commits yet)",
+  group: "Commits",
+  side: { kind: "empty" },
+  tags: [],
+};
+
+/**
+ * A dropdown's options headed by `first`, if any, which replaces the one
+ * with its key: two "Nothing" options would be the same choice twice.
+ */
+export function headedBy(first: SideOption | null, options: SideOption[]): SideOption[] {
+  return first ? [first, ...options.filter((o) => o.key !== first.key)] : options;
+}
+
+/**
  * Default comparison: A = the `main` branch (else `master`, else the main
  * worktree's branch, else the first local branch); B = the worktree that
  * holds the opened folder, as git says (else the main worktree). Keys of
  * `options`, or `null` when there is nothing to pick.
+ *
+ * When B has no commits, A is `NO_COMMITS`: another branch would look like
+ * what B started from. `startedEmpty`: B had none when the tab opened. A
+ * then stays so after the first commit (Elisa's choice), or the new files
+ * would leave the comparison.
  */
 export function defaultSides(
   worktrees: Worktree[],
   branches: Branch[],
+  startedEmpty = false,
 ): { a: string | null; b: string | null } {
   const local = branches.filter((b) => !b.remote);
   const mainWorktree = worktrees.find((w) => w.main);
@@ -112,9 +138,11 @@ export function defaultSides(
     local.find((b) => b.name === mainWorktree?.branch) ??
     local[0];
   const worktreeB = worktrees.find((w) => w.opened) ?? mainWorktree;
+  const b = worktreeB ? sideKey({ kind: "worktree", path: worktreeB.path }) : null;
+  if (startedEmpty || worktreeB?.head === null) return { a: NO_COMMITS.key, b };
   return {
     a: branchA ? sideKey({ kind: "rev", rev: branchA.refname }) : null,
-    b: worktreeB ? sideKey({ kind: "worktree", path: worktreeB.path }) : null,
+    b,
   };
 }
 
@@ -130,14 +158,16 @@ export function defaultSides(
  *   committed is in it already): the worktree's last commit, so only
  *   uncommitted changes are left. The commit, not the branch: once an agent
  *   commits those changes, they must not leave the comparison.
+ * - The worktree has no commits: nothing (`NO_COMMITS`).
  *
- * `null` for the default, when the worktree isn't known or has no commits.
+ * `null` for the default, when the worktree isn't known.
  */
 export function startOf(
   worktree: Worktree | undefined,
   base: BranchBase | null,
 ): SideOption | null {
-  if (!worktree || worktree.head === null) return null;
+  if (!worktree) return null;
+  if (worktree.head === null) return NO_COMMITS;
   if (base === null) return commitOf(worktree.head, "when opened");
   const name = visibleText(base.base.replace(/^refs\/(heads|remotes)\//, ""));
   const how = base.synced ? "last synced with" : "split off from";

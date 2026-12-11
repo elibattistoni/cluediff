@@ -1,17 +1,19 @@
 import { Chunk } from "@codemirror/merge";
 import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import type { Branch, BranchBase, ChangedFile, FileId, Worktree } from "./backend";
+import type { Branch, BranchBase, ChangedFile, Commit, FileId, Worktree } from "./backend";
 import {
   changedWordRanges,
   defaultSides,
   errorMessage,
   formatSize,
+  headedBy,
   ignoredCutShortNote,
   ignoredOnlyIn,
   ignoredTooltip,
   lineEndingNote,
   lineEndings,
+  NO_COMMITS,
   notShownReason,
   openedFile,
   sideOptions,
@@ -21,7 +23,7 @@ import {
   textOf,
   visibleText,
 } from "./compare";
-import { shownOption } from "./history";
+import { commitOptions, NOTHING_LABEL, shownOption } from "./history";
 import { lineFirstDiff } from "./lineDiff";
 import { sameDeps } from "./useAsync";
 
@@ -114,9 +116,12 @@ describe("startOf", () => {
     expect(shown?.side).toEqual({ kind: "rev", rev: "bbbbbbbb" });
   });
 
-  it("is the default when the worktree isn't known or has no commits", () => {
+  it("is nothing when the worktree has no commits", () => {
+    expect(startOf({ ...onMain, head: null }, null)).toBe(NO_COMMITS);
+  });
+
+  it("is the default when the worktree isn't known", () => {
     expect(startOf(undefined, null)).toBeNull();
-    expect(startOf({ ...agent, head: null }, null)).toBeNull();
   });
 
   it("shows no hidden characters of the base's name", () => {
@@ -171,6 +176,48 @@ describe("defaultSides", () => {
   it("uses the main worktree for B when none is marked as opened", () => {
     expect(defaultSides(worktrees, []).b).toBe("wt:/code/app");
     expect(defaultSides([], [])).toEqual({ a: null, b: null });
+  });
+
+  // Elisa's case: `main` without commits, a feature branch in another worktree.
+  const unborn = openedAt("/code/app").map((w) => (w.opened ? { ...w, head: null } : w));
+
+  it("compares a worktree without commits with nothing, not with another branch", () => {
+    const sides = { a: "empty", b: "wt:/code/app" };
+    expect(defaultSides(unborn, [branch("agent/x")])).toEqual(sides);
+    expect(defaultSides([unborn[0]], [])).toEqual(sides);
+    // Only the opened worktree counts.
+    const agent = unborn.map((w) => ({ ...w, opened: w.branch === "agent/x" }));
+    expect(defaultSides(agent, [branch("agent/x")]).a).toBe("rev:refs/heads/agent/x");
+  });
+
+  it("stays on nothing after the first commit, so the new files stay in the comparison", () => {
+    const branches = [branch("agent/x"), branch("main")];
+    expect(defaultSides(openedAt("/code/app"), branches, true).a).toBe("empty");
+    expect(defaultSides(openedAt("/code/app"), branches).a).toBe("rev:refs/heads/main");
+  });
+
+  it("gives a key A's dropdown offers", () => {
+    const options = headedBy(NO_COMMITS, sideOptions(unborn, [branch("agent/x")]));
+    const { a } = defaultSides(unborn, [branch("agent/x")]);
+    expect(shownOption(null, null, options, a)).toBe(NO_COMMITS);
+  });
+});
+
+describe("headedBy", () => {
+  const options = sideOptions(worktrees, []);
+
+  it("puts the option first, if any", () => {
+    expect(headedBy(NO_COMMITS, options)).toEqual([NO_COMMITS, ...options]);
+    expect(headedBy(null, options)).toBe(options);
+  });
+
+  it("offers nothing only once, with a first commit clicked in History", () => {
+    const first = commitOptions(
+      { id: "a1", shortId: "a1", parents: [], summary: "First" } as unknown as Commit,
+      undefined,
+    ).a;
+    const offered = headedBy(first, headedBy(NO_COMMITS, options));
+    expect(offered.filter((o) => o.key === "empty").map((o) => o.label)).toEqual([NOTHING_LABEL]);
   });
 });
 
