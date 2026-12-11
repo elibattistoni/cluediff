@@ -29,9 +29,11 @@ import {
   type SideOption,
   defaultSides,
   errorMessage,
+  headedBy,
   ignoredCutShortNote,
   ignoredOnlyIn,
   ignoredTooltip,
+  NO_COMMITS,
   openedFile,
   sideOptions,
   splitPath,
@@ -322,12 +324,19 @@ function RepoView({
   // of its worktrees is opened.
   const repoKey =
     (repoInfo.status === "ok" ? repoInfo.data[0].find((w) => w.main)?.path : undefined) ?? picked.path;
+  // Whether the worktree had no commits when the tab opened: A then stays
+  // "nothing" after the first one (see `defaultSides`). Adjusted while
+  // rendering, so another A never shows for a frame.
+  const [startedEmpty, setStartedEmpty] = useState(false);
   const defaults =
-    repoInfo.status === "ok" ? defaultSides(...repoInfo.data) : { a: null, b: null };
+    repoInfo.status === "ok" ? defaultSides(...repoInfo.data, startedEmpty) : { a: null, b: null };
+  if (!startedEmpty && defaults.a === NO_COMMITS.key) setStartedEmpty(true);
+  // What A offers on its own, before a clicked commit.
+  const ownA = useMemo(() => headedBy(startedEmpty ? NO_COMMITS : null, options), [startedEmpty, options]);
   // A clicked commit (or its parent) heads its side's dropdown, in a "Commits" group.
-  const optionsA = commitA ? [commitA, ...options] : options;
-  const optionsB = commitB ? [commitB, ...options] : options;
-  const optionA = shownOption(chosenA, commitA, options, defaults.a);
+  const optionsA = headedBy(commitA, ownA);
+  const optionsB = headedBy(commitB, options);
+  const optionA = shownOption(chosenA, commitA, ownA, defaults.a);
   const optionB = shownOption(chosenB, commitB, options, defaults.b);
   const a = optionA?.side;
   const b = optionB?.side;
@@ -469,7 +478,7 @@ function RepoView({
   const backText =
     back &&
     backLabel(
-      shownOption(back.chosenA, back.commitA, options, defaults.a),
+      shownOption(back.chosenA, back.commitA, ownA, defaults.a),
       shownOption(back.chosenB, back.commitB, options, defaults.b),
     );
   const goBack = () => {

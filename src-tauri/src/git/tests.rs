@@ -514,6 +514,33 @@ fn a_first_commit_compares_with_the_empty_side() {
     assert_eq!(summary(&files), tracked);
 }
 
+/// A worktree without commits, compared with the empty side as the page
+/// does by default: every file it holds is added, staged or not; ignored
+/// ones aren't listed. Also after the first commit.
+#[test]
+fn a_worktree_without_commits_compares_with_the_empty_side() {
+    let dir = TempDir::new("cluediff-test").unwrap();
+    setup_git(dir.path(), &["init", "-q", "-b", "main", "repo"]);
+    let repo = fs::canonicalize(dir.path().join("repo")).unwrap();
+    write(&repo.join(".gitignore"), "*.log\n");
+    write(&repo.join("staged.txt"), "staged\n");
+    write(&repo.join("untracked.txt"), "untracked\n");
+    write(&repo.join("secret.log"), "secret\n");
+    setup_git(&repo, &["add", "staged.txt"]);
+
+    let worktrees = list_worktrees(&repo).unwrap();
+    assert_eq!(worktrees.len(), 1);
+    assert_eq!(worktrees[0].head, None);
+    let added = ["Added .gitignore", "Added staged.txt", "Added untracked.txt"];
+    let files = changed_files(&repo, &Side::Empty, &wt(&repo)).unwrap();
+    assert_eq!(summary(&files), added);
+
+    setup_git(&repo, &["add", "."]);
+    setup_git(&repo, &["commit", "-q", "-m", "first"]);
+    let files = changed_files(&repo, &Side::Empty, &wt(&repo)).unwrap();
+    assert_eq!(summary(&files), added);
+}
+
 /// The empty tree's ids are git's own, in both object formats.
 #[test]
 fn empty_tree_ids_are_gits() {

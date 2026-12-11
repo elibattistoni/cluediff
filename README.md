@@ -72,7 +72,9 @@ next start, with the one shown last. A tab not shown isn't watched: it refreshes
 shown again. A
 defaults to the `main` branch (else `master`) and B to the worktree you opened, with its
 uncommitted and untracked files; both dropdowns also list the other worktrees and the
-local and remote branches. Pick a file in the **Files** tree on the left to see A and B
+local and remote branches. In a worktree **without commits yet**, A is nothing, so every
+file shows as added; it stays so after the first commit, until you pick another A or open
+the folder in a new tab. Pick a file in the **Files** tree on the left to see A and B
 side by side: changed files grouped by folder (a folder holding only one folder shares its
 row, e.g. `src-tauri/src`), each folder with its file count. Click a folder, or use
 Left/Right, to close and open it; Up/Down move through the rows and open each file. Drag
@@ -101,7 +103,8 @@ or a new one. When `path` is a file, its diff is selected; a file without change
 to have none. From outside, A is **where the branch split off** (as History finds it), not
 `main`: the local `main` is often behind the one the worktree was created from, and what
 others merged in between would look like the worktree's changes. With nothing committed on
-the branch, A is its last commit, so only uncommitted changes show. A and B chosen by
+the branch, A is its last commit, so only uncommitted changes show; without any commit, A
+is nothing. A and B chosen by
 hand in that tab are replaced. A stays that commit until the worktree is opened again,
 also if the branch is rebased meanwhile.
 
