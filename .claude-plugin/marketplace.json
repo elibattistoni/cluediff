@@ -1,0 +1,6 @@
+{
+  "name": "cluediff",
+  "description": "Claude Code plugins for ClueDiff",
+  "owner": { "name": "Elisa Battistoni" },
+  "plugins": [{ "name": "open-in-cluediff", "source": "./claude-code-plugin" }]
+}
