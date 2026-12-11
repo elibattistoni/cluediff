@@ -42,15 +42,19 @@ esac
 if [ -d "$path" ]; then
   folder=$path
 elif [ -e "$path" ] || [ -L "$path" ]; then
-  folder=$(dirname "$path")
+  folder=${path%/*}/
 else
   fail "no such file or folder: $path"
 fi
 
-# ClueDiff checks this too; here the answer reaches the terminal.
-unset GIT_DIR GIT_WORK_TREE
-git -C "$folder" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
-  fail "not in a git repository: $path"
+# ClueDiff looks for the worktree too; here the answer reaches the terminal.
+# Without git, which would read the repository's own config: only the app's
+# hardened calls run it there (README, "One hardened git runner").
+cd -P -- "$folder" || fail "couldn't open the folder of $path"
+until [ -e .git ] || [ -L .git ]; do
+  [ "$PWD" != / ] || fail "not in a git repository: $path"
+  cd -P .. || fail "couldn't look for a git repository above $path"
+done
 
 # The installed app, not any other copy macOS knows of (e.g. a test build).
 app=${CLUEDIFF_APP:-}
