@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ComparisonId, FileId, RepoId, Side, WatchSignal } from "./types";
+import type { ComparisonId, FileId, OpenedPath, RepoId, Side, WatchSignal } from "./types";
 
 const invoke = vi.hoisted(() => vi.fn());
 /** Stands in for Tauri's channel, which needs the app's IPC. */
@@ -69,6 +69,24 @@ describe("tauri backend: askWhy", () => {
       ],
       ["stop_ask", { ticket: 7 }],
     ]);
+  });
+});
+
+describe("tauri backend: listenOpens", () => {
+  beforeEach(() => invoke.mockReset());
+
+  it("passes a channel whose paths reach the page until stopped", async () => {
+    const heard: OpenedPath[] = [];
+    const stop = await createTauriBackend().listenOpens((opened) => heard.push(opened));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const [command, args] = invoke.mock.calls[0];
+    expect(command).toBe("listen_opens");
+    const channel = args.onOpen as InstanceType<typeof FakeChannel<OpenedPath>>;
+    const opened: OpenedPath = { kind: "failed", error: "/x: not in a git repository" };
+    channel.onmessage(opened);
+    stop();
+    channel.onmessage(opened);
+    expect(heard).toEqual([opened]);
   });
 });
 

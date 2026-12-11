@@ -1,5 +1,5 @@
 import type { Chunk } from "@codemirror/merge";
-import type { Branch, ChangedFiles, FileContent, Side, Worktree } from "./backend";
+import type { Branch, BranchBase, ChangedFile, ChangedFiles, FileContent, FileId, Side, Worktree } from "./backend";
 
 /**
  * Helpers for the comparison screen: the A/B choices, their defaults and
@@ -116,6 +116,55 @@ export function defaultSides(
     a: branchA ? sideKey({ kind: "rev", rev: branchA.refname }) : null,
     b: worktreeB ? sideKey({ kind: "worktree", path: worktreeB.path }) : null,
   };
+}
+
+/**
+ * A for a worktree opened from outside the app (the `cluediff` command):
+ * what the worktree started from, so the comparison shows only its own
+ * changes. Not `main`, the usual default: the local one is often behind the
+ * one the worktree was created from, and what others merged in between would
+ * look like the worktree's changes.
+ *
+ * - The branch split off from a base: that commit, as an option for A's
+ *   "Commits" group (`commit`).
+ * - No base (see `Backend.branchBase`: `main` itself, or everything
+ *   committed is in it already): the worktree's own last commit, so only
+ *   uncommitted changes are left.
+ *
+ * `null` for the default, when the worktree isn't known or has no commits.
+ */
+export function startOf(
+  worktree: Worktree | undefined,
+  base: BranchBase | null,
+): { key: string; commit: SideOption | null } | null {
+  const rev = worktree && worktreeRev(worktree);
+  if (!rev) return null;
+  if (base === null) return { key: sideKey({ kind: "rev", rev }), commit: worktree.branch === null ? commitOf(rev) : null };
+  const name = visibleText(base.base.replace(/^refs\/(heads|remotes)\//, ""));
+  const how = base.synced ? "last synced with" : "split off from";
+  const commit = commitOf(base.fork, `${how} ${name}`);
+  return { key: commit.key, commit };
+}
+
+/** What a worktree has checked out: its branch's full ref, or its commit; `null` with no commits. */
+export function worktreeRev(worktree: Worktree): string | null {
+  if (worktree.head === null) return null;
+  return worktree.branch === null ? worktree.head : `refs/heads/${worktree.branch}`;
+}
+
+/** The option for one commit, in a dropdown's "Commits" group. */
+function commitOf(id: string, note?: string): SideOption {
+  const side: Side = { kind: "rev", rev: id };
+  const short = id.slice(0, 7);
+  return { key: sideKey(side), label: note ? `${short} ${note}` : short, group: "Commits", side, tags: [] };
+}
+
+/**
+ * The file of the list a file opened from outside is: the one with its id,
+ * or one renamed or copied to its path (whose id holds the old path too).
+ */
+export function openedFile(files: readonly ChangedFile[], id: FileId): ChangedFile | undefined {
+  return files.find((f) => f.id === id) ?? files.find((f) => f.oldPath !== null && f.path === id);
 }
 
 /**

@@ -17,8 +17,10 @@ import type {
   ChangedFiles,
   Commit,
   FileContent,
+  FileId,
   FolderId,
   LineCounts,
+  OpenedPath,
   PickedRepo,
   RepoId,
   Side,
@@ -30,9 +32,12 @@ import {
   ignoredCutShortNote,
   ignoredOnlyIn,
   ignoredTooltip,
+  openedFile,
   sideOptions,
   splitPath,
+  startOf,
   visibleText,
+  worktreeRev,
 } from "./compare";
 import type { Asker } from "./AskWhy";
 import { DemoWelcome, PhoneNote } from "./DemoIntro";
@@ -148,8 +153,15 @@ interface RepoViewProps {
   /** The tab panel's id and its tab's, for screen readers. */
   panelId: string;
   tabId: string;
+  /** Another program asked to open this tab's worktree (see `Backend.listenOpens`), once per ask. */
+  openAsked: OpenAsked | null;
   /** ⌘R pressed (see `windowKey`): the tab it names refreshes like on Refresh, once per ask. */
   refreshAsked: { repo: RepoId } | null;
+}
+
+/** A tab's worktree to show as opened from outside the app, and the file asked for, if any. */
+interface OpenAsked {
+  file: FileId | null;
 }
 
 /** A remembered setting shared by the tabs: `null` for the default. */
@@ -173,6 +185,7 @@ function RepoView({
   historyShare,
   panelId,
   tabId,
+  openAsked,
   refreshAsked,
 }: RepoViewProps) {
   const repo = picked.id;
@@ -237,6 +250,45 @@ function RepoView({
    * dropdown is used or a repository opened.
    */
   const [back, setBack] = useState<BackTo | null>(null);
+  /** The file another program asked for (see `openAsked`). */
+  const [askedFile, setAskedFile] = useState<FileId | null>(null);
+  /**
+   * The ask whose A is found. Until it is this tab's latest, nothing is
+   * compared: a new tab would first show the default comparison for a moment.
+   */
+  const [askDone, setAskDone] = useState<OpenAsked | null>(null);
+  const askPending = openAsked !== null && askDone !== openAsked;
+  useEffect(() => {
+    if (openAsked === null) return;
+    let live = true;
+    const show = (start: ReturnType<typeof startOf>) => {
+      if (!live) return;
+      // As a tab just opened, but with this A: what the user had chosen goes.
+      setCommitA(start?.commit ?? null);
+      setChosenA(start?.key ?? null);
+      setCommitB(null);
+      setChosenB(null);
+      setPickedCommit(null);
+      setBack(null);
+      setHeld(null);
+      setView("files");
+      setClosed(new Set());
+      if (openAsked.file !== null) setChosenFile(openAsked.file);
+      setAskedFile(openAsked.file);
+      setRefresh((n) => n + 1);
+      setAskDone(openAsked);
+    };
+    const find = async () => {
+      const worktree = (await backend.listWorktrees(repo)).find((w) => w.opened);
+      const rev = worktree && worktreeRev(worktree);
+      return startOf(worktree, rev ? await backend.branchBase(repo, rev) : null);
+    };
+    // Without it (an error, which the comparison shows too): the default A.
+    find().then(show, () => show(null));
+    return () => {
+      live = false;
+    };
+  }, [backend, repo, openAsked]);
 
   // Branches and worktrees of the repository: the A/B choices.
   const repoInfo = useAsync(
@@ -284,7 +336,7 @@ function RepoView({
   const hasWorktree = a?.kind === "worktree" || b?.kind === "worktree";
   const askIgnored = showIgnored && hasWorktree;
   const files = useAsync(
-    repo && a && b ? () => backend.changedFiles(repo, a, b, { showIgnored: askIgnored }) : null,
+    repo && a && b && !askPending ? () => backend.changedFiles(repo, a, b, { showIgnored: askIgnored }) : null,
     [backend, repo, optionA?.key, optionB?.key, askIgnored],
     listsReload,
   );
@@ -316,11 +368,17 @@ function RepoView({
   // The chosen file: a changed one, or under "All" an unchanged one once its
   // folder is listed; else the tree's first changed file (also after a
   // refresh removed it).
-  const chosenChanged = fileList.find((f) => f.id === chosenFile);
+  const chosenChanged =
+    askedFile !== null && chosenFile === askedFile
+      ? openedFile(fileList, askedFile)
+      : fileList.find((f) => f.id === chosenFile);
   const unchanged = useMemo(
     () => (!chosenChanged && shown && chosenFile !== null ? findUnchanged(tree, chosenFile) : undefined),
     [chosenChanged, shown, chosenFile, tree],
   );
+  // A file asked for from outside that didn't change: said, since another one shows.
+  const askedUnchanged =
+    files.status === "ok" && askedFile !== null && chosenFile === askedFile && !chosenChanged && !unchanged;
   const selected = unchanged ? undefined : (chosenChanged ?? firstFile(tree));
   const rows = useMemo(
     () => visibleRows(tree, closed, allFiles ? openedFor(opened, unchanged?.path) : undefined),
@@ -663,6 +721,11 @@ function RepoView({
       {watchProblem !== null && (
         <p className="notice watch-problem" role="status">
           Not watching for changes: {watchProblem}. Refreshing every {POLL_MS / 1000} s.
+        </p>
+      )}
+      {askedUnchanged && (
+        <p className="notice asked-file" role="status">
+          No changes to <code>{visibleText(askedFile)}</code> between A and B.
         </p>
       )}
       {showGitLine && (
@@ -1410,6 +1473,9 @@ function App() {
   /** The file a new tab opens first (the demo's welcome opens one). */
   const [startFile, setStartFile] = useState<{ repo: RepoId; file: string } | null>(null);
   const [pickError, setPickError] = useState<string | null>(null);
+  /** Each tab's last ask by another program to open its worktree; and why one couldn't be opened. */
+  const [openAsks, setOpenAsks] = useState<ReadonlyMap<RepoId, OpenAsked>>(() => new Map());
+  const [openError, setOpenError] = useState<string | null>(null);
   // The folder dialog is open: a second click does nothing. Not a disabled
   // button: that would drop the keyboard focus to the page while the dialog
   // is open, and it wouldn't come back when the dialog closes.
@@ -1463,6 +1529,31 @@ function App() {
       picking.current = false;
     }
   };
+  // What another program asks to open (the `cluediff` command), once the tabs
+  // of the last run are known: they would replace the one it opens.
+  useEffect(() => {
+    if (!ready) return;
+    let live = true;
+    const onOpen = (opened: OpenedPath) => {
+      if (!live) return;
+      if (opened.kind === "failed") {
+        setOpenError(opened.error);
+        return;
+      }
+      const { repo, file } = opened;
+      setOpenError(null);
+      setState((before) => withPicked(before, repo));
+      setOpenAsks((before) => new Map(before).set(repo.id, { file }));
+      // Said again, as after a pick (see `openRepo`).
+      inOrder(() => backend.showRepo(repo.id)).catch(() => {});
+    };
+    const stop = backend.listenOpens(onOpen);
+    stop.catch(() => {});
+    return () => {
+      live = false;
+      stop.then((off) => off(), () => {});
+    };
+  }, [backend, inOrder, ready]);
   const showTab = useCallback(
     (id: RepoId) => {
       setState((before) => (before.tabs.some((tab) => tab.id === id) ? { ...before, shown: id } : before));
@@ -1558,6 +1649,7 @@ function App() {
       </div>
       {backend.kind === "demo" && <PhoneNote />}
       {pickError && <p className="error">Couldn't open the folder picker: {pickError}</p>}
+      {openError && <p className="error">Couldn't open {visibleText(openError)}</p>}
       {saveError && <p className="error">{saveError}</p>}
 
       {state.tabs.map(
@@ -1575,6 +1667,7 @@ function App() {
               historyShare={historyShare}
               panelId={panelId(tab.id)}
               tabId={tabId(tab.id)}
+              openAsked={openAsks.get(tab.id) ?? null}
               refreshAsked={refreshAsked}
             />
           ),

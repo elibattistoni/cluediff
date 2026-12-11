@@ -1,7 +1,7 @@
 import { Chunk } from "@codemirror/merge";
 import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import type { Branch, Worktree } from "./backend";
+import type { Branch, BranchBase, ChangedFile, FileId, Worktree } from "./backend";
 import {
   changedWordRanges,
   defaultSides,
@@ -13,8 +13,10 @@ import {
   lineEndingNote,
   lineEndings,
   notShownReason,
+  openedFile,
   sideOptions,
   splitPath,
+  startOf,
   startShare,
   textOf,
   visibleText,
@@ -68,6 +70,77 @@ describe("sideOptions", () => {
     // A merged branch, and the worktree on it.
     const merged = sideOptions(worktrees, [branch("agent/x")], new Map([["refs/heads/agent/x", {}]]));
     expect(merged.map((o) => o.tags)).toEqual([["main worktree"], ["merged"], [], ["merged"]]);
+  });
+});
+
+describe("startOf", () => {
+  const [onMain, agent, detached] = worktrees;
+  const base: BranchBase = {
+    base: "refs/remotes/origin/main",
+    fork: "0123456789abcdef",
+    synced: false,
+    only: ["bbbbbbbb"],
+    more: false,
+  };
+
+  it("is the commit the branch split off from, as an option for A", () => {
+    const start = startOf(agent, base);
+    expect(start?.commit).toEqual({
+      key: "rev:0123456789abcdef",
+      label: "0123456 split off from origin/main",
+      group: "Commits",
+      side: { kind: "rev", rev: "0123456789abcdef" },
+      tags: [],
+    });
+    expect(start?.key).toBe(start?.commit?.key);
+  });
+
+  it("says when the base was merged in since", () => {
+    expect(startOf(agent, { ...base, synced: true })?.commit?.label).toBe("0123456 last synced with origin/main");
+  });
+
+  it("is the worktree's own branch when nothing is committed on it, so only uncommitted changes show", () => {
+    expect(startOf(agent, null)).toEqual({ key: "rev:refs/heads/agent/x", commit: null });
+    expect(startOf(onMain, null)).toEqual({ key: "rev:refs/heads/main", commit: null });
+    // The branch is one of A's options.
+    const keys = sideOptions(worktrees, [branch("agent/x"), branch("main")]).map((o) => o.key);
+    expect(keys).toContain("rev:refs/heads/agent/x");
+  });
+
+  it("is the commit checked out when it is on no branch", () => {
+    const start = startOf(detached, null);
+    expect(start?.key).toBe("rev:cccccccc");
+    expect(start?.commit).toMatchObject({ key: "rev:cccccccc", label: "ccccccc" });
+  });
+
+  it("is the default when the worktree isn't known or has no commits", () => {
+    expect(startOf(undefined, null)).toBeNull();
+    expect(startOf({ ...agent, head: null }, null)).toBeNull();
+  });
+
+  it("shows no hidden characters of the base's name", () => {
+    const label = startOf(agent, { ...base, base: "refs/heads/a\u202Eb" })?.commit?.label;
+    expect(label).toBe("0123456 split off from a⟨U+202E⟩b");
+  });
+});
+
+describe("openedFile", () => {
+  const changed = (path: string, oldPath: string | null = null): ChangedFile => ({
+    kind: oldPath === null ? "modified" : "renamed",
+    id: (oldPath === null ? path : `${oldPath}\0${path}`) as FileId,
+    path,
+    oldPath,
+  });
+  const files = [changed("src/a.ts"), changed("src/new.ts", "src/old.ts")];
+
+  it("finds a changed file, and a renamed one by its new path", () => {
+    expect(openedFile(files, "src/a.ts" as FileId)).toBe(files[0]);
+    expect(openedFile(files, "src/new.ts" as FileId)).toBe(files[1]);
+  });
+
+  it("finds nothing for a file that didn't change", () => {
+    expect(openedFile(files, "src/old.ts" as FileId)).toBeUndefined();
+    expect(openedFile(files, "README.md" as FileId)).toBeUndefined();
   });
 });
 
