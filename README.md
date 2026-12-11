@@ -93,6 +93,30 @@ arrow keys); double-click it or press Enter to put it back. Every file opens at 
 an added or deleted file opens with the empty side narrow and hatched ("no file" in its
 header) and the most room for the side that has it.
 
+### Open from the terminal
+
+`cluediff [path]` (macOS) opens the worktree that holds `path` (default: the current
+folder) in the installed app, starting it if needed: in the tab of that worktree's folder,
+or a new one. When `path` is a file, its diff is selected; a file without changes is said
+to have none. From outside, A is **where the branch split off** (as History finds it), not
+`main`: the local `main` is often behind the one the worktree was created from, and what
+others merged in between would look like the worktree's changes. With nothing committed on
+the branch, A is the branch itself, so only uncommitted changes show. A and B chosen by
+hand in that tab are replaced. A stays that commit until the worktree is opened again,
+also if the branch is rebased meanwhile.
+
+It needs `ClueDiff.app` in an Applications folder ("Build the macOS app"; `CLUEDIFF_APP`
+names another copy). To install the command, link it into a folder on your `PATH`, from
+this folder:
+
+```sh
+ln -s "$PWD/scripts/cluediff" ~/.local/bin/cluediff
+```
+
+The script only runs `open -a ClueDiff.app <path>`: macOS passes the path to the app.
+`npm run tauri dev` isn't an app macOS knows, so it can't be tried there; a test build is
+`npm run tauri build -- --debug --bundles app`.
+
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start
 `src-tauri/target/debug/cluediff`: unlike `tauri dev`, it uses the production `csp`.
@@ -367,6 +391,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
   src/settings.rs     The user's settings (settings.json): the git they chose, the open repo tabs
   src/repos.rs        Open repositories (the repo tabs) behind opaque ids, saved for the next start
+  src/open.rs         Folders and files another program asks to open (the cluediff command)
   src/menu.rs         The app's menu: Tauri's default, with Close Window on ⌘⇧W (⌘W closes a repo tab)
   src/comparisons.rs  The latest comparisons behind opaque ids, for the previews
   src/watch.rs        Watches the compared worktrees and the git folder; which changes count, and when to tell
@@ -529,8 +554,9 @@ Decisions:
   The open folders are the repo tabs (T170): Rust saves them in `settings.json` and
   approves them again at the next start, so a folder stays approved while its tab is
   open, across restarts. The page can only close a tab (`close_repo`, which withdraws
-  the folder) or say which one is shown (`show_repo`); only the folder picker adds one,
-  and the list is never kept in the page's own storage, where a compromised page could
+  the folder) or say which one is shown (`show_repo`); only the folder picker, or a
+  program on this computer through macOS (`open.rs`, see "Open from the terminal"), adds
+  one. There is no `cluediff://` link: any website could use it to open a folder. The list is never kept in the page's own storage, where a compromised page could
   add a path. Closing a tab also drops its kept comparisons (a preview reads files on
   demand, so a kept comparison is a way in too), including one that finishes after the
   close (it is never kept: the check is made under the comparisons' lock), and refuses
@@ -939,12 +965,13 @@ Decisions:
   the window; the app's menu leaves ⌘W to the page, see `src-tauri/src/menu.rs`). No
   shell, filesystem or opener plugin. To add a command: register it in `lib.rs`, list it
   in `build.rs`, and grant `allow-<command-name>` in the capability. Grant only commands
-  the UI calls. Nine commands aren't read-only git: `ask_why` and `stop_ask` start and
+  the UI calls. Ten commands aren't read-only git: `ask_why` and `stop_ask` start and
   stop the user's Claude Code (see "Ask why" below); `watch_sides` watches folders (see "Refreshing on its own") and reports
   through a channel the page passes in, so the window needs no event permission;
   `pick_repo`
   opens the system folder picker (the `rfd` crate) and returns only an id and the
-  picked path; `open_repos` lists the repo tabs, and `close_repo` and `show_repo` change
+  picked path; `listen_opens` hears, through a channel, of folders another program asked to
+  open; `open_repos` lists the repo tabs, and `close_repo` and `show_repo` change
   them and save them in the settings file; `choose_git` opens the same picker for a file, checks the git picked and
   saves the choice, and `use_automatic_git` forgets it (see "Which git the app uses").
   It replaces
