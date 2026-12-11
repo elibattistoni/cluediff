@@ -218,6 +218,19 @@ git 2.54.0, from commit `62030f7` plus this build's changes:
 - Quitting (after the previews had loaded) deletes the snapshot folders of the kept
   comparisons.
 
+### Update the installed app
+
+```sh
+scripts/update-app
+```
+
+Run it in the clone that is on `main`: it pulls, builds the app while the installed one
+stays open, then closes ClueDiff, moves the old app to the Trash, installs the new one
+and reopens ClueDiff if it was open. A failed build or copy leaves the old app in place.
+It does nothing when the app hasn't changed: the commit an app was built from is in its
+`Contents/Resources/commit.txt`. When a package changed it stops before building:
+check the new packages, then run `scripts/update-app --packages-checked`.
+
 ## Test
 
 | Command | What it runs |
