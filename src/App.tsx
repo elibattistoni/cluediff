@@ -264,7 +264,7 @@ function RepoView({
     const show = (start: ReturnType<typeof startOf>) => {
       if (!live) return;
       // As a tab just opened, but with this A: what the user had chosen goes.
-      setCommitA(start?.commit ?? null);
+      setCommitA(start);
       setChosenA(start?.key ?? null);
       setCommitB(null);
       setChosenB(null);

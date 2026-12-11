@@ -21,6 +21,7 @@ import {
   textOf,
   visibleText,
 } from "./compare";
+import { shownOption } from "./history";
 import { lineFirstDiff } from "./lineDiff";
 import { sameDeps } from "./useAsync";
 
@@ -85,32 +86,32 @@ describe("startOf", () => {
 
   it("is the commit the branch split off from, as an option for A", () => {
     const start = startOf(agent, base);
-    expect(start?.commit).toEqual({
+    expect(start).toEqual({
       key: "rev:0123456789abcdef",
       label: "0123456 split off from origin/main",
       group: "Commits",
       side: { kind: "rev", rev: "0123456789abcdef" },
       tags: [],
     });
-    expect(start?.key).toBe(start?.commit?.key);
   });
 
   it("says when the base was merged in since", () => {
-    expect(startOf(agent, { ...base, synced: true })?.commit?.label).toBe("0123456 last synced with origin/main");
+    expect(startOf(agent, { ...base, synced: true })?.label).toBe("0123456 last synced with origin/main");
   });
 
-  it("is the worktree's own branch when nothing is committed on it, so only uncommitted changes show", () => {
-    expect(startOf(agent, null)).toEqual({ key: "rev:refs/heads/agent/x", commit: null });
-    expect(startOf(onMain, null)).toEqual({ key: "rev:refs/heads/main", commit: null });
-    // The branch is one of A's options.
-    const keys = sideOptions(worktrees, [branch("agent/x"), branch("main")]).map((o) => o.key);
-    expect(keys).toContain("rev:refs/heads/agent/x");
+  it("is the commit checked out when nothing is committed on the branch, so only uncommitted changes show", () => {
+    expect(startOf(agent, null)).toMatchObject({ key: "rev:bbbbbbbb", label: "bbbbbbb when opened" });
+    expect(startOf(onMain, null)?.key).toBe("rev:aaaaaaaa");
+    expect(startOf(detached, null)?.key).toBe("rev:cccccccc");
   });
 
-  it("is the commit checked out when it is on no branch", () => {
-    const start = startOf(detached, null);
-    expect(start?.key).toBe("rev:cccccccc");
-    expect(start?.commit).toMatchObject({ key: "rev:cccccccc", label: "ccccccc" });
+  it("stays that commit once the changes are committed, so they stay in the comparison", () => {
+    const start = startOf(agent, null);
+    // A after the branch moved on: offered as a commit, so still the choice.
+    const moved = worktrees.map((w) => (w === agent ? { ...w, head: "dddddddd" } : w));
+    const options = sideOptions(moved, [branch("agent/x"), branch("main")]);
+    const shown = shownOption(start?.key ?? null, start, options, "rev:refs/heads/main");
+    expect(shown?.side).toEqual({ kind: "rev", rev: "bbbbbbbb" });
   });
 
   it("is the default when the worktree isn't known or has no commits", () => {
@@ -119,7 +120,7 @@ describe("startOf", () => {
   });
 
   it("shows no hidden characters of the base's name", () => {
-    const label = startOf(agent, { ...base, base: "refs/heads/a\u202Eb" })?.commit?.label;
+    const label = startOf(agent, { ...base, base: "refs/heads/a\u202Eb" })?.label;
     expect(label).toBe("0123456 split off from a⟨U+202E⟩b");
   });
 });

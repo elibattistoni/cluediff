@@ -123,27 +123,25 @@ export function defaultSides(
  * what the worktree started from, so the comparison shows only its own
  * changes. Not `main`, the usual default: the local one is often behind the
  * one the worktree was created from, and what others merged in between would
- * look like the worktree's changes.
+ * look like the worktree's changes. An option for A's "Commits" group:
  *
- * - The branch split off from a base: that commit, as an option for A's
- *   "Commits" group (`commit`).
+ * - The branch split off from a base: that commit.
  * - No base (see `Backend.branchBase`: `main` itself, or everything
- *   committed is in it already): the worktree's own last commit, so only
- *   uncommitted changes are left.
+ *   committed is in it already): the worktree's last commit, so only
+ *   uncommitted changes are left. The commit, not the branch: once an agent
+ *   commits those changes, they must not leave the comparison.
  *
  * `null` for the default, when the worktree isn't known or has no commits.
  */
 export function startOf(
   worktree: Worktree | undefined,
   base: BranchBase | null,
-): { key: string; commit: SideOption | null } | null {
-  const rev = worktree && worktreeRev(worktree);
-  if (!rev) return null;
-  if (base === null) return { key: sideKey({ kind: "rev", rev }), commit: worktree.branch === null ? commitOf(rev) : null };
+): SideOption | null {
+  if (!worktree || worktree.head === null) return null;
+  if (base === null) return commitOf(worktree.head, "when opened");
   const name = visibleText(base.base.replace(/^refs\/(heads|remotes)\//, ""));
   const how = base.synced ? "last synced with" : "split off from";
-  const commit = commitOf(base.fork, `${how} ${name}`);
-  return { key: commit.key, commit };
+  return commitOf(base.fork, `${how} ${name}`);
 }
 
 /** What a worktree has checked out: its branch's full ref, or its commit; `null` with no commits. */
@@ -153,10 +151,9 @@ export function worktreeRev(worktree: Worktree): string | null {
 }
 
 /** The option for one commit, in a dropdown's "Commits" group. */
-function commitOf(id: string, note?: string): SideOption {
+function commitOf(id: string, note: string): SideOption {
   const side: Side = { kind: "rev", rev: id };
-  const short = id.slice(0, 7);
-  return { key: sideKey(side), label: note ? `${short} ${note}` : short, group: "Commits", side, tags: [] };
+  return { key: sideKey(side), label: `${id.slice(0, 7)} ${note}`, group: "Commits", side, tags: [] };
 }
 
 /**
