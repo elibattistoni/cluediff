@@ -10,3 +10,7 @@ cluediff.com/demo/ is rebuilt and redeployed from `main` with every merge that c
   data in the same PR.
 - Before a PR that changes the app is merged, tell Elisa that the merge redeploys the public
   demo.
+
+## The installed app
+
+After a PR that changes the app is merged, ask Elisa whether to update the installed ClueDiff. After a yes, run `scripts/update-app`.
