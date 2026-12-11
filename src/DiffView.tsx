@@ -178,9 +178,12 @@ function colorScheme(): Extension {
   return EditorView.darkTheme.of(dark);
 }
 
-/** Holds line wrapping, so the toggle changes it without rebuilding the view. */
-const wrapping = new Compartment();
-
+/**
+ * Each editor view keeps its own wrap compartment in state, not one for the
+ * file: a view answers only to the compartment it was built with, and a hot
+ * reload (`npm run tauri dev`) runs the file again while the view stays
+ * (CD-380).
+ */
 function wrapExtension(wrap: boolean): Extension {
   return wrap ? EditorView.lineWrapping : [];
 }
@@ -316,6 +319,8 @@ export function FileView({
 function TextFile({ text, path, wrap }: { text: string; path: string; wrap: boolean }) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  // Holds line wrapping, so the toggle changes it without rebuilding the view.
+  const [wrapping] = useState(() => new Compartment());
   const wrapNow = useRef(wrap);
   wrapNow.current = wrap;
   const language = diffLanguages({ path, text }, { path, text }).b;
@@ -471,6 +476,8 @@ function TextDiff({
   /** Where the last view was, read as it was destroyed. */
   const anchor = useRef<ViewAnchor | null>(null);
   const paths = `${oldPath}\0${newPath}`;
+  // Holds line wrapping, so the toggle changes it without rebuilding the view.
+  const [wrapping] = useState(() => new Compartment());
   // Read when the view is built; later changes go through the effects below.
   const wrapNow = useRef(wrap);
   wrapNow.current = wrap;
