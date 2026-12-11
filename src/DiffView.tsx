@@ -1,6 +1,6 @@
 import { type Chunk, getChunks, MergeView } from "@codemirror/merge";
 import type { LanguageDescription } from "@codemirror/language";
-import { Compartment, EditorState, type Extension, RangeSetBuilder } from "@codemirror/state";
+import { EditorState, type Extension, RangeSetBuilder } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -32,6 +32,7 @@ import {
 } from "./compare";
 import { styleNonce } from "./cspNonce";
 import { lineFirstDiff } from "./lineDiff";
+import { wrapExtension, wrapping } from "./lineWrap";
 import { readFocus, readTop, restoreAnchor, type ViewAnchor } from "./scrollAnchor";
 import {
   diffLanguages,
@@ -176,13 +177,6 @@ const sideExtensions: Extension = [
 function colorScheme(): Extension {
   const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
   return EditorView.darkTheme.of(dark);
-}
-
-/** Holds line wrapping, so the toggle changes it without rebuilding the view. */
-const wrapping = new Compartment();
-
-function wrapExtension(wrap: boolean): Extension {
-  return wrap ? EditorView.lineWrapping : [];
 }
 
 /**
