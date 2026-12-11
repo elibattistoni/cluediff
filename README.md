@@ -120,6 +120,39 @@ The script only runs `open -a ClueDiff.app <path>`: macOS passes the path to the
 `npm run tauri dev` isn't an app macOS knows, so it can't be tried there; a test build is
 `npm run tauri build -- --debug --bundles app`.
 
+### Open from Claude Code
+
+A Claude Code plugin (`claude-code-plugin/`) draws a button above the prompt when there
+are changes, e.g. `[ Open in ClueDiff: feat/repo-tabs · 12 files ]`. Press Ctrl+X, then
+Tab, then Enter: it runs `cluediff` ("Open from the terminal", needed first) on the
+worktree Claude last changed. The down arrow doesn't reach it, and in a terminal a click
+works only in Claude Code's fullscreen view (`/tui fullscreen`).
+
+To install it, from this folder (then start a new session):
+
+```sh
+claude plugin marketplace add "$PWD"
+claude plugin install open-in-cluediff@cluediff
+```
+
+Claude Code reads an added folder in place: after a `git pull` here, `/reload-plugins`
+loads the new version. Without a copy of this repository, in Claude Code:
+`/plugin install open-in-cluediff --marketplace elibattistoni/cluediff`.
+
+- **Which worktree:** that of the last file Claude changed with its edit tools. A shell
+  command doesn't say what it changed, so it only updates the number of files. Before the
+  first edit, or when that worktree is removed, it's the session's folder.
+- **How many files:** those changed since the branch split off from `main` or `master`
+  (local or `origin`'s), with uncommitted and new ones; on `main` itself, since the last
+  commit. The app also looks at the other branches, so for a branch made from another
+  branch it can show fewer.
+- It only reads, in the background, so Claude doesn't wait for it: git runs without
+  optional locks, so it can't make Claude's own git commands fail.
+
+To work on it: `claude --plugin-dir claude-code-plugin` tries it in one session,
+`claude plugin test claude-code-plugin` runs its tests and `claude plugin validate .`
+checks it (none of them run in CI, which has no Claude Code).
+
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start
 `src-tauri/target/debug/cluediff`: unlike `tauri dev`, it uses the production `csp`.

@@ -1,0 +1,7 @@
+{
+  "name": "open-in-cluediff",
+  "version": "0.1.0",
+  "description": "A button above the prompt that opens the worktree Claude is changing in ClueDiff",
+  "author": { "name": "Elisa Battistoni" },
+  "types": "./types/index.d.ts"
+}
