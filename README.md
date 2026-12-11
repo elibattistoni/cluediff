@@ -120,9 +120,10 @@ The script only runs `open -a ClueDiff.app <path>`: macOS passes the path to the
 ### Open from Claude Code
 
 A Claude Code plugin (`claude-code-plugin/`) draws a button above the prompt when there
-are changes, e.g. `[ Open in ClueDiff: feat/repo-tabs · 12 files ]`. Click it, or press
-Ctrl+X Tab then Enter: it runs `cluediff` ("Open from the terminal", needed first) on the
-worktree Claude last changed. The down arrow doesn't reach it.
+are changes, e.g. `[ Open in ClueDiff: feat/repo-tabs · 12 files ]`. Press Ctrl+X, then
+Tab, then Enter: it runs `cluediff` ("Open from the terminal", needed first) on the
+worktree Claude last changed. The down arrow doesn't reach it, and in a terminal a click
+works only in Claude Code's fullscreen view (`/tui fullscreen`).
 
 To install it, from this folder (then start a new session):
 
