@@ -159,9 +159,17 @@ function commitOf(id: string, note: string): SideOption {
 /**
  * The file of the list a file opened from outside is: the one with its id,
  * or one renamed or copied to its path (whose id holds the old path too).
+ * Accents count as the same however they are written: macOS sends a path
+ * with `è` as `e` and a combining accent, whatever the file's name has, and
+ * git lists it as one character.
  */
 export function openedFile(files: readonly ChangedFile[], id: FileId): ChangedFile | undefined {
-  return files.find((f) => f.id === id) ?? files.find((f) => f.oldPath !== null && f.path === id);
+  const wanted = id.normalize();
+  return (
+    files.find((f) => f.id === id) ??
+    files.find((f) => f.id.normalize() === wanted) ??
+    files.find((f) => f.oldPath !== null && f.path.normalize() === wanted)
+  );
 }
 
 /**

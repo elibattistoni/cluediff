@@ -139,6 +139,12 @@ describe("openedFile", () => {
     expect(openedFile(files, "src/new.ts" as FileId)).toBe(files[1]);
   });
 
+  it("finds a name with accents, as macOS sends it", () => {
+    const accented = [changed("caff\u00E8.ts"), changed("pi\u00F9.ts", "old.ts")];
+    expect(openedFile(accented, "caffe\u0300.ts" as FileId)).toBe(accented[0]);
+    expect(openedFile(accented, "piu\u0300.ts" as FileId)).toBe(accented[1]);
+  });
+
   it("finds nothing for a file that didn't change", () => {
     expect(openedFile(files, "src/old.ts" as FileId)).toBeUndefined();
     expect(openedFile(files, "README.md" as FileId)).toBeUndefined();
