@@ -463,7 +463,8 @@
   color: var(--text);
 }
 
-/* Under the toolbar: the folders aren't watched, so the page polls. */
+/* Under the toolbar: the folders aren't watched, so the page polls; or a file opened from outside has no changes. */
+.notice.asked-file,
 .notice.watch-problem {
   margin: 0;
   padding: 6px 12px;

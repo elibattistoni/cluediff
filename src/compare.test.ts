@@ -1,7 +1,7 @@
 import { Chunk } from "@codemirror/merge";
 import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import type { Branch, Worktree } from "./backend";
+import type { Branch, BranchBase, ChangedFile, FileId, Worktree } from "./backend";
 import {
   changedWordRanges,
   defaultSides,
@@ -13,12 +13,15 @@ import {
   lineEndingNote,
   lineEndings,
   notShownReason,
+  openedFile,
   sideOptions,
   splitPath,
+  startOf,
   startShare,
   textOf,
   visibleText,
 } from "./compare";
+import { shownOption } from "./history";
 import { lineFirstDiff } from "./lineDiff";
 import { sameDeps } from "./useAsync";
 
@@ -68,6 +71,83 @@ describe("sideOptions", () => {
     // A merged branch, and the worktree on it.
     const merged = sideOptions(worktrees, [branch("agent/x")], new Map([["refs/heads/agent/x", {}]]));
     expect(merged.map((o) => o.tags)).toEqual([["main worktree"], ["merged"], [], ["merged"]]);
+  });
+});
+
+describe("startOf", () => {
+  const [onMain, agent, detached] = worktrees;
+  const base: BranchBase = {
+    base: "refs/remotes/origin/main",
+    fork: "0123456789abcdef",
+    synced: false,
+    only: ["bbbbbbbb"],
+    more: false,
+  };
+
+  it("is the commit the branch split off from, as an option for A", () => {
+    const start = startOf(agent, base);
+    expect(start).toEqual({
+      key: "rev:0123456789abcdef",
+      label: "0123456 split off from origin/main",
+      group: "Commits",
+      side: { kind: "rev", rev: "0123456789abcdef" },
+      tags: [],
+    });
+  });
+
+  it("says when the base was merged in since", () => {
+    expect(startOf(agent, { ...base, synced: true })?.label).toBe("0123456 last synced with origin/main");
+  });
+
+  it("is the commit checked out when nothing is committed on the branch, so only uncommitted changes show", () => {
+    expect(startOf(agent, null)).toMatchObject({ key: "rev:bbbbbbbb", label: "bbbbbbb when opened" });
+    expect(startOf(onMain, null)?.key).toBe("rev:aaaaaaaa");
+    expect(startOf(detached, null)?.key).toBe("rev:cccccccc");
+  });
+
+  it("stays that commit once the changes are committed, so they stay in the comparison", () => {
+    const start = startOf(agent, null);
+    // A after the branch moved on: offered as a commit, so still the choice.
+    const moved = worktrees.map((w) => (w === agent ? { ...w, head: "dddddddd" } : w));
+    const options = sideOptions(moved, [branch("agent/x"), branch("main")]);
+    const shown = shownOption(start?.key ?? null, start, options, "rev:refs/heads/main");
+    expect(shown?.side).toEqual({ kind: "rev", rev: "bbbbbbbb" });
+  });
+
+  it("is the default when the worktree isn't known or has no commits", () => {
+    expect(startOf(undefined, null)).toBeNull();
+    expect(startOf({ ...agent, head: null }, null)).toBeNull();
+  });
+
+  it("shows no hidden characters of the base's name", () => {
+    const label = startOf(agent, { ...base, base: "refs/heads/a\u202Eb" })?.label;
+    expect(label).toBe("0123456 split off from a⟨U+202E⟩b");
+  });
+});
+
+describe("openedFile", () => {
+  const changed = (path: string, oldPath: string | null = null): ChangedFile => ({
+    kind: oldPath === null ? "modified" : "renamed",
+    id: (oldPath === null ? path : `${oldPath}\0${path}`) as FileId,
+    path,
+    oldPath,
+  });
+  const files = [changed("src/a.ts"), changed("src/new.ts", "src/old.ts")];
+
+  it("finds a changed file, and a renamed one by its new path", () => {
+    expect(openedFile(files, "src/a.ts" as FileId)).toBe(files[0]);
+    expect(openedFile(files, "src/new.ts" as FileId)).toBe(files[1]);
+  });
+
+  it("finds a name with accents, as macOS sends it", () => {
+    const accented = [changed("caff\u00E8.ts"), changed("pi\u00F9.ts", "old.ts")];
+    expect(openedFile(accented, "caffe\u0300.ts" as FileId)).toBe(accented[0]);
+    expect(openedFile(accented, "piu\u0300.ts" as FileId)).toBe(accented[1]);
+  });
+
+  it("finds nothing for a file that didn't change", () => {
+    expect(openedFile(files, "src/old.ts" as FileId)).toBeUndefined();
+    expect(openedFile(files, "README.md" as FileId)).toBeUndefined();
   });
 });
 

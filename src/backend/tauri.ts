@@ -12,6 +12,7 @@ import type {
   FolderListing,
   LineCounts,
   MergedBranch,
+  OpenedPath,
   OpenRepos,
   PickedRepo,
   GitInfo,
@@ -30,6 +31,17 @@ export function createTauriBackend(): Backend {
     openRepos: () => invoke<OpenRepos>("open_repos"),
     closeRepo: (repo) => invoke<void>("close_repo", { repo }),
     showRepo: (repo) => invoke<void>("show_repo", { repo }),
+    listenOpens: async (onOpen) => {
+      // Rust holds the channel until the next listener replaces this one.
+      let listening = true;
+      const channel = new Channel<OpenedPath>((opened) => {
+        if (listening) onOpen(opened);
+      });
+      await invoke<void>("listen_opens", { onOpen: channel });
+      return () => {
+        listening = false;
+      };
+    },
     closeWindow: () => getCurrentWindow().close(),
     gitInfo: () => invoke<GitInfo>("git_info"),
     chooseGit: () => invoke<GitInfo | null>("choose_git"),

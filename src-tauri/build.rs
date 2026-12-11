@@ -23,6 +23,7 @@ fn main() {
             "open_repos",
             "close_repo",
             "show_repo",
+            "listen_opens",
             "watch_sides",
         ]),
     ))

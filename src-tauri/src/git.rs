@@ -296,7 +296,7 @@ pub fn label(path: &[u8]) -> String {
 /// [`ChangedFile::id`]: each path escaped like [`label`], with `\` also
 /// escaped (as `\\`) so that no two paths share an escape; a rename or copy
 /// joins its old path and path with a NUL, which no git path contains.
-fn file_id(old_path: Option<&[u8]>, path: &[u8]) -> String {
+pub(crate) fn file_id(old_path: Option<&[u8]>, path: &[u8]) -> String {
     match old_path {
         Some(old) => format!("{}\0{}", escape(old, true), escape(path, true)),
         None => escape(path, true),

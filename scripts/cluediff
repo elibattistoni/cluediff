@@ -1,0 +1,77 @@
+#!/bin/sh
+# Opens a git worktree, or one of its files, in the ClueDiff app (macOS).
+# The README, "Open from the terminal", says how to install and use it.
+#
+# Exit codes: 0 sent to ClueDiff, 1 couldn't be sent, 2 wrong use.
+
+usage() {
+  cat <<'EOF'
+Usage: cluediff [path]
+
+Opens the git worktree that holds <path> (default: this folder) in ClueDiff,
+in its tab or a new one, compared with where its branch split off.
+When <path> is a file, its diff is shown.
+EOF
+}
+
+fail() {
+  printf 'cluediff: %s\n' "$1" >&2
+  exit 1
+}
+
+case "${1-}" in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+esac
+if [ "$#" -gt 1 ]; then
+  usage >&2
+  exit 2
+fi
+
+[ "$(uname)" = Darwin ] || fail "only macOS for now"
+
+# The full path: `open` would read one that starts with "-" as an option.
+unset CDPATH
+path=${1:-.}
+case "$path" in
+  /*) ;;
+  *) path=$PWD/$path ;;
+esac
+if [ -d "$path" ]; then
+  folder=$path
+elif [ -e "$path" ] || [ -L "$path" ]; then
+  folder=${path%/*}/
+else
+  fail "no such file or folder: $path"
+fi
+
+# ClueDiff looks for the worktree too; here the answer reaches the terminal.
+# Without git, which would read the repository's own config: only the app's
+# hardened calls run it there (README, "One hardened git runner").
+# In a subshell: what runs after it must not run from inside the repository,
+# where a relative entry in PATH would find the repository's own `open`.
+(
+  cd -P -- "$folder" || fail "couldn't open the folder of $path"
+  until [ -e .git ] || [ -L .git ]; do
+    [ "$PWD" != / ] || fail "not in a git repository: $path"
+    cd -P .. || fail "couldn't look for a git repository above $path"
+  done
+) || exit 1
+
+# The installed app, not any other copy macOS knows of (e.g. a test build).
+app=${CLUEDIFF_APP:-}
+if [ -z "$app" ]; then
+  for candidate in /Applications/ClueDiff.app "$HOME/Applications/ClueDiff.app"; do
+    if [ -d "$candidate" ]; then
+      app=$candidate
+      break
+    fi
+  done
+fi
+[ -n "$app" ] || fail "ClueDiff isn't in your Applications folder"
+[ -d "$app" ] || fail "no app at $app"
+
+open -a "$app" "$path" || fail "couldn't open $app"
+printf 'Sent to ClueDiff: %s\n' "$path"

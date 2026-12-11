@@ -778,6 +778,8 @@ export function createDemoBackend(): Backend {
     openRepos: async () => ({ repos: [], shown: null }),
     closeRepo: async () => {},
     showRepo: async () => {},
+    // No other program can ask a page in the browser to open a folder.
+    listenOpens: async () => () => {},
     closeWindow: async () => {},
     gitInfo: async () => DEMO_GIT,
     // The demo has no git of its own to change.

@@ -9,7 +9,8 @@
 //! settings file (`settings.rs`), with the tab shown last, and opened again
 //! at the next start (T170): a folder stays approved while its tab is open,
 //! across restarts, and closing the tab withdraws it. The page can close a
-//! tab and say which one is shown, but only the folder picker adds one.
+//! tab and say which one is shown, but only the folder picker, or another
+//! program through the system (`open.rs`), adds one.
 //!
 //! Ids only index folders already approved, so they don't need to be secret
 //! or unguessable: a counter is enough.

@@ -35,6 +35,13 @@ export interface Backend {
   /** Remembers `repo` as the tab shown, for the next start. */
   showRepo(repo: RepoId): Promise<void>;
   /**
+   * Calls `onOpen` with each folder or file another program asks the app to
+   * open (the `cluediff` command), from those that came before this call.
+   * One listener at a time: a new one replaces the last. Resolves to a
+   * function that stops it. The demo never hears of any.
+   */
+  listenOpens(onOpen: (opened: OpenedPath) => void): Promise<() => void>;
+  /**
    * Closes the window (⌘W with no repo tab open). The demo can't: a page
    * in a browser doesn't close the browser's tab.
    */
@@ -179,6 +186,15 @@ export type FileId = string & { readonly __brand: "FileId" };
  * don't parse it.
  */
 export type FolderId = string & { readonly __brand: "FolderId" };
+
+/**
+ * What another program asked the app to open (Rust `Opened`, in `open.rs`):
+ * the worktree that holds it is now the tab shown, with the file's id when
+ * it is a file (changed or not); or why it couldn't be opened.
+ */
+export type OpenedPath =
+  | { kind: "repo"; repo: PickedRepo; file: FileId | null }
+  | { kind: "failed"; error: string };
 
 /** The top folder's id. */
 export const TOP_FOLDER = "" as FolderId;

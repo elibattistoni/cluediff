@@ -8,6 +8,7 @@ mod ask;
 mod comparisons;
 mod git;
 mod menu;
+mod open;
 mod process;
 #[cfg(unix)]
 mod program;
@@ -22,6 +23,7 @@ use git::{
     FolderListing, GitInfo, IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Selection,
     Side, Worktree,
 };
+use open::{Opened, Opens};
 use repos::{OpenRepos, PickedRepo, RepoId, Repos};
 use serde::Serialize;
 use std::future::Future;
@@ -478,6 +480,18 @@ async fn show_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
     .await
 }
 
+/// Tells the page, through `on_open`, of each folder or file another program
+/// asks ClueDiff to open (see `open.rs`), from those that came before the
+/// page was there. Replaces the page's last listener.
+#[tauri::command]
+async fn listen_opens(
+    opens: tauri::State<'_, Opens>,
+    on_open: Channel<Opened>,
+) -> Result<(), String> {
+    opens.listen(move |opened| on_open.send(opened).is_ok());
+    Ok(())
+}
+
 /// Set while a picker is open (from the click until it closes).
 static PICKER_OPEN: AtomicBool = AtomicBool::new(false);
 
@@ -542,8 +556,9 @@ pub fn run() {
     // window doesn't wait for it.
     std::thread::spawn(git::remove_stale_snapshots);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(Repos::default())
+        .manage(Opens::default())
         .manage(Comparisons::<Comparison>::default())
         .manage(Asks::default())
         .manage(Watching::default())
@@ -551,16 +566,6 @@ pub fn run() {
         // repo tab shown (see `menu.rs`).
         .menu(menu::build)
         .on_menu_event(menu::on_event)
-        .setup(|app| {
-            use tauri::Manager;
-            // The git the user chose, if any (see `git/which.rs`), and the
-            // tabs open when the app last quit (see `repos.rs`).
-            if let Ok(folder) = app.path().app_config_dir() {
-                git::load_settings(folder.join(settings::FILE_NAME));
-                app.state::<Repos>().load(folder.join(settings::FILE_NAME));
-            }
-            Ok(())
-        })
         .invoke_handler(tauri::generate_handler![
             git_info,
             choose_git,
@@ -581,20 +586,35 @@ pub fn run() {
             open_repos,
             close_repo,
             show_repo,
+            listen_opens,
             watch_sides,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|app, event| {
-            // Dropping the kept comparisons deletes their snapshot folders.
-            // Without this a normal quit left them behind until a later
-            // start removed them (unused for over an hour).
-            if let tauri::RunEvent::Exit = event {
-                use tauri::Manager;
-                drop(app.state::<Comparisons<Comparison>>().clear());
-                drop(app.state::<Watching>().clear());
-            }
-        });
+        .expect("error while building tauri application");
+
+    // The git the user chose, if any (see `git/which.rs`), and the tabs open
+    // when the app last quit (see `repos.rs`). Not in `setup`: when a path
+    // starts the app, macOS sends it (`Opened`) before that, and its tab
+    // would be lost when the saved ones load.
+    use tauri::Manager;
+    if let Ok(folder) = app.path().app_config_dir() {
+        git::load_settings(folder.join(settings::FILE_NAME));
+        app.state::<Repos>().load(folder.join(settings::FILE_NAME));
+    }
+
+    app.run(|app, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = &event {
+            open::on_opened(app, urls);
+        }
+        // Dropping the kept comparisons deletes their snapshot folders.
+        // Without this a normal quit left them behind until a later
+        // start removed them (unused for over an hour).
+        if let tauri::RunEvent::Exit = event {
+            drop(app.state::<Comparisons<Comparison>>().clear());
+            drop(app.state::<Watching>().clear());
+        }
+    });
 }
 
 #[cfg(test)]
@@ -639,6 +659,7 @@ mod tests {
                 "allow-open-repos",
                 "allow-close-repo",
                 "allow-show-repo",
+                "allow-listen-opens",
                 "allow-watch-sides",
                 // ⌘W with no repo tab open closes the window (see `menu.rs`).
                 "core:window:allow-close",
