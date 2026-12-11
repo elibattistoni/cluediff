@@ -10,16 +10,17 @@ const shown = atom({ plugin: 'open-in-cluediff', key: 'shown' } as const, null)
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 /**
- * Runs a read-only git command; null when it fails. Without optional locks, so
- * it never makes one of Claude's own git commands fail on `index.lock`.
+ * Runs a read-only git command; null when it fails or takes too long (later
+ * updates wait for it). Without optional locks, so it never makes one of
+ * Claude's own git commands fail on `index.lock`.
  */
 async function git($: EngineInterface, cwd: string, args: string[]) {
   try {
     const argv = ['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', ...args]
-    const { exitCode, stdout } = await $.process.run(argv, { cwd })
+    const { exitCode, stdout } = await $.process.run(argv, { cwd, timeoutMs: 5000 })
     return exitCode === 0 ? stdout.replace(/\n$/, '') : null
   } catch {
-    // The folder is gone, or git isn't installed.
+    // The folder is gone, git isn't installed, or it took too long.
     return null
   }
 }
