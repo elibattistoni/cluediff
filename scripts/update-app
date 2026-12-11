@@ -1,0 +1,155 @@
+#!/bin/sh
+# Updates the installed ClueDiff app (macOS) to the latest main.
+# The README, "Update the installed app", says what it does.
+#
+# Exit codes: 0 updated or already up to date, 1 couldn't, 2 wrong use.
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/update-app [--packages-checked]
+
+Pulls main, builds the app and swaps it with the installed one. ClueDiff
+closes and reopens; the old app goes to the Trash.
+
+--packages-checked  the packages changed and you checked them: install them
+EOF
+}
+
+fail() {
+  printf 'update-app: %s\n' "$1" >&2
+  exit 1
+}
+
+say() {
+  printf '%s\n' "$1"
+}
+
+# The processes running the app at $1 (no other copy, e.g. a test build).
+running() {
+  ps -axo pid=,comm= | awk -v exe="$1/Contents/MacOS/cluediff" '
+    { pid = $1; sub(/^ *[0-9]+ /, ""); if ($0 == exe) print pid }'
+}
+
+# Asks the app at $1 to quit, as ⌘Q does, and waits; fails if it stays open.
+# By process id: by name, macOS could quit another copy of ClueDiff.
+quit_app() {
+  for pid in $(running "$1"); do
+    osascript -l JavaScript -e "ObjC.import('AppKit');
+      \$.NSRunningApplication.runningApplicationWithProcessIdentifier($pid).terminate" >/dev/null
+  done
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ -n "$(running "$1")" ] || return 0
+    sleep 1
+  done
+  return 1
+}
+
+# On every exit: the old app back in place if the new one isn't there, then
+# the work folder gone, unless it still holds the old app.
+cleanup() {
+  [ -n "$work" ] || return
+  if [ -d "$work/old/ClueDiff.app" ] && [ ! -e "$app" ]; then
+    mv "$work/old/ClueDiff.app" "$app" && say "The old app is back in place."
+  fi
+  if [ -d "$work/old/ClueDiff.app" ]; then
+    say "The old app is in $work/old"
+  else
+    rm -rf "$work"
+  fi
+}
+
+main() {
+  checked=
+  case "$#:${1-}" in
+    0:) ;;
+    1:--packages-checked) checked=yes ;;
+    1:-h | 1:--help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage >&2
+      exit 2
+      ;;
+  esac
+
+  [ "$(uname)" = Darwin ] || fail "only macOS"
+  unset CDPATH
+  cd -P -- "$(dirname -- "$0")/.." || fail "couldn't open the repository's folder"
+
+  # As in scripts/cluediff.
+  app=${CLUEDIFF_APP:-}
+  if [ -z "$app" ]; then
+    for candidate in /Applications/ClueDiff.app "$HOME/Applications/ClueDiff.app"; do
+      if [ -d "$candidate" ]; then
+        app=$candidate
+        break
+      fi
+    done
+  fi
+  [ -n "$app" ] || fail "ClueDiff isn't in your Applications folder: see the README, \"Build the macOS app\""
+  [ -d "$app" ] || fail "no app at $app"
+
+  # 1. The folder is on main, with nothing of its own.
+  [ "$(git symbolic-ref --quiet --short HEAD)" = main ] || fail "$PWD isn't on main"
+  changes=$(git status --porcelain) || fail "couldn't read the state of $PWD"
+  [ -z "$changes" ] || fail "$PWD has uncommitted changes"
+  git fetch --quiet origin main || fail "couldn't fetch main"
+  git merge-base --is-ancestor HEAD origin/main || fail "main has commits that aren't on GitHub"
+
+  # 2. What changed since the installed app was built. An app not installed
+  # by this script doesn't say from which commit: then, since the last pull.
+  built=$(cat "$app/Contents/Resources/commit.txt" 2>/dev/null)
+  git merge-base --is-ancestor "$built" origin/main 2>/dev/null || built=
+  if [ -z "$checked" ]; then
+    packages=$(git diff --name-only "${built:-HEAD}" origin/main -- \
+      package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock) ||
+      fail "couldn't compare with main"
+    if [ -n "$packages" ]; then
+      printf 'The packages changed:\n%s\n' "$packages" >&2
+      fail "check them, then run: scripts/update-app --packages-checked"
+    fi
+  fi
+
+  git merge --quiet --ff-only origin/main || fail "couldn't update main"
+  commit=$(git rev-parse HEAD) || fail "couldn't read main's commit"
+  if [ -n "$built" ] && git diff --quiet "$built" HEAD -- . \
+    ':!.github' ':!docs' ':!scripts' ':!site' ':!*.md'; then
+    say "ClueDiff is already up to date."
+    exit 0
+  fi
+
+  # 3. Build, while the installed app stays open.
+  if [ -n "$checked" ]; then
+    npm ci || fail "couldn't install the packages"
+  fi
+  say "Building ClueDiff at $(git log -1 --format='%h %s')"
+  npm run tauri build -- --bundles app -- --locked || fail "the build failed; the installed app is as it was"
+  new=src-tauri/target/release/bundle/macos/ClueDiff.app
+  [ -x "$new/Contents/MacOS/cluediff" ] || fail "no app at $PWD/$new"
+
+  # 4. Swap. The new app is first copied next to the old one, so the swap
+  # itself only renames.
+  work=$(mktemp -d "$(dirname -- "$app")/.cluediff-update.XXXXXX") || fail "couldn't write next to $app"
+  mkdir "$work/new" "$work/old" || fail "couldn't write in $work"
+  ditto "$new" "$work/new/ClueDiff.app" || fail "couldn't copy the new app"
+  printf '%s\n' "$commit" >"$work/new/ClueDiff.app/Contents/Resources/commit.txt" ||
+    fail "couldn't write in the new app"
+
+  was_open=$(running "$app")
+  quit_app "$app" || fail "ClueDiff didn't quit; nothing was replaced"
+  mv "$app" "$work/old/ClueDiff.app" || fail "couldn't move the old app"
+  mv "$work/new/ClueDiff.app" "$app" || fail "couldn't install the new app"
+  trash "$work/old/ClueDiff.app" || say "Couldn't move the old app to the Trash."
+  if [ -n "$was_open" ]; then
+    open "$app" || fail "installed, but couldn't reopen it"
+  fi
+  say "ClueDiff is up to date."
+}
+
+work=
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+# In a function, read whole before it runs: the pull may change this file.
+main "$@"
+exit
