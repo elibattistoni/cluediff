@@ -515,6 +515,8 @@ struct UseWithClaude {
     link: &'static str,
     command: CommandStatus,
     plugin: PluginStatus,
+    /// The plugin's id in Claude Code, for the command that turns it on.
+    plugin_id: &'static str,
     /// The commands that install the plugin, each as typed in a terminal.
     plugin_commands: Vec<String>,
     /// The skill the plugin ships.
@@ -538,6 +540,8 @@ struct CommandStatus {
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum PluginStatus {
     Installed,
+    /// Installed for the user, but turned off.
+    TurnedOff,
     Missing,
     /// Claude Code wasn't found, or couldn't say.
     Unknown {
@@ -568,14 +572,16 @@ async fn use_with_claude(app: tauri::AppHandle) -> Result<UseWithClaude, String>
             problem: script.err(),
         };
         let plugin = match ask::agent::Agent::find().and_then(|agent| plugin::installed(&agent)) {
-            Ok(true) => PluginStatus::Installed,
-            Ok(false) => PluginStatus::Missing,
+            Ok(plugin::Listed::On) => PluginStatus::Installed,
+            Ok(plugin::Listed::Off) => PluginStatus::TurnedOff,
+            Ok(plugin::Listed::Missing) => PluginStatus::Missing,
             Err(error) => PluginStatus::Unknown { error },
         };
         Ok(UseWithClaude {
             link: install::LINK,
             command,
             plugin,
+            plugin_id: plugin::PLUGIN_ID,
             plugin_commands: plugin::commands(&version)
                 .iter()
                 .map(|words| format!("claude {}", words.join(" ")))

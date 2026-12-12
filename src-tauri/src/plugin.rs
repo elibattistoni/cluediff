@@ -56,9 +56,20 @@ pub fn commands(version: &str) -> [Vec<String>; 2] {
     ]
 }
 
+/// Whether the plugin is installed for the user, and turned on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listed {
+    /// Not at user scope (a project's own install doesn't count: it isn't
+    /// there outside that project).
+    Missing,
+    On,
+    /// Installed for the user, but turned off.
+    Off,
+}
+
 /// Whether the plugin is installed for the user, from `claude plugin list
 /// --json`.
-pub fn installed(agent: &Agent) -> Result<bool, String> {
+pub fn installed(agent: &Agent) -> Result<Listed, String> {
     let out = run(agent, &["plugin", "list", "--json"])?;
     is_listed(&out)
 }
@@ -66,10 +77,13 @@ pub fn installed(agent: &Agent) -> Result<bool, String> {
 /// Whether `claude plugin list --json`'s output holds the plugin. The
 /// JSON is an array printed over many lines (Claude Code 2.1.x); it starts
 /// at the first line that opens it, so a line logged before it is skipped.
-fn is_listed(out: &str) -> Result<bool, String> {
+fn is_listed(out: &str) -> Result<Listed, String> {
     #[derive(Deserialize)]
     struct Entry {
         id: String,
+        // Older versions may leave them out: then user scope, turned on.
+        scope: Option<String>,
+        enabled: Option<bool>,
     }
     let start = out
         .lines()
@@ -77,14 +91,21 @@ fn is_listed(out: &str) -> Result<bool, String> {
         .map(|at| out.lines().skip(at).collect::<Vec<_>>().join("\n"));
     let Some(json) = start else {
         return if out.trim().is_empty() {
-            Ok(false)
+            Ok(Listed::Missing)
         } else {
             Err("Couldn't read Claude Code's list of plugins.".to_owned())
         };
     };
     let entries: Vec<Entry> = serde_json::from_str(&json)
         .map_err(|_| "Couldn't read Claude Code's list of plugins.".to_owned())?;
-    Ok(entries.iter().any(|entry| entry.id == PLUGIN_ID))
+    let mine = entries
+        .iter()
+        .find(|entry| entry.id == PLUGIN_ID && entry.scope.as_deref().unwrap_or("user") == "user");
+    Ok(match mine {
+        None => Listed::Missing,
+        Some(entry) if entry.enabled == Some(false) => Listed::Off,
+        Some(_) => Listed::On,
+    })
 }
 
 /// Installs the plugin: adds the marketplace, then the plugin.
@@ -137,6 +158,10 @@ fn run(agent: &Agent, args: &[&str]) -> Result<String, String> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    // Whatever it left behind ends with it, while the unreaped process still
+    // holds its group's id (see `crate::process`): a helper still holding
+    // its output open can't keep the reading below waiting.
+    kill_group(&process);
     let text = |rx: Receiver<crate::process::Output>| {
         rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .map(|out| String::from_utf8_lossy(&out.bytes).into_owned())
@@ -146,9 +171,6 @@ fn run(agent: &Agent, args: &[&str]) -> Result<String, String> {
         kill(process);
         return Err(format!("{shown}: its output couldn't be read."));
     };
-    // Whatever it left behind ends with it, while the unreaped process still
-    // holds its group's id (see `crate::process`); then its status.
-    kill_group(&process);
     let status = process.child.wait().map_err(|e| format!("{shown}: {e}"))?;
     if !status.success() {
         let message = if err.trim().is_empty() {
@@ -219,15 +241,24 @@ mod tests {
         // As Claude Code prints it: one array over many lines.
         let listed = "[\n  {\n    \"id\": \"other@x\",\n    \"scope\": \"user\"\n  },\n  \
                       {\n    \"id\": \"open-in-cluediff@cluediff\"\n  }\n]\n";
-        assert_eq!(is_listed(listed), Ok(true));
-        assert_eq!(is_listed(r#"[{"id":"other@x"}]"#), Ok(false));
-        assert_eq!(is_listed("[]"), Ok(false));
-        assert_eq!(is_listed(""), Ok(false));
+        assert_eq!(is_listed(listed), Ok(Listed::On));
+        assert_eq!(is_listed(r#"[{"id":"other@x"}]"#), Ok(Listed::Missing));
+        assert_eq!(is_listed("[]"), Ok(Listed::Missing));
+        assert_eq!(is_listed(""), Ok(Listed::Missing));
         // A line logged before the JSON is skipped.
         assert_eq!(
             is_listed("Loading…\n[\n  {\"id\":\"open-in-cluediff@cluediff\"}\n]\n"),
-            Ok(true)
+            Ok(Listed::On)
         );
+        // Claude Code's own fields: turned off, or only a project's.
+        let entry = |scope: &str, enabled: bool| {
+            format!(
+                r#"[{{"id":"open-in-cluediff@cluediff","scope":"{scope}","enabled":{enabled}}}]"#
+            )
+        };
+        assert_eq!(is_listed(&entry("user", true)), Ok(Listed::On));
+        assert_eq!(is_listed(&entry("user", false)), Ok(Listed::Off));
+        assert_eq!(is_listed(&entry("project", true)), Ok(Listed::Missing));
         assert!(is_listed("not json").is_err());
         assert!(is_listed("[ not json").is_err());
     }
@@ -293,9 +324,22 @@ mod tests {
     #[test]
     fn reads_the_installed_state_from_the_list() {
         let (_dir, agent) = fake(r#"echo '[{"id":"open-in-cluediff@cluediff"}]'"#);
-        assert_eq!(installed(&agent), Ok(true));
+        assert_eq!(installed(&agent), Ok(Listed::On));
         let (_dir, agent) = fake("echo '[]'");
-        assert_eq!(installed(&agent), Ok(false));
+        assert_eq!(installed(&agent), Ok(Listed::Missing));
+    }
+
+    #[test]
+    fn a_helper_left_running_doesnt_hold_up_the_answer() {
+        // The helper keeps the output open long after `claude` exits.
+        let (_dir, agent) = fake("sleep 60 &\necho '[]'");
+        let started = Instant::now();
+        assert_eq!(installed(&agent), Ok(Listed::Missing));
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

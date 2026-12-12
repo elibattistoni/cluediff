@@ -231,6 +231,8 @@ export type CommandState =
 /** Whether the Claude Code plugin is installed (Rust `PluginStatus`). */
 export type PluginStatus =
   | { kind: "installed" }
+  /** Installed for the user, but turned off in Claude Code. */
+  | { kind: "turnedOff" }
   | { kind: "missing" }
   /** Claude Code wasn't found, or couldn't say. */
   | { kind: "unknown"; error: string };
@@ -250,6 +252,8 @@ export interface UseWithClaude {
     terminal: { install: string; remove: string } | null;
   };
   plugin: PluginStatus;
+  /** The plugin's id in Claude Code, e.g. `open-in-cluediff@cluediff`. */
+  pluginId: string;
   /** The commands that install the plugin, as typed in a terminal. */
   pluginCommands: string[];
   /** The text of the skill the plugin ships. */

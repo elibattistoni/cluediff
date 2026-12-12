@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandActions, commandLine, pluginBlocked, terminalLines } from "./claudeSetup";
+import { commandActions, commandLine, latestOnly, pluginBlocked, terminalLines } from "./claudeSetup";
 
 const LINK = "/usr/local/bin/cluediff";
 
@@ -40,5 +40,47 @@ describe("use with Claude Code: the plugin", () => {
       "Claude Code not found.",
     );
     expect(pluginBlocked({ kind: "missing" }, { kind: "installed" })).toBeNull();
+    expect(pluginBlocked({ kind: "missing" }, { kind: "turnedOff" })).toBeNull();
+  });
+});
+
+describe("use with Claude Code: reading the state again", () => {
+  /** A promise and the functions that settle it, to settle them in any order. */
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    return { promise, resolve, reject };
+  }
+
+  it("keeps only the latest answer, whatever order they come back in", async () => {
+    const latest = latestOnly<string>();
+    const shown: string[] = [];
+    const errors: unknown[] = [];
+    const first = deferred<string>();
+    const second = deferred<string>();
+    const a = latest.track(first.promise, (v) => shown.push(v), (e) => errors.push(e));
+    const b = latest.track(second.promise, (v) => shown.push(v), (e) => errors.push(e));
+    second.resolve("after the install");
+    first.resolve("before the install");
+    await Promise.all([a, b]);
+    expect(shown).toEqual(["after the install"]);
+    expect(errors).toEqual([]);
+  });
+
+  it("drops what was asked before an install started", async () => {
+    const latest = latestOnly<string>();
+    const shown: string[] = [];
+    const errors: unknown[] = [];
+    const before = deferred<string>();
+    const read = latest.track(before.promise, (v) => shown.push(v), (e) => errors.push(e));
+    latest.invalidate();
+    before.reject(new Error("too slow"));
+    await read;
+    expect(shown).toEqual([]);
+    expect(errors).toEqual([]);
   });
 });

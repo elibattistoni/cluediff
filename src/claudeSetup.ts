@@ -50,8 +50,34 @@ export function terminalLines(
  * runs the command, so the command comes first.
  */
 export function pluginBlocked(command: CommandState, plugin: PluginStatus): string | null {
-  if (plugin.kind === "installed") return null;
+  if (plugin.kind === "installed" || plugin.kind === "turnedOff") return null;
   if (plugin.kind === "unknown") return plugin.error;
   if (command.kind !== "installed") return "Install the cluediff command first: the plugin's button runs it.";
   return null;
+}
+
+/**
+ * Applies only the answer to the latest request: an earlier one that comes
+ * back later is dropped. `invalidate` drops every request still waiting
+ * (e.g. when an install starts, the state read before it is out of date).
+ */
+export function latestOnly<T>() {
+  let last = 0;
+  return {
+    invalidate: () => {
+      last += 1;
+    },
+    track: (request: Promise<T>, onValue: (value: T) => void, onError: (error: unknown) => void) => {
+      last += 1;
+      const mine = last;
+      return request.then(
+        (value) => {
+          if (mine === last) onValue(value);
+        },
+        (error: unknown) => {
+          if (mine === last) onError(error);
+        },
+      );
+    },
+  };
 }

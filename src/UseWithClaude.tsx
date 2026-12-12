@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Backend, UseWithClaude as Facts } from "./backend";
 import { copyText } from "./clipboard";
 import { errorMessage } from "./compare";
 import { Button, CloseIcon, IconButton } from "./ui";
-import { commandActions, commandLine, pluginBlocked, terminalLines } from "./claudeSetup";
+import { commandActions, commandLine, latestOnly, pluginBlocked, terminalLines } from "./claudeSetup";
 
 interface Props {
   backend: Backend;
@@ -28,18 +28,27 @@ const COPIED_MS = 2500;
 export function UseWithClaude({ backend, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [facts, setFacts] = useState<Facts | null>(null);
+  /** Why reading what's installed failed, the last time it was read. */
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** Why the last install, removal or copy failed. */
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   /** The Terminal line copied last, while its button reads "Copied". */
   const [copied, setCopied] = useState<string | null>(null);
 
+  // Reads overlap (on focus, after an action): only the latest one counts.
+  const reads = useMemo(() => latestOnly<Facts>(), []);
   const load = useCallback(
     () =>
-      backend.useWithClaude().then(
-        (next) => setFacts(next),
-        (e: unknown) => setError(errorMessage(e)),
+      reads.track(
+        backend.useWithClaude(),
+        (next) => {
+          setFacts(next);
+          setLoadError(null);
+        },
+        (e: unknown) => setLoadError(errorMessage(e)),
       ),
-    [backend],
+    [backend, reads],
   );
 
   useEffect(() => {
@@ -61,6 +70,8 @@ export function UseWithClaude({ backend, onClose }: Props) {
   const run = (what: Exclude<Busy, null>, action: () => Promise<void>) => {
     setBusy(what);
     setError(null);
+    // What was read before it is out of date once it starts.
+    reads.invalidate();
     action()
       .catch((e: unknown) => setError(errorMessage(e)))
       .then(load)
@@ -104,10 +115,10 @@ export function UseWithClaude({ backend, onClose }: Props) {
       </div>
       <div className="ask-card-body">
         {facts === null ? (
-          error === null ? (
+          loadError === null ? (
             <p className="muted">Looking at what's installed…</p>
           ) : (
-            <p className="ask-card-problem">{error}</p>
+            <p className="ask-card-problem">{loadError}</p>
           )
         ) : (
           <>
@@ -175,6 +186,11 @@ export function UseWithClaude({ backend, onClose }: Props) {
                   Installed. It shows in new Claude Code sessions, or after{" "}
                   <code>/reload-plugins</code>.
                 </p>
+              ) : facts.plugin.kind === "turnedOff" ? (
+                <p>
+                  Installed, but turned off in your Claude Code. Turn it on in <code>/plugin</code>, or
+                  with <code>claude plugin enable {facts.pluginId}</code>.
+                </p>
               ) : (
                 <>
                   <p>It adds two things to your Claude Code, for your user:</p>
@@ -192,6 +208,11 @@ export function UseWithClaude({ backend, onClose }: Props) {
                   </ul>
                   <p>ClueDiff installs it with your Claude Code, by running:</p>
                   <pre className="use-with-claude-code">{facts.pluginCommands.join("\n")}</pre>
+                  <p className="ask-card-note muted">
+                    It goes into Claude Code's usual settings folder, <code>~/.claude</code>. If you
+                    point Claude Code elsewhere with <code>CLAUDE_CONFIG_DIR</code>, run these
+                    commands yourself with it set.
+                  </p>
                   <p className="ask-card-note muted">
                     From this version's release of the public repository, folder{" "}
                     <code>claude-code-plugin</code>: its code is there to read.
@@ -216,6 +237,7 @@ export function UseWithClaude({ backend, onClose }: Props) {
                 </>
               )}
             </section>
+            {loadError !== null && <p className="ask-card-problem">{loadError}</p>}
             {error !== null && <p className="ask-card-problem">{error}</p>}
           </>
         )}
