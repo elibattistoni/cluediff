@@ -760,6 +760,9 @@ const DEMO_GIT: GitInfo = {
 export const DEMO_ANSWER_MS = 700;
 
 /** Backend with fake data, for the browser-only demo. No git, no network. */
+/** What the "Use with Claude Code" methods reject with in the demo. */
+const DESKTOP_ONLY = "Use with Claude Code is in the desktop app only.";
+
 export function createDemoBackend(): Backend {
   const kept: Kept[] = [];
   let next = 0;
@@ -780,6 +783,20 @@ export function createDemoBackend(): Backend {
     showRepo: async () => {},
     // No other program can ask a page in the browser to open a folder.
     listenOpens: async () => () => {},
+    // No app menu, nothing to install: the page never opens the panel.
+    listenMenu: async () => () => {},
+    useWithClaude: async () => {
+      throw new Error(DESKTOP_ONLY);
+    },
+    installCommand: async () => {
+      throw new Error(DESKTOP_ONLY);
+    },
+    removeCommand: async () => {
+      throw new Error(DESKTOP_ONLY);
+    },
+    installPlugin: async () => {
+      throw new Error(DESKTOP_ONLY);
+    },
     closeWindow: async () => {},
     gitInfo: async () => DEMO_GIT,
     // The demo has no git of its own to change.

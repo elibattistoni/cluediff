@@ -5,7 +5,9 @@
  * - `demo`: fake data inside the browser. Powers the static online demo and
  *   lets the UI run with `npm run dev` without Tauri.
  *
- * Every method is read-only: ClueDiff never writes to a repository.
+ * Every method is read-only: ClueDiff never writes to a repository. Only
+ * the "Use with Claude Code" methods (`installCommand`, `removeCommand`,
+ * `installPlugin`) change the user's computer, each from its own button.
  * `pickRepo` only opens a folder picker; `askWhy` sends lines of a file to
  * the user's own Claude Code and returns its answer.
  * `repo` is the id `pickRepo` or `openRepos` returned, never a path: the
@@ -41,6 +43,23 @@ export interface Backend {
    * function that stops it. The demo never hears of any.
    */
   listenOpens(onOpen: (opened: OpenedPath) => void): Promise<() => void>;
+  /**
+   * Calls `onItem` with each app menu item the page handles, from one chosen
+   * before this call. One listener at a time, as `listenOpens`. The demo has
+   * no menu.
+   */
+  listenMenu(onItem: (item: MenuItem) => void): Promise<() => void>;
+  /** What the "Use with Claude Code" panel shows. Desktop app only. */
+  useWithClaude(): Promise<UseWithClaude>;
+  /**
+   * Installs the `cluediff` command (macOS may ask for the administrator
+   * password). Rejects with `CANCELLED` when the user closes that prompt.
+   */
+  installCommand(): Promise<void>;
+  /** Removes the `cluediff` command, only if it's ClueDiff's. */
+  removeCommand(): Promise<void>;
+  /** Installs the Claude Code plugin with the user's Claude Code. */
+  installPlugin(): Promise<void>;
   /**
    * Closes the window (⌘W with no repo tab open). The demo can't: a page
    * in a browser doesn't close the browser's tab.
@@ -195,6 +214,44 @@ export type FolderId = string & { readonly __brand: "FolderId" };
 export type OpenedPath =
   | { kind: "repo"; repo: PickedRepo; file: FileId | null }
   | { kind: "failed"; error: string };
+
+/** An app menu item the page handles (Rust `menu::Item`). */
+export type MenuItem = "useWithClaudeCode";
+
+/** What `installCommand` rejects with when the user closed the password prompt. */
+export const CANCELLED = "cancelled";
+
+/** What is where the `cluediff` command goes (Rust `install::CommandState`). */
+export type CommandState =
+  | { kind: "missing" }
+  | { kind: "installed" }
+  /** A link to another ClueDiff app's script: installing replaces it. */
+  | { kind: "otherApp"; target: string }
+  /** Something that isn't ClueDiff's: never touched. */
+  | { kind: "taken" };
+
+/** Whether the Claude Code plugin is installed (Rust `PluginStatus`). */
+export type PluginStatus =
+  | { kind: "installed" }
+  | { kind: "missing" }
+  /** Claude Code wasn't found, or couldn't say. */
+  | { kind: "unknown"; error: string };
+
+/** The "Use with Claude Code" panel's facts (Rust `UseWithClaude`, in `lib.rs`). */
+export interface UseWithClaude {
+  /** Where the command goes, e.g. `/usr/local/bin/cluediff`. */
+  link: string;
+  command: {
+    state: CommandState;
+    /** Why it can't be installed from this copy of the app, else `null`. */
+    problem: string | null;
+  };
+  plugin: PluginStatus;
+  /** The commands that install the plugin, as typed in a terminal. */
+  pluginCommands: string[];
+  /** The text of the skill the plugin ships. */
+  skill: string;
+}
 
 /** The top folder's id. */
 export const TOP_FOLDER = "" as FolderId;

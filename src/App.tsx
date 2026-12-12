@@ -120,6 +120,7 @@ import {
 import { RepoTabRow } from "./RepoTabRow";
 import { countsLabel, type CountsById, useLineCounts } from "./lineCounts";
 import { GitLine, gitLineStays } from "./GitLine";
+import { UseWithClaude } from "./UseWithClaude";
 import { type AsyncState, useAsync } from "./useAsync";
 import {
   AUTO_IDLE,
@@ -1499,6 +1500,8 @@ function App() {
   /** Each tab's last ask by another program to open its worktree; and why one couldn't be opened. */
   const [openAsks, setOpenAsks] = useState<ReadonlyMap<RepoId, OpenAsked>>(() => new Map());
   const [openError, setOpenError] = useState<string | null>(null);
+  /** The "Use with Claude Code" panel is open (ClueDiff menu, CD-399). */
+  const [useWithClaude, setUseWithClaude] = useState(false);
   // The folder dialog is open: a second click does nothing. Not a disabled
   // button: that would drop the keyboard focus to the page while the dialog
   // is open, and it wouldn't come back when the dialog closes.
@@ -1582,6 +1585,18 @@ function App() {
       stop.then((off) => off(), () => {});
     };
   }, [backend, inOrder, ready]);
+  // The menu items the page handles: only "Use with Claude Code…" so far.
+  useEffect(() => {
+    let live = true;
+    const stop = backend.listenMenu((item) => {
+      if (live && item === "useWithClaudeCode") setUseWithClaude(true);
+    });
+    stop.catch(() => {});
+    return () => {
+      live = false;
+      stop.then((off) => off(), () => {});
+    };
+  }, [backend]);
   const showTab = useCallback(
     (id: RepoId) => {
       setState((before) => (before.tabs.some((tab) => tab.id === id) ? { ...before, shown: id } : before));
@@ -1728,6 +1743,7 @@ function App() {
           <GitLine backend={backend} corner />
         </div>
       )}
+      {useWithClaude && <UseWithClaude backend={backend} onClose={() => setUseWithClaude(false)} />}
     </div>
   );
 }

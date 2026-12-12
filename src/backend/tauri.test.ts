@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ComparisonId, FileId, OpenedPath, RepoId, Side, WatchSignal } from "./types";
+import type { ComparisonId, FileId, MenuItem, OpenedPath, RepoId, Side, WatchSignal } from "./types";
 
 const invoke = vi.hoisted(() => vi.fn());
 /** Stands in for Tauri's channel, which needs the app's IPC. */
@@ -87,6 +87,36 @@ describe("tauri backend: listenOpens", () => {
     stop();
     channel.onmessage(opened);
     expect(heard).toEqual([opened]);
+  });
+});
+
+describe("tauri backend: use with Claude Code", () => {
+  beforeEach(() => invoke.mockReset());
+
+  it("passes a channel whose menu items reach the page until stopped", async () => {
+    const heard: MenuItem[] = [];
+    const stop = await createTauriBackend().listenMenu((item) => heard.push(item));
+    const [command, args] = invoke.mock.calls[0];
+    expect(command).toBe("listen_menu");
+    const channel = args.onItem as InstanceType<typeof FakeChannel<MenuItem>>;
+    channel.onmessage("useWithClaudeCode");
+    stop();
+    channel.onmessage("useWithClaudeCode");
+    expect(heard).toEqual(["useWithClaudeCode"]);
+  });
+
+  it("calls each command with no arguments: the page chooses nothing", async () => {
+    const backend = createTauriBackend();
+    await backend.useWithClaude();
+    await backend.installCommand();
+    await backend.removeCommand();
+    await backend.installPlugin();
+    expect(invoke.mock.calls).toEqual([
+      ["use_with_claude"],
+      ["install_command"],
+      ["remove_command"],
+      ["install_plugin"],
+    ]);
   });
 });
 
