@@ -5,6 +5,7 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
 } from "react";
 import {
   AGENT_NAME,
@@ -20,6 +21,8 @@ import {
 } from "./ask";
 import { answerBlocks, type Inline } from "./askAnswer";
 import type { AskLines } from "./backend";
+import { copyText } from "./clipboard";
+import { errorMessage } from "./compare";
 import { Button, CloseIcon, IconButton } from "./ui";
 
 interface Props {
@@ -39,7 +42,18 @@ interface Props {
   onClose: () => void;
   /** Changes each time the card must take the focus (an example's dot was clicked). */
   focusKey?: number;
+  /**
+   * With an answer: the text "Copy for agent" copies (see `agentPrompt.ts`).
+   * Without it, there's no such button.
+   */
+  agentPrompt?: string;
 }
+
+/** What "Copy for agent" did last: nothing yet, copied, or why it couldn't. */
+type Copy = { kind: "idle" } | { kind: "copied" } | { kind: "failed"; error: string };
+const IDLE: Copy = { kind: "idle" };
+/** How long "Copied" stays before the button reads "Copy for agent" again. */
+const COPIED_MS = 2500;
 
 /**
  * The "ask why" card (T330): the question about the selected lines, then the
@@ -59,6 +73,7 @@ export function AskCard({
   onAgain,
   onClose,
   focusKey,
+  agentPrompt,
 }: Props) {
   const card = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -67,6 +82,21 @@ export function AskCard({
   const focusedFor = useRef<number | undefined>(undefined);
   /** The answer describes the card: read with its name when the card has the focus. */
   const answerId = useId();
+  const [copy, setCopy] = useState<Copy>(IDLE);
+
+  // A new answer, or none, starts again from "Copy for agent".
+  useEffect(() => setCopy(IDLE), [agentPrompt]);
+  useEffect(() => {
+    if (copy.kind !== "copied") return;
+    const timer = setTimeout(() => setCopy(IDLE), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copy]);
+  const copyForAgent = (text: string) => {
+    copyText(text).then(
+      () => setCopy({ kind: "copied" }),
+      (error: unknown) => setCopy({ kind: "failed", error: errorMessage(error) }),
+    );
+  };
 
   // The focus follows the card: to the question while it can be edited (its
   // text selected, so typing replaces the suggested one), else to the card
@@ -177,7 +207,22 @@ export function AskCard({
             )}
             {phase.kind === "error" && <p className="ask-card-problem">{phase.error}</p>}
           </div>
+          {copy.kind === "failed" && <p className="ask-card-problem">Couldn't copy: {copy.error}</p>}
           <div className="ask-card-actions">
+            {phase.kind === "answer" && agentPrompt !== undefined && (
+              <>
+                {/* Always on the page, so screen readers announce what appears in it. */}
+                <span className="ask-card-copied muted" role="status">
+                  {copy.kind === "copied" ? "Copied: paste it into your agent." : ""}
+                </span>
+                <Button
+                  title="Copy where these lines are, your question and the answer, to ask more in your own coding agent"
+                  onClick={() => copyForAgent(agentPrompt)}
+                >
+                  Copy for agent
+                </Button>
+              </>
+            )}
             {phase.kind === "asking" ? (
               <Button onClick={onStop}>Stop</Button>
             ) : (

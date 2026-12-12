@@ -17,6 +17,7 @@ function card(
   question = "Why was this changed?",
   asked = lines,
   commitMessage = true,
+  agentPrompt?: string,
 ): string {
   return renderToStaticMarkup(
     <AskCard
@@ -24,6 +25,7 @@ function card(
       question={question}
       phase={phase}
       commitMessage={commitMessage}
+      agentPrompt={agentPrompt}
       onQuestion={nothing}
       onAsk={nothing}
       onStop={nothing}
@@ -137,6 +139,27 @@ describe("AskCard", () => {
         "[total](https://example.com).</p><pre>let a = &lt;b&gt;1&lt;/b&gt;;</pre>",
     );
     expect(markup).not.toContain("<a ");
+  });
+
+  it("offers Copy for agent with an answer and its prompt, and only then", () => {
+    const answer: AskPhase = { kind: "answer", answer: { text: "Because.", cutShort: false } };
+    const markup = card(answer, "Why?", lines, true, "the prompt");
+    expect(buttons(markup)).toEqual(["", "Copy for agent", "Ask again"]);
+    // The status is on the page before anything is copied, so it is announced.
+    expect(markup).toContain('<span class="ask-card-copied muted" role="status"></span>');
+    // An example answer in the demo can be copied too.
+    expect(buttons(card({ ...answer, example: true } as AskPhase, "Why?", lines, true, "p"))).toContain(
+      "Copy for agent",
+    );
+    // Without a prompt (no place for it), or before an answer: no button.
+    expect(buttons(card(answer))).toEqual(["", "Ask again"]);
+    for (const phase of [
+      { kind: "compose" },
+      { kind: "asking", ticket: 1 },
+      { kind: "error", error: "No." },
+    ] as AskPhase[]) {
+      expect(buttons(card(phase, "Why?", lines, true, "the prompt"))).not.toContain("Copy for agent");
+    }
   });
 
   it("shows what went wrong, with a way back to the question", () => {
