@@ -1,4 +1,4 @@
-import type { CommandState, PluginStatus } from "./backend";
+import type { CommandState, PluginStatus, UseWithClaude } from "./backend";
 
 /** What the panel says about the `cluediff` command, at `link`. */
 export function commandLine(state: CommandState, link: string): string {
@@ -6,7 +6,7 @@ export function commandLine(state: CommandState, link: string): string {
     case "installed":
       return `Installed at ${link}.`;
     case "missing":
-      return `Not installed. ClueDiff links it at ${link}; macOS may ask for your password.`;
+      return `Not installed. ClueDiff links it at ${link}.`;
     case "otherApp":
       return `${link} opens another copy of ClueDiff (${state.target}). Installing points it to this one.`;
     case "taken":
@@ -20,6 +20,29 @@ export function commandActions(state: CommandState): { install: boolean; remove:
     install: state.kind === "missing" || state.kind === "otherApp",
     remove: state.kind === "installed" || state.kind === "otherApp",
   };
+}
+
+/** A line to paste into Terminal, and what it does. */
+export interface TerminalLine {
+  label: string;
+  line: string;
+}
+
+/**
+ * The Terminal lines for what the command's state allows (as
+ * `commandActions`), when the user may not change its folder without a
+ * password; empty when the buttons can do it.
+ */
+export function terminalLines(
+  state: CommandState,
+  terminal: UseWithClaude["command"]["terminal"],
+): TerminalLine[] {
+  if (terminal === null) return [];
+  const actions = commandActions(state);
+  const lines: TerminalLine[] = [];
+  if (actions.install) lines.push({ label: "To install it:", line: terminal.install });
+  if (actions.remove) lines.push({ label: "To remove it:", line: terminal.remove });
+  return lines;
 }
 
 /**

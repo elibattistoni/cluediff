@@ -528,6 +528,10 @@ struct CommandStatus {
     state: install::CommandState,
     /// Why it can't be installed from this copy of the app.
     problem: Option<String>,
+    /// The lines to paste into Terminal, when the user may not change the
+    /// folder without a password (see `install.rs`).
+    #[cfg(unix)]
+    terminal: Option<install::Terminal>,
 }
 
 #[derive(Serialize)]
@@ -557,8 +561,10 @@ async fn use_with_claude(app: tauri::AppHandle) -> Result<UseWithClaude, String>
     let version = app.package_info().version.to_string();
     blocking(move || {
         let (bundled, script) = app_script(&app);
+        let link = std::path::Path::new(install::LINK);
         let command = CommandStatus {
-            state: install::state(std::path::Path::new(install::LINK), &bundled),
+            state: install::state(link, &bundled),
+            terminal: (!install::can_write(link)).then(|| install::terminal(link, &bundled)),
             problem: script.err(),
         };
         let plugin = match ask::agent::Agent::find().and_then(|agent| plugin::installed(&agent)) {
@@ -580,18 +586,13 @@ async fn use_with_claude(app: tauri::AppHandle) -> Result<UseWithClaude, String>
     .await
 }
 
-/// Installs the `cluediff` command; the error `cancelled` when the user
-/// closed the password prompt.
+/// Installs the `cluediff` command, where the user may write to its folder.
 #[cfg(unix)]
 #[tauri::command]
 async fn install_command(app: tauri::AppHandle) -> Result<(), String> {
     blocking(move || {
         let script = app_script(&app).1?;
-        install::install(
-            std::path::Path::new(install::LINK),
-            &script,
-            install::as_admin,
-        )
+        install::install(std::path::Path::new(install::LINK), &script)
     })
     .await
 }
@@ -602,11 +603,7 @@ async fn install_command(app: tauri::AppHandle) -> Result<(), String> {
 async fn remove_command(app: tauri::AppHandle) -> Result<(), String> {
     blocking(move || {
         let (bundled, _) = app_script(&app);
-        install::remove(
-            std::path::Path::new(install::LINK),
-            &bundled,
-            install::as_admin,
-        )
+        install::remove(std::path::Path::new(install::LINK), &bundled)
     })
     .await
 }

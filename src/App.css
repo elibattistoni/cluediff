@@ -405,6 +405,18 @@
   user-select: text;
 }
 
+/* A line to paste into Terminal: what it does, the line, its Copy button. */
+.use-with-claude-terminal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.use-with-claude-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .use-with-claude-skill {
   max-height: 240px;
   margin-top: var(--space-6);

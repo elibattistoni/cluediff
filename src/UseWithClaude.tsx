@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Backend, UseWithClaude as Facts } from "./backend";
-import { CANCELLED } from "./backend/types";
+import { copyText } from "./clipboard";
 import { errorMessage } from "./compare";
 import { Button, CloseIcon, IconButton } from "./ui";
-import { commandActions, commandLine, pluginBlocked } from "./claudeSetup";
+import { commandActions, commandLine, pluginBlocked, terminalLines } from "./claudeSetup";
 
 interface Props {
   backend: Backend;
@@ -13,18 +13,25 @@ interface Props {
 /** What the panel is doing: nothing, or one install or removal at a time. */
 type Busy = null | "installCommand" | "removeCommand" | "installPlugin";
 
+/** How long a Copy button reads "Copied". */
+const COPIED_MS = 2500;
+
 /**
  * "Use with Claude Code" (CD-399), from the ClueDiff menu: installs the
  * `cluediff` command, then the Claude Code plugin, showing everything the
- * plugin installs before it does. A native modal dialog: the app behind it
- * can't take the focus; Esc or the close button closes it.
+ * plugin installs before it does. Where the command's folder needs a
+ * password, it shows the line to paste into Terminal instead of a button:
+ * ClueDiff never asks for the password (see `install.rs`). A native modal
+ * dialog: the app behind it can't take the focus; Esc or the close button
+ * closes it.
  */
 export function UseWithClaude({ backend, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [facts, setFacts] = useState<Facts | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
-  const [done, setDone] = useState<string | null>(null);
+  /** The Terminal line copied last, while its button reads "Copied". */
+  const [copied, setCopied] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
@@ -38,22 +45,34 @@ export function UseWithClaude({ backend, onClose }: Props) {
   useEffect(() => {
     dialog.current?.showModal();
     void load();
+    // Back from Terminal: show what the pasted line did.
+    const onFocus = () => void load();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [load]);
 
-  const run = (what: Exclude<Busy, null>, action: () => Promise<void>, success: string) => {
+  useEffect(() => {
+    if (copied === null) return;
+    const timer = setTimeout(() => setCopied(null), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  // Each step's own line says what changed: no message on success.
+  const run = (what: Exclude<Busy, null>, action: () => Promise<void>) => {
     setBusy(what);
     setError(null);
-    setDone(null);
     action()
-      .then(
-        () => setDone(success),
-        (e: unknown) => {
-          // The user closed macOS's password prompt: nothing went wrong.
-          if (e !== CANCELLED) setError(errorMessage(e));
-        },
-      )
+      .catch((e: unknown) => setError(errorMessage(e)))
       .then(load)
       .finally(() => setBusy(null));
+  };
+
+  const copy = (line: string) => {
+    setError(null);
+    copyText(line).then(
+      () => setCopied(line),
+      (e: unknown) => setError(`Couldn't copy: ${errorMessage(e)}`),
+    );
   };
 
   const close = () => {
@@ -101,12 +120,37 @@ export function UseWithClaude({ backend, onClose }: Props) {
               <p>{commandLine(facts.command.state, facts.link)}</p>
               {facts.command.problem !== null && commandActions(facts.command.state).install ? (
                 <p className="ask-card-problem">{facts.command.problem}</p>
+              ) : terminalLines(facts.command.state, facts.command.terminal).length > 0 ? (
+                <>
+                  <p>
+                    This needs your password, and ClueDiff never asks for it: paste the line into
+                    Terminal, which asks for it there. The panel checks again when you come back.
+                  </p>
+                  {terminalLines(facts.command.state, facts.command.terminal).map(({ label, line }, index, lines) => (
+                    <div key={line} className="use-with-claude-terminal">
+                      <p>{label}</p>
+                      {/* Wrapped, never cut: what is copied is all on screen. */}
+                      <pre className="use-with-claude-code use-with-claude-line">{line}</pre>
+                      <div className="ask-card-actions">
+                        <span className="ask-card-copied muted" role="status">
+                          {copied === line ? "Copied: paste it into Terminal." : ""}
+                        </span>
+                        {index === lines.length - 1 && (
+                          <Button disabled={busy !== null} onClick={() => void load()}>
+                            Check again
+                          </Button>
+                        )}
+                        <Button onClick={() => copy(line)}>Copy</Button>
+                      </div>
+                    </div>
+                  ))}
+                </>
               ) : (
                 <div className="ask-card-actions">
                   {commandActions(facts.command.state).remove && (
                     <Button
                       disabled={busy !== null}
-                      onClick={() => run("removeCommand", backend.removeCommand, "The command was removed.")}
+                      onClick={() => run("removeCommand", backend.removeCommand)}
                     >
                       {busy === "removeCommand" ? "Removing…" : "Remove command"}
                     </Button>
@@ -115,9 +159,7 @@ export function UseWithClaude({ backend, onClose }: Props) {
                     <Button
                       variant="primary"
                       disabled={busy !== null}
-                      onClick={() =>
-                        run("installCommand", backend.installCommand, "The command is installed.")
-                      }
+                      onClick={() => run("installCommand", backend.installCommand)}
                     >
                       {busy === "installCommand" ? "Installing…" : "Install command"}
                     </Button>
@@ -165,13 +207,7 @@ export function UseWithClaude({ backend, onClose }: Props) {
                       <Button
                         variant="primary"
                         disabled={busy !== null}
-                        onClick={() =>
-                          run(
-                            "installPlugin",
-                            backend.installPlugin,
-                            "The plugin is installed: start a new Claude Code session to see the button.",
-                          )
-                        }
+                        onClick={() => run("installPlugin", backend.installPlugin)}
                       >
                         {busy === "installPlugin" ? "Installing…" : "Install plugin"}
                       </Button>
@@ -180,7 +216,6 @@ export function UseWithClaude({ backend, onClose }: Props) {
                 </>
               )}
             </section>
-            {done !== null && <p role="status">{done}</p>}
             {error !== null && <p className="ask-card-problem">{error}</p>}
           </>
         )}

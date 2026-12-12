@@ -12,10 +12,14 @@
 //! - Only from the app in an Applications folder, the copies the script
 //!   itself opens: not from a test build, nor from a copy macOS runs from
 //!   a random folder (App Translocation, for a downloaded app not moved).
-//! - Without a password when the user may write to the folder (Homebrew
-//!   on Intel Macs gives it to them); otherwise macOS's own password prompt
-//!   (`osascript … with administrator privileges`), the command and the
-//!   paths passed as arguments, never put inside the script's text.
+//! - The app never runs anything as an administrator. Where the user may
+//!   write to the folder (Homebrew on Intel Macs gives it to them), its
+//!   button makes the link. Otherwise the panel shows a [`Terminal`] line
+//!   with `sudo`, which the user pastes into Terminal: Terminal asks for the
+//!   password, ClueDiff never sees it. macOS's own password prompt for apps
+//!   (`osascript … with administrator privileges`) was tried and dropped
+//!   (CD-399, 12 Dec 2026): it warns "Apple could not verify this script is
+//!   free of malware", which would put users off.
 
 use serde::Serialize;
 use std::io::ErrorKind;
@@ -26,9 +30,6 @@ pub const LINK: &str = "/usr/local/bin/cluediff";
 
 /// The script's place inside any ClueDiff app.
 const SCRIPT_IN_APP: &str = "ClueDiff.app/Contents/Resources/cluediff";
-
-/// The error of a password prompt the user cancelled: nothing to show.
-pub const CANCELLED: &str = "cancelled";
 
 /// What is at [`LINK`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -86,26 +87,53 @@ pub fn app_script(resources: &Path, home: Option<&Path>) -> Result<PathBuf, Stri
     }
 }
 
-/// A change to [`LINK`] that needs an administrator.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Privileged {
-    /// Link `script` at `link`; `replace`: over a link to another app's script.
-    Link {
-        script: PathBuf,
-        link: PathBuf,
-        replace: bool,
-    },
-    /// Remove the link at `link`.
-    Remove { link: PathBuf },
+/// Whether the user may make and remove [`LINK`] without a password: its
+/// folder exists and they may write to it.
+pub fn can_write(link: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Some(folder) = link.parent() else {
+        return false;
+    };
+    let Ok(folder) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `folder` is a valid C string that lives through the call.
+    unsafe { libc::access(folder.as_ptr(), libc::W_OK) == 0 }
 }
 
-/// Installs the command: links `script` at `link`, with `admin` when the
-/// user may not write there. `Ok` once it's installed, also if it already was.
-pub fn install(
-    link: &Path,
-    script: &Path,
-    admin: impl FnOnce(Privileged) -> Result<(), String>,
-) -> Result<(), String> {
+/// The lines to paste into Terminal where the user may not write to the
+/// folder, each one shell command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Terminal {
+    pub install: String,
+    pub remove: String,
+}
+
+/// The [`Terminal`] lines for linking `script` at `link`.
+pub fn terminal(link: &Path, script: &Path) -> Terminal {
+    let replace = matches!(state(link, script), CommandState::OtherApp { .. });
+    terminal_lines(link, script, replace)
+}
+
+/// The [`Terminal`] lines; `replace`: over a link to another app's script.
+fn terminal_lines(link: &Path, script: &Path, replace: bool) -> Terminal {
+    let folder = link.parent().unwrap_or(Path::new("/"));
+    // `-fh` replaces the link, without entering it if it points to a folder.
+    let ln = if replace { "ln -sfh" } else { "ln -s" };
+    Terminal {
+        install: format!(
+            "sudo mkdir -p {} && sudo {ln} {} {}",
+            sh_quote(folder),
+            sh_quote(script),
+            sh_quote(link)
+        ),
+        remove: format!("sudo rm {}", sh_quote(link)),
+    }
+}
+
+/// Installs the command: links `script` at `link`. `Ok` once it's
+/// installed, also if it already was.
+pub fn install(link: &Path, script: &Path) -> Result<(), String> {
     let replace = match state(link, script) {
         CommandState::Installed => return Ok(()),
         CommandState::Taken => return Err(taken(link)),
@@ -119,11 +147,7 @@ pub fn install(
     };
     match tried {
         Ok(()) => {}
-        Err(e) if needs_admin(&e) => admin(Privileged::Link {
-            script: script.to_owned(),
-            link: link.to_owned(),
-            replace,
-        })?,
+        Err(e) if needs_password(&e) => return Err(password(link)),
         Err(e) => return Err(format!("Couldn't install {}: {e}", link.display())),
     }
     match state(link, script) {
@@ -136,11 +160,7 @@ pub fn install(
 }
 
 /// Removes the command, only if it's a link to a ClueDiff app's script.
-pub fn remove(
-    link: &Path,
-    script: &Path,
-    admin: impl FnOnce(Privileged) -> Result<(), String>,
-) -> Result<(), String> {
+pub fn remove(link: &Path, script: &Path) -> Result<(), String> {
     match state(link, script) {
         CommandState::Missing => return Ok(()),
         CommandState::Taken => return Err(taken(link)),
@@ -149,9 +169,7 @@ pub fn remove(
     match std::fs::remove_file(link) {
         Ok(()) => {}
         Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) if needs_admin(&e) => admin(Privileged::Remove {
-            link: link.to_owned(),
-        })?,
+        Err(e) if needs_password(&e) => return Err(password(link)),
         Err(e) => return Err(format!("Couldn't remove {}: {e}", link.display())),
     }
     match state(link, script) {
@@ -167,11 +185,17 @@ fn taken(link: &Path) -> String {
     )
 }
 
-/// Whether trying again as an administrator may work: the user may not
-/// write to the folder, or it doesn't exist (`/usr/local/bin` on a new
-/// Apple silicon Mac).
-fn needs_admin(e: &std::io::Error) -> bool {
+/// Whether it needs an administrator: the user may not write to the
+/// folder, or it doesn't exist (`/usr/local/bin` on a new Apple silicon Mac).
+fn needs_password(e: &std::io::Error) -> bool {
     matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::NotFound)
+}
+
+fn password(link: &Path) -> String {
+    format!(
+        "ClueDiff can't change {} without your password: use the Terminal line instead.",
+        link.parent().unwrap_or(Path::new("/")).display()
+    )
 }
 
 /// Replaces the link at `link` with one to `script` in one step: a new link
@@ -199,87 +223,6 @@ fn sh_quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
 
-/// The shell command an administrator runs, and the password prompt's text.
-fn privileged_command(change: &Privileged) -> (String, String) {
-    match change {
-        Privileged::Link {
-            script,
-            link,
-            replace,
-        } => {
-            let folder = link.parent().unwrap_or(Path::new("/"));
-            // `-h`: a link to a folder at `link` is replaced, not entered.
-            let ln = if *replace {
-                "/bin/ln -sfh"
-            } else {
-                "/bin/ln -s"
-            };
-            (
-                format!(
-                    "/bin/mkdir -p {} && {ln} {} {}",
-                    sh_quote(folder),
-                    sh_quote(script),
-                    sh_quote(link)
-                ),
-                format!(
-                    "ClueDiff wants to install the cluediff command in {}.",
-                    folder.display()
-                ),
-            )
-        }
-        Privileged::Remove { link } => (
-            // Only a link: if a file took its place meanwhile, it stays.
-            format!("[ -L {0} ] && /bin/rm -f {0}", sh_quote(link)),
-            format!("ClueDiff wants to remove the cluediff command from {}.", {
-                link.parent().unwrap_or(Path::new("/")).display()
-            }),
-        ),
-    }
-}
-
-/// The AppleScript run by `osascript`: the command and the prompt are its
-/// arguments, so neither is ever read as AppleScript.
-const ADMIN_SCRIPT: &[&str] = &[
-    "on run argv",
-    "do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges",
-    "end run",
-];
-
-/// Makes `change` with macOS's password prompt.
-#[cfg(target_os = "macos")]
-pub fn as_admin(change: Privileged) -> Result<(), String> {
-    let (command, prompt) = privileged_command(&change);
-    let mut osascript = std::process::Command::new("/usr/bin/osascript");
-    for line in ADMIN_SCRIPT {
-        osascript.arg("-e").arg(line);
-    }
-    let out = osascript
-        .arg(command)
-        .arg(prompt)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("Couldn't ask for the administrator password: {e}"))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    // AppleScript's "User canceled." (-128).
-    if stderr.contains("(-128)") {
-        return Err(CANCELLED.to_owned());
-    }
-    Err(format!(
-        "The change as administrator failed: {}",
-        stderr.trim()
-    ))
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn as_admin(_: Privileged) -> Result<(), String> {
-    Err("Installing the command is only available on macOS for now.".to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,10 +245,6 @@ mod tests {
 
     fn script(root: &Path, app: &str) -> PathBuf {
         root.join(app).join(SCRIPT_IN_APP)
-    }
-
-    fn no_admin(change: Privileged) -> Result<(), String> {
-        panic!("asked for an administrator: {change:?}")
     }
 
     #[test]
@@ -344,13 +283,13 @@ mod tests {
         let (_dir, root) = folders();
         let link = root.join("bin/cluediff");
         let mine = script(&root, "a");
-        install(&link, &mine, no_admin).unwrap();
+        install(&link, &mine).unwrap();
         assert_eq!(fs::read_link(&link).unwrap(), mine);
         // Again: nothing to do.
-        install(&link, &mine, no_admin).unwrap();
-        remove(&link, &mine, no_admin).unwrap();
+        install(&link, &mine).unwrap();
+        remove(&link, &mine).unwrap();
         assert_eq!(state(&link, &mine), CommandState::Missing);
-        remove(&link, &mine, no_admin).unwrap();
+        remove(&link, &mine).unwrap();
     }
 
     #[test]
@@ -359,63 +298,46 @@ mod tests {
         let link = root.join("bin/cluediff");
         let mine = script(&root, "a");
         symlink(script(&root, "b"), &link).unwrap();
-        install(&link, &mine, no_admin).unwrap();
+        install(&link, &mine).unwrap();
         assert_eq!(fs::read_link(&link).unwrap(), mine);
         assert!(!root.join("bin/.cluediff.cluediff-new").exists());
 
         fs::remove_file(&link).unwrap();
         fs::write(&link, "someone else's").unwrap();
-        let error = install(&link, &mine, no_admin).unwrap_err();
+        let error = install(&link, &mine).unwrap_err();
         assert!(error.contains("isn't ClueDiff's"), "{error}");
-        let error = remove(&link, &mine, no_admin).unwrap_err();
+        let error = remove(&link, &mine).unwrap_err();
         assert!(error.contains("isn't ClueDiff's"), "{error}");
         assert_eq!(fs::read_to_string(&link).unwrap(), "someone else's");
     }
 
     #[test]
-    fn asks_an_administrator_when_the_user_may_not_write() {
+    fn says_to_use_terminal_when_the_user_may_not_write() {
         let (_dir, root) = folders();
         let bin = root.join("bin");
         let link = bin.join("cluediff");
         let mine = script(&root, "a");
+        assert!(can_write(&link));
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o555)).unwrap();
-        let mut asked = None;
-        let error = install(&link, &mine, |change| {
-            asked = Some(change);
-            Err(CANCELLED.to_owned())
-        })
-        .unwrap_err();
-        assert_eq!(error, CANCELLED);
-        assert_eq!(
-            asked,
-            Some(Privileged::Link {
-                script: mine.clone(),
-                link: link.clone(),
-                replace: false
-            })
-        );
-        // The administrator did it: then it's checked again.
-        let made = install(&link, &mine, |_| {
-            fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-            symlink(&mine, &link).map_err(|e| e.to_string())
-        });
-        assert_eq!(made, Ok(()));
+        assert!(!can_write(&link));
+        let error = install(&link, &mine).unwrap_err();
+        assert!(error.contains("Terminal line"), "{error}");
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&mine, &link).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o555)).unwrap();
+        let error = remove(&link, &mine).unwrap_err();
+        assert!(error.contains("Terminal line"), "{error}");
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(state(&link, &mine), CommandState::Installed);
     }
 
     #[test]
-    fn asks_an_administrator_when_the_folder_is_missing() {
+    fn a_missing_folder_needs_terminal_too() {
         let (_dir, root) = folders();
         let link = root.join("missing/bin/cluediff");
-        let mut asked = false;
-        let error = install(&link, &script(&root, "a"), |_| {
-            asked = true;
-            Ok(())
-        })
-        .unwrap_err();
-        assert!(asked);
-        // The fake administrator made nothing: that's said.
-        assert!(error.contains("isn't the ClueDiff command"), "{error}");
+        assert!(!can_write(&link));
+        let error = install(&link, &script(&root, "a")).unwrap_err();
+        assert!(error.contains("Terminal line"), "{error}");
     }
 
     #[test]
@@ -439,27 +361,27 @@ mod tests {
     }
 
     #[test]
-    fn the_administrators_command_quotes_every_path() {
-        let (command, prompt) = privileged_command(&Privileged::Link {
-            script: PathBuf::from(
-                "/Users/o'neil/Applications/ClueDiff.app/Contents/Resources/cluediff",
-            ),
-            link: PathBuf::from(LINK),
-            replace: false,
-        });
+    fn the_terminal_lines_quote_every_path() {
+        let lines = terminal_lines(
+            Path::new(LINK),
+            Path::new("/Users/o'neil/Applications/ClueDiff.app/Contents/Resources/cluediff"),
+            false,
+        );
         assert_eq!(
-            command,
-            "/bin/mkdir -p '/usr/local/bin' && /bin/ln -s \
+            lines.install,
+            "sudo mkdir -p '/usr/local/bin' && sudo ln -s \
              '/Users/o'\\''neil/Applications/ClueDiff.app/Contents/Resources/cluediff' \
              '/usr/local/bin/cluediff'"
         );
-        assert!(prompt.contains("/usr/local/bin"), "{prompt}");
-        let (command, _) = privileged_command(&Privileged::Remove {
-            link: PathBuf::from(LINK),
-        });
-        assert_eq!(
-            command,
-            "[ -L '/usr/local/bin/cluediff' ] && /bin/rm -f '/usr/local/bin/cluediff'"
-        );
+        assert_eq!(lines.remove, "sudo rm '/usr/local/bin/cluediff'");
+    }
+
+    #[test]
+    fn the_terminal_line_replaces_another_apps_link() {
+        let (_dir, root) = folders();
+        let link = root.join("bin/cluediff");
+        symlink(script(&root, "b"), &link).unwrap();
+        let lines = terminal(&link, &script(&root, "a"));
+        assert!(lines.install.contains("sudo ln -sfh "), "{}", lines.install);
     }
 }

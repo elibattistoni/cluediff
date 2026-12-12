@@ -52,8 +52,9 @@ export interface Backend {
   /** What the "Use with Claude Code" panel shows. Desktop app only. */
   useWithClaude(): Promise<UseWithClaude>;
   /**
-   * Installs the `cluediff` command (macOS may ask for the administrator
-   * password). Rejects with `CANCELLED` when the user closes that prompt.
+   * Installs the `cluediff` command, where the user may write to its folder
+   * (else the panel shows `command.terminal`: ClueDiff never asks for the
+   * password).
    */
   installCommand(): Promise<void>;
   /** Removes the `cluediff` command, only if it's ClueDiff's. */
@@ -218,9 +219,6 @@ export type OpenedPath =
 /** An app menu item the page handles (Rust `menu::Item`). */
 export type MenuItem = "useWithClaudeCode";
 
-/** What `installCommand` rejects with when the user closed the password prompt. */
-export const CANCELLED = "cancelled";
-
 /** What is where the `cluediff` command goes (Rust `install::CommandState`). */
 export type CommandState =
   | { kind: "missing" }
@@ -245,6 +243,11 @@ export interface UseWithClaude {
     state: CommandState;
     /** Why it can't be installed from this copy of the app, else `null`. */
     problem: string | null;
+    /**
+     * The lines to paste into Terminal (each one command, with `sudo`) when
+     * the user may not change the folder without a password, else `null`.
+     */
+    terminal: { install: string; remove: string } | null;
   };
   plugin: PluginStatus;
   /** The commands that install the plugin, as typed in a terminal. */
