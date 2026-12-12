@@ -403,7 +403,9 @@ src/                  React + TypeScript UI (Vite)
   DemoIntro.tsx       The online demo's welcome screen (its story) and its note on phones
   DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
   AskWhy.tsx          "Ask why" on a diff: the button under the selected lines, where the card goes, the ask, the online demo's example dots
-  AskCard.tsx         The "ask why" card: the question, the wait, the answer (tested as HTML)
+  AskCard.tsx         The "ask why" card: the question, the wait, the answer, Copy for agent (tested as HTML)
+  agentPrompt.ts      "Copy for agent": the prompt to paste into the user's own agent (tested)
+  clipboard.ts        Copies text from a click: the Clipboard API, else the copy command
   GitLine.tsx         The start screen's git line: which git, Change git…, Use automatic (tested as HTML)
   ask.ts              "Ask why": the lines a selection covers, the card's texts, the mark on asked lines (no React; tested)
   scrollAnchor.ts     Same lines in view after a Refresh rebuilds a changed diff (tested)
@@ -1205,9 +1207,21 @@ Decisions:
   - **The process helpers are shared, the runners are not.** `process.rs` holds the
     wait, kill and capped read moved unchanged out of the git runner; the git runner's
     own loop wasn't touched, so its behaviour is the same.
+  - **Copy for agent** (CD-390, `src/agentPrompt.ts`, `src/clipboard.ts`): under an
+    answer, a button copies a prompt to paste into the agent and session the user picks
+    (Claude Code, Codex, a terminal or an app), to ask more or have the code changed.
+    ClueDiff opens nothing and picks no agent: that keeps it one small, agent-neutral
+    feature (opening a terminal needs code per terminal; resuming a session means
+    reading an agent's private session files). The prompt **points to the lines**
+    (repository, file, A and B, line numbers) instead of pasting them, since repository
+    text is untrusted and the agent that gets it can edit files and run commands; the
+    question and answer are quoted line by line, and paths and labels go through
+    `visibleText`, so a crafted file or branch name can't add lines of its own. The
+    page's Clipboard API first (no Tauri plugin or permission), then the older copy
+    command. Works in the demo too.
   - **Left for later slices:** Codex (its `exec` has a read-only sandbox but no visible
     switch to turn its shell off, so it needs its own design), streaming, follow-up
-    questions, markers for earlier questions, dragging, resizing or pinning the card,
+    questions inside ClueDiff (Copy for agent hands them to the user's agent), markers for earlier questions, dragging, resizing or pinning the card,
     asking about an unchanged file, and finding the program on Windows.
 
 ## Design
