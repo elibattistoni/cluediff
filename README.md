@@ -59,7 +59,8 @@ a prebuilt binary and has no explicit install hook, so nothing is missing.
 | `npm run tauri build` | Builds the macOS app and disk image (see "Build the macOS app"). |
 | `npm run pages:build` | Builds what GitHub Pages publishes: the product page and the online demo, in `site/dist/` (see docs/site.md). |
 
-In the app: **Open repository…** picks a folder (any worktree of the repository) and
+In the app: **Open repository…** on the start screen, or the **+** after the last tab,
+picks a folder (any worktree of the repository) and
 opens it in a **tab** of its own, in a row above the comparison bar; opening a folder that
 is already open shows its tab. Each tab keeps its own A and B, open file, folders,
 History and scroll; Wrap lines and the panels' sizes are the same in every tab. Switch
@@ -213,7 +214,8 @@ fails (`--fail --locked`) on a Rust licence that `about.toml` doesn't list in `a
 add it only after reading the licence. The file is always checked out with LF line endings
 (`.gitattributes`). There is no entry in the app to open the file yet.
 
-**Which git the app uses.** The start screen shows it, with its version. ClueDiff takes
+**Which git the app uses.** The start screen shows it, with its version, small in the
+bottom-right corner. ClueDiff takes
 the first git that is 2.45 or newer and that nobody else on the Mac could replace, from
 the folders of the `PATH` it was started with, then `/opt/homebrew/bin`,
 `/usr/local/bin` and `/opt/local/bin` (Homebrew and MacPorts). Started from Finder or

@@ -51,6 +51,18 @@ describe("git line", () => {
     expect(buttons(markup)).toEqual(["Change git…"]);
   });
 
+  it("sits in the start screen's corner only while a git works", () => {
+    const cornered = (info: GitInfo | null) =>
+      renderToStaticMarkup(
+        <GitLineView info={info} problem={null} busy={false} onChange={nothing} onAutomatic={nothing} corner />,
+      );
+    expect(cornered(found)).toContain("git-line-corner");
+    expect(cornered(null)).not.toContain("git-line-corner");
+    expect(cornered({ ...found, git: null, error: "no git" })).not.toContain("git-line-corner");
+    expect(cornered({ ...found, error: "the chosen git is gone" })).not.toContain("git-line-corner");
+    expect(line(found)).not.toContain("git-line-corner");
+  });
+
   it("offers the automatic git again after a choice", () => {
     const markup = line({ ...found, chosen: true });
     expect(buttons(markup)).toEqual(["Change git…", "Use automatic"]);
