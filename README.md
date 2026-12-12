@@ -185,12 +185,25 @@ There is no equivalent of the Claude Code plugin button in Codex CLI 0.177.3 (ch
 experimental custom status line can show text and web links, but cannot run `cluediff`
 on a click. This is a limit of Codex's current extension API.
 
-In Codex in the ChatGPT desktop app, a project action is an alternative: add an action
-named "Open in ClueDiff" with `cluediff .` as its script. Actions run in the app's
-integrated terminal. Check the directory with `pwd` first; this action hasn't been
-verified to follow the thread's worktree, and doesn't track the last edited file like
-the Claude Code plugin. See [OpenAI's local environments guide](https://learn.chatgpt.com/docs/environments/local-environment#actions)
-and [the investigation, sources and checks](docs/codex-opening.md).
+**Codex in the ChatGPT desktop app (macOS).** Add an **Open in ClueDiff** action
+for each project where you want it:
+
+1. Open a [Codex Worktree chat](https://learn.chatgpt.com/docs/environments/git-worktrees)
+   attached to the worktree you want to review.
+2. In the chat header, open the sliders menu, then **Detached worktree → Environment
+   → Add action**. Name it **Open in ClueDiff** and use `cluediff "$PWD"` as its command.
+   If you prefer to set it up in a file, see the [example configuration](docs/codex-opening.md#desktop-action).
+3. Run **Open in ClueDiff** from the **Environment** submenu.
+
+The action opens the chat’s working directory. A Local chat opens its project checkout.
+If you created another worktree with `git worktree add` or ran commands in one, make
+sure the chat itself is attached to that worktree. On macOS, press **⌘⇧C** with the
+chat focused to copy its working directory and check which folder it will open.
+
+If you want a keyboard shortcut, go to **Settings → Keyboard Shortcuts** and assign
+an available binding to **Run environment action 1**. The documented default, **⌘⇧D**,
+can conflict with another shortcut. See [OpenAI’s action guide](https://learn.chatgpt.com/docs/environments/local-environment#actions)
+and the [verification notes](docs/codex-opening.md#desktop-action).
 
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start
