@@ -248,8 +248,10 @@ export interface UseWithClaude {
     /**
      * The lines to paste into Terminal (each one command, with `sudo`) when
      * the user may not change the folder without a password, else `null`.
+     * Each is `null` where it doesn't apply: over another copy's link, it's
+     * removed first, then installed.
      */
-    terminal: { install: string; remove: string } | null;
+    terminal: { install: string | null; remove: string | null } | null;
   };
   plugin: PluginStatus;
   /** The plugin's id in Claude Code, e.g. `open-in-cluediff@cluediff`. */

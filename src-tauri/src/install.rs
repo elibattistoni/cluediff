@@ -102,39 +102,54 @@ pub fn can_write(link: &Path) -> bool {
 }
 
 /// The lines to paste into Terminal where the user may not write to the
-/// folder, each one shell command.
+/// folder, each one shell command; `None` where it doesn't apply (no install
+/// over a link already there: it's removed first, then installed).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Terminal {
-    pub install: String,
-    pub remove: String,
+    pub install: Option<String>,
+    pub remove: Option<String>,
 }
 
-/// The [`Terminal`] lines for linking `script` at `link`.
+/// The [`Terminal`] lines for what is at `link` now.
 pub fn terminal(link: &Path, script: &Path) -> Terminal {
-    let replace = matches!(state(link, script), CommandState::OtherApp { .. });
-    terminal_lines(link, script, replace)
+    match state(link, script) {
+        CommandState::Missing => terminal_lines(link, script, None),
+        CommandState::Installed => terminal_lines(link, script, Some(script)),
+        CommandState::OtherApp { target } => terminal_lines(link, script, Some(Path::new(&target))),
+        CommandState::Taken => Terminal {
+            install: None,
+            remove: None,
+        },
+    }
 }
 
-/// The [`Terminal`] lines; `replace`: over a link to another app's script.
+/// The [`Terminal`] lines; `current`: the ClueDiff script `link` points to,
+/// if it's there.
 ///
-/// Each line checks what is at `link` when it runs, not only when the panel
-/// drew it: between the copy and the paste something else may take the name.
-/// `[ -L … ]`: only a link is ever replaced or removed. `-h`: a link to a
-/// folder is treated as the link, never entered; without `-f`, `ln` fails on
-/// anything already there.
-fn terminal_lines(link: &Path, script: &Path, replace: bool) -> Terminal {
+/// Each line checks `link` again when it runs, not only when the panel drew
+/// it: between the copy and the paste something else may take the name.
+/// Installing names the folder, not the link: `ln` then adds the script's
+/// name (the link's own, see the test) and fails on anything already there,
+/// a folder included, never writing into it. Removing removes only the exact
+/// link the panel saw. Neither overwrites anything (no `-f`).
+fn terminal_lines(link: &Path, script: &Path, current: Option<&Path>) -> Terminal {
     let folder = link.parent().unwrap_or(Path::new("/"));
-    let (script, link) = (sh_quote(script), sh_quote(link));
+    let quoted = sh_quote(link);
     Terminal {
-        install: if replace {
-            format!("[ -L {link} ] && sudo ln -sfh {script} {link}")
-        } else {
+        install: current.is_none().then(|| {
             format!(
-                "sudo mkdir -p {} && sudo ln -sh {script} {link}",
-                sh_quote(folder)
+                "sudo mkdir -p {} && sudo ln -s {} {}",
+                sh_quote(folder),
+                sh_quote(script),
+                sh_quote(&folder.join(""))
             )
-        },
-        remove: format!("[ -L {link} ] && sudo rm {link}"),
+        }),
+        remove: current.map(|target| {
+            format!(
+                "[ \"$(readlink {quoted})\" = {} ] && sudo rm {quoted}",
+                sh_quote(target)
+            )
+        }),
     }
 }
 
@@ -430,82 +445,117 @@ mod tests {
 
     #[test]
     fn the_terminal_lines_quote_every_path() {
-        let lines = terminal_lines(
-            Path::new(LINK),
-            Path::new("/Users/o'neil/Applications/ClueDiff.app/Contents/Resources/cluediff"),
-            false,
-        );
+        let script =
+            Path::new("/Users/o'neil/Applications/ClueDiff.app/Contents/Resources/cluediff");
+        let lines = terminal_lines(Path::new(LINK), script, None);
         assert_eq!(
-            lines.install,
-            "sudo mkdir -p '/usr/local/bin' && sudo ln -sh \
-             '/Users/o'\\''neil/Applications/ClueDiff.app/Contents/Resources/cluediff' \
-             '/usr/local/bin/cluediff'"
+            lines.install.as_deref(),
+            Some(
+                "sudo mkdir -p '/usr/local/bin' && sudo ln -s \
+                 '/Users/o'\\''neil/Applications/ClueDiff.app/Contents/Resources/cluediff' \
+                 '/usr/local/bin/'"
+            )
         );
+        assert_eq!(lines.remove, None);
+        let lines = terminal_lines(Path::new(LINK), script, Some(script));
+        assert_eq!(lines.install, None);
         assert_eq!(
-            lines.remove,
-            "[ -L '/usr/local/bin/cluediff' ] && sudo rm '/usr/local/bin/cluediff'"
-        );
-        let lines = terminal_lines(Path::new(LINK), Path::new("/Applications/x"), true);
-        assert_eq!(
-            lines.install,
-            "[ -L '/usr/local/bin/cluediff' ] && sudo ln -sfh '/Applications/x' \
-             '/usr/local/bin/cluediff'"
+            lines.remove.as_deref(),
+            Some(
+                "[ \"$(readlink '/usr/local/bin/cluediff')\" = \
+                 '/Users/o'\\''neil/Applications/ClueDiff.app/Contents/Resources/cluediff' ] \
+                 && sudo rm '/usr/local/bin/cluediff'"
+            )
         );
     }
 
     #[test]
-    fn the_terminal_line_replaces_another_apps_link() {
-        let (_dir, root) = folders();
-        let link = root.join("bin/cluediff");
-        symlink(script(&root, "b"), &link).unwrap();
-        let lines = terminal(&link, &script(&root, "a"));
-        assert!(lines.install.contains("sudo ln -sfh "), "{}", lines.install);
+    fn installing_by_the_folder_gives_the_links_own_name() {
+        assert_eq!(
+            Path::new(LINK).file_name(),
+            Path::new(SCRIPT_IN_APP).file_name()
+        );
     }
 
     #[test]
-    fn the_terminal_lines_only_ever_touch_a_link() {
-        // Run as written (without sudo) on what took the name meanwhile.
+    fn the_terminal_lines_follow_whats_at_the_link() {
         let (_dir, root) = folders();
         let link = root.join("bin/cluediff");
+        let (mine, other) = (script(&root, "a"), script(&root, "b"));
+        let lines = terminal(&link, &mine);
+        assert!(lines.install.is_some() && lines.remove.is_none());
+        symlink(&mine, &link).unwrap();
+        let lines = terminal(&link, &mine);
+        assert!(lines.install.is_none());
+        assert!(lines.remove.unwrap().contains(&mine.display().to_string()));
+        // Another copy's link: removed first (with its own target), then installed.
+        let lines = terminal(&link, &other);
+        assert!(lines.install.is_none());
+        assert!(lines.remove.unwrap().contains(&mine.display().to_string()));
+        fs::remove_file(&link).unwrap();
         fs::write(&link, "someone else's").unwrap();
-        let lines = terminal_lines(&link, &script(&root, "a"), true);
-        for line in [&lines.install, &lines.remove] {
-            let line = line.replace("sudo ", "");
-            let status = std::process::Command::new("/bin/sh")
-                .args(["-c", &line])
-                .status()
-                .unwrap();
-            assert!(!status.success(), "{line}");
-            assert_eq!(fs::read_to_string(&link).unwrap(), "someone else's");
-        }
-        // A fresh install doesn't follow a link to a folder.
-        fs::remove_file(&link).unwrap();
-        symlink(root.join("a"), &link).unwrap();
-        let line = terminal_lines(&link, &script(&root, "a"), false)
-            .install
-            .replace("sudo ", "");
-        let status = std::process::Command::new("/bin/sh")
-            .args(["-c", &line])
-            .status()
-            .unwrap();
-        assert!(!status.success(), "{line}");
-        assert!(!root.join("a/cluediff").exists());
-        // On another app's link, they replace it, then remove it.
-        fs::remove_file(&link).unwrap();
-        symlink(script(&root, "b"), &link).unwrap();
-        let mine = script(&root, "a");
-        let lines = terminal_lines(&link, &mine, true);
-        for line in [&lines.install, &lines.remove] {
-            let line = line.replace("sudo ", "");
-            let status = std::process::Command::new("/bin/sh")
-                .args(["-c", &line])
-                .status()
-                .unwrap();
-            assert!(status.success(), "{line}");
-            if line.contains("ln ") {
-                assert_eq!(fs::read_link(&link).unwrap(), mine);
+        assert_eq!(
+            terminal(&link, &mine),
+            Terminal {
+                install: None,
+                remove: None
             }
-        }
+        );
+    }
+
+    /// Runs a Terminal line as written, without `sudo`.
+    fn run_line(line: &str) -> bool {
+        std::process::Command::new("/bin/sh")
+            .args(["-c", &line.replace("sudo ", "")])
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    #[test]
+    fn the_install_line_never_writes_over_or_into_what_took_the_name() {
+        let (_dir, root) = folders();
+        let link = root.join("bin/cluediff");
+        let mine = script(&root, "a");
+        let line = terminal_lines(&link, &mine, None).install.unwrap();
+        // A folder, a link to one, someone else's link: all stay as they are.
+        fs::create_dir(&link).unwrap();
+        assert!(!run_line(&line));
+        assert_eq!(fs::read_dir(&link).unwrap().count(), 0);
+        fs::remove_dir(&link).unwrap();
+        let folder = root.join("folder");
+        fs::create_dir(&folder).unwrap();
+        symlink(&folder, &link).unwrap();
+        assert!(!run_line(&line));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        fs::remove_file(&link).unwrap();
+        symlink(root.join("elsewhere"), &link).unwrap();
+        assert!(!run_line(&line));
+        assert_eq!(fs::read_link(&link).unwrap(), root.join("elsewhere"));
+        // Nothing there: it installs.
+        fs::remove_file(&link).unwrap();
+        assert!(run_line(&line));
+        assert_eq!(state(&link, &mine), CommandState::Installed);
+    }
+
+    #[test]
+    fn the_remove_line_removes_only_the_link_the_panel_saw() {
+        let (_dir, root) = folders();
+        let link = root.join("bin/cluediff");
+        let mine = script(&root, "a");
+        let line = terminal_lines(&link, &mine, Some(&mine)).remove.unwrap();
+        // Since then: someone else's link, or a file.
+        symlink(root.join("elsewhere"), &link).unwrap();
+        assert!(!run_line(&line));
+        assert_eq!(fs::read_link(&link).unwrap(), root.join("elsewhere"));
+        fs::remove_file(&link).unwrap();
+        fs::write(&link, "someone else's").unwrap();
+        assert!(!run_line(&line));
+        assert_eq!(fs::read_to_string(&link).unwrap(), "someone else's");
+        // Still ClueDiff's link: removed.
+        fs::remove_file(&link).unwrap();
+        symlink(&mine, &link).unwrap();
+        assert!(run_line(&line));
         assert_eq!(state(&link, &mine), CommandState::Missing);
     }
 

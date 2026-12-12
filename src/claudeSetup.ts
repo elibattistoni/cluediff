@@ -29,19 +29,22 @@ export interface TerminalLine {
 }
 
 /**
- * The Terminal lines for what the command's state allows (as
- * `commandActions`), when the user may not change its folder without a
- * password; empty when the buttons can do it.
+ * The Terminal lines, when the user may not change the command's folder
+ * without a password; empty when the buttons can do it. Which apply comes
+ * from what is at the link (Rust `install::terminal`).
  */
 export function terminalLines(
   state: CommandState,
   terminal: UseWithClaude["command"]["terminal"],
 ): TerminalLine[] {
   if (terminal === null) return [];
-  const actions = commandActions(state);
   const lines: TerminalLine[] = [];
-  if (actions.install) lines.push({ label: "To install it:", line: terminal.install });
-  if (actions.remove) lines.push({ label: "To remove it:", line: terminal.remove });
+  if (terminal.install !== null) lines.push({ label: "To install it:", line: terminal.install });
+  if (terminal.remove !== null) {
+    const label =
+      state.kind === "otherApp" ? "First remove the link to the other copy, then install it here:" : "To remove it:";
+    lines.push({ label, line: terminal.remove });
+  }
   return lines;
 }
 

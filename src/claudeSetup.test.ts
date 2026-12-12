@@ -20,14 +20,13 @@ describe("use with Claude Code: the command", () => {
   });
 
   it("gives the Terminal lines only when the folder needs a password", () => {
-    const terminal = { install: "sudo ln -s a b", remove: "sudo rm b" };
+    const install = { install: "sudo ln -s a b/", remove: null };
+    const remove = { install: null, remove: "sudo rm b" };
     expect(terminalLines({ kind: "missing" }, null)).toEqual([]);
-    expect(terminalLines({ kind: "missing" }, terminal)).toEqual([
-      { label: "To install it:", line: "sudo ln -s a b" },
-    ]);
-    expect(terminalLines({ kind: "installed" }, terminal)).toEqual([{ label: "To remove it:", line: "sudo rm b" }]);
-    expect(terminalLines({ kind: "otherApp", target: "/x" }, terminal)).toHaveLength(2);
-    expect(terminalLines({ kind: "taken" }, terminal)).toEqual([]);
+    expect(terminalLines({ kind: "missing" }, install)).toEqual([{ label: "To install it:", line: "sudo ln -s a b/" }]);
+    expect(terminalLines({ kind: "installed" }, remove)).toEqual([{ label: "To remove it:", line: "sudo rm b" }]);
+    expect(terminalLines({ kind: "otherApp", target: "/x" }, remove)[0].label).toContain("other copy");
+    expect(terminalLines({ kind: "taken" }, { install: null, remove: null })).toEqual([]);
   });
 });
 
