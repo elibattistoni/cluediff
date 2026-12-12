@@ -82,6 +82,26 @@ copied and no model was needed for these commands.
 4. `/statusline`, with the experimental feature off, opened the built-in item
    picker. Cancelled without saving settings.
 
-The launch hand check verifies shell routing and launcher arguments, not a GUI
-launch. Desktop actions, terminal hyperlink interaction and the IDE were not
-tested by controlling those apps. No user config, hook or plugin was installed.
+That initial launch check used a stub. A subsequent live check used the installed
+ClueDiff app after Elisa approved the launches. No hook or plugin was installed,
+and the CLI used temporary configuration without account credentials.
+
+| Live check | Result |
+| --- | --- |
+| Start Codex CLI in the task worktree, then enter `!cluediff .` | The launcher sent the task worktree; ClueDiff saved that path as its active repository |
+| Run `!cd` to another folder, then `!pwd` in the same CLI session | The session directory stayed at the task worktree |
+| Start another CLI session in the original repository; run a Git command targeting the task worktree with `-C`, then `!cluediff .` | ClueDiff saved the original repository as active, not the worktree targeted by the previous command |
+| Ask this agent to open the task worktree | The agent ran `cluediff` with its absolute path from the original repository; ClueDiff saved the task worktree as active |
+| Ask this agent to open the task worktree's `README.md` | The launcher accepted the absolute file path; ClueDiff kept the task worktree active; Elisa confirmed the correct worktree and README selected |
+
+The three launch cases (CLI `!cluediff .`, agent opening a worktree, agent opening
+a file) were repeated at Elisa's request with the same command and active-worktree
+results. The active-worktree checks read only `shownRepo` from ClueDiff's saved
+settings; they do not prove which file the UI selected. Native UI inspection could
+not start (`Sky Computer Use native pipe startup failed`); Elisa then visually
+confirmed the correct worktree and README after the repeated file launch. Desktop
+actions, terminal hyperlink interaction and the IDE remain untested.
+
+The practical distinction: `!cluediff .` follows the CLI session directory; an
+agent asked in words can choose the task's actual worktree or file and pass its
+absolute path. Merely running commands against another worktree does not change `.`.

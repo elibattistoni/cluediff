@@ -171,6 +171,11 @@ doesn't change the session's folder:
 !cluediff "/absolute/path/to/worktree"
 ```
 
+Use `!pwd` to check which folder `.` means. It doesn't automatically follow the
+last worktree or file Codex edited. A real CLI check confirmed that a session started
+in the original repository still opens that repository after a command targets another
+worktree.
+
 You can also ask Codex to open a worktree in ClueDiff; that uses the model's shell tool
 and may need permission to launch the app outside its sandbox.
 
