@@ -282,6 +282,11 @@
 }
 
 /* The git line (GitLine.tsx): which git, and its buttons. */
+/* A long path without spaces breaks rather than pass the window's edge. */
+.git-line p {
+  overflow-wrap: anywhere;
+}
+
 .git-line .error {
   text-align: left;
 }

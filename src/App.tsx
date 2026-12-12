@@ -1541,7 +1541,11 @@ function App() {
       const chosen = await backend.pickRepo();
       if (chosen === null) return;
       if (file !== undefined) setStartFile({ repo: chosen.id, file });
+      // The first tab removes the start screen and its button: a focus on it
+      // goes to the "+" that takes its place.
+      const onOpenButton = document.activeElement?.id === openId;
       setState((before) => withPicked(before, chosen));
+      if (onOpenButton) requestAnimationFrame(() => document.getElementById(openId)?.focus());
       // The pick saved it as shown, maybe before a slow close's "show the
       // next tab" still waiting in line: said again, after it.
       inOrder(() => backend.showRepo(chosen.id)).catch(() => {});
