@@ -213,11 +213,15 @@ runs between them down the page. Top to bottom:
    preview, Claude Code only, with Sonnet (T292); the page says the same as the app's card.
 6. **The comparison screen:** the app window, full width (drawn, see "The drawn app
    window").
-7. **The facts:** four added lines on the right side only, each with a key in monospace:
+7. **The facts:** five added lines on the right side only, each with a key in monospace:
    offline (with the Ask why exception: the selected lines, the file's diff, the file
    itself or, for a large one, the part around them, and any commit message go through the
    user's own Claude Code to Anthropic, T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255). Left: filler. Every row of the page keeps the two sides
    (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
+   Line 25 explains opening from Codex CLI with `!cluediff .`, links to the README's
+   setup, and attributes the missing prompt button to Codex's current plugin API
+   (CD-396; evidence and verification limits in `docs/codex-opening.md`). It also
+   mentions desktop project actions as an alternative.
 8. **Coming next:** Pull requests, also on the right side only, "Free." (the PR tab is free,
    decided on 7 Dec 2026, T292). Line 32 is the demand test for Pro: "Pro is coming. Watch
    releases on GitHub to hear first.", linking to the repo's releases.
@@ -227,7 +231,7 @@ runs between them down the page. Top to bottom:
     (Elisa's line).
 11. **Footer:** copyright, licence, source link.
 
-Line numbers jump between sections (1–3, 12–15, 21–24, 31–32, 40–41), like the hunks of
+Line numbers jump between sections (1–3, 12–15, 21–25, 31–32, 40–41), like the hunks of
 a real diff.
 
 **Wording rules** (from the copy review): Ask why says "ask your own Claude Code why they

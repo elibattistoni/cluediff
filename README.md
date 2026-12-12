@@ -154,6 +154,44 @@ To work on it: `claude --plugin-dir claude-code-plugin` tries it in one session,
 `claude plugin test claude-code-plugin` runs its tests and `claude plugin validate .`
 checks it (none of them run in CI, which has no Claude Code).
 
+### Open from Codex
+
+Install the `cluediff` command first ("Open from the terminal"). In a local Codex CLI
+session, type this in the prompt and press Enter:
+
+```text
+!cluediff .
+```
+
+The leading `!` runs a shell command directly, without asking the model, outside
+Codex's agent sandbox. It opens the session's current folder. If Codex has been editing
+another worktree, pass that worktree's path explicitly; a `cd` in an earlier tool call
+doesn't change the session's folder:
+
+```text
+!cluediff "/absolute/path/to/worktree"
+```
+
+Use `!pwd` to check which folder `.` means. It doesn't automatically follow the
+last worktree or file Codex edited. A real CLI check confirmed that a session started
+in the original repository still opens that repository after a command targets another
+worktree.
+
+You can also ask Codex to open a worktree in ClueDiff; that uses the model's shell tool
+and may need permission to launch the app outside its sandbox.
+
+There is no equivalent of the Claude Code plugin button in Codex CLI 0.177.3 (checked
+12 Dec 2026): Codex doesn't expose a plugin API for a button above the prompt. Its
+experimental custom status line can show text and web links, but cannot run `cluediff`
+on a click. This is a limit of Codex's current extension API.
+
+In Codex in the ChatGPT desktop app, a project action is an alternative: add an action
+named "Open in ClueDiff" with `cluediff .` as its script. Actions run in the app's
+integrated terminal. Check the directory with `pwd` first; this action hasn't been
+verified to follow the thread's worktree, and doesn't track the last edited file like
+the Claude Code plugin. See [OpenAI's local environments guide](https://learn.chatgpt.com/docs/environments/local-environment#actions)
+and [the investigation, sources and checks](docs/codex-opening.md).
+
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start
 `src-tauri/target/debug/cluediff`: unlike `tauri dev`, it uses the production `csp`.
