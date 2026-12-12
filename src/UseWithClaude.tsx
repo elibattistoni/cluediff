@@ -189,7 +189,7 @@ export function UseWithClaude({ backend, onClose }: Props) {
               ) : facts.plugin.kind === "turnedOff" ? (
                 <p>
                   Installed, but turned off in your Claude Code. Turn it on in <code>/plugin</code>, or
-                  with <code>claude plugin enable {facts.pluginId}</code>.
+                  with <code>claude plugin enable {facts.pluginId} --scope user</code>.
                 </p>
               ) : (
                 <>
