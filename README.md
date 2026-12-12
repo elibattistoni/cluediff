@@ -127,7 +127,13 @@ the script (`Contents/Resources/cluediff`) and links it at `/usr/local/bin/clued
 - A link, so an app update also updates the command. **Remove command** in the same panel
   takes it away.
 - Only a link to a ClueDiff app's script is ever replaced or removed; anything else at
-  that path is left alone, and the panel says so.
+  that path is left alone, and the panel says so. The Terminal lines check again when they
+  run (`[ -L … ] &&`, `ln -sh`), since something may take the name between copy and paste.
+- Run through that link, the script opens the app the link points into, also when another
+  copy is in the other Applications folder.
+- On a Mac with several users, everyone's `cluediff` runs the script inside the copy that
+  installed it, a bundle its owner can change. VS Code's `code` and Zed's `zed` links work
+  the same way; a per-user folder isn't on macOS's default `PATH`.
 - Only from the app in `/Applications` or `~/Applications`, the copies the script opens:
   not from a test build, nor from a downloaded app macOS runs from a random folder
   until it's moved (App Translocation).
@@ -166,7 +172,11 @@ claude plugin install open-in-cluediff@cluediff --scope user
   that tag ("Release"); without it the install fails, with Claude Code's message.
 - Over HTTPS (`CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`), so a missing SSH key doesn't matter;
   in an empty folder, so no project's settings take part; with only `HOME`, `USER`,
-  `LOGNAME` and the system's `PATH`.
+  `LOGNAME` and the system's `PATH`. So into Claude Code's default settings folder
+  (`~/.claude`): an app opened from the Finder never sees `CLAUDE_CONFIG_DIR` anyway, and
+  the panel tells those who use it to run the commands themselves.
+- "Installed" means listed by `claude plugin list --json` at user scope and turned on; a
+  turned-off one gets the command that turns it on, a project's own install doesn't count.
 - Claude Code doesn't update a third-party plugin on its own: an app update doesn't
   update the plugin. Not handled yet.
 - The page asks for these actions, but chooses nothing: each command takes no argument
