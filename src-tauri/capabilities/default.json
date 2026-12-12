@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window: only the app's own commands that the UI uses: the read-only git ones, the folder picker and the open tabs, hearing what another program asks to open, the choice of git (a file picker), and ask why (which starts the user's Claude Code with no tools); of the core permissions only closing the window (⌘W with no repo tab open). Add individual core permissions when the UI needs them.",
+  "description": "Capability for the main window: only the app's own commands that the UI uses: the read-only git ones, the folder picker and the open tabs, hearing what another program asks to open, the choice of git (a file picker), and ask why (which starts the user's Claude Code with no tools), the \"Use with Claude Code\" panel (installing the cluediff command and the Claude Code plugin, each only from its button); of the core permissions only closing the window (⌘W with no repo tab open). Add individual core permissions when the UI needs them.",
   "windows": [
     "main"
   ],
@@ -27,6 +27,11 @@
     "allow-show-repo",
     "allow-listen-opens",
     "allow-watch-sides",
+    "allow-listen-menu",
+    "allow-use-with-claude",
+    "allow-install-command",
+    "allow-remove-command",
+    "allow-install-plugin",
     "core:window:allow-close"
   ]
 }

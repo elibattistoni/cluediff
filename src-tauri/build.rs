@@ -25,6 +25,11 @@ fn main() {
             "show_repo",
             "listen_opens",
             "watch_sides",
+            "listen_menu",
+            "use_with_claude",
+            "install_command",
+            "remove_command",
+            "install_plugin",
         ]),
     ))
     .expect("failed to run tauri-build");

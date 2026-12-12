@@ -11,7 +11,7 @@
 //!
 //! One ask runs at a time: a new one stops the one before (see [`Asks`]).
 
-mod agent;
+pub(crate) mod agent;
 
 use crate::git::{AskContext, AskSide, ChangeKind, CommitNote};
 use agent::Agent;
