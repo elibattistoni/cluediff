@@ -9,7 +9,7 @@ const START_CLASS = "demo-start";
  * "Compare two versions of a repository": the story behind its fake data
  * (src/backend/demo.ts) and the button that opens it.
  */
-export function DemoWelcome({ onOpen }: { onOpen: () => void }) {
+export function DemoWelcome({ id, onOpen }: { id?: string; onOpen: () => void }) {
   return (
     <div className="empty">
       <h1 className="empty-title">Review what a coding agent changed</h1>
@@ -22,7 +22,8 @@ export function DemoWelcome({ onOpen }: { onOpen: () => void }) {
         own Claude Code suggests, from the diff, the likely reason those lines changed.
       </p>
       <p>
-        <Button variant="primary" className={START_CLASS} onClick={onOpen}>
+        {/* The id: closing the last tab from the keyboard moves the focus here. */}
+        <Button id={id} variant="primary" className={START_CLASS} onClick={onOpen}>
           Open the agent's worktree
         </Button>
       </p>

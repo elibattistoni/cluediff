@@ -91,6 +91,7 @@ import {
   PullRequestIcon,
   RefreshIcon,
   RepoIcon,
+  PlusIcon,
   Segmented,
   SideBadge,
   Splitter,
@@ -1652,22 +1653,30 @@ function App() {
 
   return (
     <div className="app">
-      <div className="repo-tabs-row">
-        <RepoTabRow
-          tabs={state.tabs}
-          shown={shown}
-          mac={mac}
-          tabId={tabId}
-          panelId={panelId}
-          onShow={showTab}
-          onClose={closeTab}
-          rowRef={tabRow}
-        />
-        <Button id={openId} icon={<RepoIcon />} onClick={() => void openRepo()}>
-          Open repository…
-        </Button>
-        {backend.kind === "demo" && <span className="demo-badge">demo data</span>}
-      </div>
+      {/* Without a tab the desktop app has no row: the start screen holds the button. */}
+      {(state.tabs.length > 0 || backend.kind === "demo") && (
+        <div className="repo-tabs-row">
+          <RepoTabRow
+            tabs={state.tabs}
+            shown={shown}
+            mac={mac}
+            tabId={tabId}
+            panelId={panelId}
+            onShow={showTab}
+            onClose={closeTab}
+            rowRef={tabRow}
+          />
+          {state.tabs.length > 0 && (
+            <IconButton
+              id={openId}
+              icon={<PlusIcon />}
+              label="Open repository…"
+              onClick={() => void openRepo()}
+            />
+          )}
+          {backend.kind === "demo" && <span className="demo-badge">demo data</span>}
+        </div>
+      )}
       {backend.kind === "demo" && <PhoneNote />}
       {pickError && <p className="error">Couldn't open the folder picker: {pickError}</p>}
       {openError && <p className="error">Couldn't open {visibleText(openError)}</p>}
@@ -1694,16 +1703,23 @@ function App() {
           ),
       )}
       {!ready ? null : state.tabs.length > 0 ? null : backend.kind === "demo" ? (
-        <DemoWelcome onOpen={() => void openRepo(DEMO_START_FILE)} />
+        <DemoWelcome id={openId} onOpen={() => void openRepo(DEMO_START_FILE)} />
       ) : (
-        <div className="empty">
-          <h1 className="empty-title">Compare two versions of a repository</h1>
-          <p>Open a git repository to see two of its versions side by side.</p>
-          <p className="muted">
-            By default, A is the <code>main</code> branch and B is the worktree you open, with
-            its uncommitted and untracked files. Each repository opens in its own tab.
-          </p>
-          <GitLine backend={backend} />
+        <div className="start">
+          <div className="empty">
+            <h1 className="empty-title">Compare two versions of a repository</h1>
+            <p>Open a git repository to see two of its versions side by side.</p>
+            <p>
+              <Button id={openId} variant="primary" icon={<RepoIcon />} onClick={() => void openRepo()}>
+                Open repository…
+              </Button>
+            </p>
+            <p className="muted">
+              By default, A is the <code>main</code> branch and B is the worktree you open, with
+              its uncommitted and untracked files. Each repository opens in its own tab.
+            </p>
+          </div>
+          <GitLine backend={backend} corner />
         </div>
       )}
     </div>

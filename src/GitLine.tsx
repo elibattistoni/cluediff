@@ -2,7 +2,8 @@
  * The line about git: which git the app uses and its version, or why none
  * can be used, with "Change git…" (the system's file picker) and, after a
  * choice, "Use automatic" (the app looks for git again). On the start
- * screen, and under "Couldn't read the repository", so a git that stops
+ * screen (small in the bottom-right corner while a git works, in the middle
+ * when none does), and under "Couldn't read the repository", so a git that stops
  * working can be changed without leaving the repository.
  * The backend checks every choice: see `src-tauri/src/git/which.rs`.
  */
@@ -32,12 +33,18 @@ interface GitLineViewProps {
   busy: boolean;
   onChange: () => void;
   onAutomatic: () => void;
+  /** The start screen's line: in the corner unless no git can be used. */
+  corner?: boolean;
 }
 
 /** What the line shows, given its state. */
-export function GitLineView({ info, problem, busy, onChange, onAutomatic }: GitLineViewProps) {
+export function GitLineView(props: GitLineViewProps) {
+  const { info, problem, busy, onChange, onAutomatic, corner } = props;
+  // In the corner only once a git is known to work: a missing or unusable one
+  // stays where it is read.
+  const quiet = corner && info?.git && !info.error;
   return (
-    <div className="git-line">
+    <div className={quiet ? "git-line git-line-corner" : "git-line"}>
       {info?.git && (
         <p className="muted path">
           {info.git.version} · {info.git.path}
@@ -67,9 +74,11 @@ interface GitLineProps {
   backend: Backend;
   /** Called after the git in use changed (a choice, or back to automatic). */
   onChanged?: () => void;
+  /** See `GitLineViewProps`. */
+  corner?: boolean;
 }
 
-export function GitLine({ backend, onChanged }: GitLineProps) {
+export function GitLine({ backend, onChanged, corner }: GitLineProps) {
   const [info, setInfo] = useState<GitInfo | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -107,6 +116,7 @@ export function GitLine({ backend, onChanged }: GitLineProps) {
       info={info}
       problem={problem}
       busy={busy}
+      corner={corner}
       onChange={() => void change(() => backend.chooseGit())}
       onAutomatic={() => void change(() => backend.useAutomaticGit())}
     />

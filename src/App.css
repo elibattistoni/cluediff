@@ -6,7 +6,7 @@
 
 /*
  * The repo tabs (T170): a row above the comparison bar, one tab per open
- * repository, then "Open repository…". The tab shown has the accent
+ * repository, then a "+" button that opens another. The tab shown has the accent
  * underline, as the app's other tabs; its close button shows always, the
  * others' on hover. Many tabs scroll sideways rather than wrap.
  */
@@ -203,6 +203,64 @@
   white-space: pre-wrap;
 }
 
+/*
+ * The desktop app's start screen: the text and its button in the middle, the
+ * git line (GitLine.tsx) below them. With `.git-line-corner` the line goes to
+ * the bottom-right corner; the auto margins never let the two overlap.
+ */
+.start {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.start > .empty {
+  flex-shrink: 0;
+  margin: auto auto 0;
+}
+
+.start > .git-line {
+  flex-shrink: 0;
+  max-width: 60ch;
+  margin: 0 auto auto;
+  padding: 0 var(--space-24);
+  text-align: center;
+}
+
+.start > .git-line-corner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-4) var(--space-12);
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: auto 0 0 auto;
+  padding: var(--space-8) var(--space-16);
+  font: var(--text-label);
+  color: var(--muted);
+}
+
+.git-line-corner p {
+  margin: 0;
+}
+
+/* The corner's buttons read as muted text until hovered or focused. */
+.git-line-corner .button {
+  height: auto;
+  padding: var(--space-2) var(--space-4);
+  font: var(--text-label);
+  color: var(--muted);
+  background: none;
+  border-color: transparent;
+}
+
+.git-line-corner .button:hover:not(:disabled) {
+  color: var(--text);
+}
+
 .empty {
   margin: auto;
   max-width: 60ch;
@@ -217,7 +275,7 @@
   letter-spacing: -0.01em;
 }
 
-/* The start screen's git line (GitLine.tsx): which git, and its buttons. */
+/* The git line (GitLine.tsx): which git, and its buttons. */
 .git-line .error {
   text-align: left;
 }

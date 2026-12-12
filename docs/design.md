@@ -389,8 +389,14 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
 - **The window never scrolls:** `html` and `body` are `overflow: hidden`; only the
   panels scroll. Without it, Space with nothing focused scrolled the whole app in WebKit.
 - **Open repository** stays enabled while the folder dialog is open (a second click is
-  ignored): a disabled button loses the keyboard focus, and it didn't come back. Since
-  T170 it sits in the repo tab row, after the tabs.
+  ignored): a disabled button loses the keyboard focus, and it didn't come back. With no
+  tab it's the start screen's primary button, in the middle; with tabs it's a "+" icon
+  button right after the last one (CD-391), with "Open repository…" as its tooltip and
+  name. A tooltip, not a button that grows on hover, which would move the row under the
+  pointer.
+- **Start screen git line:** small and muted in the bottom-right corner while a git
+  works, in the middle when none can be used (CD-391). The desktop app shows no tab row
+  until a repository is open.
 - **File list:** a "Changed files" heading with a `CountPill`, as tall as the diff
   headers; it names the sidebar for screen readers.
 - **Diff headers:** side badge, the side's name, then the path in muted Geist Mono.
