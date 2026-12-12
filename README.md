@@ -1214,14 +1214,17 @@ Decisions:
     feature (opening a terminal needs code per terminal; resuming a session means
     reading an agent's private session files). The prompt **points to the lines**
     (the folder opened, the file from the repository's top folder with its old name
-    if renamed, A and B as they were when the question was asked, line numbers)
+    if renamed, A and B as they were when the question was asked, each revision with
+    its full name or commit id since two labels can be the same, line numbers)
     instead of pasting them, since repository text is untrusted and the agent that
     gets it can edit files and run commands; the question and answer are quoted line
     by line, and every name shows its invisible characters (`visibleText`, once: the
     dropdown labels already have it), so a crafted file or branch name can't add
     lines of its own. The
     page's Clipboard API first (no Tauri plugin or permission), then the older copy
-    command. Works in the demo too.
+    command. A held diff (read before the last refresh on its own) adds a line that the
+    branch, file or lines may differ now: the agent reads the worktree as it is. Works
+    in the demo too, where the prompt says the answer and the files are the demo's.
   - **Left for later slices:** Codex (its `exec` has a read-only sandbox but no visible
     switch to turn its shell off, so it needs its own design), streaming, follow-up
     questions inside ClueDiff (Copy for agent hands them to the user's agent), markers for earlier questions, dragging, resizing or pinning the card,

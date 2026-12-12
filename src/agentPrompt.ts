@@ -34,15 +34,25 @@ export interface AskPlace {
   oldPath: string | null;
   a: PromptSide;
   b: PromptSide;
+  /**
+   * The diff on screen was read before the folders last changed (held while
+   * refreshing on its own): the branch, file or lines may differ now.
+   */
+  older: boolean;
 }
 
-/** "main", or "feat/x · wt, the worktree at /p, with its uncommitted changes". */
+/**
+ * "main (refs/heads/main)", or "feat/x · wt: the worktree at /p, with its
+ * uncommitted and untracked files". A revision also gets its full name or
+ * commit id: two labels can be the same (a local branch named `origin/main`
+ * next to the remote one, two commits with the same short id).
+ */
 function sideText({ label, side }: PromptSide): string {
   if (side.kind === "worktree") {
     return `${label}: the worktree at ${visibleText(side.path)}, with its uncommitted and untracked files`;
   }
   if (side.kind === "empty") return "nothing (no commits yet)";
-  return label;
+  return `${label} (${visibleText(side.rev)})`;
 }
 
 /** Each line of `text` as a Markdown quote; an empty line stays a quote. */
@@ -59,9 +69,26 @@ function quoted(text: string): string {
  * answer, and a last line for the user's follow-up. Paths go through
  * `visibleText` here, labels already did (once only: a second pass would show
  * `⟨` as a mark too), so a crafted file or branch name can't add lines of its
- * own; the question and answer are quoted line by line.
+ * own; the question and answer are quoted line by line. An `example` is an
+ * answer written for the online demo, about its made-up files: the prompt
+ * says so, as the card does.
  */
-export function agentPrompt(place: AskPlace, lines: AskLines, question: string, answer: string): string {
+export function agentPrompt(
+  place: AskPlace,
+  lines: AskLines,
+  question: string,
+  answer: string,
+  example = false,
+): string {
+  const notes = [
+    ...(place.older
+      ? ["This diff was read before the worktree last changed: the branch, file or line numbers may differ now."]
+      : []),
+    ...(example ? ["These files are the made-up ones of ClueDiff's online demo: they aren't on this computer."] : []),
+  ];
+  const answered = example
+    ? "ClueDiff's online demo shows this example answer (written for the demo, not by an agent):"
+    : `ClueDiff's Ask why answered (${AGENT_WITH_MODEL}, working from the diff only: a likely reason, not a fact):`;
   return [
     "I'm reviewing a change in ClueDiff, a diff viewer, and want to go further than its Ask why answer. Read the code yourself before answering.",
     "",
@@ -73,11 +100,12 @@ export function agentPrompt(place: AskPlace, lines: AskLines, question: string, 
     `- B (right): ${sideText(place.b)}`,
     `- Selected: ${linesLabel(lines)}`,
     "",
+    ...notes.flatMap((note) => [note, ""]),
     "My question was:",
     "",
     quoted(question),
     "",
-    `ClueDiff's Ask why answered (${AGENT_WITH_MODEL}, working from the diff only: a likely reason, not a fact):`,
+    answered,
     "",
     quoted(answer),
     "",

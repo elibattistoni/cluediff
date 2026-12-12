@@ -592,11 +592,13 @@ function RepoView({
                     oldPath: shownOldPath,
                     a: { label: optionA.label, side: optionA.side },
                     b: { label: optionB.label, side: optionB.side },
+                    // A held diff: read before the last refresh on its own.
+                    older: heldNow !== null,
                   }
                 : undefined,
           }
         : undefined,
-    [backend, shownFrom, shownFile, shownPath, shownOldPath, bIsCommit, picked.path, optionA, optionB],
+    [backend, shownFrom, shownFile, shownPath, shownOldPath, bIsCommit, picked.path, optionA, optionB, heldNow],
   );
   const stale = heldNow ? staleness(heldNow.viewed, viewedNow(true)) : null;
   const note = stale ? staleNote(stale) : null;

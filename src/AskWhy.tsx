@@ -464,7 +464,13 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           focusKey={card.focus}
           agentPrompt={
             card.place && card.phase.kind === "answer"
-              ? agentPrompt(card.place, card.lines, card.question, card.phase.answer.text)
+              ? agentPrompt(
+                  card.place,
+                  card.lines,
+                  card.question,
+                  card.phase.answer.text,
+                  card.phase.example === true,
+                )
               : undefined
           }
         />
