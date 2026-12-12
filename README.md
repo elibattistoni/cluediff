@@ -128,7 +128,10 @@ the script (`Contents/Resources/cluediff`) and links it at `/usr/local/bin/clued
   takes it away.
 - Only a link to a ClueDiff app's script is ever replaced or removed; anything else at
   that path is left alone, and the panel says so. The Terminal lines check again when they
-  run (`[ -L … ] &&`, `ln -sh`), since something may take the name between copy and paste.
+  run, since something may take the name between copy and paste: installing names the
+  folder (`ln -s <script> /usr/local/bin/`), so `ln` fails on anything already there, a
+  folder included; removing checks `readlink` gives the exact link the panel saw. Neither
+  overwrites (no `-f`): over another copy's link, the panel shows the removal first.
 - Run through that link, the script opens the app the link points into, also when another
   copy is in the other Applications folder.
 - On a Mac with several users, everyone's `cluediff` runs the script inside the copy that
