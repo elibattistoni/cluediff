@@ -111,13 +111,19 @@ also if the branch is rebased meanwhile.
 
 It needs `ClueDiff.app` in an Applications folder ("Build the macOS app"; `CLUEDIFF_APP`
 names another copy). **To install the command:** menu **ClueDiff → Use with Claude
-Code…**, then **Install command**. The app ships the script (`Contents/Resources/cluediff`)
-and links it at `/usr/local/bin/cluediff` (`src-tauri/src/install.rs`):
+Code…**, then **Install command**, or the Terminal line the panel shows. The app ships
+the script (`Contents/Resources/cluediff`) and links it at `/usr/local/bin/cluediff`
+(`src-tauri/src/install.rs`):
 
 - `/usr/local/bin` is in `/etc/paths` on every Mac, so every shell and Claude Code's
-  button find it (`~/.local/bin` isn't on macOS's default `PATH`). Where the user may
-  write there (Homebrew on Intel Macs), no password; otherwise macOS's own password
-  prompt (`osascript … with administrator privileges`, the command passed as an argument).
+  button find it (`~/.local/bin` isn't on macOS's default `PATH`).
+- ClueDiff never runs anything as an administrator. Where the user may write to
+  `/usr/local/bin` (Homebrew on Intel Macs), the button makes the link. Otherwise the
+  panel shows the exact `sudo mkdir -p … && sudo ln -s …` line with a Copy button, to
+  paste into Terminal, which asks for the password; the panel checks again when the
+  window gets the focus back. macOS's password prompt for apps (`osascript … with
+  administrator privileges`) was tried and dropped: it warns "Apple could not verify this
+  script is free of malware", which would put users off.
 - A link, so an app update also updates the command. **Remove command** in the same panel
   takes it away.
 - Only a link to a ClueDiff app's script is ever replaced or removed; anything else at

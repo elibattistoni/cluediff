@@ -13,7 +13,8 @@ things to look at: ClueDiff never changes the repository.
 ## 1. Check the command
 
 Run `command -v cluediff`. If it's missing, say that the command isn't installed and that
-ClueDiff installs it: menu **ClueDiff → Use with Claude Code…**, then **Install command**.
+ClueDiff installs it: menu **ClueDiff → Use with Claude Code…**, then **Install command**
+(or the Terminal line the panel shows).
 Stop there; never install it yourself.
 
 ## 2. Find the path
