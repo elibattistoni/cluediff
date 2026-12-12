@@ -397,6 +397,8 @@ The comparison screen (`src/App.tsx`, `src/DiffView.tsx`) as in "Examples":
 - **Start screen git line:** small and muted in the bottom-right corner while a git
   works, in the middle when none can be used (CD-391). The desktop app shows no tab row
   until a repository is open.
+- **Focused tab:** the focus ring replaces the shown tab's underline, so one accent mark
+  shows, not two (CD-391).
 - **File list:** a "Changed files" heading with a `CountPill`, as tall as the diff
   headers; it names the sidebar for screen readers.
 - **Diff headers:** side badge, the side's name, then the path in muted Geist Mono.

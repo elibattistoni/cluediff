@@ -68,6 +68,12 @@
   border-radius: var(--radius-small);
 }
 
+/* The focus ring marks the shown tab by itself: with the underline too, two
+   accent lines ran along its bottom. Where `:has()` is missing, both show. */
+.repo-tab.shown:has(.repo-tab-name:focus-visible) {
+  border-bottom-color: transparent;
+}
+
 .repo-tab-label {
   overflow: hidden;
   text-overflow: ellipsis;
