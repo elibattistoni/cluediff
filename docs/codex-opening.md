@@ -8,8 +8,9 @@ The README's "Open from Codex" section has the user instructions.
 
 Keep the existing `cluediff` command. Codex CLI has no supported equivalent of
 Claude Code's persistent button above the prompt. Use `!cluediff .`, an explicit
-worktree path, or ask Codex to open it. A desktop project action is a separate,
-documented alternative, with its working directory still to be checked by hand.
+worktree path, or ask Codex to open it. In the desktop app, a project action can
+open a worktree attached to the chat. The menu path and launch were checked by
+hand for CD-397.
 
 No Codex plugin or background launch hook is needed for this task. A public skill
 could help Codex pick a worktree, but is a separate packaging task.
@@ -31,7 +32,7 @@ display and a user-triggered launch callback.
 | CLI custom status line | An experimental MCP provider can show branch/count text, badges and HTTP(S) links | No button node or shell action; app and file URL schemes are rejected |
 | Lifecycle hooks | Can run a command after an event | Automatic launch, rather than a user pressing a button |
 | Skill | Can tell the model how to choose a worktree and run `cluediff` | Uses a model turn and its normal tool permissions |
-| Desktop project action | A named top-bar action runs a script in the integrated terminal | Per-project setup; no verified guarantee that it follows the thread's worktree or last edit |
+| Desktop project action | Runs a script for the chat from its Environment menu | Set per project. It follows the chat’s working directory. |
 | IDE extension | The shell command can be requested through the agent | No supported equivalent button API found; plugins aren't supported there |
 
 The custom status line is **not just plain text**: it supports web hyperlinks.
@@ -99,9 +100,39 @@ a file) were repeated at Elisa's request with the same command and active-worktr
 results. The active-worktree checks read only `shownRepo` from ClueDiff's saved
 settings; they do not prove which file the UI selected. Native UI inspection could
 not start (`Sky Computer Use native pipe startup failed`); Elisa then visually
-confirmed the correct worktree and README after the repeated file launch. Desktop
-actions, terminal hyperlink interaction and the IDE remain untested.
+confirmed the correct worktree and README after the repeated file launch.
+Terminal hyperlink interaction and the IDE remain untested.
 
 The practical distinction: `!cluediff .` follows the CLI session directory; an
 agent asked in words can choose the task's actual worktree or file and pass its
 absolute path. Merely running commands against another worktree does not change `.`.
+
+## Desktop action
+
+On 12 Dec 2026, a manual test ran **Open in ClueDiff (test)** in a detached Worktree chat
+with two uncommitted edits using ChatGPT desktop 26.1209.22210 on macOS. ClueDiff
+opened that chat’s worktree. The menu was **chat header sliders → Detached worktree
+→ Environment**. The documented **⌘⇧D** default opened the microphone on the test Mac,
+so the README points users to the shortcut editor.
+
+The test used a project environment file. If your project already has
+`.codex/environments/environment.toml`, add the action to the existing file. For a
+project without an environment file, create one at that path:
+
+```toml
+version = 1
+name = "My project"
+
+[setup]
+script = ""
+
+[[actions]]
+name = "Open in ClueDiff"
+icon = "run"
+command = 'cluediff "$PWD"'
+```
+
+The [configuration format](https://github.com/openai/plugins/blob/main/plugins/build-macos-apps/skills/build-run-debug/references/run-button-bootstrap.md#codexenvironmentsenvironmenttoml)
+is project-local. Codex’s [integrated terminal](https://learn.chatgpt.com/docs/integrated-terminal)
+is scoped to the chat’s project or worktree. The launcher currently runs on macOS.
+Codex supports platform-specific action commands for future Linux and Windows launchers.
