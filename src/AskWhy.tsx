@@ -18,6 +18,7 @@ import {
   setAskedLines,
 } from "./ask";
 import { AskCard } from "./AskCard";
+import { type AskPlace, agentPrompt } from "./agentPrompt";
 import type { AskAnswer, AskLines } from "./backend";
 import { errorMessage } from "./compare";
 import { Button } from "./ui";
@@ -30,6 +31,8 @@ export interface Asker {
   commitMessage: boolean;
   /** Prepared examples for the file shown: the online demo's (see `AskExample`). */
   examples?: readonly AskExample[];
+  /** Where the file shown is, for "Copy for agent" (CD-390); without it, no such button. */
+  place?: AskPlace;
 }
 
 /** An example found in the file shown: the lines its dot opens the card about. */
@@ -452,6 +455,11 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           onAgain={() => setCard({ ...card, phase: { kind: "compose" } })}
           onClose={close}
           focusKey={card.focus}
+          agentPrompt={
+            asker.place && card.phase.kind === "answer"
+              ? agentPrompt(asker.place, card.lines, card.question, card.phase.answer.text)
+              : undefined
+          }
         />
       ) : (
         <Button

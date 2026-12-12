@@ -582,9 +582,19 @@ function RepoView({
               backend.kind === "demo"
                 ? DEMO_ASK_EXAMPLES.filter((example) => example.path === shownPath)
                 : undefined,
+            // For "Copy for agent" (CD-390).
+            place:
+              shownPath !== undefined && optionA && optionB
+                ? {
+                    repo: picked.path,
+                    path: shownPath,
+                    a: { label: optionA.label, side: optionA.side },
+                    b: { label: optionB.label, side: optionB.side },
+                  }
+                : undefined,
           }
         : undefined,
-    [backend, shownFrom, shownFile, shownPath, bIsCommit],
+    [backend, shownFrom, shownFile, shownPath, bIsCommit, picked.path, optionA, optionB],
   );
   const stale = heldNow ? staleness(heldNow.viewed, viewedNow(true)) : null;
   const note = stale ? staleNote(stale) : null;

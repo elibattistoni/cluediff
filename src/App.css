@@ -773,8 +773,26 @@
 
 .ask-card-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--space-8);
+}
+
+/* "Copied: …" after Copy for agent (CD-390), to the left of the buttons. */
+.ask-card-copied {
+  margin-right: auto;
+  font: var(--text-label);
+}
+
+/* The hidden field the copy command copies from when the Clipboard API can't (src/clipboard.ts). */
+.copy-buffer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* File names in the list: the body font; cut with "…" when too long. */
