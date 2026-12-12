@@ -34,12 +34,16 @@ export interface AskPlace {
   oldPath: string | null;
   a: PromptSide;
   b: PromptSide;
-  /**
-   * The diff on screen was read before the folders last changed (held while
-   * refreshing on its own): the branch, file or lines may differ now.
-   */
-  older: boolean;
 }
+
+/**
+ * Always in the prompt: the agent reads the files as they are when it gets
+ * the prompt, and branches and worktrees can move at any time (while the
+ * card is open, during a refresh, after it). A fixed caveat rather than a
+ * flag that would have to follow every way the diff can go out of date.
+ */
+const READ_EARLIER =
+  "ClueDiff read this diff earlier: the files, branches or line numbers may have changed since, so check them before relying on them.";
 
 /**
  * "main (refs/heads/main)", or "feat/x · wt: the worktree at /p, with its
@@ -81,9 +85,7 @@ export function agentPrompt(
   example = false,
 ): string {
   const notes = [
-    ...(place.older
-      ? ["This diff was read before the worktree last changed: the branch, file or line numbers may differ now."]
-      : []),
+    READ_EARLIER,
     ...(example ? ["These files are the made-up ones of ClueDiff's online demo: they aren't on this computer."] : []),
   ];
   const answered = example

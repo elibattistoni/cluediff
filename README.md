@@ -1222,8 +1222,10 @@ Decisions:
     dropdown labels already have it), so a crafted file or branch name can't add
     lines of its own. The
     page's Clipboard API first (no Tauri plugin or permission), then the older copy
-    command. A held diff (read before the last refresh on its own) adds a line that the
-    branch, file or lines may differ now: the agent reads the worktree as it is. Works
+    command. The prompt always says the diff was read earlier and the files, branches
+    or line numbers may have changed: the agent reads the files as they are, and a flag
+    for when the diff is out of date would miss cases (a change after the ask, a
+    Refresh in progress; Codex review round 2). Works
     in the demo too, where the prompt says the answer and the files are the demo's.
   - **Left for later slices:** Codex (its `exec` has a read-only sandbox but no visible
     switch to turn its shell off, so it needs its own design), streaming, follow-up
