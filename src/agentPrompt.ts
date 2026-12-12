@@ -16,23 +16,28 @@ import { visibleText } from "./compare";
 
 /** One side of the comparison, as its dropdown shows it. */
 export interface PromptSide {
+  /** The dropdown's label: invisible characters already shown (see `sideOptions`). */
   label: string;
   side: Side;
 }
 
 /** Where the asked lines are: what the card can't know by itself. */
 export interface AskPlace {
-  /** The folder the user opened (the repository's tab). */
-  repo: string;
-  /** The file's path, as the diff shows it (in B, in A for a deleted file). */
+  /**
+   * The folder the user opened (the repository's tab). It can be a subfolder
+   * of the repository: the prompt doesn't join it with `path`.
+   */
+  opened: string;
+  /** The file's path from the repository's top folder (in B, in A for a deleted file). */
   path: string;
+  /** Its path in A, for a renamed or copied file. */
+  oldPath: string | null;
   a: PromptSide;
   b: PromptSide;
 }
 
 /** "main", or "feat/x · wt, the worktree at /p, with its uncommitted changes". */
-function sideText({ label: shown, side }: PromptSide): string {
-  const label = visibleText(shown);
+function sideText({ label, side }: PromptSide): string {
   if (side.kind === "worktree") {
     return `${label}: the worktree at ${visibleText(side.path)}, with its uncommitted and untracked files`;
   }
@@ -51,16 +56,19 @@ function quoted(text: string): string {
 
 /**
  * The prompt to paste into an agent: where the lines are, the question, the
- * answer, and a last line for the user's follow-up. Labels and paths go
- * through `visibleText`, so a crafted file or branch name can't add lines of
- * its own; the question and answer are quoted line by line.
+ * answer, and a last line for the user's follow-up. Paths go through
+ * `visibleText` here, labels already did (once only: a second pass would show
+ * `⟨` as a mark too), so a crafted file or branch name can't add lines of its
+ * own; the question and answer are quoted line by line.
  */
 export function agentPrompt(place: AskPlace, lines: AskLines, question: string, answer: string): string {
   return [
     "I'm reviewing a change in ClueDiff, a diff viewer, and want to go further than its Ask why answer. Read the code yourself before answering.",
     "",
-    `- Repository: ${visibleText(place.repo)}`,
-    `- File: ${visibleText(place.path)}`,
+    `- Opened in ClueDiff: ${visibleText(place.opened)}`,
+    `- File (from the repository's top folder): ${visibleText(place.path)}${
+      place.oldPath === null ? "" : ` (${visibleText(place.oldPath)} in A)`
+    }`,
     `- A (left): ${sideText(place.a)}`,
     `- B (right): ${sideText(place.b)}`,
     `- Selected: ${linesLabel(lines)}`,

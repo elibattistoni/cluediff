@@ -156,6 +156,12 @@ interface Card {
   example?: number;
   /** Counts the dots' clicks: each one moves the focus into the card. */
   focus?: number;
+  /**
+   * Where the file was when the question was asked (or the example opened):
+   * "Copy for agent" names the versions the answer is about, even if A or B
+   * changed since.
+   */
+  place?: AskPlace;
 }
 
 /**
@@ -289,6 +295,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
       phase: { kind: "answer", answer: { text: one.example.answer, cutShort: false }, example: true },
       example: n,
       focus: dotClicks.current,
+      place: askerNow.current.place,
     });
   };
 
@@ -397,7 +404,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   const ask = () => {
     if (!card) return;
     const ticket = nextTicket();
-    setCard({ ...card, phase: { kind: "asking", ticket } });
+    setCard({ ...card, phase: { kind: "asking", ticket }, place: asker.place });
     // Only this ask's own answer shows: a stopped or replaced one is dropped.
     const settle = (phase: AskPhase) =>
       setCard((now) =>
@@ -456,8 +463,8 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           onClose={close}
           focusKey={card.focus}
           agentPrompt={
-            asker.place && card.phase.kind === "answer"
-              ? agentPrompt(asker.place, card.lines, card.question, card.phase.answer.text)
+            card.place && card.phase.kind === "answer"
+              ? agentPrompt(card.place, card.lines, card.question, card.phase.answer.text)
               : undefined
           }
         />

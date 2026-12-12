@@ -566,6 +566,7 @@ function RepoView({
       : null;
   const shownFile = heldNow ? heldDiff?.file.id : selected?.id;
   const shownPath = heldNow ? heldDiff?.file.path : selected?.path;
+  const shownOldPath = (heldNow ? heldDiff?.file.oldPath : selected?.oldPath) ?? null;
   // A held diff has the same sides (see `choice`): B is the one chosen now.
   const bIsCommit = b?.kind === "rev";
   const asker = useMemo<Asker | undefined>(
@@ -586,15 +587,16 @@ function RepoView({
             place:
               shownPath !== undefined && optionA && optionB
                 ? {
-                    repo: picked.path,
+                    opened: picked.path,
                     path: shownPath,
+                    oldPath: shownOldPath,
                     a: { label: optionA.label, side: optionA.side },
                     b: { label: optionB.label, side: optionB.side },
                   }
                 : undefined,
           }
         : undefined,
-    [backend, shownFrom, shownFile, shownPath, bIsCommit, picked.path, optionA, optionB],
+    [backend, shownFrom, shownFile, shownPath, shownOldPath, bIsCommit, picked.path, optionA, optionB],
   );
   const stale = heldNow ? staleness(heldNow.viewed, viewedNow(true)) : null;
   const note = stale ? staleNote(stale) : null;

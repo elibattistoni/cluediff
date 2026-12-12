@@ -1213,10 +1213,13 @@ Decisions:
     ClueDiff opens nothing and picks no agent: that keeps it one small, agent-neutral
     feature (opening a terminal needs code per terminal; resuming a session means
     reading an agent's private session files). The prompt **points to the lines**
-    (repository, file, A and B, line numbers) instead of pasting them, since repository
-    text is untrusted and the agent that gets it can edit files and run commands; the
-    question and answer are quoted line by line, and paths and labels go through
-    `visibleText`, so a crafted file or branch name can't add lines of its own. The
+    (the folder opened, the file from the repository's top folder with its old name
+    if renamed, A and B as they were when the question was asked, line numbers)
+    instead of pasting them, since repository text is untrusted and the agent that
+    gets it can edit files and run commands; the question and answer are quoted line
+    by line, and every name shows its invisible characters (`visibleText`, once: the
+    dropdown labels already have it), so a crafted file or branch name can't add
+    lines of its own. The
     page's Clipboard API first (no Tauri plugin or permission), then the older copy
     command. Works in the demo too.
   - **Left for later slices:** Codex (its `exec` has a read-only sandbox but no visible
