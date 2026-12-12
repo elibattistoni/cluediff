@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { createBackend } from "./backend";
 import { DEMO_ASK_EXAMPLES, DEMO_START_FILE } from "./backend/demo";
 import type {
@@ -1544,8 +1545,9 @@ function App() {
       // The first tab removes the start screen and its button: a focus on it
       // goes to the "+" that takes its place.
       const onOpenButton = document.activeElement?.id === openId;
-      setState((before) => withPicked(before, chosen));
-      if (onOpenButton) requestAnimationFrame(() => document.getElementById(openId)?.focus());
+      // Drawn at once: a frame's wait could come before the "+" is in the page.
+      flushSync(() => setState((before) => withPicked(before, chosen)));
+      if (onOpenButton) document.getElementById(openId)?.focus();
       // The pick saved it as shown, maybe before a slow close's "show the
       // next tab" still waiting in line: said again, after it.
       inOrder(() => backend.showRepo(chosen.id)).catch(() => {});
