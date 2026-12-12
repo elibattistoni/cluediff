@@ -7,8 +7,12 @@ compile_error!("ClueDiff doesn't support Windows yet: see the README, \"Platform
 mod ask;
 mod comparisons;
 mod git;
+#[cfg(unix)]
+mod install;
 mod menu;
 mod open;
+#[cfg(unix)]
+mod plugin;
 mod process;
 #[cfg(unix)]
 mod program;
@@ -492,6 +496,145 @@ async fn listen_opens(
     Ok(())
 }
 
+/// Hears the menu items the page handles (see `menu.rs`).
+#[tauri::command]
+async fn listen_menu(
+    requests: tauri::State<'_, menu::Requests>,
+    on_item: Channel<menu::Item>,
+) -> Result<(), String> {
+    requests.listen(move |item| on_item.send(item).is_ok());
+    Ok(())
+}
+
+/// The "Use with Claude Code" panel: what is installed, and what installing
+/// the plugin does (see `install.rs` and `plugin.rs`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UseWithClaude {
+    /// Where the command goes.
+    link: &'static str,
+    command: CommandStatus,
+    plugin: PluginStatus,
+    /// The plugin's id in Claude Code, for the command that turns it on.
+    plugin_id: &'static str,
+    /// The commands that install the plugin, each as typed in a terminal.
+    plugin_commands: Vec<String>,
+    /// The skill the plugin ships.
+    skill: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CommandStatus {
+    #[cfg(unix)]
+    state: install::CommandState,
+    /// Why it can't be installed from this copy of the app.
+    problem: Option<String>,
+    /// The lines to paste into Terminal, when the user may not change the
+    /// folder without a password (see `install.rs`).
+    #[cfg(unix)]
+    terminal: Option<install::Terminal>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum PluginStatus {
+    Installed,
+    /// Installed for the user, but turned off.
+    TurnedOff,
+    Missing,
+    /// Claude Code wasn't found, or couldn't say.
+    Unknown {
+        error: String,
+    },
+}
+
+/// The app's own script, if it may be installed from this copy.
+#[cfg(unix)]
+fn app_script(app: &tauri::AppHandle) -> (std::path::PathBuf, Result<std::path::PathBuf, String>) {
+    use tauri::Manager;
+    let resources = app.path().resource_dir().unwrap_or_default();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let script = install::app_script(&resources, home.as_deref());
+    (resources.join("cluediff"), script)
+}
+
+#[cfg(unix)]
+#[tauri::command]
+async fn use_with_claude(app: tauri::AppHandle) -> Result<UseWithClaude, String> {
+    let version = app.package_info().version.to_string();
+    blocking(move || {
+        let (bundled, script) = app_script(&app);
+        let link = std::path::Path::new(install::LINK);
+        let command = CommandStatus {
+            state: install::state(link, &bundled),
+            terminal: (!install::can_write(link)).then(|| install::terminal(link, &bundled)),
+            problem: script.err(),
+        };
+        let plugin = match ask::agent::Agent::find().and_then(|agent| plugin::installed(&agent)) {
+            Ok(plugin::Listed::On) => PluginStatus::Installed,
+            Ok(plugin::Listed::Off) => PluginStatus::TurnedOff,
+            Ok(plugin::Listed::Missing) => PluginStatus::Missing,
+            Err(error) => PluginStatus::Unknown { error },
+        };
+        Ok(UseWithClaude {
+            link: install::LINK,
+            command,
+            plugin,
+            plugin_id: plugin::PLUGIN_ID,
+            plugin_commands: plugin::commands(&version)
+                .iter()
+                .map(|words| format!("claude {}", words.join(" ")))
+                .collect(),
+            skill: plugin::SKILL,
+        })
+    })
+    .await
+}
+
+/// Installs the `cluediff` command, where the user may write to its folder.
+#[cfg(unix)]
+#[tauri::command]
+async fn install_command(app: tauri::AppHandle) -> Result<(), String> {
+    blocking(move || {
+        let script = app_script(&app).1?;
+        install::install(std::path::Path::new(install::LINK), &script)
+    })
+    .await
+}
+
+/// Removes the `cluediff` command, only if it's ClueDiff's.
+#[cfg(unix)]
+#[tauri::command]
+async fn remove_command(app: tauri::AppHandle) -> Result<(), String> {
+    blocking(move || {
+        let (bundled, _) = app_script(&app);
+        install::remove(std::path::Path::new(install::LINK), &bundled)
+    })
+    .await
+}
+
+/// Installs the Claude Code plugin, once the command is installed: the
+/// plugin's button runs it.
+#[cfg(unix)]
+#[tauri::command]
+async fn install_plugin(app: tauri::AppHandle) -> Result<(), String> {
+    let version = app.package_info().version.to_string();
+    blocking(move || {
+        let (bundled, _) = app_script(&app);
+        if install::state(std::path::Path::new(install::LINK), &bundled)
+            != install::CommandState::Installed
+        {
+            return Err(
+                "Install the cluediff command first: the plugin's button runs it.".to_owned(),
+            );
+        }
+        let agent = ask::agent::Agent::find()?;
+        plugin::install(&agent, &version)
+    })
+    .await
+}
+
 /// Set while a picker is open (from the click until it closes).
 static PICKER_OPEN: AtomicBool = AtomicBool::new(false);
 
@@ -562,6 +705,7 @@ pub fn run() {
         .manage(Comparisons::<Comparison>::default())
         .manage(Asks::default())
         .manage(Watching::default())
+        .manage(menu::Requests::default())
         // Tauri's default menu, but ⌘W is left to the page: it closes the
         // repo tab shown (see `menu.rs`).
         .menu(menu::build)
@@ -588,6 +732,11 @@ pub fn run() {
             show_repo,
             listen_opens,
             watch_sides,
+            listen_menu,
+            use_with_claude,
+            install_command,
+            remove_command,
+            install_plugin,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -661,6 +810,11 @@ mod tests {
                 "allow-show-repo",
                 "allow-listen-opens",
                 "allow-watch-sides",
+                "allow-listen-menu",
+                "allow-use-with-claude",
+                "allow-install-command",
+                "allow-remove-command",
+                "allow-install-plugin",
                 // ⌘W with no repo tab open closes the window (see `menu.rs`).
                 "core:window:allow-close",
             ])

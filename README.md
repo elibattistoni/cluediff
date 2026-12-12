@@ -110,12 +110,39 @@ hand in that tab are replaced. A stays that commit until the worktree is opened 
 also if the branch is rebased meanwhile.
 
 It needs `ClueDiff.app` in an Applications folder ("Build the macOS app"; `CLUEDIFF_APP`
-names another copy). To install the command, link it into a folder on your `PATH`, from
-this folder:
+names another copy). **To install the command:** menu **ClueDiff → Use with Claude
+Code…**, then **Install command**, or the Terminal line the panel shows. The app ships
+the script (`Contents/Resources/cluediff`) and links it at `/usr/local/bin/cluediff`
+(`src-tauri/src/install.rs`):
 
-```sh
-ln -s "$PWD/scripts/cluediff" ~/.local/bin/cluediff
-```
+- `/usr/local/bin` is in `/etc/paths` on every Mac, so every shell and Claude Code's
+  button find it (`~/.local/bin` isn't on macOS's default `PATH`).
+- ClueDiff never runs anything as an administrator. Where the user may write to
+  `/usr/local/bin` (Homebrew on Intel Macs), the button makes the link. Otherwise the
+  panel shows the exact `sudo mkdir -p … && sudo ln -s …` line with a Copy button, to
+  paste into Terminal, which asks for the password; the panel checks again when the
+  window gets the focus back. macOS's password prompt for apps (`osascript … with
+  administrator privileges`) was tried and dropped: it warns "Apple could not verify this
+  script is free of malware", which would put users off.
+- A link, so an app update also updates the command. **Remove command** in the same panel
+  takes it away.
+- Only a link to a ClueDiff app's script is ever replaced or removed; anything else at
+  that path is left alone, and the panel says so. The Terminal lines check again when they
+  run, since something may take the name between copy and paste: installing names the
+  folder (`ln -s <script> /usr/local/bin/`), so `ln` fails on anything already there, a
+  folder included; removing checks `readlink` gives the exact link the panel saw. Neither
+  overwrites (no `-f`): over another copy's link, the panel shows the removal first.
+- Run through that link, the script opens the app the link points into, also when another
+  copy is in the other Applications folder.
+- On a Mac with several users, everyone's `cluediff` runs the script inside the copy that
+  installed it, a bundle its owner can change. VS Code's `code` and Zed's `zed` links work
+  the same way; a per-user folder isn't on macOS's default `PATH`.
+- Only from the app in `/Applications` or `~/Applications`, the copies the script opens:
+  not from a test build, nor from a downloaded app macOS runs from a random folder
+  until it's moved (App Translocation).
+
+To try the script from this clone instead, link it by hand:
+`ln -s "$PWD/scripts/cluediff" ~/.local/bin/cluediff` (with `~/.local/bin` on your `PATH`).
 
 The script only runs `open -a ClueDiff.app <path>`: macOS passes the path to the app.
 `npm run tauri dev` isn't an app macOS knows, so it can't be tried there; a test build is
@@ -123,13 +150,42 @@ The script only runs `open -a ClueDiff.app <path>`: macOS passes the path to the
 
 ### Open from Claude Code
 
-A Claude Code plugin (`claude-code-plugin/`) draws a button above the prompt when there
-are changes, e.g. `[ Open in ClueDiff: feat/repo-tabs · 12 files ]`. Press Ctrl+X, then
-Tab, then Enter: it runs `cluediff` ("Open from the terminal", needed first) on the
-worktree Claude last changed. The down arrow doesn't reach it, and in a terminal a click
-works only in Claude Code's fullscreen view (`/tui fullscreen`).
+A Claude Code plugin (`claude-code-plugin/`) adds two things:
 
-To install it, from this folder (then start a new session):
+- **A button** above the prompt when there are changes, e.g.
+  `[ Open in ClueDiff: feat/repo-tabs · 12 files ]`. Press Ctrl+X, then Tab, then Enter:
+  it runs `cluediff` ("Open from the terminal", needed first) on the worktree Claude last
+  changed. The down arrow doesn't reach it, and in a terminal a click works only in
+  Claude Code's fullscreen view (`/tui fullscreen`).
+- **A skill**, `open-in-cluediff` (`claude-code-plugin/skills/open-in-cluediff/SKILL.md`):
+  asked to "open this in ClueDiff", Claude finds the worktree or file and runs `cluediff`.
+
+**To install it from the app:** menu **ClueDiff → Use with Claude Code…**, then
+**Install plugin** (after the command). The panel first shows what it installs: the two
+parts above, the skill's text and the commands it runs with the user's own Claude Code
+(found as for Ask why), for their user (`src-tauri/src/plugin.rs`):
+
+```sh
+claude plugin marketplace add elibattistoni/cluediff#v<app version> --scope user
+claude plugin install open-in-cluediff@cluediff --scope user
+```
+
+- **From the tag of the app's version**, not `main`: plugin and app match, and nothing
+  merged to `main` reaches users before a release is tagged. So every release must push
+  that tag ("Release"); without it the install fails, with Claude Code's message.
+- Over HTTPS (`CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`), so a missing SSH key doesn't matter;
+  in an empty folder, so no project's settings take part; with only `HOME`, `USER`,
+  `LOGNAME` and the system's `PATH`. So into Claude Code's default settings folder
+  (`~/.claude`): an app opened from the Finder never sees `CLAUDE_CONFIG_DIR` anyway, and
+  the panel tells those who use it to run the commands themselves.
+- "Installed" means listed by `claude plugin list --json` at user scope and turned on; a
+  turned-off one gets the command that turns it on, a project's own install doesn't count.
+- Claude Code doesn't update a third-party plugin on its own: an app update doesn't
+  update the plugin. Not handled yet.
+- The page asks for these actions, but chooses nothing: each command takes no argument
+  from it.
+
+To install it from this folder instead (then start a new session):
 
 ```sh
 claude plugin marketplace add "$PWD"
@@ -137,8 +193,7 @@ claude plugin install open-in-cluediff@cluediff
 ```
 
 Claude Code reads an added folder in place: after a `git pull` here, `/reload-plugins`
-loads the new version. Without a copy of this repository, in Claude Code:
-`/plugin install open-in-cluediff --marketplace elibattistoni/cluediff`.
+loads the new version.
 
 - **Which worktree:** that of the last file Claude changed with its edit tools. A shell
   command doesn't say what it changed, so it only updates the number of files. Before the
@@ -316,6 +371,26 @@ and reopens ClueDiff if it was open. A failed build or copy leaves the old app i
 It does nothing when the app hasn't changed: the commit an app was built from is in its
 `Contents/Resources/commit.txt`. When a package changed it stops before building:
 check the new packages, then run `scripts/update-app --packages-checked`.
+
+### Release
+
+The full list is the release task in Notion (T290). One step is specific to ClueDiff:
+**every release pushes the tag `v<version>`** (the `version` in
+`src-tauri/tauri.conf.json`, e.g. `v1.0.0`) **before the build is published**. The app's
+"Use with Claude Code" panel installs the Claude Code plugin from the public repository
+at that tag (`claude plugin marketplace add elibattistoni/cluediff#v<version>`, see
+`src-tauri/src/plugin.rs`): without the tag, the plugin's install fails for everyone
+using that build. So, for each release:
+
+1. Bump `version` in `src-tauri/tauri.conf.json` and `package.json`, and in
+   `claude-code-plugin/.claude-plugin/plugin.json` when the plugin changed (Claude Code
+   gives users a new copy only when that version changes).
+2. Tag the commit the release is built from: `git tag v<version>`, then
+   `git push origin v<version>`.
+3. From the built app, install the plugin once with the panel, to check that the tag works.
+
+Never move or delete a pushed tag: users who installed from it must keep getting the
+same code.
 
 ## Test
 

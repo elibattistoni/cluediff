@@ -61,7 +61,24 @@ fi
 ) || exit 1
 
 # The installed app, not any other copy macOS knows of (e.g. a test build).
+# Run through the link the app installs (/usr/local/bin/cluediff): that app,
+# also when another copy is in the other Applications folder.
 app=${CLUEDIFF_APP:-}
+if [ -z "$app" ]; then
+  self=$0
+  hops=0
+  while [ -L "$self" ] && [ "$hops" -lt 20 ]; do
+    target=$(readlink -- "$self") || break
+    case "$target" in
+      /*) self=$target ;;
+      *) self=${self%/*}/$target ;;
+    esac
+    hops=$((hops + 1))
+  done
+  case "$self" in
+    */ClueDiff.app/Contents/Resources/cluediff) app=${self%/Contents/Resources/cluediff} ;;
+  esac
+fi
 if [ -z "$app" ]; then
   for candidate in /Applications/ClueDiff.app "$HOME/Applications/ClueDiff.app"; do
     if [ -d "$candidate" ]; then

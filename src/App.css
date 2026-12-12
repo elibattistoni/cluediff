@@ -333,6 +333,101 @@
   max-width: 36ch;
 }
 
+/* "Use with Claude Code" (UseWithClaude.tsx, a modal <dialog> opened from
+   the ClueDiff menu): a card in the middle of the window, as the ask card
+   looks. Closed, the browser hides it. */
+.use-with-claude[open] {
+  box-sizing: border-box;
+  width: min(560px, calc(100% - 2 * var(--space-24)));
+  max-height: calc(100% - 2 * var(--space-24));
+  padding: 0;
+  overflow: auto;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+  font: var(--text-body);
+  color: var(--text);
+}
+
+.use-with-claude::backdrop {
+  background: rgb(0 0 0 / 25%);
+}
+
+.use-with-claude-title {
+  flex: 1;
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
+}
+
+.use-with-claude-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.use-with-claude-step + .use-with-claude-step {
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--border);
+}
+
+.use-with-claude-step h2 {
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
+}
+
+.use-with-claude-step ul {
+  margin: 0;
+  padding-left: var(--space-16);
+}
+
+.use-with-claude-step li + li {
+  margin-top: var(--space-6);
+}
+
+.use-with-claude code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+/* The commands and the skill's text, as they are: they scroll sideways. */
+.use-with-claude-code {
+  margin: 0;
+  padding: var(--space-6) var(--space-8);
+  overflow-x: auto;
+  white-space: pre;
+  font: var(--text-code);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  user-select: text;
+}
+
+/* A line to paste into Terminal: what it does, the line, its Copy button. */
+.use-with-claude-terminal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.use-with-claude-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.use-with-claude-skill {
+  max-height: 240px;
+  margin-top: var(--space-6);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.use-with-claude summary {
+  cursor: pointer;
+}
+
 /* The icon column (Files, History, PRs), then the panel and the diff. */
 .workspace {
   display: flex;

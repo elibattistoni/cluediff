@@ -11,11 +11,13 @@ import type {
   FileContents,
   FolderListing,
   LineCounts,
+  MenuItem,
   MergedBranch,
   OpenedPath,
   OpenRepos,
   PickedRepo,
   GitInfo,
+  UseWithClaude,
   WatchSignal,
   Worktree,
 } from "./types";
@@ -42,6 +44,21 @@ export function createTauriBackend(): Backend {
         listening = false;
       };
     },
+    listenMenu: async (onItem) => {
+      // As `listenOpens`.
+      let listening = true;
+      const channel = new Channel<MenuItem>((item) => {
+        if (listening) onItem(item);
+      });
+      await invoke<void>("listen_menu", { onItem: channel });
+      return () => {
+        listening = false;
+      };
+    },
+    useWithClaude: () => invoke<UseWithClaude>("use_with_claude"),
+    installCommand: () => invoke<void>("install_command"),
+    removeCommand: () => invoke<void>("remove_command"),
+    installPlugin: () => invoke<void>("install_plugin"),
     closeWindow: () => getCurrentWindow().close(),
     gitInfo: () => invoke<GitInfo>("git_info"),
     chooseGit: () => invoke<GitInfo | null>("choose_git"),

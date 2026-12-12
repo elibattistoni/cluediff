@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-listen-menu"
+description = "Enables the listen_menu command without any pre-configured scope."
+commands.allow = ["listen_menu"]
+
+[[permission]]
+identifier = "deny-listen-menu"
+description = "Denies the listen_menu command without any pre-configured scope."
+commands.deny = ["listen_menu"]
