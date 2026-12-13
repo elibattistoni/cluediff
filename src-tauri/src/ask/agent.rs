@@ -458,6 +458,7 @@ pub(crate) fn run(
         .map_err(|e| format!("temporary folder: {e}"))?;
 
     let name = agent.kind.name();
+    let mut temp = None;
     let mut cmd = match agent.kind {
         AgentKind::Claude => {
             let mut cmd = Command::new(&agent.program);
@@ -470,9 +471,9 @@ pub(crate) fn run(
             cmd.arg("-p")
                 .arg(profile)
                 .arg(&agent.program)
-                .args(codex::args(system_prompt, &real_folder))
-                // Its temporary files in the ask's folder: `/tmp` is closed to it.
-                .env("TMPDIR", folder.path());
+                .args(codex::args(system_prompt, &real_folder));
+            // Its temporary files in the ask's folder: `/tmp` is closed to it.
+            temp = Some(real_folder);
             cmd
         }
     };
@@ -487,6 +488,11 @@ pub(crate) fn run(
         if let Some(value) = std::env::var_os(name) {
             cmd.env(name, value);
         }
+    }
+    // After `env_clear`, which also clears what was set before it (review of
+    // PR #88).
+    if let Some(temp) = temp {
+        cmd.env("TMPDIR", temp);
     }
     // A stop that came while the program was looked for: nothing starts.
     if stop.load(Ordering::Relaxed) {
@@ -966,6 +972,9 @@ printf '%s' '{"type":"turn.completed","usage":{}}'"#;
             assert_eq!(fake.seen("files"), "");
             let env = fake.seen("env");
             assert!(env.lines().all(|line| !line.starts_with("CARGO_")), "{env}");
+            // Its temporary folder is the ask's, by its real path.
+            let tmpdir = format!("TMPDIR={}", real_cwd.display());
+            assert!(env.lines().any(|line| line == tmpdir), "{env}");
         }
 
         #[cfg(target_os = "macos")]

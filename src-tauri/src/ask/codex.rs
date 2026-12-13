@@ -144,7 +144,7 @@ fn toml_string(text: &str) -> String {
 /// programs the user installed (review of PR #88). `/System` doesn't open
 /// the user's files through `/System/Volumes/Data`: the sandbox matches the
 /// path it resolves (tried with a file in the home folder and one in `/tmp`).
-const SYSTEM_READS: [&str; 11] = [
+const SYSTEM_READS: [&str; 10] = [
     "/System",
     "/usr/lib",
     "/usr/libexec",
@@ -154,9 +154,12 @@ const SYSTEM_READS: [&str; 11] = [
     "/bin",
     "/sbin",
     "/private/etc",
-    "/dev",
     "/private/var/db/timezone",
 ];
+
+/// The devices a run reads: not all of `/dev`, which holds the user's open
+/// terminals (reading one takes what is typed in it; review of PR #88).
+const DEVICE_READS: [&str; 4] = ["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom"];
 
 /// All a run needs in `~/.codex` (0.177.4, tried one file at a time on 13
 /// Dec 2026), with its databases and logs in the ask's folder (see
@@ -171,8 +174,8 @@ const CODEX_FILES: [&str; 4] = [
 ];
 
 /// The `sandbox-exec` rules for a run (macOS). Every read and write of a file
-/// is refused, then allowed back only for: [`SYSTEM_READS`] and `program`
-/// (read), `folder`, the ask's empty folder, which holds Codex's temporary
+/// is refused, then allowed back only for: [`SYSTEM_READS`],
+/// [`DEVICE_READS`] and `program` (read), `/dev/null` (write), `folder`, the ask's empty folder, which holds Codex's temporary
 /// files, databases and logs (read and write), and in `codex_home`
 /// (`~/.codex`) only [`CODEX_FILES`] and the `.auth-<random>` files a sign-in
 /// refresh writes (read and write). A file's details (that it exists, its
@@ -197,6 +200,11 @@ pub(crate) fn sandbox_profile(
     let system = all(SYSTEM_READS
         .iter()
         .map(|dir| rule("subpath", Path::new(dir)))
+        .chain(
+            DEVICE_READS
+                .iter()
+                .map(|dev| rule("literal", Path::new(dev))),
+        )
         .collect())?;
     let codex_files = all(CODEX_FILES
         .iter()
@@ -213,8 +221,7 @@ pub(crate) fn sandbox_profile(
          (deny file-read* file-write*)\n\
          (allow file-read-metadata)\n\
          (allow file-read* (literal \"/\") {system} {})\n\
-         (allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") \
-         (literal \"/dev/dtracehelper\"))\n\
+         (allow file-write* (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))\n\
          (allow file-read* file-write* {})\n\
          (allow file-read* file-write* {codex_files} {refresh})\n",
         rule("literal", program)?,
@@ -511,7 +518,8 @@ mod tests {
         );
         assert!(lines[4].starts_with("(allow file-read* (literal \"/\") (subpath \"/System\")"));
         assert!(lines[4].ends_with(
-            "(subpath \"/private/var/db/timezone\") \
+            "(subpath \"/private/var/db/timezone\") (literal \"/dev/null\") \
+             (literal \"/dev/zero\") (literal \"/dev/random\") (literal \"/dev/urandom\") \
              (literal \"/opt/homebrew/Caskroom/codex/0.177.4/bin/codex\"))"
         ));
         assert_eq!(
@@ -534,6 +542,8 @@ mod tests {
             "\"/usr/local\"",
             "\"/Library\"",
             "\"/private/var/db\"",
+            "(subpath \"/dev\")",
+            "/dev/tty",
             "(subpath \"/Users/some.one\")",
             "(subpath \"/Users/some.one/.codex\")",
         ] {
