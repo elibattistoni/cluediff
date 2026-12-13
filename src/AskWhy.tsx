@@ -19,14 +19,18 @@ import {
 } from "./ask";
 import { AskCard } from "./AskCard";
 import { type AskPlace, agentPrompt } from "./agentPrompt";
-import type { AskAnswer, AskLines } from "./backend";
+import type { AgentKind, AskAgents, AskAnswer, AskLines } from "./backend";
 import { errorMessage } from "./compare";
 import { Button } from "./ui";
 
 /** How "ask why" reaches the agent for the file shown (see `Backend.askWhy`). */
 export interface Asker {
-  ask: (lines: AskLines, question: string, ticket: number) => Promise<AskAnswer>;
+  ask: (lines: AskLines, question: string, ticket: number, agent: AgentKind) => Promise<AskAnswer>;
   stop: (ticket: number) => void;
+  /** The agents installed and the one to ask (see `Backend.askAgents`). */
+  agents: () => Promise<AskAgents>;
+  /** Keeps the user's choice of agent (see `Backend.chooseAskAgent`). */
+  chooseAgent: (agent: AgentKind) => Promise<void>;
   /** Whether an ask sends B's commit message: B is a commit, not a worktree. */
   commitMessage: boolean;
   /** Prepared examples for the file shown: the online demo's (see `AskExample`). */
@@ -179,6 +183,8 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   /** The pointer is down in the diff: the selection is still being made. */
   const [selecting, setSelecting] = useState(false);
   const [card, setCard] = useState<Card | null>(null);
+  /** The agents for the open card, looked up each time a card opens; `null` until then. */
+  const [agents, setAgents] = useState<AskAgents | null>(null);
   /** Inside the scrolling area: what is placed there scrolls with the lines. */
   const [host, setHost] = useState<HTMLElement | null>(null);
   /** Counts the times the editors' layout changed (Wrap lines, the divider, the window). */
@@ -299,6 +305,29 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     });
   };
 
+  // Which agents are installed, each time a card opens: one installed (or
+  // removed) while the app runs counts at the next card.
+  const isOpen = card !== null;
+  useEffect(() => {
+    if (!isOpen) return;
+    let current = true;
+    askerNow.current.agents().then(
+      (found) => current && setAgents(found),
+      (error: unknown) =>
+        current && setAgents({ available: [], chosen: null, refused: [errorMessage(error)] }),
+    );
+    return () => {
+      current = false;
+      setAgents(null);
+    };
+  }, [isOpen]);
+
+  const chooseAgent = (agent: AgentKind) => {
+    setAgents((now) => (now ? { ...now, chosen: agent } : now));
+    // Not kept if saving fails: this card still asks the one picked.
+    askerNow.current.chooseAgent(agent).catch(() => {});
+  };
+
   // The mark on the asked lines, while the card is open.
   const asked = card?.lines;
   useEffect(() => {
@@ -402,16 +431,17 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   }, [card !== null, close, scroller]);
 
   const ask = () => {
-    if (!card) return;
+    const agent = agents?.chosen;
+    if (!card || !agent) return;
     const ticket = nextTicket();
-    setCard({ ...card, phase: { kind: "asking", ticket }, place: asker.place });
+    setCard({ ...card, phase: { kind: "asking", ticket, agent }, place: asker.place });
     // Only this ask's own answer shows: a stopped or replaced one is dropped.
     const settle = (phase: AskPhase) =>
       setCard((now) =>
         now?.phase.kind === "asking" && now.phase.ticket === ticket ? { ...now, phase } : now,
       );
-    asker.ask(card.lines, card.question.trim(), ticket).then(
-      (answer) => settle({ kind: "answer", answer }),
+    asker.ask(card.lines, card.question.trim(), ticket, agent).then(
+      (answer) => settle({ kind: "answer", answer, agent }),
       (error: unknown) => settle({ kind: "error", error: errorMessage(error) }),
     );
   };
@@ -452,6 +482,8 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           question={card.question}
           phase={card.phase}
           commitMessage={asker.commitMessage}
+          agents={agents}
+          onAgent={chooseAgent}
           style={{ ...style, width: place.width }}
           onQuestion={(question) => setCard({ ...card, question })}
           onAsk={ask}
@@ -469,7 +501,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
                   card.lines,
                   card.question,
                   card.phase.answer.text,
-                  card.phase.example === true,
+                  card.phase.example === true || !card.phase.agent ? "example" : card.phase.agent,
                 )
               : undefined
           }

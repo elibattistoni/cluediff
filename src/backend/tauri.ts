@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
+  AskAgents,
   AskAnswer,
   Backend,
   Branch,
@@ -84,7 +85,9 @@ export function createTauriBackend(): Backend {
       invoke<FolderListing[]>("folder_entries", { comparison, folders }),
     unchangedFile: (comparison, file) =>
       invoke<FileContent>("unchanged_file", { comparison, file }),
-    askWhy: (comparison, file, lines, question, ticket) =>
+    askAgents: () => invoke<AskAgents>("ask_agents"),
+    chooseAskAgent: (agent) => invoke<void>("choose_ask_agent", { agent }),
+    askWhy: (comparison, file, lines, question, ticket, agent) =>
       invoke<AskAnswer>("ask_why", {
         comparison,
         file,
@@ -92,6 +95,7 @@ export function createTauriBackend(): Backend {
         firstLine: lines.firstLine,
         lastLine: lines.lastLine,
         question,
+        agent,
         ticket,
       }),
     stopAsk: (ticket) => invoke<void>("stop_ask", { ticket }),

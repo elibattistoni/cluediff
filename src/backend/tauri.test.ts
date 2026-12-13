@@ -60,15 +60,31 @@ describe("tauri backend: askWhy", () => {
     const backend = createTauriBackend();
     const comparison = "comparison-3" as ComparisonId;
     const file = "src/a.ts" as FileId;
-    await backend.askWhy(comparison, file, { side: "b", firstLine: 2, lastLine: 5 }, "Why?", 7);
+    await backend.askWhy(comparison, file, { side: "b", firstLine: 2, lastLine: 5 }, "Why?", 7, "codex");
     await backend.stopAsk(7);
     expect(invoke.mock.calls).toEqual([
       [
         "ask_why",
-        { comparison, file, side: "b", firstLine: 2, lastLine: 5, question: "Why?", ticket: 7 },
+        {
+          comparison,
+          file,
+          side: "b",
+          firstLine: 2,
+          lastLine: 5,
+          question: "Why?",
+          agent: "codex",
+          ticket: 7,
+        },
       ],
       ["stop_ask", { ticket: 7 }],
     ]);
+  });
+
+  it("asks which agents are installed, and keeps the choice", async () => {
+    const backend = createTauriBackend();
+    await backend.askAgents();
+    await backend.chooseAskAgent("codex");
+    expect(invoke.mock.calls).toEqual([["ask_agents"], ["choose_ask_agent", { agent: "codex" }]]);
   });
 });
 

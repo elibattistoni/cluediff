@@ -942,6 +942,11 @@
   gap: var(--space-8);
 }
 
+/* The choice of agent (CD-403), when both are installed: at the left, away from Ask. */
+.ask-card-actions > .segmented {
+  margin-right: auto;
+}
+
 /* "Copied: …" after Copy for agent (CD-390), to the left of the buttons. */
 .ask-card-copied {
   margin-right: auto;

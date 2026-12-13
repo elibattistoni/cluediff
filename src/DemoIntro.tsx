@@ -19,7 +19,7 @@ export function DemoWelcome({ id, onOpen }: { id?: string; onOpen: () => void })
       </p>
       <p>
         Look for the coloured dots next to some lines: each opens an example of Ask why, where your
-        own Claude Code suggests, from the diff, the likely reason those lines changed.
+        own Claude Code or Codex suggests, from the diff, the likely reason those lines changed.
       </p>
       <p>
         {/* The id: closing the last tab from the keyboard moves the focus here. */}

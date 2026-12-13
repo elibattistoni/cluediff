@@ -1,6 +1,8 @@
 import { EditorSelection, EditorState, Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import {
+  agentName,
+  agentWithModel,
   askedLines,
   cannotAsk,
   cardTop,
@@ -147,7 +149,7 @@ describe("the card's texts", () => {
   });
 
   it("says what is sent, where, and that nothing is sent before asking", () => {
-    const note = sentNote(some, true);
+    const note = sentNote(some, true, "claude");
     expect(note).toContain("lines 12–18 of A");
     expect(note).toContain("this file's diff");
     expect(note).toContain("and B's commit message");
@@ -156,11 +158,19 @@ describe("the card's texts", () => {
   });
 
   it("names no commit message when B is a worktree", () => {
-    expect(sentNote(some, false)).toBe(
+    expect(sentNote(some, false, "claude")).toBe(
       "Sends lines 12–18 of A, this file's diff and the file (or, if it's large, the part around " +
         "them) to Claude Code " +
         "(Sonnet), on your own account. Nothing is sent until you ask.",
     );
+  });
+
+  it("names the agent chosen, with its model only when ClueDiff chooses it", () => {
+    expect(agentName("claude")).toBe("Claude Code");
+    expect(agentName("codex")).toBe("Codex");
+    expect(agentWithModel("claude")).toBe("Claude Code (Sonnet)");
+    expect(agentWithModel("codex")).toBe("Codex");
+    expect(sentNote(some, true, "codex")).toContain("to Codex, on your own account");
   });
 
   it("refuses too many lines, no question and a too long one", () => {
