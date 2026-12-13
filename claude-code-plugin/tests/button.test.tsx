@@ -73,6 +73,7 @@ async function start($: any, on: any, w: ReturnType<typeof world>, runs: () => u
   })
   on('session.cwd', () => ({ value: MAIN }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
   on('tool.call', () => runs())
   on('ui.toast', (_: any, e: any) => {
     toasts.push(e.text)
@@ -182,6 +183,24 @@ test("a new worktree the command doesn't name, e.g. another session's: the butto
   })
   await $.tool.call({ tool: 'Bash', command: 'git worktree add ../app-work-other' })
   expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+})
+
+test("a slow check queued before a shell command doesn't take the worktree it made as known", async ($, on) => {
+  const w = world()
+  w.worktrees = [MAIN]
+  w.changed[MAIN] = ['a.ts']
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  w.hold = e => (e.argv.includes('diff') && e.init?.cwd === MAIN ? held : undefined)
+  await start($, on, w, () => {
+    w.worktrees = [MAIN, WORK]
+    w.changed[WORK] = ['b.ts']
+    return { result: {} }
+  })
+  await $.prompt.submit({ text: 'make a worktree' })
+  await $.tool.call({ tool: 'Bash', command: 'git worktree add -b feat/work ../app-work origin/main' })
+  release()
+  expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
 })
 
 test("a worktree that was already there isn't followed, though a command names it", async ($, on) => {

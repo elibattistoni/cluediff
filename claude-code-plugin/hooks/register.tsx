@@ -51,13 +51,24 @@ function names(command: string, folder: string) {
 
 /** The worktrees at the last check: what's new after a shell command. */
 let known: string[] | null = null
+let listed: Promise<unknown> = Promise.resolve()
 
-/** Takes the worktrees again; the new ones, none at the first check. */
-async function newWorktrees($: EngineInterface) {
-  const before = known
-  const now = await worktrees($)
-  if (now !== null) known = now
-  return before === null || now === null ? [] : now.filter(path => !before.includes(path))
+/**
+ * Takes the worktrees again; resolves to the new ones, none at the first check.
+ * Reads them at once, not when the button's queue gets there: a slow check
+ * queued earlier would read them after a later command, and take its worktree
+ * as already known. The answers apply in the order they were asked.
+ */
+function newWorktrees($: EngineInterface) {
+  const reading = worktrees($).catch(() => null)
+  const found = listed.then(async () => {
+    const before = known
+    const now = await reading
+    if (now !== null) known = now
+    return before === null || now === null ? [] : now.filter(path => !before.includes(path))
+  })
+  listed = found.catch(() => {})
+  return found
 }
 
 /**
@@ -128,22 +139,26 @@ function refresh($: EngineInterface, find?: () => Promise<string | null>) {
 }
 
 /** Notes the worktrees there are now, so a later shell command sees what it added. */
-const recount = ($: EngineInterface) =>
+function recount($: EngineInterface) {
+  const found = newWorktrees($)
   refresh($, async () => {
-    await newWorktrees($)
+    await found
     return null
   })
+}
 
 /**
  * After a shell command: follows a worktree it made, one that's new and that it
  * names (e.g. `git worktree add ../app-work`). Another session's new worktree
  * isn't named in this session's command, so it doesn't take the button.
  */
-const ran = ($: EngineInterface, command: string) =>
+function ran($: EngineInterface, command: string) {
+  const found = newWorktrees($)
   refresh($, async () => {
-    const made = (await newWorktrees($)).filter(path => names(command, nameOf(path)))
+    const made = (await found).filter(path => names(command, nameOf(path)))
     return made.at(-1) ?? null
   })
+}
 
 /** After an edit: follows the file's worktree. */
 const edited = ($: EngineInterface, file: string) =>
