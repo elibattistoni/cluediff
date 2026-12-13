@@ -34,6 +34,48 @@ const topOf = ($: EngineInterface, folder: string) =>
 /** The last part of a path. */
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
+/** The session repository's worktrees, as git lists them. */
+async function worktrees($: EngineInterface) {
+  const listed = await git($, await $.session.cwd(), ['worktree', 'list', '--porcelain'])
+  if (listed === null) return null
+  return lines(listed)
+    .filter(line => line.startsWith('worktree '))
+    .map(line => line.slice('worktree '.length))
+}
+
+/**
+ * Whether a shell command names a folder: as a whole part of a path, quoted or
+ * with its spaces escaped (`../app\ work`).
+ */
+function names(command: string, folder: string) {
+  const name = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const words = command.replace(/\\(\s)/g, '$1')
+  return new RegExp(`(^|[\\s/'"=])${name}($|[\\s/'";&|)])`).test(words)
+}
+
+/** The worktrees at the last check: what's new after a shell command. */
+let known: string[] | null = null
+let listed: Promise<unknown> = Promise.resolve()
+
+/**
+ * Takes the worktrees again; resolves to the new ones since `since` (by default
+ * the last check), none at the first check. Reads them at once, not when the
+ * button's queue gets there: a slow check queued earlier would read them after
+ * a later command, and take its worktree as already known. The answers apply in
+ * the order they were asked.
+ */
+function newWorktrees($: EngineInterface, since?: string[] | null) {
+  const reading = worktrees($).catch(() => null)
+  const found = listed.then(async () => {
+    const before = since === undefined ? known : since
+    const now = await reading
+    if (now !== null) known = now
+    return before === null || now === null ? [] : now.filter(path => !before.includes(path))
+  })
+  listed = found.catch(() => {})
+  return found
+}
+
 /**
  * A worktree's changes since its branch split off from main, with uncommitted
  * and new files.
@@ -101,6 +143,37 @@ function refresh($: EngineInterface, find?: () => Promise<string | null>) {
     .catch(() => {})
 }
 
+/** Notes the worktrees there are now, so a later shell command sees what it added. */
+function recount($: EngineInterface) {
+  const found = newWorktrees($)
+  refresh($, async () => {
+    await found
+    return null
+  })
+}
+
+/**
+ * After a shell command: follows a worktree it made, one that's new since
+ * `before` (the worktrees known when the command started) and that it names
+ * (e.g. `git worktree add ../app-work`). Comparing with `before`, a check that
+ * finishes during the command can't take its worktree as already known.
+ *
+ * Another session's new worktree isn't named in this session's command, so it
+ * doesn't take the button; when two new ones match (the same folder name in two
+ * places), neither does. The match is by folder name alone: another session's
+ * new worktree with the name of one this command uses, made in the same
+ * seconds, would still take it.
+ */
+function ran($: EngineInterface, command: string, before: string[] | null) {
+  // Before the first check has answered (a command at once after the session
+  // starts), against that check, which still applies first.
+  const found = newWorktrees($, before ?? undefined)
+  refresh($, async () => {
+    const made = (await found).filter(path => names(command, nameOf(path)))
+    return made.length === 1 ? made[0]! : null
+  })
+}
+
 /** After an edit: follows the file's worktree. */
 const edited = ($: EngineInterface, file: string) =>
   refresh($, () => topOf($, file.slice(0, file.lastIndexOf('/')) || '/'))
@@ -128,18 +201,18 @@ async function open($: EngineInterface, path: string) {
 
 export const register: Register = on => {
   on('session.start', ($, e, next) => {
-    refresh($)
+    recount($)
     return next(e)
   })
 
   // Edits made outside Claude, e.g. in the editor, show at the next prompt.
   on('prompt.submit', ($, e, next) => {
-    refresh($)
+    recount($)
     return next(e)
   })
 
   on('turn.complete', ($, e, next) => {
-    refresh($)
+    recount($)
     return next(e)
   })
 
@@ -163,12 +236,14 @@ export const register: Register = on => {
     return ran
   })
 
-  // A shell command doesn't say what it changed, so it only updates the count.
-  // One that failed may have changed files before that.
+  // A shell command doesn't say what it changed: it updates the count, and
+  // follows only a worktree it made. One that failed may have changed files
+  // before that.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const ran = await next(e)
-    if (ran.deny === undefined && !ran.isReadOnly) refresh($)
-    return ran
+    const before = known
+    const result = await next(e)
+    if (result.deny === undefined && !result.isReadOnly) ran($, e.command, before)
+    return result
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

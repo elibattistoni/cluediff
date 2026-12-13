@@ -5,15 +5,19 @@ import {
   agentName,
   agentWithModel,
   askedLines,
+  buttonLines,
   cannotAsk,
   cardTop,
   cardTakesFocus,
+  closesOnOutsideClick,
+  DEFAULT_QUESTION,
   findLines,
   linesLabel,
   MAX_ASK_LINES,
   MAX_QUESTION_CHARS,
   nextPick,
   nextTicket,
+  sameLines,
   saveChoice,
   scrollToShow,
   selectedLines,
@@ -77,6 +81,56 @@ describe("nextPick", () => {
     // A click in B (a cursor, no selection) leaves A's selection picked.
     expect(nextPick(inA, "b", null)).toEqual(inA);
     expect(nextPick(null, "b", null)).toBeNull();
+  });
+});
+
+describe("the button while a card is open (CD-381)", () => {
+  const card: AskLines = { side: "b", firstLine: 4, lastLine: 6 };
+  const other: AskLines = { side: "b", firstLine: 10, lastLine: 12 };
+
+  it("shows for a new selection, also with a card open", () => {
+    expect(buttonLines(other, false, null)).toBe(other);
+    expect(buttonLines(other, false, card)).toBe(other);
+    // The same line numbers on the other side are other lines.
+    const inA: AskLines = { ...card, side: "a" };
+    expect(buttonLines(inA, false, card)).toBe(inA);
+  });
+
+  it("doesn't show for the open card's own lines, while selecting, or without a selection", () => {
+    expect(buttonLines({ ...card }, false, card)).toBeNull();
+    expect(buttonLines(other, true, card)).toBeNull();
+    expect(buttonLines(null, false, card)).toBeNull();
+  });
+
+  it("compares lines by side and numbers", () => {
+    expect(sameLines(card, { ...card })).toBe(true);
+    expect(sameLines(card, { ...card, lastLine: 7 })).toBe(false);
+    expect(sameLines(card, null)).toBe(false);
+    expect(sameLines(undefined, undefined)).toBe(false);
+  });
+});
+
+describe("closing the card on a click outside (CD-381)", () => {
+  it("closes it when nothing would be lost", () => {
+    expect(closesOnOutsideClick({ question: DEFAULT_QUESTION, phase: { kind: "compose" } })).toBe(
+      true,
+    );
+  });
+
+  it("keeps it with a typed question, a running ask, an answer or an error", () => {
+    const answer = { text: "Because.", cutShort: false };
+    expect(closesOnOutsideClick({ question: "Why here?", phase: { kind: "compose" } })).toBe(false);
+    expect(closesOnOutsideClick({ question: DEFAULT_QUESTION, phase: { kind: "asking", ticket: 1, agent: "claude" } })).toBe(
+      false,
+    );
+    expect(closesOnOutsideClick({ question: DEFAULT_QUESTION, phase: { kind: "answer", answer } })).toBe(false);
+    expect(
+      closesOnOutsideClick({
+        question: DEFAULT_QUESTION,
+        phase: { kind: "answer", answer, example: true },
+      }),
+    ).toBe(false);
+    expect(closesOnOutsideClick({ question: DEFAULT_QUESTION, phase: { kind: "error", error: "x" } })).toBe(false);
   });
 });
 

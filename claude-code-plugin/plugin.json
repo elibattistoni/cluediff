@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "open-in-cluediff",
+  "version": "0.1.0",
+  "description": "Open a Git worktree or a file diff in the ClueDiff desktop app on macOS.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Open in ClueDiff",
+        "shortDescription": "Open a worktree or file diff in ClueDiff"
+      }
+    }
+  }
+}

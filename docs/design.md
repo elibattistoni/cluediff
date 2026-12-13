@@ -753,6 +753,16 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   (above them when it would reach past the end of the diff and fits above: near the
   end of a file it would otherwise add empty room under the last line), and stays
   open while the diff is scrolled or the selection changes. One card at a time.
+  - **With a card open (CD-381):** a new selection still gets its own "Ask why"
+    button (drawn over the card where the two meet); clicking it replaces the card
+    and stops an ask still running. A click outside the card, anywhere in the
+    window, closes it only when nothing would be lost: the question is still the
+    suggested one and nothing was asked yet. A typed question, a running ask, an
+    answer or an error keep it open until Esc or Close, because the user may be
+    clicking around the code while reading it (`closesOnOutsideClick` in `ask.ts`).
+    A press that only resizes or scrolls doesn't count: on a divider, on a scrollbar
+    (except one drawn over the content, as macOS does by default), or a touch the
+    browser takes over to scroll (`isOutsideClick` in `AskWhy.tsx`).
   - Header: "Ask why" (600), a "Preview" tag (`text-label`, `muted`, 1 px `border`,
     `radius-small`; its title says how it works may change), "Example"
     in the same tag in `accent` for the online demo's answers, the lines in `muted`

@@ -197,9 +197,18 @@ claude plugin install open-in-cluediff@cluediff
 Claude Code reads an added folder in place: after a `git pull` here, `/reload-plugins`
 loads the new version.
 
-- **Which worktree:** that of the last file Claude changed with its edit tools. A shell
-  command doesn't say what it changed, so it only updates the number of files. Before the
-  first edit, or when that worktree is removed, it's the session's folder.
+- **Which worktree:** that of the last file Claude changed with its edit tools, or the
+  last worktree a shell command made. A shell command doesn't say what it changed, so
+  otherwise it only updates the number of files. "Made" means: a worktree of the
+  session's repository that wasn't there at the last check and whose folder the command
+  names (e.g. `git worktree add -b feat/x ../app-x origin/main`); when two new ones match
+  (the same folder name in two places), neither. So another session's new
+  worktree doesn't take the button, and neither does an existing worktree changed only
+  through the shell (an edit there does). The match is by folder name alone, so another
+  session's new worktree with the name of one the command uses, made in the same
+  seconds, would still take it. The followed worktree is kept with the
+  conversation, so a resumed session still has it. Before the first edit or new
+  worktree, or when that worktree is removed, it's the session's folder.
 - **How many files:** those changed since the branch split off from `main` or `master`
   (local or `origin`'s), with uncommitted and new ones; on `main` itself, since the last
   commit. The app also looks at the other branches, so for a branch made from another
@@ -213,8 +222,44 @@ checks it (none of them run in CI, which has no Claude Code).
 
 ### Open from Codex
 
-Install the `cluediff` command first ("Open from the terminal"). In a local Codex CLI
-session, type this in the prompt and press Enter:
+Install the `cluediff` command first ("Open from the terminal"). To give Codex the
+`open-in-cluediff` skill, run these commands in Terminal. Replace `v1.0.0` with the
+release tag for your installed ClueDiff version:
+
+```sh
+codex plugin marketplace add https://github.com/elibattistoni/cluediff.git --ref v1.0.0
+codex plugin add open-in-cluediff@cluediff
+```
+
+In a new Codex session, ask "open this in ClueDiff" or "show me the diff of
+`path/to/file` in ClueDiff". The skill finds the worktree the session is working on
+and passes the absolute worktree or file path to `cluediff`. Codex may ask for
+permission to launch the app outside its sandbox.
+
+**Update after a ClueDiff release.** Run `codex plugin marketplace remove cluediff`,
+then repeat the two install commands above with the new release tag. Open a new
+Codex session to use the updated skill.
+
+Both marketplaces use the same [skill file](claude-code-plugin/skills/open-in-cluediff/SKILL.md).
+The Codex catalog is `.agents/plugins/marketplace.json`, and the portable manifest
+at `claude-code-plugin/plugin.json` exposes the skill to Codex. The button hooks
+belong to Claude Code's plugin format. The marketplace fields are documented in the
+[Codex plugin packaging guide](https://developers.openai.com/plugins/build/plugins).
+
+**Test a local install.** Run these commands from the repository root in a temporary
+Codex profile so your regular profile keeps its configured marketplace.
+
+```sh
+cluediff_codex_profile=$(mktemp -d)
+CODEX_HOME="$cluediff_codex_profile" codex plugin marketplace add "$PWD"
+CODEX_HOME="$cluediff_codex_profile" codex plugin add open-in-cluediff@cluediff
+```
+
+Start `CODEX_HOME="$cluediff_codex_profile" codex` to try the skill, and sign in
+if prompted. After editing the skill, rerun the `plugin add` command above and
+start a new test session. Delete the temporary profile directory when you're done.
+
+**Run the command yourself.** In a local Codex CLI session, type this in the prompt and press Enter:
 
 ```text
 !cluediff .
@@ -233,9 +278,6 @@ Use `!pwd` to check which folder `.` means. It doesn't automatically follow the
 last worktree or file Codex edited. A real CLI check confirmed that a session started
 in the original repository still opens that repository after a command targets another
 worktree.
-
-You can also ask Codex to open a worktree in ClueDiff; that uses the model's shell tool
-and may need permission to launch the app outside its sandbox.
 
 There is no equivalent of the Claude Code plugin button in Codex CLI 0.177.3 (checked
 12 Dec 2026): Codex doesn't expose a plugin API for a button above the prompt. Its
@@ -381,15 +423,20 @@ The full list is the release task in Notion (T290). One step is specific to Clue
 `src-tauri/tauri.conf.json`, e.g. `v1.0.0`) **before the build is published**. The app's
 "Use with Claude Code" panel installs the Claude Code plugin from the public repository
 at that tag (`claude plugin marketplace add elibattistoni/cluediff#v<version>`, see
-`src-tauri/src/plugin.rs`): without the tag, the plugin's install fails for everyone
-using that build. So, for each release:
+`src-tauri/src/plugin.rs`). Codex users add the marketplace from that same tag
+using the commands in "Open from Codex". Both installs require the tag to exist.
 
 1. Bump `version` in `src-tauri/tauri.conf.json` and `package.json`, and in
-   `claude-code-plugin/.claude-plugin/plugin.json` when the plugin changed (Claude Code
-   gives users a new copy only when that version changes).
+   `claude-code-plugin/.claude-plugin/plugin.json` when the Claude Code plugin changes
+   (Claude Code gives users a new copy only when that version changes). Bump
+   `claude-code-plugin/plugin.json` when the Codex plugin changes. A shared skill
+   change affects both plugins.
 2. Tag the commit the release is built from: `git tag v<version>`, then
    `git push origin v<version>`.
-3. From the built app, install the plugin once with the panel, to check that the tag works.
+3. Check both installs from the tag. Install the Claude Code plugin from the built app's
+   panel. Install the Codex plugin with the commands above in a clean Codex profile,
+   then ask it to open the task worktree and a changed file's diff. Once an earlier
+   tag includes the Codex plugin, also check the update from that tag to the new one.
 
 Never move or delete a pushed tag: users who installed from it must keep getting the
 same code.
