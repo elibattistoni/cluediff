@@ -195,9 +195,15 @@ claude plugin install open-in-cluediff@cluediff
 Claude Code reads an added folder in place: after a `git pull` here, `/reload-plugins`
 loads the new version.
 
-- **Which worktree:** that of the last file Claude changed with its edit tools. A shell
-  command doesn't say what it changed, so it only updates the number of files. Before the
-  first edit, or when that worktree is removed, it's the session's folder.
+- **Which worktree:** that of the last file Claude changed with its edit tools, or the
+  last worktree a shell command made. A shell command doesn't say what it changed, so
+  otherwise it only updates the number of files. "Made" means: a worktree of the
+  session's repository that wasn't there at the last check and whose folder the command
+  names (e.g. `git worktree add -b feat/x ../app-x origin/main`). So another session's new
+  worktree doesn't take the button, and neither does an existing worktree changed only
+  through the shell (an edit there does). The followed worktree is kept with the
+  conversation, so a resumed session still has it. Before the first edit or new
+  worktree, or when that worktree is removed, it's the session's folder.
 - **How many files:** those changed since the branch split off from `main` or `master`
   (local or `origin`'s), with uncommitted and new ones; on `main` itself, since the last
   commit. The app also looks at the other branches, so for a branch made from another
