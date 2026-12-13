@@ -244,6 +244,10 @@ CODEX_HOME="$cluediff_codex_profile" codex plugin marketplace add "$PWD"
 CODEX_HOME="$cluediff_codex_profile" codex plugin add open-in-cluediff@cluediff
 ```
 
+Start `CODEX_HOME="$cluediff_codex_profile" codex` to try the skill, and sign in
+if prompted. After editing the skill, rerun the `plugin add` command above and
+start a new test session. Delete the temporary profile directory when you're done.
+
 **Run the command yourself.** In a local Codex CLI session, type this in the prompt and press Enter:
 
 ```text
