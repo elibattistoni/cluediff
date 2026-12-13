@@ -20,7 +20,7 @@ mod repos;
 mod settings;
 mod watch;
 
-use ask::{Answer, Asks};
+use ask::{AgentKind, Agents, Answer, Asks, Choice};
 use comparisons::{ComparisonId, Comparisons};
 use git::{
     AskSide, Branch, BranchBase, ChangedFile, Commit, Comparison, FileContent, FileContents,
@@ -309,12 +309,30 @@ async fn unchanged_file(
     request(Request::Preview, move || comparison.unchanged_file(&file)).await
 }
 
-/// Asks the user's Claude Code `question` about lines `first_line` to
-/// `last_line` (from 1, both included) of `side` of the changed file `file`
-/// of `comparison`, and returns its answer (see `ask.rs`). The page sends
-/// only these names and numbers: what the agent reads comes from the kept
-/// comparison. `ticket` is the page's number for this ask, for `stop_ask`;
-/// an ask still running is stopped.
+/// The agents installed for "ask why" and the one to ask (see `ask.rs`).
+/// Asked each time a card opens: an agent installed while the app runs
+/// counts at once.
+#[tauri::command]
+async fn ask_agents(app: tauri::AppHandle) -> Result<Agents, String> {
+    use tauri::Manager;
+    // Looking for the programs reads the disk: off the main thread.
+    blocking(move || Ok(app.state::<Choice>().agents())).await
+}
+
+/// Keeps `agent` as the one "ask why" asks when both are installed.
+#[tauri::command]
+async fn choose_ask_agent(app: tauri::AppHandle, agent: AgentKind) -> Result<(), String> {
+    use tauri::Manager;
+    // Saving writes the settings file: off the main thread.
+    blocking(move || app.state::<Choice>().choose(agent)).await
+}
+
+/// Asks the user's `agent` (Claude Code or Codex) `question` about lines
+/// `first_line` to `last_line` (from 1, both included) of `side` of the
+/// changed file `file` of `comparison`, and returns its answer (see
+/// `ask.rs`). The page sends only these names and numbers: what the agent
+/// reads comes from the kept comparison. `ticket` is the page's number for
+/// this ask, for `stop_ask`; an ask still running is stopped.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn ask_why(
@@ -326,6 +344,7 @@ async fn ask_why(
     first_line: u32,
     last_line: u32,
     question: String,
+    agent: AgentKind,
     ticket: u32,
 ) -> Result<Answer, String> {
     let comparison = comparisons.get(&comparison)?;
@@ -344,7 +363,7 @@ async fn ask_why(
         .await?;
         // Not a request on the repository: the agent has its own time limit
         // and is killed at it (see `ask/agent.rs`).
-        blocking(move || ask::ask(&context, &question, &stop)).await
+        blocking(move || ask::ask(&context, &question, agent, &stop)).await
     }
     .await;
     asks.finish(&running);
@@ -571,7 +590,10 @@ async fn use_with_claude(app: tauri::AppHandle) -> Result<UseWithClaude, String>
             terminal: (!install::can_write(link)).then(|| install::terminal(link, &bundled)),
             problem: script.err(),
         };
-        let plugin = match ask::agent::Agent::find().and_then(|agent| plugin::installed(&agent)) {
+        let plugin = match ask::agent::Agent::find(AgentKind::Claude)
+            .map_err(String::from)
+            .and_then(|agent| plugin::installed(&agent))
+        {
             Ok(plugin::Listed::On) => PluginStatus::Installed,
             Ok(plugin::Listed::Off) => PluginStatus::TurnedOff,
             Ok(plugin::Listed::Missing) => PluginStatus::Missing,
@@ -629,7 +651,7 @@ async fn install_plugin(app: tauri::AppHandle) -> Result<(), String> {
                 "Install the cluediff command first: the plugin's button runs it.".to_owned(),
             );
         }
-        let agent = ask::agent::Agent::find()?;
+        let agent = ask::agent::Agent::find(AgentKind::Claude)?;
         plugin::install(&agent, &version)
     })
     .await
@@ -704,6 +726,7 @@ pub fn run() {
         .manage(Opens::default())
         .manage(Comparisons::<Comparison>::default())
         .manage(Asks::default())
+        .manage(Choice::default())
         .manage(Watching::default())
         .manage(menu::Requests::default())
         // Tauri's default menu, but ⌘W is left to the page: it closes the
@@ -724,6 +747,8 @@ pub fn run() {
             line_counts,
             folder_entries,
             unchanged_file,
+            ask_agents,
+            choose_ask_agent,
             ask_why,
             stop_ask,
             pick_repo,
@@ -749,6 +774,7 @@ pub fn run() {
     if let Ok(folder) = app.path().app_config_dir() {
         git::load_settings(folder.join(settings::FILE_NAME));
         app.state::<Repos>().load(folder.join(settings::FILE_NAME));
+        app.state::<Choice>().load(folder.join(settings::FILE_NAME));
     }
 
     app.run(|app, event| {
@@ -802,6 +828,8 @@ mod tests {
                 "allow-line-counts",
                 "allow-folder-entries",
                 "allow-unchanged-file",
+                "allow-ask-agents",
+                "allow-choose-ask-agent",
                 "allow-ask-why",
                 "allow-stop-ask",
                 "allow-pick-repo",

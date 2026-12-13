@@ -270,6 +270,7 @@ mod tests {
         fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         let agent = Agent {
+            kind: crate::ask::AgentKind::Claude,
             program,
             home: dir.path().to_owned(),
         };

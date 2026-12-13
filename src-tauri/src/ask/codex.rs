@@ -1,0 +1,456 @@
+//! Codex as the agent of "ask why" (CD-403): `codex exec`, non-interactive,
+//! with its events as JSON lines on standard output.
+//!
+//! Codex has no option to run without tools, like Claude Code's
+//! `--tools ""` (codex-cli 0.177.4, 13 Dec 2026). Its `--sandbox read-only`
+//! still lets its shell read any file the user can read: tried with a file
+//! outside the folder it started in, and it read it. So each run has two
+//! safeguards on top of what Claude Code's runs get (see `agent.rs`):
+//!
+//! 1. **The tools are turned off.** [`DISABLED_FEATURES`] turns off every
+//!    feature that gave it a way to read, write or reach anything (its
+//!    shell, connectors, plugins, browser, code mode, hooks, …), and
+//!    `web_search="disabled"` its web search. With these, every attempt to
+//!    read a file, write one or list MCP resources failed with "code-mode
+//!    host is disabled", also from a sub-agent it started. A feature this
+//!    version doesn't know is an error, so a run never goes on with one of
+//!    them silently ignored.
+//! 2. **ClueDiff allows only messages.** [`check_event`] reads each event
+//!    as it arrives and refuses all but the run's own start, end and
+//!    errors and the agent's messages and reasoning. A tool call shows as
+//!    an `item.started` event before it runs: at the first one, the run is
+//!    stopped (see `agent::run`), before a tool's result can go back to the
+//!    model. Turning tools off is a list of what to block; this is a list of
+//!    what to allow, so a tool that a later Codex adds is stopped too.
+//!
+//! And, as for Claude Code: no user or project configuration
+//! (`--ignore-user-config`, `--ignore-rules`), no session kept
+//! (`--ephemeral`), a new empty folder outside any repository
+//! (`--skip-git-repo-check`, because it isn't one), the prompt on standard
+//! input (the final `-`), ClueDiff's fixed instructions as
+//! `developer_instructions`, and the user's Codex sign-in (no API key from
+//! the environment).
+
+use serde::Deserialize;
+use std::ffi::OsString;
+
+/// The features turned off for every run (`--disable <feature>`). Each one
+/// added a tool, or a way to run one, in codex-cli 0.177.4.
+pub(crate) const DISABLED_FEATURES: &[&str] = &[
+    "shell_tool",
+    "unified_exec",
+    "shell_snapshot",
+    "code_mode_host",
+    "apps",
+    "plugins",
+    "hooks",
+    "multi_agent",
+    "image_generation",
+    "view_image",
+    "browser_use",
+    "browser_use_external",
+    "in_app_browser",
+    "computer_use",
+    "sleep_tool",
+    "defer_goal_tools",
+    "tool_suggest",
+];
+
+/// The options of every run before the features turned off. See the module
+/// comment.
+pub(crate) const OPTIONS: &[&str] = &[
+    "exec",
+    "--json",
+    "--color",
+    "never",
+    "--sandbox",
+    "read-only",
+    "--ephemeral",
+    "--ignore-user-config",
+    "--ignore-rules",
+    "--skip-git-repo-check",
+];
+
+/// The configuration of every run (`-c <key=value>`), after the features:
+/// no web search, and little reasoning: enough for an answer of about 80
+/// words, faster and lighter on the user's quota (as Sonnet is for Claude
+/// Code). The model is Codex's default: there is no alias that follows a
+/// family, as `sonnet` does.
+pub(crate) const SETTINGS: &[&str] = &["web_search=\"disabled\"", "model_reasoning_effort=\"low\""];
+
+/// What to do when Codex isn't signed in. Its own message names
+/// `CODEX_API_KEY`, which ClueDiff doesn't pass on.
+pub(crate) const NOT_SIGNED_IN: &str = "Codex isn't signed in. Run `codex login` in a terminal, \
+     then ask again.";
+
+/// What to do when Codex doesn't know one of [`DISABLED_FEATURES`]: it is
+/// older (or much newer) than the one ClueDiff was tried with.
+pub(crate) const UNKNOWN_FEATURE: &str = "This version of Codex doesn't know an option ClueDiff \
+     needs to turn its tools off, so ClueDiff didn't ask it. Update Codex (`codex update`), then \
+     ask again.";
+
+/// The whole command line after the program: [`OPTIONS`], the features
+/// turned off, [`SETTINGS`], `system_prompt` as Codex's developer
+/// instructions, and `-` (the prompt comes on standard input).
+pub(crate) fn args(system_prompt: &str) -> Vec<OsString> {
+    let mut args: Vec<OsString> = OPTIONS.iter().map(OsString::from).collect();
+    for feature in DISABLED_FEATURES {
+        args.push("--disable".into());
+        args.push(feature.into());
+    }
+    for setting in SETTINGS {
+        args.push("-c".into());
+        args.push(setting.into());
+    }
+    args.push("-c".into());
+    args.push(format!("developer_instructions={}", toml_string(system_prompt)).into());
+    args.push("-".into());
+    args
+}
+
+/// `text` as a TOML basic string. A JSON string is one: TOML reads the same
+/// escapes (`\"`, `\\`, `\n`, `\t`, `\uXXXX`, …), and serde_json writes no
+/// other.
+fn toml_string(text: &str) -> String {
+    serde_json::Value::String(text.to_owned()).to_string()
+}
+
+/// One event of `codex exec --json`, only what ClueDiff reads.
+#[derive(Deserialize)]
+struct Event {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    item: Option<Item>,
+    /// The message of an `error` event.
+    #[serde(default)]
+    message: Option<String>,
+    /// The error of a `turn.failed` event.
+    #[serde(default)]
+    error: Option<Failure>,
+}
+
+#[derive(Deserialize)]
+struct Item {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Failure {
+    #[serde(default)]
+    message: Option<String>,
+}
+
+/// The events a run may send without being stopped: its own start and end,
+/// and errors.
+const RUN_EVENTS: &[&str] = &[
+    "thread.started",
+    "turn.started",
+    "turn.completed",
+    "turn.failed",
+    "error",
+];
+/// The events about an item, which are allowed only for [`ITEMS`].
+const ITEM_EVENTS: &[&str] = &["item.started", "item.updated", "item.completed"];
+/// The items a run may have: the agent's messages and reasoning, and
+/// errors (Codex reports there, e.g., that code mode is off). Anything
+/// else is a tool: a command, a file change, an MCP or web call, a
+/// sub-agent, a plan.
+const ITEMS: &[&str] = &["agent_message", "reasoning", "error"];
+
+/// Whether one line of Codex's output may go on: `Err` with what to tell
+/// the user when it is a tool call, or anything ClueDiff doesn't know. An
+/// empty line is fine.
+pub(crate) fn check_event(line: &[u8]) -> Result<(), String> {
+    if line.trim_ascii().is_empty() {
+        return Ok(());
+    }
+    let refused = |what: &str| {
+        Err(format!(
+            "Codex tried to use a tool ({what}), which ClueDiff doesn't allow during an ask, \
+             so it was stopped before the tool could run. Ask again."
+        ))
+    };
+    let Ok(event) = serde_json::from_slice::<Event>(line) else {
+        return Err("Codex sent output ClueDiff doesn't recognise, so it was stopped.".to_owned());
+    };
+    if RUN_EVENTS.contains(&event.kind.as_str()) {
+        return Ok(());
+    }
+    if !ITEM_EVENTS.contains(&event.kind.as_str()) {
+        return refused(&shortened_name(&event.kind));
+    }
+    match event.item {
+        Some(item) if ITEMS.contains(&item.kind.as_str()) => Ok(()),
+        Some(item) => refused(&shortened_name(&item.kind)),
+        None => refused("an item without a type"),
+    }
+}
+
+/// A name from Codex's output, as it is shown in an error: at most 40
+/// characters, letters, digits, `_`, `.` and `-` only.
+fn shortened_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        .take(40)
+        .collect()
+}
+
+/// The answer in Codex's output: the text of the last `agent_message` that
+/// completed. A failed turn, an `error` event without an answer, or no
+/// answer at all is an error, in Codex's words where it gave some. Without
+/// a sign-in, Codex writes "Error: Not logged in. …" on standard error and
+/// exits with 1 (0.177.4): then the error says what to do, see
+/// [`NOT_SIGNED_IN`].
+pub(crate) fn parse(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> Result<String, String> {
+    let mut answer = None;
+    let mut failed = None;
+    let mut error = None;
+    for line in stdout.split(|&b| b == b'\n') {
+        let Ok(event) = serde_json::from_slice::<Event>(line) else {
+            continue;
+        };
+        match event.kind.as_str() {
+            "item.completed" => {
+                if let Some(Item { kind, text }) = event.item
+                    && kind == "agent_message"
+                {
+                    answer = text;
+                }
+            }
+            "turn.failed" => {
+                failed = Some(event.error.and_then(|e| e.message).unwrap_or_default());
+            }
+            "error" => error = event.message,
+            _ => {}
+        }
+    }
+    let codex_said = |message: &str| match message.trim() {
+        "" => "Codex: it reported an error".to_owned(),
+        message => format!("Codex: {}", super::agent::shortened(message)),
+    };
+    if let Some(message) = failed {
+        return Err(codex_said(&message));
+    }
+    match answer {
+        Some(text) if !text.trim().is_empty() => return Ok(text),
+        Some(_) => return Err("Codex returned an empty answer".to_owned()),
+        None => {}
+    }
+    if let Some(message) = error {
+        return Err(codex_said(&message));
+    }
+    let said = String::from_utf8_lossy(stderr);
+    if said.contains("Not logged in") {
+        return Err(NOT_SIGNED_IN.to_owned());
+    }
+    if said.contains("Unknown feature flag") {
+        return Err(UNKNOWN_FEATURE.to_owned());
+    }
+    // Codex writes warnings on standard error too: its own error line, or
+    // else the last line, says what went wrong.
+    let mut lines = said.lines().map(str::trim).filter(|line| !line.is_empty());
+    let last_error = lines.clone().rfind(|line| line.starts_with("Error"));
+    let exit = code.map_or("no exit code".to_owned(), |code| {
+        format!("exit code {code}")
+    });
+    match last_error.or(lines.next_back()) {
+        None => Err(format!("Codex ended without an answer ({exit})")),
+        Some(line) => Err(format!(
+            "Codex ended without an answer ({exit}): {}",
+            super::agent::shortened(line)
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_line_is_fixed_and_ends_with_the_prompt_on_standard_input() {
+        let args = args("Say \"why\".\nNo tools.");
+        let args: Vec<&str> = args.iter().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(&args[..OPTIONS.len()], OPTIONS);
+        for feature in DISABLED_FEATURES {
+            assert!(
+                args.windows(2).any(|pair| pair == ["--disable", *feature]),
+                "{feature}"
+            );
+        }
+        assert!(
+            args.windows(2)
+                .any(|p| p == ["-c", "web_search=\"disabled\""])
+        );
+        assert!(args.contains(&r#"developer_instructions="Say \"why\".\nNo tools.""#));
+        assert_eq!(args.last(), Some(&"-"));
+        // Read-only, kept apart from the user's and any folder's settings.
+        for option in [
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--ephemeral",
+            "--json",
+        ] {
+            assert!(args.contains(&option), "{option}");
+        }
+        assert!(args.windows(2).any(|p| p == ["--sandbox", "read-only"]));
+        // Never a way around them.
+        for never in [
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--dangerously-bypass-hook-trust",
+            "--approve-for-me",
+            "--trust",
+            "--add-dir",
+        ] {
+            assert!(!args.contains(&never), "{never}");
+        }
+    }
+
+    #[test]
+    fn toml_strings_escape_what_toml_needs() {
+        assert_eq!(toml_string("a \"b\" \\ c\n\td"), r#""a \"b\" \\ c\n\td""#);
+        assert_eq!(toml_string("é\u{1}"), "\"é\\u0001\"");
+    }
+
+    /// Lines as Codex 0.177.4 wrote them in the trials.
+    const STARTED: &str = r#"{"type":"thread.started","thread_id":"01a26dee"}"#;
+    const CODE_MODE_OFF: &str = r#"{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Code Mode is unavailable because code-mode host is disabled."}}"#;
+    const ANSWER: &str = r#"{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Because.","phase":"final_answer"}}"#;
+    const COMPLETED: &str =
+        r#"{"type":"turn.completed","usage":{"input_tokens":14575,"output_tokens":45}}"#;
+    const COMMAND: &str = r#"{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'cat secret.txt'","status":"in_progress"}}"#;
+
+    #[test]
+    fn only_messages_and_the_runs_own_events_are_allowed() {
+        for line in [
+            STARTED,
+            CODE_MODE_OFF,
+            ANSWER,
+            COMPLETED,
+            r#"{"type":"turn.started"}"#,
+            r#"{"type":"item.started","item":{"type":"reasoning","text":""}}"#,
+            r#"{"type":"item.updated","item":{"type":"agent_message","text":"Bec"}}"#,
+            r#"{"type":"turn.failed","error":{"message":"overloaded"}}"#,
+            r#"{"type":"error","message":"stream disconnected"}"#,
+            "",
+            "  ",
+        ] {
+            assert_eq!(check_event(line.as_bytes()), Ok(()), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_tool_or_anything_unknown_stops_the_run() {
+        let err = check_event(COMMAND.as_bytes()).unwrap_err();
+        assert!(err.contains("(command_execution)"), "{err}");
+        for (line, named) in [
+            (
+                r#"{"type":"item.started","item":{"type":"file_change"}}"#,
+                "file_change",
+            ),
+            (
+                r#"{"type":"item.started","item":{"type":"mcp_tool_call"}}"#,
+                "mcp_tool_call",
+            ),
+            (
+                r#"{"type":"item.started","item":{"type":"web_search"}}"#,
+                "web_search",
+            ),
+            (
+                r#"{"type":"item.started","item":{"type":"collab_tool_call"}}"#,
+                "collab_tool_call",
+            ),
+            (
+                r#"{"type":"item.completed","item":{"type":"todo_list"}}"#,
+                "todo_list",
+            ),
+            (r#"{"type":"tool.called"}"#, "tool.called"),
+            (r#"{"type":"item.started"}"#, "an item without a type"),
+            // A name is shown cleaned and short.
+            (
+                r#"{"type":"item.started","item":{"type":"<b>x</b>"}}"#,
+                "(bxb)",
+            ),
+        ] {
+            let err = check_event(line.as_bytes()).unwrap_err();
+            assert!(err.contains(named), "{line}: {err}");
+        }
+        for not_an_event in ["Reading prompt", "[1,2]", r#"{"no":"type"}"#] {
+            let err = check_event(not_an_event.as_bytes()).unwrap_err();
+            assert!(err.contains("doesn't recognise"), "{not_an_event}: {err}");
+        }
+    }
+
+    fn output(lines: &[&str]) -> Vec<u8> {
+        lines.join("\n").into_bytes()
+    }
+
+    #[test]
+    fn reads_the_last_message_and_codexs_own_errors() {
+        let ok = output(&[STARTED, CODE_MODE_OFF, ANSWER, COMPLETED]);
+        assert_eq!(
+            parse(&ok, b"WARNING: approvals", Some(0)).unwrap(),
+            "Because."
+        );
+
+        let two = output(&[
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"First.","phase":"commentary"}}"#,
+            ANSWER,
+        ]);
+        assert_eq!(parse(&two, b"", Some(0)).unwrap(), "Because.");
+
+        let failed = output(&[
+            ANSWER,
+            r#"{"type":"turn.failed","error":{"message":"usage limit reached"}}"#,
+        ]);
+        assert_eq!(
+            parse(&failed, b"", Some(1)).unwrap_err(),
+            "Codex: usage limit reached"
+        );
+
+        // An error event counts only without an answer: Codex reports
+        // retries that end well as errors too.
+        let retried = output(&[r#"{"type":"error","message":"Reconnecting… 1/5"}"#, ANSWER]);
+        assert_eq!(parse(&retried, b"", Some(0)).unwrap(), "Because.");
+        let lost = output(&[r#"{"type":"error","message":"stream disconnected"}"#]);
+        assert_eq!(
+            parse(&lost, b"", Some(1)).unwrap_err(),
+            "Codex: stream disconnected"
+        );
+
+        let empty =
+            output(&[r#"{"type":"item.completed","item":{"type":"agent_message","text":" "}}"#]);
+        assert!(
+            parse(&empty, b"", Some(0))
+                .unwrap_err()
+                .contains("empty answer")
+        );
+    }
+
+    #[test]
+    fn says_what_to_do_when_codex_ends_without_an_answer() {
+        // Without a sign-in, as Codex 0.177.4 says it with an empty HOME.
+        let signed_out = b"Error: Not logged in. Run `codex login` or set CODEX_API_KEY.\n";
+        assert_eq!(parse(b"", signed_out, Some(1)).unwrap_err(), NOT_SIGNED_IN);
+        // An older Codex, without one of the features.
+        let old = b"Error: Unknown feature flag: code_mode_host\n";
+        assert_eq!(parse(b"", old, Some(1)).unwrap_err(), UNKNOWN_FEATURE);
+        // Its own error line, not the warnings before it.
+        let other = b"WARNING: This thread is configured to ask a human.\n- To review\nError: unexpected argument '--x'\n\nUsage: codex exec\n";
+        assert_eq!(
+            parse(b"", other, Some(2)).unwrap_err(),
+            "Codex ended without an answer (exit code 2): Error: unexpected argument '--x'"
+        );
+        assert_eq!(
+            parse(b"", b" boom \n", None).unwrap_err(),
+            "Codex ended without an answer (no exit code): boom"
+        );
+        assert_eq!(
+            parse(b"", b"", Some(1)).unwrap_err(),
+            "Codex ended without an answer (exit code 1)"
+        );
+    }
+}

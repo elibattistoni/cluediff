@@ -3,6 +3,7 @@
 //! the app writes it; a file that is missing or can't be read means the
 //! defaults.
 
+use crate::ask::AgentKind;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,17 @@ pub(crate) struct Settings {
     pub(crate) repos: Vec<PathBuf>,
     /// The tab shown last: one of `repos`.
     pub(crate) shown_repo: Option<PathBuf>,
+    /// The agent "ask why" asks when both are installed (see `ask.rs`).
+    /// One this version doesn't know (from a later ClueDiff) reads as none,
+    /// so the other settings still load.
+    #[serde(deserialize_with = "known_agent")]
+    pub(crate) ask_agent: Option<AgentKind>,
+}
+
+/// An agent's name, or `None` for one this version doesn't know.
+fn known_agent<'de, D: serde::Deserializer<'de>>(names: D) -> Result<Option<AgentKind>, D::Error> {
+    let name = Option::<serde_json::Value>::deserialize(names)?;
+    Ok(name.and_then(|name| serde_json::from_value(name).ok()))
 }
 
 /// The settings in `file`, or the defaults when it is missing or can't be
@@ -191,6 +203,12 @@ mod tests {
         // A setting this version doesn't know is ignored.
         fs::write(&file, r#"{"git": "/usr/bin/git", "later": 1}"#).unwrap();
         assert_eq!(load(&file).git, Some(PathBuf::from("/usr/bin/git")));
+        // So is an agent it doesn't know, and the rest still loads.
+        fs::write(&file, r#"{"git": "/usr/bin/git", "askAgent": "later"}"#).unwrap();
+        assert_eq!(load(&file).git, Some(PathBuf::from("/usr/bin/git")));
+        assert_eq!(load(&file).ask_agent, None);
+        fs::write(&file, r#"{"askAgent": "codex"}"#).unwrap();
+        assert_eq!(load(&file).ask_agent, Some(AgentKind::Codex));
     }
 
     #[test]
