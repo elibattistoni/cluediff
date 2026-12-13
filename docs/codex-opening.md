@@ -2,7 +2,6 @@
 
 CD-396, checked 12 Dec 2026 against the installed Codex CLI 0.177.3 and
 [its matching source](https://github.com/openai/codex/tree/rust-v0.177.3).
-The README's "Open from Codex" section has the user instructions.
 
 ## Decision
 
@@ -12,8 +11,8 @@ worktree path, or ask Codex to open it. In the desktop app, a project action can
 open a worktree attached to the chat. The menu path and launch were checked by
 hand for CD-397.
 
-No Codex plugin or background launch hook is needed for this task. A public skill
-could help Codex pick a worktree, but is a separate packaging task.
+CD-401 packages the public skill that picks the worktree. See
+[Open from Codex](../README.md#open-from-codex) for installation and updates.
 
 ## What the Claude Code plugin needs
 
