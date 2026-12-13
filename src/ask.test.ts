@@ -9,6 +9,7 @@ import {
   cannotAsk,
   cardTop,
   cardTakesFocus,
+  clearSelection,
   closesOnOutsideClick,
   DEFAULT_QUESTION,
   findLines,
@@ -87,19 +88,39 @@ describe("nextPick", () => {
   const inA: AskLines = { side: "a", firstLine: 1, lastLine: 2 };
 
   it("takes the selection made last, on either side", () => {
-    expect(nextPick(null, "a", { firstLine: 1, lastLine: 2 })).toEqual(inA);
-    expect(nextPick(inA, "b", { firstLine: 7, lastLine: 7 })).toEqual({
+    expect(nextPick(null, "a", { firstLine: 1, lastLine: 2 }, true)).toEqual(inA);
+    expect(nextPick(inA, "b", { firstLine: 7, lastLine: 7 }, true)).toEqual({
       side: "b",
       firstLine: 7,
       lastLine: 7,
     });
   });
 
-  it("drops it when that side's selection goes, and only then", () => {
-    expect(nextPick(inA, "a", null)).toBeNull();
-    // A click in B (a cursor, no selection) leaves A's selection picked.
-    expect(nextPick(inA, "b", null)).toEqual(inA);
-    expect(nextPick(null, "b", null)).toBeNull();
+  it("drops it when that side's selection goes", () => {
+    expect(nextPick(inA, "a", null, true)).toBeNull();
+    expect(nextPick(inA, "a", null, false)).toBeNull();
+    expect(nextPick(null, "b", null, true)).toBeNull();
+  });
+
+  it("drops it on a click or a key in the other side (CD-382)", () => {
+    // A click in B (a cursor, no selection): A's pick goes, and its button.
+    expect(nextPick(inA, "b", null, true)).toBeNull();
+  });
+
+  it("keeps it when the other side changes by itself", () => {
+    // B's selection cleared for this pick, or B's file read again.
+    expect(nextPick(inA, "b", null, false)).toEqual(inA);
+  });
+});
+
+describe("clearSelection", () => {
+  it("leaves a cursor where the selection ended, made either way", () => {
+    expect(clearSelection(selecting(1, 9))).toEqual({ selection: EditorSelection.cursor(9) });
+    expect(clearSelection(selecting(9, 1))).toEqual({ selection: EditorSelection.cursor(1) });
+  });
+
+  it("is nothing without a selection", () => {
+    expect(clearSelection(selecting(5))).toBeNull();
   });
 });
 

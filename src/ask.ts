@@ -5,7 +5,15 @@
  * The page sends only the side and the line numbers: the backend reads the
  * lines, the file's diff and the commit message itself (see `Backend.askWhy`).
  */
-import { type EditorState, RangeSetBuilder, StateEffect, StateField, type Text } from "@codemirror/state";
+import {
+  EditorSelection,
+  type EditorState,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+  type Text,
+  type TransactionSpec,
+} from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import type { AgentKind, AskAnswer, AskLines } from "./backend";
 
@@ -96,17 +104,31 @@ export function selectionEnd(state: EditorState, lines: LineRange): number | nul
 
 /**
  * The selection to offer "Ask why" for, after `side`'s editor reported its
- * selection (`lines`, or `null` for none). Each side keeps a selection of
- * its own: the one made last counts, and losing it doesn't bring back the
- * other side's.
+ * selection (`lines`, or `null` for none). The one made last counts. When
+ * the user moves the cursor in one side (`byUser`: a click or a key), the
+ * other side's pick goes too (CD-382), and that side's selection is cleared
+ * (`clearSelection`): one selection at a time, and the button with it. A
+ * change that isn't the user's (the file read again) keeps it.
  */
 export function nextPick(
   current: AskLines | null,
   side: AskLines["side"],
   lines: LineRange | null,
+  byUser: boolean,
 ): AskLines | null {
   if (lines) return { side, ...lines };
-  return current?.side === side ? null : current;
+  return current?.side === side || byUser ? null : current;
+}
+
+/**
+ * What clears the other side's selection when the user moves the cursor in
+ * one side (CD-382, see `nextPick`): its cursor stays where the selection
+ * ended, and nothing scrolls. `null` when it has no selection.
+ */
+export function clearSelection(state: EditorState): TransactionSpec | null {
+  const { head, empty } = state.selection.main;
+  if (empty && state.selection.ranges.length === 1) return null;
+  return { selection: EditorSelection.cursor(head) };
 }
 
 /** Whether `one` and `other` are the same lines of the same side. */

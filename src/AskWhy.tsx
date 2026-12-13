@@ -10,6 +10,7 @@ import {
   askedLines,
   buttonLines,
   cardTop,
+  clearSelection,
   closesOnOutsideClick,
   DEFAULT_QUESTION,
   findLines,
@@ -303,7 +304,17 @@ export function AskWhy({ merge, scroller, asker }: Props) {
       EditorView.updateListener.of((update) => {
         if (update.selectionSet || update.docChanged) {
           const lines = selectedLines(update.state);
-          setPick((current) => nextPick(current, side, lines));
+          // A click or a key in this side: the other side's selection goes (CD-382).
+          const byUser = update.transactions.some((tr) => tr.isUserEvent("select"));
+          setPick((current) => nextPick(current, side, lines, byUser));
+          if (byUser) {
+            const other = side === "a" ? merge.b : merge.a;
+            // After this update: the other editor may still be updating.
+            queueMicrotask(() => {
+              const clear = clearSelection(other.state);
+              if (clear) other.dispatch(clear);
+            });
+          }
         }
         if (update.geometryChanged && !frame) {
           frame = requestAnimationFrame(() => {
@@ -445,9 +456,8 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   // card, or the same dot clicked again: `focus` counts the clicks). WebKit
   // doesn't scroll the card into view when its field takes the focus.
   // Nothing else scrolls again: not layout changes, not the answer arriving,
-  // and not a click that only hides the button for a moment (a click in the
-  // other side keeps the same selection, see `nextPick`). The user may have
-  // scrolled away on purpose.
+  // and not the click in the other side that drops the selection and its
+  // button (CD-382, see `nextPick`). The user may have scrolled away on purpose.
   const scrolledButton = useRef<AskLines | null>(null);
   const scrolledCard = useRef<{ lines: AskLines; focus?: number } | null>(null);
   const cardFocus = card?.focus;
