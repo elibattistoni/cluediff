@@ -343,12 +343,25 @@ fn read_checked_in_thread<R: Read + Send + 'static>(
 /// of [`codex::sandbox_profile`].
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
-/// The sandbox rules for a run of Codex in `folder` (see [`codex_paths`]).
-fn codex_sandbox(agent: &Agent, folder: &Path) -> Result<String, String> {
+/// The sandbox rules for a run of Codex in `folder` (see [`codex_paths`]),
+/// and the folder's real path, which Codex is given for its databases and
+/// logs.
+fn codex_sandbox(agent: &Agent, folder: &Path) -> Result<(String, PathBuf), String> {
     let (codex_home, folder) = codex_paths(&agent.home, folder)?;
     let program = std::fs::canonicalize(&agent.program)
         .map_err(|e| format!("Codex can't be asked: {}: {e}", agent.program.display()))?;
-    codex::sandbox_profile(&codex_home, &folder, &program)
+    #[allow(unused_mut)]
+    let mut profile = codex::sandbox_profile(&codex_home, &folder, &program)?;
+    #[cfg(test)]
+    tests::RECORDS.with_borrow(|records| {
+        if let Some(records) = records {
+            profile.push_str(&format!(
+                "(allow file-read* file-write* (subpath \"{}\"))\n",
+                records.display()
+            ));
+        }
+    });
+    Ok((profile, folder))
 }
 
 /// The real paths of `~/.codex` and of the ask's `folder`: the sandbox's
@@ -452,11 +465,12 @@ pub(crate) fn run(
             cmd
         }
         AgentKind::Codex => {
+            let (profile, real_folder) = codex_sandbox(agent, folder.path())?;
             let mut cmd = Command::new(SANDBOX_EXEC);
             cmd.arg("-p")
-                .arg(codex_sandbox(agent, folder.path())?)
+                .arg(profile)
                 .arg(&agent.program)
-                .args(codex::args(system_prompt))
+                .args(codex::args(system_prompt, &real_folder))
                 // Its temporary files in the ask's folder: `/tmp` is closed to it.
                 .env("TMPDIR", folder.path());
             cmd
@@ -644,6 +658,13 @@ pub(crate) fn shortened(text: &str) -> String {
 mod tests {
     use super::*;
 
+    thread_local! {
+        /// A folder where a fake Codex may also write, to record how it was
+        /// started; the run's sandbox allows it (see `codex_sandbox`).
+        pub(super) static RECORDS: std::cell::RefCell<Option<PathBuf>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
     #[test]
     fn reads_the_answer_and_the_agents_own_errors() {
         let ok = br#"{"type":"result","subtype":"success","is_error":false,"result":"Because.","usage":{}}"#;
@@ -711,6 +732,7 @@ mod tests {
     #[cfg(unix)]
     mod with_a_fake_agent {
         use super::super::*;
+        use super::RECORDS;
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
 
@@ -736,12 +758,13 @@ mod tests {
             let home = dir.path().join("home");
             // Codex's sandbox lets it write only in a few places: the fake
             // records in one of them.
-            let seen = match kind {
-                AgentKind::Claude => dir.path().join("seen"),
-                AgentKind::Codex => home.join(".codex/cache/seen"),
-            };
+            let seen = dir.path().join("seen");
             fs::create_dir_all(&seen).unwrap();
             fs::create_dir_all(&home).unwrap();
+            // Codex's sandbox lets it write only in a few places: here the
+            // fake may write its records too (see `codex_sandbox`).
+            let records = fs::canonicalize(&seen).unwrap();
+            RECORDS.set(Some(records));
             let program = dir.path().join(kind.program());
             let script = format!(
                 "#!/bin/sh\n\
@@ -926,7 +949,12 @@ printf '%s' '{"type":"turn.completed","usage":{}}'"#;
                 .run(prompt, Duration::from_secs(30), &AtomicBool::new(false))
                 .unwrap();
             assert_eq!(answer, "Because.");
-            let expected: Vec<String> = codex::args("the system prompt")
+            // The ask's folder is gone: its real path is its real parent's.
+            let cwd = PathBuf::from(fake.seen("cwd").trim());
+            let real_cwd = fs::canonicalize(cwd.parent().unwrap())
+                .unwrap()
+                .join(cwd.file_name().unwrap());
+            let expected: Vec<String> = codex::args("the system prompt", &real_cwd)
                 .into_iter()
                 .map(|arg| arg.into_string().unwrap())
                 .collect();
@@ -983,25 +1011,32 @@ printf '%s' '{"type":"item.completed","item":{"type":"agent_message","text":"Bec
         }
 
         /// Codex runs under the system's sandbox: what it starts can't read
-        /// the home folder, a file elsewhere (here in the temporary folder)
-        /// or Codex's own history, but can read its sign-in and use the
-        /// ask's folder.
+        /// the home folder, a file elsewhere (here in the temporary folder),
+        /// Codex's own history, databases or `.env`, but can read its
+        /// sign-in, refresh it as Codex does (a `.auth-` file, then renamed)
+        /// and use the ask's folder.
         #[cfg(target_os = "macos")]
         #[test]
         fn codex_cant_read_the_users_files() {
             let fake = fake_codex(
-                r#"for f in "$HOME/secret.txt" "$HOME/../outside.txt" "$HOME/.codex/history.jsonl"; do
+                r#"for f in "$HOME/secret.txt" "$HOME/../outside.txt" "$HOME/.codex/history.jsonl" "$HOME/.codex/sqlite/codex.db" "$HOME/.codex/.env"; do
   head -c1 "$f" >/dev/null 2>&1 && echo "read $f" >> "$seen/read"
 done
 cat "$HOME/.codex/auth.json" > "$seen/codex-home"
+new=$(mktemp "$HOME/.codex/.auth-XXXXXX") && echo refreshed > "$new" && mv "$new" "$HOME/.codex/auth.json"
+touch "$HOME/.codex/not-on-the-list" 2>/dev/null && echo yes > "$seen/wrote-elsewhere"
 touch here-is-fine && echo ok > "$seen/folder"
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"Because."}}'
 echo '{"type":"turn.completed"}'"#,
             );
             let home = &fake.agent.home;
+            fs::create_dir_all(home.join(".codex")).unwrap();
             fs::write(home.join("secret.txt"), "private").unwrap();
             fs::write(fake.dir.path().join("outside.txt"), "private").unwrap();
             fs::write(home.join(".codex/history.jsonl"), "private").unwrap();
+            fs::create_dir_all(home.join(".codex/sqlite")).unwrap();
+            fs::write(home.join(".codex/sqlite/codex.db"), "private").unwrap();
+            fs::write(home.join(".codex/.env"), "SECRET=1").unwrap();
             fs::write(home.join(".codex/auth.json"), "signed in").unwrap();
             let answer = fake
                 .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
@@ -1009,6 +1044,11 @@ echo '{"type":"turn.completed"}'"#,
             assert_eq!(answer, "Because.");
             assert!(!fake.seen.join("read").exists(), "{}", fake.seen("read"));
             assert_eq!(fake.seen("codex-home"), "signed in");
+            assert_eq!(
+                fs::read_to_string(home.join(".codex/auth.json")).unwrap(),
+                "refreshed\n"
+            );
+            assert!(!fake.seen.join("wrote-elsewhere").exists());
             assert_eq!(fake.seen("folder"), "ok\n");
         }
 

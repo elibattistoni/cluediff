@@ -18,13 +18,14 @@
 //!    can add a tool it doesn't name.
 //! 2. **The system hides the user's files** (macOS only, see
 //!    [`sandbox_profile`]): Codex runs under `sandbox-exec`, which refuses
-//!    every read and write of a file but in the system's folders, the ask's
-//!    empty folder, the program file and the few files a run needs in
-//!    `~/.codex` (not its past sessions, history or settings). Whatever
-//!    Codex or anything it starts runs, it can't open a repository, `~/.ssh`
-//!    or a file in `/tmp`. Tried with `head` under the same rules: refused,
-//!    also from a child shell; Codex signed in and answered. Still readable:
-//!    Codex's sign-in (`auth.json`) and system files; the network is open.
+//!    every read and write of a file but in a few system folders, the ask's
+//!    empty folder (where its databases and logs go too), the program file
+//!    and its sign-in in `~/.codex`. Whatever Codex or anything it starts
+//!    runs, it can't open a repository, `~/.ssh`, a file in `/tmp`, Codex's
+//!    own history or databases, or `~/.codex/.env`. Tried under the same
+//!    rules: refused, also from a child shell; Codex signed in and answered.
+//!    Still readable: Codex's sign-in, its installation id and system files;
+//!    the network is open.
 //! 3. **ClueDiff allows only messages.** [`check_event`] reads each event
 //!    as it arrives and refuses all but the run's own start, end and
 //!    errors and the agent's messages and reasoning: the run is then
@@ -104,9 +105,11 @@ pub(crate) const UNKNOWN_FEATURE: &str = "This version of Codex doesn't know an 
      ask again.";
 
 /// The whole command line after the program: [`OPTIONS`], the features
-/// turned off, [`SETTINGS`], `system_prompt` as Codex's developer
-/// instructions, and `-` (the prompt comes on standard input).
-pub(crate) fn args(system_prompt: &str) -> Vec<OsString> {
+/// turned off, [`SETTINGS`], `folder` (the ask's, a real path) for Codex's
+/// databases and logs, so it opens none of the user's in `~/.codex` (the
+/// sandbox refuses them, see [`sandbox_profile`]), `system_prompt` as Codex's
+/// developer instructions, and `-` (the prompt comes on standard input).
+pub(crate) fn args(system_prompt: &str, folder: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = OPTIONS.iter().map(OsString::from).collect();
     for feature in DISABLED_FEATURES {
         args.push("--disable".into());
@@ -115,6 +118,11 @@ pub(crate) fn args(system_prompt: &str) -> Vec<OsString> {
     for setting in SETTINGS {
         args.push("-c".into());
         args.push(setting.into());
+    }
+    let folder = toml_string(&folder.to_string_lossy());
+    for setting in ["sqlite_home", "log_dir"] {
+        args.push("-c".into());
+        args.push(format!("{setting}={folder}").into());
     }
     args.push("-c".into());
     args.push(format!("developer_instructions={}", toml_string(system_prompt)).into());
@@ -130,56 +138,55 @@ fn toml_string(text: &str) -> String {
 }
 
 /// The system folders Codex reads from: its libraries, certificates, time
-/// zones and the like. Nothing of the user's is in them.
-const SYSTEM_READS: [&str; 8] = [
+/// zones and the like (0.177.4, tried on 13 Dec 2026). Not `/usr/local`,
+/// `/Library` or the rest of `/private/var/db`, which can hold the data of
+/// programs the user installed (review of PR #88). `/System` doesn't open
+/// the user's files through `/System/Volumes/Data`: the sandbox matches the
+/// path it resolves (tried with a file in the home folder and one in `/tmp`).
+const SYSTEM_READS: [&str; 11] = [
     "/System",
-    "/usr",
+    "/usr/lib",
+    "/usr/libexec",
+    "/usr/share",
+    "/usr/bin",
+    "/usr/sbin",
     "/bin",
     "/sbin",
-    "/Library",
     "/private/etc",
-    "/private/var/db",
     "/dev",
+    "/private/var/db/timezone",
 ];
 
-/// What a run needs in `~/.codex` (0.177.4, tried one by one on 13 Dec
-/// 2026): files it only reads, then those it also writes. Its past sessions,
-/// history, memories, settings and worktrees aren't among them.
-const CODEX_READS: [&str; 2] = [".env", "AGENTS.md"];
-const CODEX_FILES: [&str; 7] = [
+/// All a run needs in `~/.codex` (0.177.4, tried one file at a time on 13
+/// Dec 2026), with its databases and logs in the ask's folder (see
+/// [`args`]): its sign-in, the sign-in's locks and its installation's random
+/// id. A refreshed sign-in is first written to `.auth-<random>` next to
+/// `auth.json`, then renamed: see [`sandbox_profile`].
+const CODEX_FILES: [&str; 4] = [
     "auth.json",
     "auth.json.lock",
     "auth.lock",
     "installation_id",
-    "version.json",
-    ".sandbox_migration",
-    "models_cache.json",
 ];
-const CODEX_FOLDERS: [&str; 4] = ["cache", ".tmp", "tmp", "sqlite"];
 
 /// The `sandbox-exec` rules for a run (macOS). Every read and write of a file
 /// is refused, then allowed back only for: [`SYSTEM_READS`] and `program`
-/// (read), `folder`, the ask's empty folder and Codex's temporary folder
-/// (read and write), and in `codex_home` (`~/.codex`) only what a run needs
-/// ([`CODEX_READS`], [`CODEX_FILES`], [`CODEX_FOLDERS`]). A file's details
-/// (that it exists, its size) can be read anywhere, a folder's list can't.
-/// The network stays open: Codex needs it to answer. Real paths: the rules
-/// match the path the system resolves. A path with a control character, or
-/// that isn't UTF-8, is refused rather than escaped.
+/// (read), `folder`, the ask's empty folder, which holds Codex's temporary
+/// files, databases and logs (read and write), and in `codex_home`
+/// (`~/.codex`) only [`CODEX_FILES`] and the `.auth-<random>` files a sign-in
+/// refresh writes (read and write). A file's details (that it exists, its
+/// size) can be read anywhere. The network stays open: Codex needs it to
+/// answer. Real paths: the rules match the path the system resolves. A path
+/// with a control character or a `"`, or that isn't UTF-8, is refused rather
+/// than escaped.
 pub(crate) fn sandbox_profile(
     codex_home: &Path,
     folder: &Path,
     program: &Path,
 ) -> Result<String, String> {
-    let path = |p: &Path| {
-        p.to_str().and_then(sbpl_string).ok_or_else(|| {
-            format!(
-                "ClueDiff can't keep Codex away from your files with this folder name: {}",
-                p.display()
-            )
-        })
+    let rule = |filter: &str, p: &Path| -> Result<String, String> {
+        Ok(format!("({filter} {})", quoted(p)?))
     };
-    let rule = |filter: &str, p: &Path| Ok::<_, String>(format!("({filter} {})", path(p)?));
     let all = |rules: Vec<Result<String, String>>| {
         rules
             .into_iter()
@@ -190,22 +197,15 @@ pub(crate) fn sandbox_profile(
         .iter()
         .map(|dir| rule("subpath", Path::new(dir)))
         .collect())?;
-    let codex_reads = all(CODEX_READS
+    let codex_files = all(CODEX_FILES
         .iter()
         .map(|name| rule("literal", &codex_home.join(name)))
         .collect())?;
-    let codex_writes = all(std::iter::once(rule("literal", codex_home))
-        .chain(
-            CODEX_FILES
-                .iter()
-                .map(|name| rule("literal", &codex_home.join(name))),
-        )
-        .chain(
-            CODEX_FOLDERS
-                .iter()
-                .map(|name| rule("subpath", &codex_home.join(name))),
-        )
-        .collect())?;
+    // Only files directly in `~/.codex` whose name starts with `.auth-`.
+    let refresh = format!(
+        "(regex #\"^{}/\\.auth-[^/]+$\")",
+        regex_escape(&plain(codex_home)?)
+    );
     Ok(format!(
         "(version 1)\n\
          (allow default)\n\
@@ -215,23 +215,42 @@ pub(crate) fn sandbox_profile(
          (allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") \
          (literal \"/dev/dtracehelper\"))\n\
          (allow file-read* file-write* {})\n\
-         (allow file-read* {codex_reads})\n\
-         (allow file-read* file-write* {codex_writes})\n",
+         (allow file-read* file-write* {codex_files} {refresh})\n",
         rule("literal", program)?,
         rule("subpath", folder)?,
     ))
 }
 
-/// `text` as a string of the sandbox's rules language: in double quotes,
-/// with `"` and `\\` escaped; `None` with a control character.
-fn sbpl_string(text: &str) -> Option<String> {
-    if text.chars().any(char::is_control) {
-        return None;
+/// `path` as text for the sandbox's rules: refused when it isn't UTF-8, or
+/// has a `"` (it would end a regular expression) or a control character.
+fn plain(path: &Path) -> Result<String, String> {
+    path.to_str()
+        .filter(|t| !t.contains('"') && !t.chars().any(char::is_control))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            format!(
+                "ClueDiff can't keep Codex away from your files with this folder name: {}",
+                path.display()
+            )
+        })
+}
+
+/// `path` as a string of the sandbox's rules language (see [`plain`]).
+fn quoted(path: &Path) -> Result<String, String> {
+    plain(path).map(|text| format!("\"{}\"", text.replace('\\', "\\\\")))
+}
+
+/// `text` with every character a regular expression gives a meaning to
+/// escaped, so it matches only itself.
+fn regex_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if ".^$*+?()[]{}|\\".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
     }
-    Some(format!(
-        "\"{}\"",
-        text.replace('\\', "\\\\").replace('"', "\\\"")
-    ))
+    out
 }
 
 /// One event of `codex exec --json`, only what ClueDiff reads.
@@ -421,7 +440,10 @@ mod tests {
 
     #[test]
     fn the_command_line_is_fixed_and_ends_with_the_prompt_on_standard_input() {
-        let args = args("Say \"why\".\nNo tools.");
+        let args = args(
+            "Say \"why\".\nNo tools.",
+            Path::new("/private/var/folders/x/ask-1"),
+        );
         let args: Vec<&str> = args.iter().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(&args[..OPTIONS.len()], OPTIONS);
         for feature in DISABLED_FEATURES {
@@ -435,6 +457,14 @@ mod tests {
                 .any(|p| p == ["-c", "web_search=\"disabled\""])
         );
         assert!(args.contains(&r#"developer_instructions="Say \"why\".\nNo tools.""#));
+        // Its databases and logs in the ask's folder, not in ~/.codex.
+        for setting in ["sqlite_home", "log_dir"] {
+            let expected = format!("{setting}=\"/private/var/folders/x/ask-1\"");
+            assert!(
+                args.windows(2).any(|p| p == ["-c", expected.as_str()]),
+                "{setting}"
+            );
+        }
         assert_eq!(args.last(), Some(&"-"));
         // Read-only, kept apart from the user's and any folder's settings.
         for option in [
@@ -461,7 +491,7 @@ mod tests {
     #[test]
     fn the_sandbox_allows_only_the_system_the_ask_and_what_codex_needs() {
         let profile = sandbox_profile(
-            Path::new("/Users/someone/.codex"),
+            Path::new("/Users/some.one/.codex"),
             Path::new("/private/var/folders/x/ask-1"),
             Path::new("/opt/homebrew/Caskroom/codex/0.177.4/bin/codex"),
         )
@@ -479,35 +509,54 @@ mod tests {
             ]
         );
         assert!(lines[4].starts_with("(allow file-read* (literal \"/\") (subpath \"/System\")"));
-        assert!(
-            lines[4].ends_with("(literal \"/opt/homebrew/Caskroom/codex/0.177.4/bin/codex\"))")
-        );
+        assert!(lines[4].ends_with(
+            "(subpath \"/private/var/db/timezone\") \
+             (literal \"/opt/homebrew/Caskroom/codex/0.177.4/bin/codex\"))"
+        ));
         assert_eq!(
             lines[6],
             "(allow file-read* file-write* (subpath \"/private/var/folders/x/ask-1\"))"
         );
         assert_eq!(
             lines[7],
-            "(allow file-read* (literal \"/Users/someone/.codex/.env\") \
-             (literal \"/Users/someone/.codex/AGENTS.md\"))"
+            "(allow file-read* file-write* (literal \"/Users/some.one/.codex/auth.json\") \
+             (literal \"/Users/some.one/.codex/auth.json.lock\") \
+             (literal \"/Users/some.one/.codex/auth.lock\") \
+             (literal \"/Users/some.one/.codex/installation_id\") \
+             (regex #\"^/Users/some\\.one/\\.codex/\\.auth-[^/]+$\"))"
         );
-        assert!(lines[8].contains("(literal \"/Users/someone/.codex/auth.json\")"));
-        assert!(lines[8].contains("(subpath \"/Users/someone/.codex/cache\")"));
-        // Never the home folder, nor all of ~/.codex.
-        assert!(!profile.contains("(subpath \"/Users/someone\")"));
-        assert!(!profile.contains("(subpath \"/Users/someone/.codex\")"));
-        assert_eq!(lines.len(), 9);
+        assert_eq!(lines.len(), 8);
+        // Never the folders that hold installed programs' data, the home
+        // folder, or all of ~/.codex.
+        for never in [
+            "\"/usr\"",
+            "\"/usr/local\"",
+            "\"/Library\"",
+            "\"/private/var/db\"",
+            "(subpath \"/Users/some.one\")",
+            "(subpath \"/Users/some.one/.codex\")",
+        ] {
+            assert!(!profile.contains(never), "{never}");
+        }
 
-        // Quotes and backslashes are escaped; a control character is refused.
-        assert_eq!(sbpl_string(r#"/a "b" \c"#).unwrap(), r#""/a \"b\" \\c""#);
-        assert!(
-            sandbox_profile(
-                Path::new("/Users/someone/.codex"),
-                Path::new("/tmp/a\nb"),
-                Path::new("/bin/sh"),
-            )
-            .is_err()
-        );
+        // Quotes and backslashes are escaped; a control character or, for
+        // the regular expression, a quote is refused.
+        assert_eq!(quoted(Path::new(r"/a b\c")).unwrap(), r#""/a b\\c""#);
+        assert_eq!(regex_escape("/a.b+(c)"), r"/a\.b\+\(c\)");
+        for (codex_home, folder) in [
+            ("/Users/x/.codex", "/tmp/a\nb"),
+            ("/Users/x\"y/.codex", "/tmp/a"),
+        ] {
+            assert!(
+                sandbox_profile(
+                    Path::new(codex_home),
+                    Path::new(folder),
+                    Path::new("/bin/sh")
+                )
+                .is_err(),
+                "{codex_home} {folder}"
+            );
+        }
     }
 
     #[test]
