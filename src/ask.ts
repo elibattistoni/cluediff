@@ -59,6 +59,40 @@ export function nextPick(
   return current?.side === side ? null : current;
 }
 
+/** Whether `one` and `other` are the same lines of the same side. */
+export function sameLines(one: AskLines | null | undefined, other: AskLines | null | undefined) {
+  if (!one || !other) return false;
+  return (
+    one.side === other.side && one.firstLine === other.firstLine && one.lastLine === other.lastLine
+  );
+}
+
+/**
+ * The lines the "Ask why" button is for, or `null` for no button (CD-381):
+ * the latest selection (`pick`), once the pointer is released (`selecting`
+ * is false). It shows also while a card is open, so a new selection can be
+ * asked about; not for the open card's own lines (`cardLines`).
+ */
+export function buttonLines(
+  pick: AskLines | null,
+  selecting: boolean,
+  cardLines: AskLines | null | undefined,
+): AskLines | null {
+  if (selecting || !pick || sameLines(pick, cardLines)) return null;
+  return pick;
+}
+
+/**
+ * Whether a click outside the card closes it (CD-381): only when nothing
+ * would be lost, so the question is the suggested one and nothing was
+ * asked yet. A typed question, an ask still running, an answer or an error
+ * keep the card open until Esc or Close: the user may be clicking around
+ * the code while reading it.
+ */
+export function closesOnOutsideClick(card: { question: string; phase: AskPhase }): boolean {
+  return card.phase.kind === "compose" && card.question === DEFAULT_QUESTION;
+}
+
 export function lineCount(lines: LineRange): number {
   return lines.lastLine - lines.firstLine + 1;
 }

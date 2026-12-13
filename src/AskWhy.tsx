@@ -7,7 +7,9 @@ import {
   type AskExample,
   type AskPhase,
   askedLines,
+  buttonLines,
   cardTop,
+  closesOnOutsideClick,
   DEFAULT_QUESTION,
   findLines,
   linesLabel,
@@ -139,6 +141,61 @@ function placeUnder(merge: MergeView, scroller: HTMLElement, lines: AskLines): P
   };
 }
 
+/** What `usePlaced` measured: where the card or the button goes, and its height. */
+interface Placed {
+  place: Place;
+  height: number;
+  /** The element placed there, once it is drawn. */
+  element: HTMLElement | null;
+}
+
+/**
+ * Where the card or the button (`className`) goes for `lines`, measured
+ * before the paint and again when the layout changes or the lines do (with
+ * the scroll position then); and its height, measured again when it changes
+ * (the answer arrives): near the end of the file, it goes above the lines
+ * (see `cardTop`). `null` without lines, or until measured for these lines.
+ */
+function usePlaced(
+  merge: MergeView,
+  scroller: HTMLElement,
+  host: HTMLElement | null,
+  layout: number,
+  lines: AskLines | null | undefined,
+  className: "ask-card" | "ask-button",
+): Placed | null {
+  const key = lines ? `${lines.side}:${lines.firstLine}:${lines.lastLine}` : null;
+  const [place, setPlace] = useState<(Place & { for: string }) | null>(null);
+  useLayoutEffect(() => {
+    setPlace(lines && host && key ? { ...placeUnder(merge, scroller, lines), for: key } : null);
+  }, [merge, scroller, host, layout, key]);
+
+  const [height, setHeight] = useState(0);
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  // Measured again for each new element: a card for other lines is drawn anew.
+  const isPlaced = place !== null && place.for === key;
+  useLayoutEffect(() => {
+    const drawn = host?.querySelector<HTMLElement>(`:scope > .${className}`) ?? null;
+    setElement(drawn);
+    if (!drawn) {
+      setHeight(0);
+      return;
+    }
+    const measure = () => setHeight(drawn.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(drawn);
+    return () => observer.disconnect();
+  }, [host, isPlaced, className]);
+
+  return place && place.for === key ? { place, height, element } : null;
+}
+
+/** Where `placed` goes: its top and left in the scrolling area. */
+function styleOf({ place, height }: Placed): CSSProperties {
+  return { top: cardTop(place.top, place.over, height, place.end, place.visibleTop), left: place.left };
+}
+
 interface Props {
   /** The diff's two editors. */
   merge: MergeView;
@@ -167,7 +224,10 @@ interface Card {
 /**
  * "Ask why" on a diff (T330): an "Ask why" button under the selected lines
  * of either side, then the card with the question and the answer. One card
- * at a time; Esc closes it. The asked lines stay marked while it is open.
+ * at a time; Esc and Close close it, and so does a click outside it when
+ * nothing would be lost (CD-381). A new selection gets its own button while
+ * a card is open; clicking it replaces the card. The asked lines stay marked
+ * while it is open.
  *
  * Mount it with a `key` that changes with the merge view and the file: a new
  * view or file starts without a selection or a card, and an ask still
@@ -183,8 +243,6 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   const [host, setHost] = useState<HTMLElement | null>(null);
   /** Counts the times the editors' layout changed (Wrap lines, the divider, the window). */
   const [layout, setLayout] = useState(0);
-  /** Where the button or the card goes, and what it was measured for (see `placedFor`). */
-  const [place, setPlace] = useState<(Place & { for: string }) | null>(null);
   /** The examples found in the file shown, and where their dots go. */
   const [found, setFound] = useState<Found[]>([]);
   const [dotPlaces, setDotPlaces] = useState<({ top: number; left: number } | null)[]>([]);
@@ -306,35 +364,11 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     merge.b.dispatch({ effects: setAskedLines.of(asked?.side === "b" ? asked : null) });
   }, [merge, asked]);
 
-  // Where the button or the card goes: measured before the paint, and again
-  // when the layout changes or the card opens (with the scroll position then).
-  const shown = asked ?? (selecting ? null : pick);
-  const isCard = card !== null;
-  /** The button or the card, and the lines it is about. */
-  const placedFor = shown ? `${shown.side}:${shown.firstLine}:${shown.lastLine}:${isCard}` : null;
-  useLayoutEffect(() => {
-    setPlace(
-      shown && host && placedFor ? { ...placeUnder(merge, scroller, shown), for: placedFor } : null,
-    );
-  }, [merge, scroller, host, layout, placedFor]);
-
-  // The height of the button or the card, measured before the paint and
-  // again when it changes (the answer arrives): near the end of the file, it
-  // goes above the lines (see `cardTop`).
-  const [height, setHeight] = useState(0);
-  const isPlaced = place !== null;
-  useLayoutEffect(() => {
-    const element = host?.querySelector<HTMLElement>(":scope > .ask-card, :scope > .ask-button");
-    if (!element) {
-      setHeight(0);
-      return;
-    }
-    const measure = () => setHeight(element.offsetHeight);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [host, isCard, isPlaced]);
+  // Where the card and the button go. The button follows a new selection
+  // also while a card is open (CD-381): clicking it replaces the card.
+  const forButton = buttonLines(pick, selecting, asked);
+  const cardPlaced = usePlaced(merge, scroller, host, layout, asked, "ask-card");
+  const buttonPlaced = usePlaced(merge, scroller, host, layout, forButton, "ask-button");
 
   // Scrolls the button or the card into view when it would end below the
   // visible part of the diff (CD-369): once for each new selection's button,
@@ -347,33 +381,52 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   // scrolled away on purpose.
   const scrolledButton = useRef<AskLines | null>(null);
   const scrolledCard = useRef<{ lines: AskLines; focus?: number } | null>(null);
-  const cardLines = card?.lines;
   const cardFocus = card?.focus;
   useLayoutEffect(() => {
-    if (!cardLines) scrolledCard.current = null;
-    // Wait for the place measured for what is shown now.
-    if (!shown || !place || place.for !== placedFor) return;
-    const done = cardLines
-      ? scrolledCard.current?.lines === cardLines && scrolledCard.current.focus === cardFocus
-      : scrolledButton.current === shown;
-    if (done) return;
-    const element = host?.querySelector<HTMLElement>(":scope > .ask-card, :scope > .ask-button");
-    // Wait for the height measured for this element: it decides where it goes.
-    if (!element || element.offsetHeight !== height) return;
-    if (cardLines) scrolledCard.current = { lines: cardLines, focus: cardFocus };
-    else scrolledButton.current = shown;
-    const top = cardTop(place.top, place.over, height, place.end, place.visibleTop);
-    // The button appears by itself: only when it is about one line below the
-    // view at most, right under lines at its bottom edge. The card opens on
-    // a click (its button may be above the lines, in view): always.
-    const reach = cardLines
-      ? Number.POSITIVE_INFINITY
-      : (shown.side === "a" ? merge.a : merge.b).defaultLineHeight + GAP;
-    // At the very end of the diff, the scroll can stop up to `GAP` short: the
-    // button itself ends the scrolling area there, and is still all in view.
-    const by = scrollToShow(top, height + GAP, scroller.scrollTop, scroller.clientHeight, reach);
-    if (by > 0) scroller.scrollTop += by;
-  }, [merge, host, scroller, shown, cardLines, cardFocus, place, placedFor, height]);
+    if (!asked) scrolledCard.current = null;
+    /** Scrolls to show `placed`; false while it waits to be measured. */
+    const show = (placed: Placed | null, reach: number) => {
+      // Wait for the height measured for the element drawn there: it decides where it goes.
+      if (!placed?.element?.isConnected || placed.element.offsetHeight !== placed.height) {
+        return false;
+      }
+      const { place, height } = placed;
+      const top = cardTop(place.top, place.over, height, place.end, place.visibleTop);
+      // At the very end of the diff, the scroll can stop up to `GAP` short: the
+      // button itself ends the scrolling area there, and is still all in view.
+      const by = scrollToShow(top, height + GAP, scroller.scrollTop, scroller.clientHeight, reach);
+      if (by > 0) scroller.scrollTop += by;
+      return true;
+    };
+    // The card opens on a click (its button may be above the lines, in
+    // view): always. The button appears by itself: only when it is about one
+    // line below the view at most, right under lines at its bottom edge.
+    const cardDone = scrolledCard.current?.lines === asked && scrolledCard.current?.focus === cardFocus;
+    if (asked && !cardDone && show(cardPlaced, Number.POSITIVE_INFINITY)) {
+      scrolledCard.current = { lines: asked, focus: cardFocus };
+    }
+    if (forButton && scrolledButton.current !== forButton) {
+      const reach = (forButton.side === "a" ? merge.a : merge.b).defaultLineHeight + GAP;
+      if (show(buttonPlaced, reach)) scrolledButton.current = forButton;
+    }
+  }, [merge, scroller, asked, cardFocus, forButton, cardPlaced, buttonPlaced]);
+
+  // A click outside the card closes it, only when nothing would be lost
+  // (CD-381, see `closesOnOutsideClick`). Anywhere in the window: in the
+  // diff, its other side, or elsewhere in the app. The focus stays where
+  // the click puts it.
+  const idle = card !== null && closesOnOutsideClick(card);
+  useEffect(() => {
+    if (!idle || !host) return;
+    const down = (event: PointerEvent) => {
+      const open = host.querySelector(":scope > .ask-card");
+      if (event.target instanceof Node && open?.contains(event.target)) return;
+      setCard((now) => (now && closesOnOutsideClick(now) ? null : now));
+    };
+    // Before anything else handles it: a click that stops there still counts.
+    window.addEventListener("pointerdown", down, true);
+    return () => window.removeEventListener("pointerdown", down, true);
+  }, [idle, host]);
 
   const stop = useCallback(() => {
     if (running.current !== null) askerNow.current.stop(running.current);
@@ -438,21 +491,18 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     );
   });
   // One shape with or without the card, so the dots stay the same elements:
-  // Close puts the focus back on one.
-  const style: CSSProperties | null = place && {
-    top: cardTop(place.top, place.over, height, place.end, place.visibleTop),
-    left: place.left,
-  };
+  // Close puts the focus back on one. The button comes after the card, so a
+  // new selection's button stays on top where the two meet.
   return createPortal(
     <>
       {exampleDots}
-      {!style || !place || !shown ? null : card ? (
+      {card && cardPlaced ? (
         <AskCard
           lines={card.lines}
           question={card.question}
           phase={card.phase}
           commitMessage={asker.commitMessage}
-          style={{ ...style, width: place.width }}
+          style={{ ...styleOf(cardPlaced), width: cardPlaced.place.width }}
           onQuestion={(question) => setCard({ ...card, question })}
           onAsk={ask}
           onStop={() => {
@@ -474,18 +524,21 @@ export function AskWhy({ merge, scroller, asker }: Props) {
               : undefined
           }
         />
-      ) : (
+      ) : null}
+      {forButton && buttonPlaced ? (
         <Button
           className="ask-button"
-          style={style}
-          title={`Ask why about ${linesLabel(shown)}`}
-          onClick={() =>
-            setCard({ lines: shown, question: DEFAULT_QUESTION, phase: { kind: "compose" } })
-          }
+          style={styleOf(buttonPlaced)}
+          title={`Ask why about ${linesLabel(forButton)}`}
+          onClick={() => {
+            // A new card in place of the open one: its ask, if still running, stops.
+            stop();
+            setCard({ lines: forButton, question: DEFAULT_QUESTION, phase: { kind: "compose" } });
+          }}
         >
           Ask why
         </Button>
-      )}
+      ) : null}
     </>,
     host,
   );
