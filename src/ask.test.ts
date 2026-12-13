@@ -1,6 +1,7 @@
 import { EditorSelection, EditorState, Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import {
+  afterChoices,
   agentName,
   agentWithModel,
   askedLines,
@@ -13,6 +14,7 @@ import {
   MAX_QUESTION_CHARS,
   nextPick,
   nextTicket,
+  saveChoice,
   scrollToShow,
   selectedLines,
   sentNote,
@@ -136,6 +138,45 @@ describe("scrolling to show the button or the card", () => {
   it("scrolls to a card opened far below the view, with no limit", () => {
     // Its button was above the lines, in view; the card goes under them.
     expect(scrollToShow(1500, 168, 600, 400, Number.POSITIVE_INFINITY)).toBe(668);
+  });
+});
+
+describe("saving the choice of agent", () => {
+  it("saves choices in the order they were made, and reads after them", async () => {
+    const done: string[] = [];
+    // The first save is the slower one: the second still waits for it.
+    let finishFirst = () => {};
+    const first = saveChoice(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirst = () => {
+            done.push("claude");
+            resolve();
+          };
+        }),
+    );
+    const second = saveChoice(async () => {
+      done.push("codex");
+    });
+    const read = afterChoices(async () => [...done]);
+    await Promise.resolve();
+    expect(done).toEqual([]);
+    finishFirst();
+    await Promise.all([first, second]);
+    expect(done).toEqual(["claude", "codex"]);
+    expect(await read).toEqual(["claude", "codex"]);
+  });
+
+  it("goes on after a save that fails", async () => {
+    const failed = saveChoice(async () => {
+      throw new Error("disk full");
+    });
+    await expect(failed).rejects.toThrow("disk full");
+    let saved = false;
+    await saveChoice(async () => {
+      saved = true;
+    });
+    expect(saved).toBe(true);
   });
 });
 

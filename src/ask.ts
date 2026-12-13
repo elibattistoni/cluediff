@@ -27,6 +27,25 @@ export function agentWithModel(agent: AgentKind): string {
   return agent === "claude" ? `${agentName(agent)} (Sonnet)` : agentName(agent);
 }
 
+/** The choice saves in flight: each waits for the one before (see `saveChoice`). */
+let choices: Promise<unknown> = Promise.resolve();
+
+/**
+ * Saves a choice of agent after those still being saved, so quick switches
+ * are kept in the order they were made (review of PR #88). A save that fails
+ * doesn't stop the next one.
+ */
+export function saveChoice(save: () => Promise<void>): Promise<void> {
+  const saved = choices.then(save);
+  choices = saved.catch(() => {});
+  return saved;
+}
+
+/** Reads the agents once every choice made so far is saved, so a card opened at once sees it. */
+export function afterChoices<T>(read: () => Promise<T>): Promise<T> {
+  return choices.then(read);
+}
+
 /** Ask why is a preview in R1.0 (T292): said in the card's header and under the question. */
 export const PREVIEW_NOTE = "A preview: how it works may change in later versions.";
 

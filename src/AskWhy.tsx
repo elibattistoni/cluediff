@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import {
   type AskExample,
   type AskPhase,
+  afterChoices,
   askedLines,
   cardTop,
   DEFAULT_QUESTION,
@@ -13,6 +14,7 @@ import {
   linesLabel,
   nextPick,
   nextTicket,
+  saveChoice,
   scrollToShow,
   selectedLines,
   setAskedLines,
@@ -311,7 +313,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   useEffect(() => {
     if (!isOpen) return;
     let current = true;
-    askerNow.current.agents().then(
+    afterChoices(() => askerNow.current.agents()).then(
       (found) => current && setAgents(found),
       (error: unknown) =>
         current && setAgents({ available: [], chosen: null, refused: [errorMessage(error)] }),
@@ -325,7 +327,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   const chooseAgent = (agent: AgentKind) => {
     setAgents((now) => (now ? { ...now, chosen: agent } : now));
     // Not kept if saving fails: this card still asks the one picked.
-    askerNow.current.chooseAgent(agent).catch(() => {});
+    saveChoice(() => askerNow.current.chooseAgent(agent)).catch(() => {});
   };
 
   // The mark on the asked lines, while the card is open.
