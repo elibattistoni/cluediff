@@ -9,9 +9,9 @@ Nothing leaves the computer, with one exception the user starts: **Ask why** sen
 selected lines of a diff, with that file's diff, the file (or, if it's large, the part
 around them) and, when B is a commit, its commit message, to the user's own Claude Code
 (and so to Anthropic) or Codex (and so to OpenAI), whichever the user chose in the card.
-ClueDiff asks Claude Code for Sonnet with no tools, and Codex with its tools turned off and
-any tool call stopping it. Ask why is a preview in 1.0 (see "Ask why" under
-"Architecture").
+ClueDiff asks Claude Code for Sonnet with no tools, and Codex with its tools turned off,
+inside the macOS sandbox that hides the user's files from it, and stopped at any tool call.
+Ask why is a preview in 1.0 (see "Ask why" under "Architecture").
 
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
 build (see "Build the macOS app"). Linux is next; Windows is paused (see "Platforms").
@@ -569,7 +569,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/git/tests.rs    Tests on a sample repo with two worktrees
   src/ask.rs          "Ask why": the prompt, its data blocks, one ask at a time
   src/ask/agent.rs    Finds and starts Claude Code or Codex, outside the repository (the only place that starts them)
-  src/ask/codex.rs    Codex's fixed options (tools off), the check of its events, its answer
+  src/ask/codex.rs    Codex's fixed options (tools off), its sandbox rules, the check of its events, its answer
   src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
   src/settings.rs     The user's settings (settings.json): the git they chose, the open repo tabs
@@ -1285,35 +1285,60 @@ Decisions:
     changing these options, repeat that trial; the fake agent in `agent.rs`'s tests
     checks only what ClueDiff passes. `--model sonnet` (T292) was tried with Claude Code
     2.1.340 and all the other options: it answered with `claude-sonnet-5-5`.
-  - **Codex: tools turned off, and stopped at any tool call** (CD-403, `ask/codex.rs`).
-    Codex has no option to run without tools (codex-cli 0.177.4, 13 Dec 2026), and its
-    `--sandbox read-only` doesn't stop reading: in a trial from an empty folder, its shell
-    read a file outside that folder, and it listed 382 tools, among them the account's
-    connectors (GitHub, with write actions), web search and sub-agents, even with
-    `--ignore-user-config`. So each run is `codex exec --json --color never --sandbox
-    read-only --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check`, then
-    `--disable` for 17 features (`DISABLED_FEATURES`: the shell, unified exec, code mode,
-    apps, plugins, hooks, sub-agents, image tools, browser and computer use, …), `-c
-    web_search="disabled"`, `-c model_reasoning_effort="low"`, ClueDiff's fixed text as
-    `-c developer_instructions=<TOML string>`, and `-` (the prompt on standard input), in
-    the same empty private folder with the same four variables. With these, every
-    attempt to read a file, write one or list MCP resources failed ("code-mode host is
-    disabled"), also from a sub-agent it could still start. That is a list of what to
-    block, so a second safeguard is a list of what to allow: `check_event` reads Codex's
-    events as they arrive, and anything but the run's own start, end and errors and the
-    agent's messages and reasoning (a command, a file change, an MCP or web call, a
-    sub-agent, a plan, a line that isn't an event) kills its process group at once, with
-    an error that names it. Codex announces a tool call (`item.started`) before running
-    it, so it is stopped before a result can go back to the model; a tool call in output
-    that is already whole is refused too. A feature this Codex doesn't know is an error
-    ("Unknown feature flag"), so a run never goes on with one of them ignored; the card
-    then says to update Codex. Without a sign-in Codex writes "Error: Not logged in" on
-    standard error; the card says to run `codex login`. When updating the tested Codex
-    version, repeat the trial: list its features (`codex features list`), turn off any
-    new one that adds a tool, and check with a file outside the folder that it can't read
-    it. Decided on 13 Dec 2026 (CD-403), instead of keeping Codex for 1.1: it can't run
-    without tools, but with both safeguards the worst a steered Codex does is a wrong
-    answer or a stopped ask.
+  - **Codex: tools turned off, the user's files hidden, stopped at any tool call** (CD-403,
+    `ask/codex.rs`). Codex has no option to run without tools (codex-cli 0.177.4, 13 Dec
+    2026), and its `--sandbox read-only` doesn't stop reading: in a trial from an empty
+    folder, its shell read a file outside that folder, and it listed 382 tools, among them
+    the account's connectors (GitHub, with write actions), web search and sub-agents, even
+    with `--ignore-user-config`. So each run has three safeguards:
+    1. **Tools off.** `codex exec --json --color never --sandbox read-only --ephemeral
+       --ignore-user-config --ignore-rules --skip-git-repo-check`, then `--disable` for 17
+       features (`DISABLED_FEATURES`: the shell, unified exec, code mode, apps, plugins,
+       hooks, sub-agents, image tools, browser and computer use, …), `-c
+       web_search="disabled"`, `-c model_reasoning_effort="low"`, ClueDiff's fixed text as
+       `-c developer_instructions=<TOML string>`, and `-` (the prompt on standard input).
+       With these, every attempt to read a file, write one or list MCP resources failed
+       ("code-mode host is disabled"), also from a sub-agent it could still start. A
+       feature this Codex doesn't know is an error ("Unknown feature flag"), so a run never
+       goes on with one ignored; the card then says to update Codex. This is a list of what
+       to block: a later Codex can add a tool it doesn't name.
+    2. **The system hides the user's files** (macOS): Codex is started by
+       `/usr/bin/sandbox-exec -p <rules> <codex> …` (`sandbox_profile`). The rules allow
+       everything but reading and writing in the home folder, except `~/.codex` (its
+       sign-in, logs and caches), the ask's empty folder and the program file itself (only
+       the file: its folder could be the home folder). Paths are real paths, and a path
+       with a control character or that isn't UTF-8 fails the ask instead of being
+       escaped. The rules hold for everything Codex starts, sub-agents included. Tried
+       with `cat` and `ls` under the same rules: "Operation not permitted" for a file in
+       the home folder and for `~/.ssh`, also from a child shell, while `~/.codex` stayed
+       readable; and through ClueDiff's code, Codex signed in and answered (4.7 s). The
+       network stays open, since Codex needs it: if safeguards 1 and 3 both failed, the most
+       a tool could reach is Codex's own sign-in in `~/.codex`. A test with every tool on
+       and Codex's own sandbox off wasn't run (the session's safety check refused it).
+       `sandbox-exec` is deprecated by Apple but still shipped and used (Codex itself uses
+       its rules for its shell); there is no such sandbox on Linux, so ClueDiff offers
+       Codex on macOS only.
+    3. **Only messages are allowed.** `check_event` reads Codex's events as they arrive,
+       and anything but the run's own start, end and errors and the agent's messages and
+       reasoning (a command, a file change, an MCP or web call, a sub-agent, a plan, a
+       line that isn't an event, and Codex's warning that it dropped events) kills its
+       process group, with an error that names it. It also does while the output is
+       collected, so a child holding a pipe open can't keep a refused run going, and
+       output past the 1 MiB cap stops the run at once. Codex writes these events after
+       the fact (a sub-agent is reported once it exists; review of PR #88), so this is a
+       quick stop and a clear error, not a wall: a tool may run, under 1 and 2, before it
+       is seen.
+
+    Without a sign-in Codex writes "Error: Not logged in" on standard error; the card says
+    to run `codex login`. An answer counts only when the turn completed (`turn.completed`)
+    and Codex exited with 0, and never a message marked as commentary: an interrupted
+    turn has no last event, and what it wrote on the way isn't shown as an answer. When
+    updating the tested Codex version, repeat the trial: list its features (`codex
+    features list`), turn off any new one that adds a tool, and check from an empty folder
+    that a file in the home folder can't be read. Decided on 13 Dec 2026 (CD-403), instead
+    of keeping Codex for 1.1: it can't run without tools, but with these safeguards a
+    steered Codex can't open the user's files, and the worst it does is a wrong answer or
+    a stopped ask. The system sandbox was added after the review of PR #88.
   - **Which agent:** `Agent::find` looks for each (`ask_agents`, each time a card opens,
     so one installed while the app runs counts). One found: the card asks it. Both: the
     card shows a "Claude Code | Codex" switch, and the choice is saved in the settings file
@@ -1600,19 +1625,28 @@ Ask why (a preview in 1.0):
   card still says Sonnet (ClueDiff doesn't read which model answered).
 - Codex answers with its own default model and little reasoning (`model_reasoning_effort
   = "low"`), and the card names no model: Codex has no alias that follows a model family,
-  as `sonnet` does. One real ask through ClueDiff's code took 4.6 s (codex-cli 0.177.4).
+  as `sonnet` does. One real ask through ClueDiff's code took 4.6 s (codex-cli 0.177.4),
+  and 4.7 s inside the system sandbox.
 - Codex was tried with codex-cli 0.177.4 only. A later version may add a tool that the
-  features turned off don't cover: an ask where Codex uses it stops with an error that
-  names it, until ClueDiff turns it off too. A version that doesn't know one of the
+  features turned off don't cover: it still can't open the user's files (the system
+  sandbox), and an ask where Codex uses it stops with an error that names it, until
+  ClueDiff turns it off too. A version that doesn't know one of the
   features doesn't start an ask at all (the card says to update Codex).
 - Codex runs with `--ignore-user-config`: the user's `~/.codex/config.toml` (model,
   provider, proxy, where the sign-in is kept) isn't read, so a Codex that signs in only
-  through settings there may fail. Its sign-in in `~/.codex` is used, and so is the
-  user's own `~/.codex/AGENTS.md` (in a trial, Codex greeted the user by name from it):
-  the user's text, not the repository's.
-- A `codex` installed with npm is a Node script (`#!/usr/bin/env node`): with the
-  system `PATH`, `node` isn't found and the ask fails with that message. The Homebrew
-  cask installs the program itself, which works.
+  through settings there may fail. Its sign-in in `~/.codex` is used. Codex still loads
+  `~/.codex/.env` itself at startup (0.177.4), the user's own file, which may set its
+  `PATH` or a proxy: the environment ClueDiff passes is four variables, but that file
+  can add to it. `~/.codex/AGENTS.md` is read when it is a file in `~/.codex`; one that
+  links elsewhere in the home folder isn't (the sandbox refuses it), nor are skills in
+  `~/.agents/skills`. Both are the user's text, not the repository's.
+- Codex is offered on macOS only: it runs inside the system sandbox, which ClueDiff
+  sets up with `sandbox-exec` (see "Architecture"). A Codex that keeps its sign-in in
+  the macOS keychain rather than in `~/.codex` wasn't tried inside the sandbox.
+- A `codex` installed with npm is a Node script (`#!/usr/bin/env node`): with the system
+  `PATH`, `node` isn't found. ClueDiff passes it over for a later folder, and if none is
+  found, the card says to install Codex with Homebrew, whose cask installs the program
+  itself.
 - The answer comes whole, not as it is written (up to 120 s; 4.1 s in the one real
   ask through ClueDiff's code that was timed), and one ask runs at a time.
 - The card shows `` `code` ``, code blocks, `**bold**` and `*italic*` in an answer; any
