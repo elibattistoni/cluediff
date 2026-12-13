@@ -80,6 +80,21 @@ export function selectedLines(state: EditorState): LineRange | null {
 }
 
 /**
+ * Where the editor's selection ends, when it covers just `lines`: the
+ * "Ask why" button goes under the row of text it ends on (CD-383). With
+ * Wrap lines on, that row can be far above the bottom of a long line.
+ * `null` when the selection covers other lines, or ends at the start of
+ * the line after them (a triple click): then the button goes under the
+ * whole last line.
+ */
+export function selectionEnd(state: EditorState, lines: LineRange): number | null {
+  const covered = selectedLines(state);
+  if (covered?.firstLine !== lines.firstLine || covered.lastLine !== lines.lastLine) return null;
+  const { to } = state.selection.main;
+  return state.doc.lineAt(to).number === lines.lastLine ? to : null;
+}
+
+/**
  * The selection to offer "Ask why" for, after `side`'s editor reported its
  * selection (`lines`, or `null` for none). Each side keeps a selection of
  * its own: the one made last counts, and losing it doesn't bring back the
