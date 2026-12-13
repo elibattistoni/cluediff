@@ -10,7 +10,7 @@ selected lines of a diff, with that file's diff, the file (or, if it's large, th
 around them) and, when B is a commit, its commit message, to the user's own Claude Code
 (and so to Anthropic) or Codex (and so to OpenAI), whichever the user chose in the card.
 ClueDiff asks Claude Code for Sonnet with no tools, and Codex with its tools turned off,
-inside the macOS sandbox that hides the user's files from it, and stopped at any tool call.
+inside a macOS sandbox that keeps it away from the user's files, and stopped at any tool call.
 Ask why is a preview in 1.0 (see "Ask why" under "Architecture").
 
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
@@ -1303,21 +1303,31 @@ Decisions:
        goes on with one ignored; the card then says to update Codex. This is a list of what
        to block: a later Codex can add a tool it doesn't name.
     2. **The system hides the user's files** (macOS): Codex is started by
-       `/usr/bin/sandbox-exec -p <rules> <codex> …` (`sandbox_profile`). The rules allow
-       everything but reading and writing in the home folder, except `~/.codex` (its
-       sign-in, logs and caches), the ask's empty folder and the program file itself (only
-       the file: its folder could be the home folder). Paths are real paths, and a path
-       with a control character or that isn't UTF-8 fails the ask instead of being
-       escaped. The rules hold for everything Codex starts, sub-agents included. Tried
-       with `cat` and `ls` under the same rules: "Operation not permitted" for a file in
-       the home folder and for `~/.ssh`, also from a child shell, while `~/.codex` stayed
-       readable; and through ClueDiff's code, Codex signed in and answered (4.7 s). The
-       network stays open, since Codex needs it: if safeguards 1 and 3 both failed, the most
-       a tool could reach is Codex's own sign-in in `~/.codex`. A test with every tool on
-       and Codex's own sandbox off wasn't run (the session's safety check refused it).
-       `sandbox-exec` is deprecated by Apple but still shipped and used (Codex itself uses
-       its rules for its shell); there is no such sandbox on Linux, so ClueDiff offers
-       Codex on macOS only.
+       `/usr/bin/sandbox-exec -p <rules> <codex> …` (`sandbox_profile`). The rules refuse
+       every read and write of a file, then allow back only: reading the system's folders
+       (`/System`, `/usr`, `/bin`, `/sbin`, `/Library`, `/private/etc`, `/private/var/db`,
+       `/dev`) and the program file; reading and writing the ask's empty folder, which is
+       also Codex's `TMPDIR`; and in `~/.codex`, only what a run needs (tried one file at a
+       time on 13 Dec 2026): reading `.env` and `AGENTS.md`, and reading and writing
+       `auth.json` with its lock files, `installation_id`, `version.json`,
+       `.sandbox_migration`, `models_cache.json` and the folders `cache`, `.tmp`, `tmp`,
+       `sqlite`. Codex's past sessions, `history.jsonl`, memories, settings and worktrees
+       in `~/.codex` stay closed. A file's details (that it exists, its size) can be read
+       anywhere; a folder's list can't. The home folder, the ask's folder and the program
+       must resolve to real paths (the rules match the path the system resolves), and a
+       `~/.codex` that is a link is refused, since it could point to anything; a path with
+       a control character or that isn't UTF-8 fails the ask instead of being escaped. The
+       rules hold for everything Codex starts, sub-agents included. Tried with `head` under
+       the same rules: refused for a file in `/tmp`, `/Users/Shared`, `/Volumes`,
+       `~/development`, `~/.ssh` and Codex's history and settings, also from a child
+       shell; through ClueDiff's code, Codex signed in and answered (4.6 s). Still
+       readable: Codex's sign-in (`auth.json`) and system files. The network stays open,
+       since Codex needs it: if safeguards 1 and 3 both failed, a tool could at most send
+       Codex's sign-in somewhere. A test with every tool on and Codex's own sandbox off
+       wasn't run (the session's safety check refused it), and a sign-in refresh inside
+       the sandbox wasn't tried. `sandbox-exec` is deprecated by Apple but still shipped
+       and used (Codex itself uses its rules for its shell); there is no such sandbox on
+       Linux, so ClueDiff offers Codex on macOS only.
     3. **Only messages are allowed.** `check_event` reads Codex's events as they arrive,
        and anything but the run's own start, end and errors and the agent's messages and
        reasoning (a command, a file change, an MCP or web call, a sub-agent, a plan, a
@@ -1334,10 +1344,12 @@ Decisions:
     and Codex exited with 0, and never a message marked as commentary: an interrupted
     turn has no last event, and what it wrote on the way isn't shown as an answer. When
     updating the tested Codex version, repeat the trial: list its features (`codex
-    features list`), turn off any new one that adds a tool, and check from an empty folder
-    that a file in the home folder can't be read. Decided on 13 Dec 2026 (CD-403), instead
+    features list`), turn off any new one that adds a tool, check from an empty folder
+    that a file in the home folder can't be read, and if an ask fails with "Operation not
+    permitted", find the file the new version needs in `~/.codex` and add it to the
+    sandbox's list (`CODEX_FILES`). Decided on 13 Dec 2026 (CD-403), instead
     of keeping Codex for 1.1: it can't run without tools, but with these safeguards a
-    steered Codex can't open the user's files, and the worst it does is a wrong answer or
+    steered Codex can't open the user's files (only Codex's own sign-in), and the worst it does is a wrong answer or
     a stopped ask. The system sandbox was added after the review of PR #88.
   - **Which agent:** `Agent::find` looks for each (`ask_agents`, each time a card opens,
     so one installed while the app runs counts). One found: the card asks it. Both: the
@@ -1626,7 +1638,7 @@ Ask why (a preview in 1.0):
 - Codex answers with its own default model and little reasoning (`model_reasoning_effort
   = "low"`), and the card names no model: Codex has no alias that follows a model family,
   as `sonnet` does. One real ask through ClueDiff's code took 4.6 s (codex-cli 0.177.4),
-  and 4.7 s inside the system sandbox.
+  and 4.6 s inside the system sandbox.
 - Codex was tried with codex-cli 0.177.4 only. A later version may add a tool that the
   features turned off don't cover: it still can't open the user's files (the system
   sandbox), and an ask where Codex uses it stops with an error that names it, until
@@ -1638,8 +1650,11 @@ Ask why (a preview in 1.0):
   `~/.codex/.env` itself at startup (0.177.4), the user's own file, which may set its
   `PATH` or a proxy: the environment ClueDiff passes is four variables, but that file
   can add to it. `~/.codex/AGENTS.md` is read when it is a file in `~/.codex`; one that
-  links elsewhere in the home folder isn't (the sandbox refuses it), nor are skills in
-  `~/.agents/skills`. Both are the user's text, not the repository's.
+  links elsewhere isn't (the sandbox refuses it), nor are skills in `~/.agents/skills`.
+  Both are the user's text, not the repository's. A `~/.codex` that is itself a link
+  (e.g. into a dotfiles folder) means no Codex asks: the card says why.
+- A later Codex may need a file in `~/.codex` that the sandbox doesn't allow: its asks
+  then fail with "Operation not permitted" until ClueDiff adds it.
 - Codex is offered on macOS only: it runs inside the system sandbox, which ClueDiff
   sets up with `sandbox-exec` (see "Architecture"). A Codex that keeps its sign-in in
   the macOS keychain rather than in `~/.codex` wasn't tried inside the sandbox.
