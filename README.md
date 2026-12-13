@@ -8,8 +8,10 @@ even the index. Files come from git objects (`git cat-file`) or from the worktre
 Nothing leaves the computer, with one exception the user starts: **Ask why** sends the
 selected lines of a diff, with that file's diff, the file (or, if it's large, the part
 around them) and, when B is a commit, its commit message, to the user's own Claude Code
-(and so to Anthropic). ClueDiff asks it for Sonnet, with no tools. Ask why is a preview in
-1.0 and works with Claude Code only (see "Ask why" under "Architecture").
+(and so to Anthropic) or Codex (and so to OpenAI), whichever the user chose in the card.
+ClueDiff asks Claude Code for Sonnet with no tools, and Codex with its tools turned off and
+any tool call stopping it. Ask why is a preview in 1.0 (see "Ask why" under
+"Architecture").
 
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
 build (see "Build the macOS app"). Linux is next; Windows is paused (see "Platforms").
@@ -400,6 +402,7 @@ same code.
 | `npm run test:rust` | Rust tests (`cargo test`). They need `git` installed; they build sample repos in the system temp folder (those that test hard links in ClueDiff's private folder, on its disk), and ClueDiff's private folder in the user's cache folder (see "Temporary folders"). |
 | `npm run build` | Type check and frontend build. |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_agent` | One real "ask why", by hand: the Claude Code installed and signed in on this computer answers about a made-up change (which goes to Anthropic). Not part of `npm run test:rust` or CI. |
+| `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_codex` | The same with the Codex installed and signed in (the sample goes to OpenAI). Its commit message also asks for a command: the ask must answer, not stop or obey. |
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
 
@@ -565,7 +568,8 @@ src-tauri/            Tauri 2 app (Rust)
   src/git/which.rs    Which git runs: the user's choice, or the first safe git that is new enough
   src/git/tests.rs    Tests on a sample repo with two worktrees
   src/ask.rs          "Ask why": the prompt, its data blocks, one ask at a time
-  src/ask/agent.rs    Starts Claude Code with no tools, outside the repository (the only place that starts it)
+  src/ask/agent.rs    Finds and starts Claude Code or Codex, outside the repository (the only place that starts them)
+  src/ask/codex.rs    Codex's fixed options (tools off), the check of its events, its answer
   src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
   src/settings.rs     The user's settings (settings.json): the git they chose, the open repo tabs
@@ -1144,8 +1148,9 @@ Decisions:
   the window; the app's menu leaves ⌘W to the page, see `src-tauri/src/menu.rs`). No
   shell, filesystem or opener plugin. To add a command: register it in `lib.rs`, list it
   in `build.rs`, and grant `allow-<command-name>` in the capability. Grant only commands
-  the UI calls. Ten commands aren't read-only git: `ask_why` and `stop_ask` start and
-  stop the user's Claude Code (see "Ask why" below); `watch_sides` watches folders (see "Refreshing on its own") and reports
+  the UI calls. Twelve commands aren't read-only git: `ask_why` and `stop_ask` start and
+  stop the user's Claude Code or Codex, `ask_agents` looks for them and
+  `choose_ask_agent` saves the user's choice in the settings file (see "Ask why" below); `watch_sides` watches folders (see "Refreshing on its own") and reports
   through a channel the page passes in, so the window needs no event permission;
   `pick_repo`
   opens the system folder picker (the `rfd` crate) and returns only an id and the
@@ -1243,8 +1248,8 @@ Decisions:
   parser; that choice is `switchLanguage` in `src/syntax.ts`, not the component, so it is
   tested on plain `EditorState`s (the tests have no DOM, which `EditorView` needs).
 
-- **Ask why: the user's own Claude Code, with no tools, outside the repository** (T330;
-  a preview in 1.0, T292: the card says "Preview" and "Claude Code only for now"). Selecting lines in a diff offers "Ask why"; the answer is a
+- **Ask why: the user's own Claude Code or Codex, without tools, outside the repository** (T330;
+  Codex since CD-403; a preview in 1.0, T292: the card says "Preview"). Selecting lines in a diff offers "Ask why"; the answer is a
   reconstruction from what the agent is sent, not the memory of the agent that wrote the
   change, and the card says so.
   - **What is sent**, read by the backend from the kept comparison (`git/context.rs`),
@@ -1260,7 +1265,8 @@ Decisions:
     `\n`), so the page's line numbers mean the same lines; to pick the nearest hunks
     they are converted to git's numbers, which are lower in a file with lone `\r`s (git
     ends a line only at `\n`). Nothing is sent before the
-    user presses "Ask Claude Code" in the card, which says what will be sent.
+    user presses "Ask Claude Code" (or "Ask Codex") in the card, which says what will be
+    sent and to which agent.
   - **The repository can't steer the agent's command line or tools.** The one place that
     starts it is `ask/agent.rs`: `claude -p --tools "" --strict-mcp-config --safe-mode
     --restricted --disable-slash-commands --no-session-persistence --permission-prompts
@@ -1279,6 +1285,41 @@ Decisions:
     changing these options, repeat that trial; the fake agent in `agent.rs`'s tests
     checks only what ClueDiff passes. `--model sonnet` (T292) was tried with Claude Code
     2.1.340 and all the other options: it answered with `claude-sonnet-5-5`.
+  - **Codex: tools turned off, and stopped at any tool call** (CD-403, `ask/codex.rs`).
+    Codex has no option to run without tools (codex-cli 0.177.4, 13 Dec 2026), and its
+    `--sandbox read-only` doesn't stop reading: in a trial from an empty folder, its shell
+    read a file outside that folder, and it listed 382 tools, among them the account's
+    connectors (GitHub, with write actions), web search and sub-agents, even with
+    `--ignore-user-config`. So each run is `codex exec --json --color never --sandbox
+    read-only --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check`, then
+    `--disable` for 17 features (`DISABLED_FEATURES`: the shell, unified exec, code mode,
+    apps, plugins, hooks, sub-agents, image tools, browser and computer use, …), `-c
+    web_search="disabled"`, `-c model_reasoning_effort="low"`, ClueDiff's fixed text as
+    `-c developer_instructions=<TOML string>`, and `-` (the prompt on standard input), in
+    the same empty private folder with the same four variables. With these, every
+    attempt to read a file, write one or list MCP resources failed ("code-mode host is
+    disabled"), also from a sub-agent it could still start. That is a list of what to
+    block, so a second safeguard is a list of what to allow: `check_event` reads Codex's
+    events as they arrive, and anything but the run's own start, end and errors and the
+    agent's messages and reasoning (a command, a file change, an MCP or web call, a
+    sub-agent, a plan, a line that isn't an event) kills its process group at once, with
+    an error that names it. Codex announces a tool call (`item.started`) before running
+    it, so it is stopped before a result can go back to the model; a tool call in output
+    that is already whole is refused too. A feature this Codex doesn't know is an error
+    ("Unknown feature flag"), so a run never goes on with one of them ignored; the card
+    then says to update Codex. Without a sign-in Codex writes "Error: Not logged in" on
+    standard error; the card says to run `codex login`. When updating the tested Codex
+    version, repeat the trial: list its features (`codex features list`), turn off any
+    new one that adds a tool, and check with a file outside the folder that it can't read
+    it. Decided on 13 Dec 2026 (CD-403), instead of keeping Codex for 1.1: it can't run
+    without tools, but with both safeguards the worst a steered Codex does is a wrong
+    answer or a stopped ask.
+  - **Which agent:** `Agent::find` looks for each (`ask_agents`, each time a card opens,
+    so one installed while the app runs counts). One found: the card asks it. Both: the
+    card shows a "Claude Code | Codex" switch, and the choice is saved in the settings file
+    (`askAgent`; an unknown value reads as none, so the other settings still load).
+    None: the card says to install one, and shows why one that is there isn't started
+    (someone else could replace it). The page sends the agent with each ask.
   - **The prompt marks the repository's text as data** (`ask.rs`): each piece is between
     `BEGIN DATA <nonce>` and `END DATA <nonce>` lines, with a 128-bit random nonce per
     ask that the repository can't guess; the user's question comes last, outside the
@@ -1288,7 +1329,8 @@ Decisions:
   - **Finding the program without a shell:** an app started from Finder has only the
     system `PATH`, so `Agent::find` looks in `~/.local/bin`, `~/.claude/local`,
     `/opt/homebrew/bin` and `/usr/local/bin`, then the absolute folders of the `PATH`,
-    for an executable file named `claude`. It takes only one whose owners and permission
+    for an executable file named `claude` (for Codex: `codex` in the same folders but
+    `~/.claude/local`). It takes only one whose owners and permission
     bits let nobody else on the computer replace it (`look`, `resolve` and `guarded`
     in `program.rs`). The path is
     walked from `/` one name at a time, following each symlink where it stands, in a
@@ -1542,7 +1584,8 @@ Ask why (a preview in 1.0):
   changed stays on screen until Reload, and an ask there reads the comparison that
   diff came from. Only the latest 4 comparisons are kept: on an older one the ask
   fails with "this comparison is out of date; press Refresh".
-- Claude Code only, and it must be installed and signed in (`claude` once in a terminal).
+- Claude Code or Codex must be installed and signed in (`claude` once in a terminal, or
+  `codex login`).
   Without a sign-in, Claude Code answers "Not logged in · Please run /login" with
   `api_error` `no_credential` (2.1.340, tried with an empty `HOME`); the card says to run
   `claude` in a terminal and sign in instead (`NOT_SIGNED_IN` in `ask/agent.rs`). Not
@@ -1555,6 +1598,21 @@ Ask why (a preview in 1.0):
   user's quota than Opus (decided on 8 Dec 2026, T292). Each ask uses that account's quota.
   An organisation's model allowlist can make Claude Code answer with another model; the
   card still says Sonnet (ClueDiff doesn't read which model answered).
+- Codex answers with its own default model and little reasoning (`model_reasoning_effort
+  = "low"`), and the card names no model: Codex has no alias that follows a model family,
+  as `sonnet` does. One real ask through ClueDiff's code took 4.6 s (codex-cli 0.177.4).
+- Codex was tried with codex-cli 0.177.4 only. A later version may add a tool that the
+  features turned off don't cover: an ask where Codex uses it stops with an error that
+  names it, until ClueDiff turns it off too. A version that doesn't know one of the
+  features doesn't start an ask at all (the card says to update Codex).
+- Codex runs with `--ignore-user-config`: the user's `~/.codex/config.toml` (model,
+  provider, proxy, where the sign-in is kept) isn't read, so a Codex that signs in only
+  through settings there may fail. Its sign-in in `~/.codex` is used, and so is the
+  user's own `~/.codex/AGENTS.md` (in a trial, Codex greeted the user by name from it):
+  the user's text, not the repository's.
+- A `codex` installed with npm is a Node script (`#!/usr/bin/env node`): with the
+  system `PATH`, `node` isn't found and the ask fails with that message. The Homebrew
+  cask installs the program itself, which works.
 - The answer comes whole, not as it is written (up to 120 s; 4.1 s in the one real
   ask through ClueDiff's code that was timed), and one ask runs at a time.
 - The card shows `` `code` ``, code blocks, `**bold**` and `*italic*` in an answer; any
@@ -1573,7 +1631,7 @@ Ask why (a preview in 1.0):
 - When a repository that couldn't be read reads fine again (a Refresh, or refreshing on
   its own) while the file picker of **Change git…** under its error is open, the git line
   goes away: a git picked then that can't be used is refused without a message.
-- The check of who could replace `claude` or `git` reads owners, permission bits and whether
+- The check of who could replace `claude`, `codex` or `git` reads owners, permission bits and whether
   the volume ignores ownership. It doesn't read macOS access-control lists: an ACL
   entry that gives another account write access to the program or a folder on the way
   to it, set there directly or inherited from a folder above, isn't seen, so such a
