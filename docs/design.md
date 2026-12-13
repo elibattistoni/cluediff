@@ -760,6 +760,9 @@ First slice; the look is deliberately plain until the later slices (drag, resize
     suggested one and nothing was asked yet. A typed question, a running ask, an
     answer or an error keep it open until Esc or Close, because the user may be
     clicking around the code while reading it (`closesOnOutsideClick` in `ask.ts`).
+    A press that only resizes or scrolls doesn't count: on a divider, on a scrollbar
+    (except one drawn over the content, as macOS does by default), or a touch the
+    browser takes over to scroll (`isOutsideClick` in `AskWhy.tsx`).
   - Header: "Ask why" (600), a "Preview" tag (`text-label`, `muted`, 1 px `border`,
     `radius-small`; its title says it works with Claude Code only for now), "Example"
     in the same tag in `accent` for the online demo's answers, the lines in `muted`

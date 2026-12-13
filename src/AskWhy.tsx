@@ -191,6 +191,23 @@ function usePlaced(
   return place && place.for === key ? { place, height, element } : null;
 }
 
+/**
+ * Whether a press on `target` is a click outside the open card in `host`
+ * (CD-381): not in the card, not on a divider (it resizes a panel), and not
+ * on a scrollbar (it scrolls). A scrollbar drawn over the content, as macOS
+ * does by default, can't be told apart from the content under it.
+ */
+function isOutsideClick(event: PointerEvent, target: Element, host: HTMLElement): boolean {
+  if (host.querySelector(":scope > .ask-card")?.contains(target)) return false;
+  if (target.closest('[role="separator"]')) return false;
+  const box = target.getBoundingClientRect();
+  const x = event.clientX - box.left - target.clientLeft;
+  const y = event.clientY - box.top - target.clientTop;
+  const onVertical = target.scrollHeight > target.clientHeight && x >= target.clientWidth;
+  const onHorizontal = target.scrollWidth > target.clientWidth && y >= target.clientHeight;
+  return !onVertical && !onHorizontal;
+}
+
 /** Where `placed` goes: its top and left in the scrolling area. */
 function styleOf({ place, height }: Placed): CSSProperties {
   return { top: cardTop(place.top, place.over, height, place.end, place.visibleTop), left: place.left };
@@ -414,18 +431,37 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   // A click outside the card closes it, only when nothing would be lost
   // (CD-381, see `closesOnOutsideClick`). Anywhere in the window: in the
   // diff, its other side, or elsewhere in the app. The focus stays where
-  // the click puts it.
+  // the click puts it. Not a press that only resizes or scrolls: on a
+  // divider, on a scrollbar, or a touch the browser takes over to scroll
+  // (the card stays open while the diff scrolls).
   const idle = card !== null && closesOnOutsideClick(card);
   useEffect(() => {
     if (!idle || !host) return;
+    const dismiss = () => setCard((now) => (now && closesOnOutsideClick(now) ? null : now));
+    /** A touch outside the card, waiting to see whether it is a tap or a scroll. */
+    let touch: number | null = null;
     const down = (event: PointerEvent) => {
-      const open = host.querySelector(":scope > .ask-card");
-      if (event.target instanceof Node && open?.contains(event.target)) return;
-      setCard((now) => (now && closesOnOutsideClick(now) ? null : now));
+      touch = null;
+      if (!(event.target instanceof Element) || !isOutsideClick(event, event.target, host)) return;
+      if (event.pointerType === "touch") touch = event.pointerId;
+      else dismiss();
+    };
+    const up = (event: PointerEvent) => {
+      if (event.pointerId === touch) dismiss();
+      touch = null;
+    };
+    const cancel = () => {
+      touch = null;
     };
     // Before anything else handles it: a click that stops there still counts.
     window.addEventListener("pointerdown", down, true);
-    return () => window.removeEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", cancel, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", cancel, true);
+    };
   }, [idle, host]);
 
   const stop = useCallback(() => {
