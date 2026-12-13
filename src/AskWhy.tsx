@@ -19,6 +19,7 @@ import {
   saveChoice,
   scrollToShow,
   selectedLines,
+  selectionEnd,
   setAskedLines,
 } from "./ask";
 import { AskCard } from "./AskCard";
@@ -106,7 +107,7 @@ const GAP = 8;
 
 /** Where the button or the card goes, in px from the scrolling area's top left. */
 interface Place {
-  /** Under the last of the lines. */
+  /** Under the last of the lines (or the row of text `end` is on, see `placeUnder`). */
   top: number;
   /** Where it ends when it goes above the first of the lines instead (see `cardTop`). */
   over: number;
@@ -123,8 +124,18 @@ interface Place {
  * the side of the lines, never over them (or above the first of them, near
  * the end of the file: see `cardTop`). Measured in the scrolling area's
  * own coordinates, so what is placed there scrolls with the lines.
+ *
+ * With `end`, a position in the last line, under the row of text there
+ * instead (CD-383): with Wrap lines on, the rest of a long line can reach
+ * far below what was selected. Under the whole line when that row isn't
+ * drawn.
  */
-function placeUnder(merge: MergeView, scroller: HTMLElement, lines: AskLines): Place {
+function placeUnder(
+  merge: MergeView,
+  scroller: HTMLElement,
+  lines: AskLines,
+  end: number | null,
+): Place {
   const editor = lines.side === "a" ? merge.a : merge.b;
   const doc = editor.state.doc;
   const line = doc.line(Math.min(Math.max(lines.lastLine, 1), doc.lines));
@@ -137,8 +148,11 @@ function placeUnder(merge: MergeView, scroller: HTMLElement, lines: AskLines): P
   const width = Math.max(0, Math.min(CARD_WIDTH, room - 2 * GAP));
   const start = side.left - area.left + scroller.scrollLeft + gutters + GAP;
   const diffEnd = merge.dom.getBoundingClientRect().bottom - area.top + scroller.scrollTop;
+  // The row before `end` when it falls where a line wraps: the one it ends.
+  const row = end !== null && end >= line.from && end <= line.to ? editor.coordsAtPos(end, -1) : null;
+  const bottom = row ? row.bottom : editor.documentTop + block.bottom;
   return {
-    top: Math.round(editor.documentTop + block.bottom - area.top + scroller.scrollTop + GAP / 2),
+    top: Math.round(bottom - area.top + scroller.scrollTop + GAP / 2),
     over: Math.round(editor.documentTop + first.top - area.top + scroller.scrollTop - GAP / 2),
     end: Math.round(Math.max(diffEnd, scroller.clientHeight)),
     visibleTop: Math.round(scroller.scrollTop),
@@ -161,6 +175,7 @@ interface Placed {
  * the scroll position then); and its height, measured again when it changes
  * (the answer arrives): near the end of the file, it goes above the lines
  * (see `cardTop`). `null` without lines, or until measured for these lines.
+ * `end`: see `placeUnder`.
  */
 function usePlaced(
   merge: MergeView,
@@ -169,11 +184,12 @@ function usePlaced(
   layout: number,
   lines: AskLines | null | undefined,
   className: "ask-card" | "ask-button",
+  end: number | null = null,
 ): Placed | null {
-  const key = lines ? `${lines.side}:${lines.firstLine}:${lines.lastLine}` : null;
+  const key = lines ? `${lines.side}:${lines.firstLine}:${lines.lastLine}:${end}` : null;
   const [place, setPlace] = useState<(Place & { for: string }) | null>(null);
   useLayoutEffect(() => {
-    setPlace(lines && host && key ? { ...placeUnder(merge, scroller, lines), for: key } : null);
+    setPlace(lines && host && key ? { ...placeUnder(merge, scroller, lines, end), for: key } : null);
   }, [merge, scroller, host, layout, key]);
 
   const [height, setHeight] = useState(0);
@@ -416,7 +432,12 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   // also while a card is open (CD-381): clicking it replaces the card.
   const forButton = buttonLines(pick, selecting, asked);
   const cardPlaced = usePlaced(merge, scroller, host, layout, asked, "ask-card");
-  const buttonPlaced = usePlaced(merge, scroller, host, layout, forButton, "ask-button");
+  // The button goes under the row the selection ends on (CD-383); the card
+  // under the whole lines, so it doesn't cover the rest of a wrapped line.
+  const buttonEnd = forButton
+    ? selectionEnd((forButton.side === "a" ? merge.a : merge.b).state, forButton)
+    : null;
+  const buttonPlaced = usePlaced(merge, scroller, host, layout, forButton, "ask-button", buttonEnd);
 
   // Scrolls the button or the card into view when it would end below the
   // visible part of the diff (CD-369): once for each new selection's button,

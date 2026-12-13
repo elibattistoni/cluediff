@@ -21,6 +21,7 @@ import {
   saveChoice,
   scrollToShow,
   selectedLines,
+  selectionEnd,
   sentNote,
   setAskedLines,
 } from "./ask";
@@ -32,6 +33,24 @@ const text = "one\ntwo\nthree\nfour\n";
 function selecting(anchor: number, head = anchor, doc = text): EditorState {
   return EditorState.create({ doc, selection: EditorSelection.single(anchor, head) });
 }
+
+describe("selectionEnd", () => {
+  it("is where the selection ends, made either way", () => {
+    // "w" of "two": the button goes under that row, not the whole line.
+    expect(selectionEnd(selecting(4, 6), { firstLine: 2, lastLine: 2 })).toBe(6);
+    expect(selectionEnd(selecting(9, 1), { firstLine: 1, lastLine: 3 })).toBe(9);
+  });
+
+  it("is nothing when the selection ends at the start of the next line", () => {
+    // A triple click on line two: the whole line, so under all of it.
+    expect(selectionEnd(selecting(4, 8), { firstLine: 2, lastLine: 2 })).toBeNull();
+  });
+
+  it("is nothing for other lines, or no selection", () => {
+    expect(selectionEnd(selecting(4, 6), { firstLine: 1, lastLine: 2 })).toBeNull();
+    expect(selectionEnd(selecting(5), { firstLine: 2, lastLine: 2 })).toBeNull();
+  });
+});
 
 describe("selectedLines", () => {
   it("is nothing for a cursor alone", () => {
