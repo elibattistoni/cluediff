@@ -211,8 +211,28 @@ checks it (none of them run in CI, which has no Claude Code).
 
 ### Open from Codex
 
-Install the `cluediff` command first ("Open from the terminal"). In a local Codex CLI
-session, type this in the prompt and press Enter:
+Install the `cluediff` command first ("Open from the terminal"). To give Codex the
+`open-in-cluediff` skill, run these commands in Terminal. Replace `v1.0.0` with the
+release tag for your installed ClueDiff version:
+
+```sh
+codex plugin marketplace add https://github.com/elibattistoni/cluediff.git --ref v1.0.0
+codex plugin add open-in-cluediff@cluediff
+```
+
+In a new Codex session, ask "open this in ClueDiff" or "show me the diff of
+`path/to/file` in ClueDiff". The skill finds the worktree the session is working on
+and passes the absolute worktree or file path to `cluediff`. Codex may ask for
+permission to launch the app outside its sandbox.
+
+Both marketplaces use the same [skill file](claude-code-plugin/skills/open-in-cluediff/SKILL.md).
+The Codex catalog is `.agents/plugins/marketplace.json`, and the portable manifest
+at `claude-code-plugin/plugin.json` exposes the skill to Codex. The button hooks
+belong to Claude Code's plugin format. To test changes locally, run the same
+commands with `codex plugin marketplace add "$PWD"` as the first command from
+the repository root. [Codex plugin packaging](https://developers.openai.com/plugins/build/plugins).
+
+**Run the command yourself.** In a local Codex CLI session, type this in the prompt and press Enter:
 
 ```text
 !cluediff .
@@ -231,9 +251,6 @@ Use `!pwd` to check which folder `.` means. It doesn't automatically follow the
 last worktree or file Codex edited. A real CLI check confirmed that a session started
 in the original repository still opens that repository after a command targets another
 worktree.
-
-You can also ask Codex to open a worktree in ClueDiff; that uses the model's shell tool
-and may need permission to launch the app outside its sandbox.
 
 There is no equivalent of the Claude Code plugin button in Codex CLI 0.177.3 (checked
 12 Dec 2026): Codex doesn't expose a plugin API for a button above the prompt. Its
@@ -379,15 +396,19 @@ The full list is the release task in Notion (T290). One step is specific to Clue
 `src-tauri/tauri.conf.json`, e.g. `v1.0.0`) **before the build is published**. The app's
 "Use with Claude Code" panel installs the Claude Code plugin from the public repository
 at that tag (`claude plugin marketplace add elibattistoni/cluediff#v<version>`, see
-`src-tauri/src/plugin.rs`): without the tag, the plugin's install fails for everyone
-using that build. So, for each release:
+`src-tauri/src/plugin.rs`). Codex users add the marketplace from that same tag
+using the commands in "Open from Codex". Both installs require the tag to exist.
 
 1. Bump `version` in `src-tauri/tauri.conf.json` and `package.json`, and in
-   `claude-code-plugin/.claude-plugin/plugin.json` when the plugin changed (Claude Code
-   gives users a new copy only when that version changes).
+   `claude-code-plugin/.claude-plugin/plugin.json` when the Claude Code plugin changes
+   (Claude Code gives users a new copy only when that version changes). Bump
+   `claude-code-plugin/plugin.json` when the Codex plugin changes. A shared skill
+   change affects both plugins.
 2. Tag the commit the release is built from: `git tag v<version>`, then
    `git push origin v<version>`.
-3. From the built app, install the plugin once with the panel, to check that the tag works.
+3. Check both installs from the tag. Install the Claude Code plugin from the built app's
+   panel. Install the Codex plugin with the commands above in a clean Codex profile,
+   then ask it to open the task worktree and a changed file's diff.
 
 Never move or delete a pushed tag: users who installed from it must keep getting the
 same code.

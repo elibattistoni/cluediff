@@ -1,0 +1,20 @@
+{
+  "name": "cluediff",
+  "interface": {
+    "displayName": "ClueDiff"
+  },
+  "plugins": [
+    {
+      "name": "open-in-cluediff",
+      "source": {
+        "source": "local",
+        "path": "./claude-code-plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
