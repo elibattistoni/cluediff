@@ -225,12 +225,24 @@ In a new Codex session, ask "open this in ClueDiff" or "show me the diff of
 and passes the absolute worktree or file path to `cluediff`. Codex may ask for
 permission to launch the app outside its sandbox.
 
+**Update after a ClueDiff release.** Run `codex plugin marketplace remove cluediff`,
+then repeat the two install commands above with the new release tag. Open a new
+Codex session to use the updated skill.
+
 Both marketplaces use the same [skill file](claude-code-plugin/skills/open-in-cluediff/SKILL.md).
 The Codex catalog is `.agents/plugins/marketplace.json`, and the portable manifest
 at `claude-code-plugin/plugin.json` exposes the skill to Codex. The button hooks
-belong to Claude Code's plugin format. To test changes locally, run the same
-commands with `codex plugin marketplace add "$PWD"` as the first command from
-the repository root. [Codex plugin packaging](https://developers.openai.com/plugins/build/plugins).
+belong to Claude Code's plugin format. The marketplace fields are documented in the
+[Codex plugin packaging guide](https://developers.openai.com/plugins/build/plugins).
+
+**Test a local install.** Run these commands from the repository root in a temporary
+Codex profile so your regular profile keeps its configured marketplace.
+
+```sh
+cluediff_codex_profile=$(mktemp -d)
+CODEX_HOME="$cluediff_codex_profile" codex plugin marketplace add "$PWD"
+CODEX_HOME="$cluediff_codex_profile" codex plugin add open-in-cluediff@cluediff
+```
 
 **Run the command yourself.** In a local Codex CLI session, type this in the prompt and press Enter:
 
@@ -408,7 +420,8 @@ using the commands in "Open from Codex". Both installs require the tag to exist.
    `git push origin v<version>`.
 3. Check both installs from the tag. Install the Claude Code plugin from the built app's
    panel. Install the Codex plugin with the commands above in a clean Codex profile,
-   then ask it to open the task worktree and a changed file's diff.
+   then ask it to open the task worktree and a changed file's diff. Once an earlier
+   tag includes the Codex plugin, also check the update from that tag to the new one.
 
 Never move or delete a pushed tag: users who installed from it must keep getting the
 same code.
