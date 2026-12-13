@@ -576,8 +576,10 @@ function RepoView({
     () =>
       shownFrom && shownFile
         ? {
-            ask: (lines, question, ticket) =>
-              backend.askWhy(shownFrom, shownFile, lines, question, ticket),
+            ask: (lines, question, ticket, agent) =>
+              backend.askWhy(shownFrom, shownFile, lines, question, ticket, agent),
+            agents: () => backend.askAgents(),
+            chooseAgent: (agent) => backend.chooseAskAgent(agent),
             // Nothing to do if it fails: the ask ends at its time limit.
             stop: (ticket) => void backend.stopAsk(ticket).catch(() => {}),
             commitMessage: bIsCommit,

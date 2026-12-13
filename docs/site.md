@@ -210,7 +210,8 @@ runs between them down the page. Top to bottom:
 4. **Section bars** look like the app's "unchanged lines" bar: `@@ what changes @@`.
 5. **What changes:** four rows, each a removed line on the left and an added line on the
    right. The fourth (line 15) is Ask why, with a "Preview" tag: it ships in 1.0 as a
-   preview, Claude Code only, with Sonnet (T292); the page says the same as the app's card.
+   preview (T292), with Claude Code (Sonnet) with no tools, or Codex with its tools off in a
+   macOS sandbox (CD-403); the page says the same as the app's card.
 6. **The comparison screen:** the app window, full width (drawn, see "The drawn app
    window").
 7. **The facts:** five added lines on the right side only, each with a key in monospace:

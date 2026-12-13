@@ -1,4 +1,5 @@
 import type {
+  AgentKind,
   Backend,
   Branch,
   BranchBase,
@@ -18,7 +19,7 @@ import type {
   Side,
   Worktree,
 } from "./types";
-import type { AskExample } from "../ask";
+import { type AskExample, agentName } from "../ask";
 import { countChangedLines } from "../lineCounts";
 import { MAX_COMMIT_SKIP } from "./types";
 
@@ -773,6 +774,8 @@ export function createDemoBackend(): Backend {
   };
   /** The ask that is waiting for its answer, as in the desktop app: one at a time. */
   let asking: { ticket: number; stop: () => void } | null = null;
+  /** The agent chosen in the card, for this page only: the demo keeps no settings. */
+  let chosenAgent: AgentKind = "claude";
   return {
     kind: "demo",
     // One fake repository, so one tab (Elisa's choice, T170): picking it
@@ -882,9 +885,15 @@ export function createDemoBackend(): Backend {
       }
       return contentOf(found.b, file);
     },
+    // Both agents, as if installed, so the card shows the choice the app
+    // offers then.
+    askAgents: async () => ({ available: ["claude", "codex"], chosen: chosenAgent, refused: [] }),
+    chooseAskAgent: async (agent) => {
+      chosenAgent = agent;
+    },
     // No agent in the demo: after the desktop app's checks, a fixed answer
     // that says what the app would send.
-    askWhy: async (comparison, file, lines, question, ticket) => {
+    askWhy: async (comparison, file, lines, question, ticket, agent) => {
       const found = keptComparison(comparison);
       const listed = found.files.find((f) => f.id === file);
       if (!listed) throw new Error(`"${file}" is not a changed file of this comparison`);
@@ -912,7 +921,7 @@ export function createDemoBackend(): Backend {
           if (asking?.ticket === ticket) asking = null;
           resolve({
             text:
-              `This is the demo, so no agent was asked. In the desktop app, your own Claude Code ` +
+              `This is the demo, so no agent was asked. In the desktop app, your own ${agentName(agent)} ` +
               `answers here. It gets ${which} of ${listed.path} in side ${lines.side.toUpperCase()}, ` +
               `the file's diff, the file around those lines and, when side B is a commit, its ` +
               `message, and answers from that alone.`,

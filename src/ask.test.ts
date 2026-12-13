@@ -1,6 +1,9 @@
 import { EditorSelection, EditorState, Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import {
+  afterChoices,
+  agentName,
+  agentWithModel,
   askedLines,
   buttonLines,
   cannotAsk,
@@ -15,6 +18,7 @@ import {
   nextPick,
   nextTicket,
   sameLines,
+  saveChoice,
   scrollToShow,
   selectedLines,
   sentNote,
@@ -116,7 +120,9 @@ describe("closing the card on a click outside (CD-381)", () => {
   it("keeps it with a typed question, a running ask, an answer or an error", () => {
     const answer = { text: "Because.", cutShort: false };
     expect(closesOnOutsideClick({ question: "Why here?", phase: { kind: "compose" } })).toBe(false);
-    expect(closesOnOutsideClick({ question: DEFAULT_QUESTION, phase: { kind: "asking", ticket: 1 } })).toBe(false);
+    expect(closesOnOutsideClick({ question: DEFAULT_QUESTION, phase: { kind: "asking", ticket: 1, agent: "claude" } })).toBe(
+      false,
+    );
     expect(closesOnOutsideClick({ question: DEFAULT_QUESTION, phase: { kind: "answer", answer } })).toBe(false);
     expect(
       closesOnOutsideClick({
@@ -189,6 +195,45 @@ describe("scrolling to show the button or the card", () => {
   });
 });
 
+describe("saving the choice of agent", () => {
+  it("saves choices in the order they were made, and reads after them", async () => {
+    const done: string[] = [];
+    // The first save is the slower one: the second still waits for it.
+    let finishFirst = () => {};
+    const first = saveChoice(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirst = () => {
+            done.push("claude");
+            resolve();
+          };
+        }),
+    );
+    const second = saveChoice(async () => {
+      done.push("codex");
+    });
+    const read = afterChoices(async () => [...done]);
+    await Promise.resolve();
+    expect(done).toEqual([]);
+    finishFirst();
+    await Promise.all([first, second]);
+    expect(done).toEqual(["claude", "codex"]);
+    expect(await read).toEqual(["claude", "codex"]);
+  });
+
+  it("goes on after a save that fails", async () => {
+    const failed = saveChoice(async () => {
+      throw new Error("disk full");
+    });
+    await expect(failed).rejects.toThrow("disk full");
+    let saved = false;
+    await saveChoice(async () => {
+      saved = true;
+    });
+    expect(saved).toBe(true);
+  });
+});
+
 describe("the card's texts", () => {
   const one: AskLines = { side: "b", firstLine: 12, lastLine: 12 };
   const some: AskLines = { side: "a", firstLine: 12, lastLine: 18 };
@@ -199,20 +244,24 @@ describe("the card's texts", () => {
   });
 
   it("says what is sent, where, and that nothing is sent before asking", () => {
-    const note = sentNote(some, true);
-    expect(note).toContain("lines 12–18 of A");
-    expect(note).toContain("this file's diff");
-    expect(note).toContain("and B's commit message");
-    expect(note).toContain("to Claude Code (Sonnet), on your own account");
-    expect(note).toContain("Nothing is sent until you ask");
+    expect(sentNote(true, "claude")).toBe(
+      "Sends these lines, the file, its diff and B's commit message to Claude Code (Sonnet), " +
+        "on your account, only when you ask.",
+    );
   });
 
   it("names no commit message when B is a worktree", () => {
-    expect(sentNote(some, false)).toBe(
-      "Sends lines 12–18 of A, this file's diff and the file (or, if it's large, the part around " +
-        "them) to Claude Code " +
-        "(Sonnet), on your own account. Nothing is sent until you ask.",
+    expect(sentNote(false, "claude")).toBe(
+      "Sends these lines, the file and its diff to Claude Code (Sonnet), on your account, only when you ask.",
     );
+  });
+
+  it("names the agent chosen, with the model ClueDiff asks it for", () => {
+    expect(agentName("claude")).toBe("Claude Code");
+    expect(agentName("codex")).toBe("Codex");
+    expect(agentWithModel("claude")).toBe("Claude Code (Sonnet)");
+    expect(agentWithModel("codex")).toBe("Codex (GPT-6.2-Sol)");
+    expect(sentNote(true, "codex")).toContain("to Codex (GPT-6.2-Sol), on your account");
   });
 
   it("refuses too many lines, no question and a too long one", () => {

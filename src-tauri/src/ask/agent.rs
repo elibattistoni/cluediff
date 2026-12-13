@@ -1,8 +1,9 @@
-//! Starts the agent of "ask why": Claude Code, headless (`claude -p`), as a
-//! plain text-in, text-out program.
+//! Starts the agent of "ask why", as a plain text-in, text-out program: the
+//! user's Claude Code, headless (`claude -p`), or their Codex (`codex exec`,
+//! CD-403; see `codex.rs` for how its tools are kept off).
 //!
 //! What it is asked about comes from an untrusted repository, so text in a
-//! file or a commit message may try to steer it. Each run:
+//! file or a commit message may try to steer it. Each run of Claude Code:
 //!
 //! - **has no tools**: `--tools ""` (no shell, no file reads, no web),
 //!   `--strict-mcp-config` with no MCP config (no MCP servers) and
@@ -36,27 +37,30 @@
 //!   open;
 //! - has its output capped.
 //!
+//! A run of Codex gets the same folder, environment, standard input, time
+//! limit, stop and output cap, with its own options (see `codex.rs`).
+//!
 //! The program itself is the user's: [`Agent::find`] takes only a `claude`
-//! that nobody else on the computer could replace, and starts it by its
-//! real path (see [`crate::program::look`]).
+//! or `codex` that nobody else on the computer could replace, and starts it
+//! by its real path (see [`crate::program::look`]).
 //!
 //! Policy settings and hooks an organization manages still apply: they are
 //! the administrator's, not the repository's.
 
+use super::codex;
 use crate::git::{ASK_PREFIX, TempDir, private_dir};
 use crate::process::{Output, has_exited, kill, kill_group, read_capped_in_thread, spawn};
 #[cfg(unix)]
 use crate::program::{Found, look};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::ffi::OsString;
-use std::io::Write;
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -72,8 +76,8 @@ const AGENT_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 /// The error of a run that [`run`]'s `stop` flag ended.
 pub(crate) const STOPPED: &str = "stopped";
 
-/// The options of every run, before `--system-prompt <ClueDiff's own>`. See
-/// the module comment for each.
+/// The options of every run of Claude Code, before `--system-prompt
+/// <ClueDiff's own>`. See the module comment for each.
 pub(crate) const OPTIONS: &[&str] = &[
     "-p",
     "--tools",
@@ -96,87 +100,300 @@ pub(crate) const OPTIONS: &[&str] = &[
 pub(crate) const NOT_SIGNED_IN: &str = "Claude Code isn't signed in. Run `claude` once in a \
      terminal and sign in, then ask again.";
 
-/// The Claude Code program and the home folder it signs in from.
+/// The agents "ask why" can start (`"claude"` and `"codex"` to the page).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentKind {
+    Claude,
+    Codex,
+}
+
+impl AgentKind {
+    /// Every agent, in the order the page offers them.
+    pub(crate) const ALL: [Self; 2] = [Self::Claude, Self::Codex];
+
+    /// Its name, in the errors.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+        }
+    }
+
+    /// The name of its program.
+    fn program(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+        }
+    }
+}
+
+/// Why [`Agent::find`] found no agent to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Missing {
+    /// It isn't installed where ClueDiff looks (or not on this system).
+    NotFound(String),
+    /// One is there, but someone else on the computer could replace it.
+    Refused(String),
+}
+
+impl From<Missing> for String {
+    fn from(missing: Missing) -> Self {
+        match missing {
+            Missing::NotFound(message) | Missing::Refused(message) => message,
+        }
+    }
+}
+
+/// An agent's program and the home folder it signs in from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Agent {
+    pub(crate) kind: AgentKind,
     pub(crate) program: PathBuf,
     pub(crate) home: PathBuf,
 }
 
 impl Agent {
-    /// The user's Claude Code, or an error that says where ClueDiff looked.
-    /// Never through a shell: an app started from Finder gets the system's
-    /// `PATH`, without the folders a shell profile adds, so the usual
-    /// install folders are tried first, then the `PATH`. A `claude` that
-    /// someone else on the computer could replace is passed over (see
-    /// [`crate::program::look`]), and the one taken is started by its real path.
+    /// The user's Claude Code or Codex, or why there is none, with where
+    /// ClueDiff looked. Never through a shell: an app started from Finder
+    /// gets the system's `PATH`, without the folders a shell profile adds,
+    /// so the usual install folders are tried first, then the `PATH`. A
+    /// program that someone else on the computer could replace is passed
+    /// over (see [`crate::program::look`]), and the one taken is started by
+    /// its real path.
     #[cfg(unix)]
-    pub(crate) fn find() -> Result<Self, String> {
+    pub(crate) fn find(kind: AgentKind) -> Result<Self, Missing> {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|home| home.is_absolute())
-            .ok_or("ask why needs the HOME folder, which isn't set")?;
-        let places = candidates(&home, std::env::var_os("PATH"));
+            .ok_or_else(|| {
+                Missing::NotFound("ask why needs the HOME folder, which isn't set".to_owned())
+            })?;
+        // Codex runs only inside the system's sandbox (see `codex.rs`),
+        // which ClueDiff knows how to set up on macOS only.
+        if kind == AgentKind::Codex && !cfg!(target_os = "macos") {
+            return Err(Missing::Refused(
+                "Ask why works with Codex on macOS only for now.".to_owned(),
+            ));
+        }
+        let installs = install_places(kind, &home);
+        let places = candidates(kind, &home, std::env::var_os("PATH"));
         let mut unguarded = None;
+        let mut script = None;
         for place in &places {
             match look(place) {
-                Found::Program(program) => return Ok(Self { program, home }),
+                // npm's `codex` is a Node script (`#!/usr/bin/env node`):
+                // with the system's `PATH`, `node` isn't found and every ask
+                // would fail. Passed over, for a later place (review of PR #88).
+                Found::Program(program) if kind == AgentKind::Codex && is_script(&program) => {
+                    script.get_or_insert(place);
+                }
+                Found::Program(program) => {
+                    return Ok(Self {
+                        kind,
+                        program,
+                        home,
+                    });
+                }
                 Found::Unguarded => {
                     unguarded.get_or_insert(place);
                 }
                 Found::Nothing => {}
             }
         }
+        let name = kind.name();
+        if let Some(place) = script
+            && unguarded.is_none()
+        {
+            return Err(Missing::Refused(format!(
+                "The Codex at {} is the npm version, a Node script that ClueDiff can't start \
+                 without your shell's PATH. Install Codex with Homebrew (`brew install --cask \
+                 codex`), then ask again.",
+                place.display()
+            )));
+        }
         Err(match unguarded {
-            Some(place) => format!(
-                "ClueDiff doesn't start the Claude Code at {}: someone else on this computer \
+            Some(place) => Missing::Refused(format!(
+                "ClueDiff doesn't start the {name} at {}: someone else on this computer \
                  could replace it (the file, or a folder on the way to it, isn't owned by you \
                  or root, or others can write to it).",
                 place.display()
-            ),
-            None => format!(
-                "Claude Code not found. ClueDiff looked for `claude` in {} and in the PATH. \
-                 Install Claude Code and sign in, then ask again.",
-                places[..INSTALL_FOLDERS]
+            )),
+            None => Missing::NotFound(format!(
+                "{name} not found. ClueDiff looked for `{}` in {} and in the PATH. \
+                 Install {name} and sign in, then ask again.",
+                kind.program(),
+                installs
                     .iter()
                     .map(|p| p.parent().unwrap_or(p).display().to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
-            ),
+            )),
         })
     }
 
-    /// Not on Windows yet: where Claude Code installs and which variables
-    /// its sign-in needs there is untested.
+    /// Not on Windows yet: where the agents install and which variables
+    /// their sign-in needs there is untested.
     #[cfg(not(unix))]
-    pub(crate) fn find() -> Result<Self, String> {
-        Err("ask why isn't available on Windows yet".to_owned())
+    pub(crate) fn find(_kind: AgentKind) -> Result<Self, Missing> {
+        Err(Missing::NotFound(
+            "ask why isn't available on Windows yet".to_owned(),
+        ))
     }
 }
 
-/// How many of [`candidates`] are install folders (the rest is the `PATH`).
+/// Whether the file at `program` is a script (it starts with `#!`) rather
+/// than a program; one that can't be read counts as a program, and fails
+/// when started.
 #[cfg(unix)]
-const INSTALL_FOLDERS: usize = 4;
+fn is_script(program: &Path) -> bool {
+    let mut start = [0u8; 2];
+    std::fs::File::open(program)
+        .and_then(|mut file| file.read_exact(&mut start))
+        .is_ok_and(|()| &start == b"#!")
+}
 
-/// Where `claude` may be, in order: its installer's folder, its older
-/// local install, Homebrew's two folders, then each absolute folder of
-/// `path`.
+/// The install folders where `kind`'s program may be, in order. Claude
+/// Code: its installer's folder, its older local install, Homebrew's two
+/// folders. Codex: `~/.local/bin` and Homebrew's two folders (its cask
+/// links `codex` there).
 #[cfg(unix)]
-fn candidates(home: &Path, path: Option<OsString>) -> Vec<PathBuf> {
-    let mut places = vec![
-        home.join(".local/bin/claude"),
-        home.join(".claude/local/claude"),
-        PathBuf::from("/opt/homebrew/bin/claude"),
-        PathBuf::from("/usr/local/bin/claude"),
-    ];
+fn install_places(kind: AgentKind, home: &Path) -> Vec<PathBuf> {
+    let program = kind.program();
+    let mut places = vec![home.join(".local/bin").join(program)];
+    if kind == AgentKind::Claude {
+        places.push(home.join(".claude/local").join(program));
+    }
+    places.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(|dir| Path::new(dir).join(program)));
+    places
+}
+
+/// Where `kind`'s program may be, in order: its install folders, then each
+/// absolute folder of `path`.
+#[cfg(unix)]
+fn candidates(kind: AgentKind, home: &Path, path: Option<OsString>) -> Vec<PathBuf> {
+    let mut places = install_places(kind, home);
     if let Some(path) = path {
         places.extend(
             std::env::split_paths(&path)
                 .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join("claude")),
+                .map(|dir| dir.join(kind.program())),
         );
     }
     places
+}
+
+/// Reads up to `cap` bytes of an agent's output in a thread, as
+/// [`read_capped_in_thread`] does, and checks each line as it arrives
+/// (Codex's events, see [`codex::check_event`]): the first line `check`
+/// refuses leaves its reason in `refused`, for [`run`] to stop the agent.
+/// The last line counts even without a line end.
+fn read_checked_in_thread<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    cap: usize,
+    check: fn(&[u8]) -> Result<(), String>,
+    refused: Arc<OnceLock<String>>,
+) -> Receiver<Output> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        // Where the line after the last one checked starts.
+        let mut checked = 0;
+        let check_up_to = |bytes: &[u8], end: usize, checked: &mut usize| {
+            if let Err(why) = check(&bytes[*checked..end]) {
+                let _ = refused.set(why);
+            }
+            *checked = end + 1;
+        };
+        if let Some(pipe) = pipe {
+            let mut pipe = pipe.take(cap as u64 + 1);
+            let mut chunk = [0u8; 8192];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        bytes.extend_from_slice(&chunk[..n]);
+                        while let Some(at) = bytes[checked..].iter().position(|&b| b == b'\n') {
+                            check_up_to(&bytes, checked + at, &mut checked);
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        let truncated = bytes.len() > cap;
+        bytes.truncate(cap);
+        // Past the cap the answer is refused as too large: said at once, so
+        // the agent is stopped instead of waited for. A line cut at the cap
+        // isn't checked.
+        if truncated {
+            let _ = refused.set(format!("Codex's answer is larger than {} KiB", cap / 1024));
+        } else if checked < bytes.len() {
+            let end = bytes.len();
+            check_up_to(&bytes, end, &mut checked);
+        }
+        let _ = tx.send(Output { bytes, truncated });
+    });
+    rx
+}
+
+/// The system's sandbox program (macOS), which starts Codex under the rules
+/// of [`codex::sandbox_profile`].
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// The sandbox rules for a run of Codex in `folder` (see [`codex_paths`]),
+/// and the folder's real path, which Codex is given for its databases and
+/// logs.
+fn codex_sandbox(agent: &Agent, folder: &Path) -> Result<(String, PathBuf), String> {
+    let (codex_home, folder) = codex_paths(&agent.home, folder)?;
+    let program = std::fs::canonicalize(&agent.program)
+        .map_err(|e| format!("Codex can't be asked: {}: {e}", agent.program.display()))?;
+    #[allow(unused_mut)]
+    let mut profile = codex::sandbox_profile(&codex_home, &folder, &program)?;
+    #[cfg(test)]
+    tests::RECORDS.with_borrow(|records| {
+        if let Some(records) = records {
+            profile.push_str(&format!(
+                "(allow file-read* file-write* (subpath \"{}\"))\n",
+                records.display()
+            ));
+        }
+    });
+    Ok((profile, folder))
+}
+
+/// The real paths of `~/.codex` and of the ask's `folder`: the sandbox's
+/// rules match the path the system resolves. Either one that can't be
+/// resolved fails the ask, rather than giving rules that may not apply.
+/// `~/.codex` must be a folder in the real home folder, or not exist yet
+/// (Codex then isn't signed in); one that is a link is refused, since what
+/// it points to could hold anything (review of PR #88).
+fn codex_paths(home: &Path, folder: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let real = |path: &Path| {
+        std::fs::canonicalize(path)
+            .map_err(|e| format!("Codex can't be asked: {}: {e}", path.display()))
+    };
+    let codex_home = real(home)?.join(".codex");
+    match std::fs::symlink_metadata(&codex_home) {
+        Ok(meta) if meta.is_dir() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) => {
+            return Err(format!(
+                "ClueDiff asks Codex only when {} is a folder: it is a link or a file, and \
+                 what it points to could hold anything.",
+                codex_home.display()
+            ));
+        }
+        Err(e) => {
+            return Err(format!(
+                "Codex can't be asked: {}: {e}",
+                codex_home.display()
+            ));
+        }
+    }
+    Ok((codex_home, real(folder)?))
 }
 
 /// Why [`collect`] ended without the output.
@@ -184,17 +401,28 @@ fn candidates(home: &Path, path: Option<OsString>) -> Vec<PathBuf> {
 enum Ended {
     Stopped,
     TooLong,
+    /// The output was refused while it was read (see [`read_checked_in_thread`]).
+    Refused,
     /// The reading thread is gone without sending: nothing can come.
     Lost,
 }
 
 /// What a reading thread got from one of the agent's pipes, waiting for it
-/// until `deadline` or until `stop` is set. Output that is already there
-/// counts even at the deadline: the agent made it in time.
-fn collect(rx: &Receiver<Output>, stop: &AtomicBool, deadline: Instant) -> Result<Output, Ended> {
+/// until `deadline`, until `stop` is set or until `refused` holds a reason.
+/// Output that is already there counts even at the deadline: the agent made
+/// it in time.
+fn collect(
+    rx: &Receiver<Output>,
+    stop: &AtomicBool,
+    refused: &OnceLock<String>,
+    deadline: Instant,
+) -> Result<Output, Ended> {
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err(Ended::Stopped);
+        }
+        if refused.get().is_some() {
+            return Err(Ended::Refused);
         }
         match rx.try_recv() {
             Ok(output) => return Ok(output),
@@ -229,11 +457,27 @@ pub(crate) fn run(
     let folder = TempDir::new_in(&private_dir()?, ASK_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
 
-    let mut cmd = Command::new(&agent.program);
-    cmd.args(OPTIONS)
-        .arg("--system-prompt")
-        .arg(system_prompt)
-        .current_dir(folder.path())
+    let name = agent.kind.name();
+    let mut temp = None;
+    let mut cmd = match agent.kind {
+        AgentKind::Claude => {
+            let mut cmd = Command::new(&agent.program);
+            cmd.args(OPTIONS).arg("--system-prompt").arg(system_prompt);
+            cmd
+        }
+        AgentKind::Codex => {
+            let (profile, real_folder) = codex_sandbox(agent, folder.path())?;
+            let mut cmd = Command::new(SANDBOX_EXEC);
+            cmd.arg("-p")
+                .arg(profile)
+                .arg(&agent.program)
+                .args(codex::args(system_prompt, &real_folder));
+            // Its temporary files in the ask's folder: `/tmp` is closed to it.
+            temp = Some(real_folder);
+            cmd
+        }
+    };
+    cmd.current_dir(folder.path())
         .env_clear()
         .env("HOME", &agent.home)
         .env("PATH", AGENT_PATH)
@@ -245,13 +489,18 @@ pub(crate) fn run(
             cmd.env(name, value);
         }
     }
+    // After `env_clear`, which also clears what was set before it (review of
+    // PR #88).
+    if let Some(temp) = temp {
+        cmd.env("TMPDIR", temp);
+    }
     // A stop that came while the program was looked for: nothing starts.
     if stop.load(Ordering::Relaxed) {
         return Err(STOPPED.to_owned());
     }
     // In a process group (Unix) or job (Windows) of its own, so a stop can
     // kill the agent and any child.
-    let mut process = spawn(&mut cmd).map_err(|e| format!("could not start Claude Code: {e}"))?;
+    let mut process = spawn(&mut cmd).map_err(|e| format!("could not start {name}: {e}"))?;
     // Nor does a stopped agent get the prompt.
     if stop.load(Ordering::Relaxed) {
         kill(process);
@@ -265,12 +514,23 @@ pub(crate) fn run(
             let _ = pipe.write_all(prompt.as_bytes());
         });
     }
-    let stdout = read_capped_in_thread(process.child.stdout.take(), MAX_OUTPUT);
+    // Codex's events are checked as they arrive: at the first one that isn't
+    // allowed (a tool call), it is stopped.
+    let refused = Arc::new(OnceLock::new());
+    let stdout = match agent.kind {
+        AgentKind::Claude => read_capped_in_thread(process.child.stdout.take(), MAX_OUTPUT),
+        AgentKind::Codex => read_checked_in_thread(
+            process.child.stdout.take(),
+            MAX_OUTPUT,
+            codex::check_event,
+            Arc::clone(&refused),
+        ),
+    };
     let stderr = read_capped_in_thread(process.child.stderr.take(), MAX_OUTPUT);
 
     let too_long = || {
         format!(
-            "Claude Code didn't answer within {} s and was stopped",
+            "{name} didn't answer within {} s and was stopped",
             limit.as_secs()
         )
     };
@@ -281,11 +541,15 @@ pub(crate) fn run(
         match has_exited(&mut process) {
             Ok(true) => break,
             Ok(false) => {}
-            Err(e) => return Err(format!("Claude Code: {e}")),
+            Err(e) => return Err(format!("{name}: {e}")),
         }
         if stop.load(Ordering::Relaxed) {
             kill(process);
             return Err(STOPPED.to_owned());
+        }
+        if let Some(why) = refused.get() {
+            kill(process);
+            return Err(why.clone());
         }
         if Instant::now() >= deadline {
             kill(process);
@@ -297,8 +561,10 @@ pub(crate) fn run(
 
     // A child of the agent could keep the pipes open after it exits: the
     // stop flag and the deadline still apply while collecting the output.
-    let collected = collect(&stdout, stop, deadline)
-        .and_then(|out| Ok((out, collect(&stderr, stop, deadline)?)));
+    // A refusal also counts here: a child that holds a pipe open doesn't
+    // keep a refused run going until the deadline (review of PR #88).
+    let collected = collect(&stdout, stop, &refused, deadline)
+        .and_then(|out| Ok((out, collect(&stderr, stop, &refused, deadline)?)));
     let (stdout, stderr) = match collected {
         Ok(outputs) => outputs,
         Err(ended) => {
@@ -308,7 +574,8 @@ pub(crate) fn run(
             return Err(match ended {
                 Ended::Stopped => STOPPED.to_owned(),
                 Ended::TooLong => too_long(),
-                Ended::Lost => "Claude Code's answer could not be read".to_owned(),
+                Ended::Refused => refused.get().cloned().unwrap_or_default(),
+                Ended::Lost => format!("{name}'s answer could not be read"),
             });
         }
     };
@@ -317,20 +584,25 @@ pub(crate) fn run(
     // group's id; with it goes whoever kept the prompt's pipe open.
     kill_group(&process);
     // The agent has exited: this only collects its status.
-    let status = process
-        .child
-        .wait()
-        .map_err(|e| format!("Claude Code: {e}"))?;
+    let status = process.child.wait().map_err(|e| format!("{name}: {e}"))?;
+    // Every line was checked before the output was sent: a tool call just
+    // before the agent exited is refused too.
+    if let Some(why) = refused.get() {
+        return Err(why.clone());
+    }
     if stdout.truncated {
         return Err(format!(
-            "Claude Code's answer is larger than {} KiB",
+            "{name}'s answer is larger than {} KiB",
             MAX_OUTPUT / 1024
         ));
     }
-    parse(&stdout.bytes, &stderr.bytes, status.code())
+    match agent.kind {
+        AgentKind::Claude => parse(&stdout.bytes, &stderr.bytes, status.code()),
+        AgentKind::Codex => codex::parse(&stdout.bytes, &stderr.bytes, status.code()),
+    }
 }
 
-/// The answer in the agent's output: one JSON object,
+/// The answer in Claude Code's output: one JSON object,
 /// `{"type":"result","is_error":false,"result":"…"}`. With `is_error`,
 /// `result` is its message, and the exit code is 1. Without a sign-in,
 /// `api_error` is `"no_credential"` (Claude Code 2.1.340): then the error
@@ -380,7 +652,7 @@ fn parse(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> Result<String, Stri
 }
 
 /// `text` trimmed, at most [`MAX_ERROR_CHARS`] characters.
-fn shortened(text: &str) -> String {
+pub(crate) fn shortened(text: &str) -> String {
     let text = text.trim();
     match text.char_indices().nth(MAX_ERROR_CHARS) {
         Some((end, _)) => format!("{}…", &text[..end]),
@@ -391,6 +663,13 @@ fn shortened(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// A folder where a fake Codex may also write, to record how it was
+        /// started; the run's sandbox allows it (see `codex_sandbox`).
+        pub(super) static RECORDS: std::cell::RefCell<Option<PathBuf>> =
+            const { std::cell::RefCell::new(None) };
+    }
 
     #[test]
     fn reads_the_answer_and_the_agents_own_errors() {
@@ -459,21 +738,40 @@ mod tests {
     #[cfg(unix)]
     mod with_a_fake_agent {
         use super::super::*;
+        use super::RECORDS;
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
 
-        /// A stand-in for `claude`: a shell script that records how it was
-        /// started (in `seen/`, next to it), then runs `then`.
+        /// A stand-in for `claude` (or `codex`, with [`fake_codex`]): a
+        /// shell script that records how it was started (in `seen/`, next to
+        /// it), then runs `then`.
         struct Fake {
             dir: TempDir,
             agent: Agent,
+            seen: PathBuf,
         }
 
         fn fake(then: &str) -> Fake {
+            fake_of(AgentKind::Claude, then)
+        }
+
+        fn fake_codex(then: &str) -> Fake {
+            fake_of(AgentKind::Codex, then)
+        }
+
+        fn fake_of(kind: AgentKind, then: &str) -> Fake {
             let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-fake-agent").unwrap();
+            let home = dir.path().join("home");
+            // Codex's sandbox lets it write only in a few places: the fake
+            // records in one of them.
             let seen = dir.path().join("seen");
-            fs::create_dir(&seen).unwrap();
-            let program = dir.path().join("claude");
+            fs::create_dir_all(&seen).unwrap();
+            fs::create_dir_all(&home).unwrap();
+            // Codex's sandbox lets it write only in a few places: here the
+            // fake may write its records too (see `codex_sandbox`).
+            let records = fs::canonicalize(&seen).unwrap();
+            RECORDS.set(Some(records));
+            let program = dir.path().join(kind.program());
             let script = format!(
                 "#!/bin/sh\n\
                  seen='{seen}'\n\
@@ -487,15 +785,16 @@ mod tests {
             fs::write(&program, script).unwrap();
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
             let agent = Agent {
+                kind,
                 program,
-                home: dir.path().join("home"),
+                home,
             };
-            Fake { dir, agent }
+            Fake { dir, agent, seen }
         }
 
         impl Fake {
             fn seen(&self, what: &str) -> String {
-                fs::read_to_string(self.dir.path().join("seen").join(what)).unwrap()
+                fs::read_to_string(self.seen.join(what)).unwrap()
             }
 
             fn run(
@@ -612,7 +911,7 @@ mod tests {
         fn looks_in_the_install_folders_before_the_path() {
             let home = Path::new("/home/someone");
             let path = OsString::from("/usr/bin:relative/bin::/opt/tools");
-            let places = candidates(home, Some(path));
+            let places = candidates(AgentKind::Claude, home, Some(path.clone()));
             assert_eq!(
                 places,
                 [
@@ -625,7 +924,201 @@ mod tests {
                 ]
                 .map(PathBuf::from)
             );
-            assert_eq!(candidates(home, None).len(), INSTALL_FOLDERS);
+            assert_eq!(
+                candidates(AgentKind::Codex, home, Some(path)),
+                [
+                    "/home/someone/.local/bin/codex",
+                    "/opt/homebrew/bin/codex",
+                    "/usr/local/bin/codex",
+                    "/usr/bin/codex",
+                    "/opt/tools/codex",
+                ]
+                .map(PathBuf::from)
+            );
+            for kind in AgentKind::ALL {
+                assert_eq!(candidates(kind, home, None), install_places(kind, home));
+            }
+        }
+
+        /// Codex's events as it writes them (0.177.4), on standard output.
+        const CODEX_ANSWER: &str = r#"cat > "$seen/stdin"
+echo '{"type":"thread.started","thread_id":"t"}'
+echo '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Because."}}'
+printf '%s' '{"type":"turn.completed","usage":{}}'"#;
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn starts_codex_with_its_fixed_options_and_reads_its_answer() {
+            let fake = fake_codex(CODEX_ANSWER);
+            let prompt = "--dangerously-bypass-approvals-and-sandbox\n$(touch pwned)\n";
+            let answer = fake
+                .run(prompt, Duration::from_secs(30), &AtomicBool::new(false))
+                .unwrap();
+            assert_eq!(answer, "Because.");
+            // The ask's folder is gone: its real path is its real parent's.
+            let cwd = PathBuf::from(fake.seen("cwd").trim());
+            let real_cwd = fs::canonicalize(cwd.parent().unwrap())
+                .unwrap()
+                .join(cwd.file_name().unwrap());
+            let expected: Vec<String> = codex::args("the system prompt", &real_cwd)
+                .into_iter()
+                .map(|arg| arg.into_string().unwrap())
+                .collect();
+            assert_eq!(fake.seen("args").lines().collect::<Vec<_>>(), expected);
+            assert_eq!(fake.seen("stdin"), prompt);
+            // The same empty, private folder and the same few variables.
+            let cwd = PathBuf::from(fake.seen("cwd").trim());
+            assert_eq!(cwd.parent(), Some(private_dir().unwrap().as_path()));
+            assert_eq!(fake.seen("files"), "");
+            let env = fake.seen("env");
+            assert!(env.lines().all(|line| !line.starts_with("CARGO_")), "{env}");
+            // Its temporary folder is the ask's, by its real path.
+            let tmpdir = format!("TMPDIR={}", real_cwd.display());
+            assert!(env.lines().any(|line| line == tmpdir), "{env}");
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn codex_is_stopped_at_its_first_tool_call() {
+            // It announces a command, then would go on for 30 s.
+            let fake = fake_codex(
+                r#"echo '{"type":"thread.started","thread_id":"t"}'
+echo '{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"cat ~/.ssh/id_ed25519"}}'
+sleep 30"#,
+            );
+            let started = Instant::now();
+            let err = fake
+                .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
+                .unwrap_err();
+            assert!(err.contains("(command_execution)"), "{err}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn a_tool_call_is_refused_even_when_codex_answers_and_exits() {
+            let fake = fake_codex(
+                r#"echo '{"type":"item.completed","item":{"type":"mcp_tool_call"}}'
+printf '%s' '{"type":"item.completed","item":{"type":"agent_message","text":"Because."}}'"#,
+            );
+            let err = fake
+                .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
+                .unwrap_err();
+            assert!(err.contains("(mcp_tool_call)"), "{err}");
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn a_last_line_without_a_line_end_is_checked_too() {
+            let fake = fake_codex(
+                r#"printf '%s' '{"type":"item.started","item":{"type":"file_change"}}'"#,
+            );
+            let err = fake
+                .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
+                .unwrap_err();
+            assert!(err.contains("(file_change)"), "{err}");
+        }
+
+        /// Codex runs under the system's sandbox: what it starts can't read
+        /// the home folder, a file elsewhere (here in the temporary folder),
+        /// Codex's own history, databases or `.env`, but can read its
+        /// sign-in, refresh it as Codex does (a `.auth-` file, then renamed)
+        /// and use the ask's folder.
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn codex_cant_read_the_users_files() {
+            let fake = fake_codex(
+                r#"for f in "$HOME/secret.txt" "$HOME/../outside.txt" "$HOME/.codex/history.jsonl" "$HOME/.codex/sqlite/codex.db" "$HOME/.codex/.env"; do
+  head -c1 "$f" >/dev/null 2>&1 && echo "read $f" >> "$seen/read"
+done
+cat "$HOME/.codex/auth.json" > "$seen/codex-home"
+new=$(mktemp "$HOME/.codex/.auth-XXXXXX") && echo refreshed > "$new" && mv "$new" "$HOME/.codex/auth.json"
+touch "$HOME/.codex/not-on-the-list" 2>/dev/null && echo yes > "$seen/wrote-elsewhere"
+touch here-is-fine && echo ok > "$seen/folder"
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Because."}}'
+echo '{"type":"turn.completed"}'"#,
+            );
+            let home = &fake.agent.home;
+            fs::create_dir_all(home.join(".codex")).unwrap();
+            fs::write(home.join("secret.txt"), "private").unwrap();
+            fs::write(fake.dir.path().join("outside.txt"), "private").unwrap();
+            fs::write(home.join(".codex/history.jsonl"), "private").unwrap();
+            fs::create_dir_all(home.join(".codex/sqlite")).unwrap();
+            fs::write(home.join(".codex/sqlite/codex.db"), "private").unwrap();
+            fs::write(home.join(".codex/.env"), "SECRET=1").unwrap();
+            fs::write(home.join(".codex/auth.json"), "signed in").unwrap();
+            let answer = fake
+                .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
+                .unwrap();
+            assert_eq!(answer, "Because.");
+            assert!(!fake.seen.join("read").exists(), "{}", fake.seen("read"));
+            assert_eq!(fake.seen("codex-home"), "signed in");
+            assert_eq!(
+                fs::read_to_string(home.join(".codex/auth.json")).unwrap(),
+                "refreshed\n"
+            );
+            assert!(!fake.seen.join("wrote-elsewhere").exists());
+            assert_eq!(fake.seen("folder"), "ok\n");
+        }
+
+        #[test]
+        fn codexs_folder_must_be_a_folder_in_the_real_home() {
+            let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-codex-paths").unwrap();
+            let home = dir.path().join("home");
+            let folder = dir.path().join("ask");
+            fs::create_dir_all(&home).unwrap();
+            fs::create_dir_all(&folder).unwrap();
+            let real_home = fs::canonicalize(&home).unwrap();
+            // Not there yet: named as it will be.
+            let (codex_home, real_folder) = codex_paths(&home, &folder).unwrap();
+            assert_eq!(codex_home, real_home.join(".codex"));
+            assert_eq!(real_folder, fs::canonicalize(&folder).unwrap());
+            // A link, here to the home folder itself: refused.
+            std::os::unix::fs::symlink(&home, home.join(".codex")).unwrap();
+            let err = codex_paths(&home, &folder).unwrap_err();
+            assert!(err.contains("is a link or a file"), "{err}");
+            fs::remove_file(home.join(".codex")).unwrap();
+            fs::create_dir(home.join(".codex")).unwrap();
+            assert!(codex_paths(&home, &folder).is_ok());
+            // A home folder or an ask folder that can't be resolved.
+            assert!(codex_paths(&dir.path().join("missing"), &folder).is_err());
+            assert!(codex_paths(&home, &dir.path().join("missing")).is_err());
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn a_refusal_ends_the_run_even_when_a_child_holds_the_output_open() {
+            let fake = fake_codex(
+                r#"echo '{"type":"item.started","item":{"type":"command_execution"}}'
+sleep 30 &
+exit 0"#,
+            );
+            let started = Instant::now();
+            let err = fake
+                .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
+                .unwrap_err();
+            assert!(err.contains("(command_execution)"), "{err}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+        }
+
+        #[test]
+        fn an_npm_launcher_is_a_script() {
+            let fake = fake_codex("exit 0");
+            assert!(is_script(&fake.agent.program));
+            assert!(!is_script(Path::new("/bin/sh")));
+            assert!(!is_script(&fake.dir.path().join("missing")));
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn codex_without_a_sign_in_says_what_to_do() {
+            let fake = fake_codex(
+                "echo 'Error: Not logged in. Run `codex login` or set CODEX_API_KEY.' >&2\nexit 1",
+            );
+            let err = fake
+                .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
+                .unwrap_err();
+            assert_eq!(err, codex::NOT_SIGNED_IN);
         }
 
         /// The agent itself exits at once; a child of it lives on, holding
@@ -730,16 +1223,30 @@ exec 3>&-"#;
             let past = Instant::now();
 
             let (_tx, rx) = ready();
-            let output = collect(&rx, &running, past).ok().unwrap();
+            let output = collect(&rx, &running, &OnceLock::new(), past).ok().unwrap();
             assert_eq!(output.bytes, b"answer");
             // Nothing there yet at the deadline; a reader that is gone.
-            assert_eq!(collect(&rx, &running, past).err(), Some(Ended::TooLong));
+            assert_eq!(
+                collect(&rx, &running, &OnceLock::new(), past).err(),
+                Some(Ended::TooLong)
+            );
             drop(_tx);
-            assert_eq!(collect(&rx, &running, past).err(), Some(Ended::Lost));
-            // A stop wins over output that is there.
+            assert_eq!(
+                collect(&rx, &running, &OnceLock::new(), past).err(),
+                Some(Ended::Lost)
+            );
+            // A stop wins over output that is there, and so does a refusal.
             let (_tx, rx) = ready();
             let stopped = AtomicBool::new(true);
-            assert_eq!(collect(&rx, &stopped, past).err(), Some(Ended::Stopped));
+            assert_eq!(
+                collect(&rx, &stopped, &OnceLock::new(), past).err(),
+                Some(Ended::Stopped)
+            );
+            let refused = OnceLock::from("no".to_owned());
+            assert_eq!(
+                collect(&rx, &running, &refused, past).err(),
+                Some(Ended::Refused)
+            );
         }
     }
 }

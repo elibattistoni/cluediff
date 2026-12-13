@@ -7,16 +7,51 @@
  */
 import { type EditorState, RangeSetBuilder, StateEffect, StateField, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
-import type { AskAnswer, AskLines } from "./backend";
+import type { AgentKind, AskAnswer, AskLines } from "./backend";
 
-/** The agent that answers, for the card's texts. */
-export const AGENT_NAME = "Claude Code";
-/** The model it is always asked with (`--model sonnet`, `OPTIONS` in `src-tauri/src/ask/agent.rs`). */
-export const AGENT_MODEL = "Sonnet";
-/** "Claude Code (Sonnet)": the agent, named with its model. */
-export const AGENT_WITH_MODEL = `${AGENT_NAME} (${AGENT_MODEL})`;
-/** Ask why is a preview in R1.0 (T292): said in the card's header and under the question. */
-export const PREVIEW_NOTE = `A preview: it works with ${AGENT_NAME} only for now.`;
+/** The agents, in the order the card offers them (as the backend lists them). */
+export const AGENTS: readonly AgentKind[] = ["claude", "codex"];
+
+/** The agent's name, for the card's texts. */
+export function agentName(agent: AgentKind): string {
+  return agent === "codex" ? "Codex" : "Claude Code";
+}
+
+/**
+ * "Claude Code (Sonnet)": the agent, named with the model ClueDiff asks it
+ * for. Claude Code is always asked for Sonnet (`--model sonnet`, `OPTIONS` in
+ * `src-tauri/src/ask/agent.rs`), Codex for GPT-6.2-Sol (`MODEL` in
+ * `src-tauri/src/ask/codex.rs`): keep them in step.
+ */
+export function agentWithModel(agent: AgentKind): string {
+  return `${agentName(agent)} (${agent === "claude" ? "Sonnet" : "GPT-6.2-Sol"})`;
+}
+
+/** The choice saves in flight: each waits for the one before (see `saveChoice`). */
+let choices: Promise<unknown> = Promise.resolve();
+
+/**
+ * Saves a choice of agent after those still being saved, so quick switches
+ * are kept in the order they were made (review of PR #88). A save that fails
+ * doesn't stop the next one.
+ */
+export function saveChoice(save: () => Promise<void>): Promise<void> {
+  const saved = choices.then(save);
+  choices = saved.catch(() => {});
+  return saved;
+}
+
+/** Reads the agents once every choice made so far is saved, so a card opened at once sees it. */
+export function afterChoices<T>(read: () => Promise<T>): Promise<T> {
+  return choices.then(read);
+}
+
+/** Ask why is a preview in R1.0 (T292): the card's header tag says so, and this when pointed at. */
+export const PREVIEW_NOTE = "A preview: how it works may change in later versions.";
+
+/** In the card when no agent is installed: what to do. */
+export const NO_AGENT =
+  "Ask why needs Claude Code or Codex. Install one of them and sign in, then open this card again.";
 /** The question the card starts with. */
 export const DEFAULT_QUESTION = "Why was this changed?";
 /** Most lines one ask may be about, and most characters of its question: the backend's limits. */
@@ -106,14 +141,17 @@ export function linesLabel(lines: AskLines): string {
 }
 
 /**
- * What an ask sends and where, said before it is sent. B's commit message
- * goes only when B is a commit (`commitMessage`): a worktree has none.
+ * What an ask sends and where, said before it is sent, in few words: the
+ * card's header names the lines and says it is a preview. B's commit message
+ * goes only when B is a commit (`commitMessage`): a worktree has none. Of a
+ * large file only the part around the lines goes (see the README): "the
+ * file" says more, never less.
  */
-export function sentNote(lines: AskLines, commitMessage: boolean): string {
+export function sentNote(commitMessage: boolean, agent: AgentKind): string {
   const what = commitMessage
-    ? `${linesLabel(lines)}, this file's diff, the file (or, if it's large, the part around them) and B's commit message`
-    : `${linesLabel(lines)}, this file's diff and the file (or, if it's large, the part around them)`;
-  return `Sends ${what} to ${AGENT_WITH_MODEL}, on your own account. Nothing is sent until you ask.`;
+    ? "these lines, the file, its diff and B's commit message"
+    : "these lines, the file and its diff";
+  return `Sends ${what} to ${agentWithModel(agent)}, on your account, only when you ask.`;
 }
 
 /** Why these lines and this question can't be asked, or `null` when they can. */
@@ -127,14 +165,14 @@ export function cannotAsk(lines: AskLines, question: string): string | null {
 }
 
 /**
- * What the card shows: the question to edit, the wait, the answer, or what
- * went wrong. An `example` answer is one written for the online demo (see
- * `AskExample`), not the agent's.
+ * What the card shows: the question to edit, the wait for `agent`, its
+ * answer, or what went wrong. An `example` answer is one written for the
+ * online demo (see `AskExample`), not an agent's: it has no `agent`.
  */
 export type AskPhase =
   | { kind: "compose" }
-  | { kind: "asking"; ticket: number }
-  | { kind: "answer"; answer: AskAnswer; example?: boolean }
+  | { kind: "asking"; ticket: number; agent: AgentKind }
+  | { kind: "answer"; answer: AskAnswer; agent?: AgentKind; example?: boolean }
   | { kind: "error"; error: string };
 
 /**
@@ -162,8 +200,8 @@ export interface AskExample {
 
 /** Under an example answer, in place of the note under an agent's answer. */
 export const EXAMPLE_NOTE =
-  `An example written for this demo. In the app, your own ${AGENT_WITH_MODEL} answers here. It ` +
-  `works the answer out from the diff, so treat it as a likely reason, not a fact.`;
+  "An example written for this demo. In the app, your own Claude Code or Codex answers here. It " +
+  "works the answer out from the diff, so treat it as a likely reason, not a fact.";
 
 /** Where `lines` first appear in `doc`, one after another, or `null`. */
 export function findLines(doc: Text, lines: readonly string[]): LineRange | null {

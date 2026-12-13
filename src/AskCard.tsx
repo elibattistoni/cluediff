@@ -8,22 +8,23 @@ import {
   useState,
 } from "react";
 import {
-  AGENT_NAME,
-  AGENT_WITH_MODEL,
   type AskPhase,
+  agentName,
+  agentWithModel,
   cannotAsk,
   cardTakesFocus,
   EXAMPLE_NOTE,
   linesLabel,
   MAX_QUESTION_CHARS,
+  NO_AGENT,
   PREVIEW_NOTE,
   sentNote,
 } from "./ask";
 import { answerBlocks, type Inline } from "./askAnswer";
-import type { AskLines } from "./backend";
+import type { AgentKind, AskAgents, AskLines } from "./backend";
 import { copyText } from "./clipboard";
 import { errorMessage } from "./compare";
-import { Button, CloseIcon, IconButton } from "./ui";
+import { Button, CloseIcon, IconButton, Segmented } from "./ui";
 
 interface Props {
   /** The lines the question is about. */
@@ -32,6 +33,13 @@ interface Props {
   phase: AskPhase;
   /** Whether an ask sends B's commit message: B is a commit, not a worktree. */
   commitMessage: boolean;
+  /**
+   * The agents installed and the one to ask (`chosen`); `null` until the
+   * backend has said. With both installed, the card offers the choice.
+   */
+  agents: AskAgents | null;
+  /** The user picked another agent to ask. */
+  onAgent: (agent: AgentKind) => void;
   /** Where the card goes (see `AskWhy`). */
   style?: CSSProperties;
   onQuestion: (question: string) => void;
@@ -66,6 +74,8 @@ export function AskCard({
   question,
   phase,
   commitMessage,
+  agents,
+  onAgent,
   style,
   onQuestion,
   onAsk,
@@ -77,6 +87,7 @@ export function AskCard({
 }: Props) {
   const card = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const agent = agents?.chosen ?? null;
   const problem = cannotAsk(lines, question);
   const example = phase.kind === "answer" && phase.example === true;
   const focusedFor = useRef<number | undefined>(undefined);
@@ -119,7 +130,7 @@ export function AskCard({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (!problem) onAsk();
+    if (!problem && agent) onAsk();
   };
 
   return (
@@ -152,7 +163,7 @@ export function AskCard({
           className="ask-card-body"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!problem) onAsk();
+            if (!problem && agent) onAsk();
           }}
         >
           <textarea
@@ -165,13 +176,33 @@ export function AskCard({
             onChange={(event) => onQuestion(event.target.value)}
             onKeyDown={onKeyDown}
           />
-          <p className="ask-card-note muted">
-            {sentNote(lines, commitMessage)} {PREVIEW_NOTE}
-          </p>
+          {agent && (
+            <p className="ask-card-note muted">
+              {sentNote(commitMessage, agent)}
+            </p>
+          )}
+          {agents && !agent && (
+            <>
+              <p className="ask-card-problem">{NO_AGENT}</p>
+              {agents.refused.map((why) => (
+                <p key={why} className="ask-card-problem">
+                  {why}
+                </p>
+              ))}
+            </>
+          )}
           {problem && <p className="ask-card-problem">{problem}</p>}
           <div className="ask-card-actions">
-            <Button submit variant="primary" disabled={problem !== null}>
-              Ask {AGENT_NAME}
+            {agent && agents && agents.available.length > 1 && (
+              <Segmented
+                label="Agent to ask"
+                options={agents.available.map((key) => ({ key, label: agentName(key) }))}
+                value={agent}
+                onChange={onAgent}
+              />
+            )}
+            <Button submit variant="primary" disabled={problem !== null || agent === null}>
+              {agent ? `Ask ${agentName(agent)}` : "Ask"}
             </Button>
           </div>
         </form>
@@ -179,7 +210,9 @@ export function AskCard({
         <div className="ask-card-body">
           <p className="ask-card-asked">{question}</p>
           <div className="ask-card-result" aria-live="polite">
-            {phase.kind === "asking" && <p className="ask-card-wait muted">Asking {AGENT_NAME}…</p>}
+            {phase.kind === "asking" && (
+              <p className="ask-card-wait muted">Asking {agentName(phase.agent)}…</p>
+            )}
             {phase.kind === "answer" && (
               <>
                 <div className="ask-card-answer" id={answerId}>
@@ -193,12 +226,12 @@ export function AskCard({
                   )}
                 </div>
                 <p className="ask-card-note muted">
-                  {example ? (
+                  {example || !phase.agent ? (
                     EXAMPLE_NOTE
                   ) : (
                     <>
-                      {AGENT_WITH_MODEL} worked this out from the diff. It didn't write the change and
-                      doesn't remember it, so treat it as a likely reason, not a fact.
+                      {agentWithModel(phase.agent)} worked this out from the diff. It didn't write the
+                      change and doesn't remember it, so treat it as a likely reason, not a fact.
                     </>
                   )}
                   {phase.answer.cutShort && " The answer was too long and is cut short."}

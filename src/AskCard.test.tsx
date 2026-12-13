@@ -7,10 +7,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { AskPhase } from "./ask";
 import { AskCard } from "./AskCard";
-import type { AskLines } from "./backend";
+import type { AskAgents, AskLines } from "./backend";
 
 const lines: AskLines = { side: "b", firstLine: 12, lastLine: 18 };
 const nothing = () => {};
+/** Only Claude Code installed: the card offers no choice. */
+const CLAUDE_ONLY: AskAgents = { available: ["claude"], chosen: "claude", refused: [] };
 
 function card(
   phase: AskPhase,
@@ -18,6 +20,7 @@ function card(
   asked = lines,
   commitMessage = true,
   agentPrompt?: string,
+  agents: AskAgents | null = CLAUDE_ONLY,
 ): string {
   return renderToStaticMarkup(
     <AskCard
@@ -25,6 +28,8 @@ function card(
       question={question}
       phase={phase}
       commitMessage={commitMessage}
+      agents={agents}
+      onAgent={nothing}
       agentPrompt={agentPrompt}
       onQuestion={nothing}
       onAsk={nothing}
@@ -53,12 +58,12 @@ describe("AskCard", () => {
   it("is marked as a preview in every state", () => {
     for (const phase of [
       { kind: "compose" },
-      { kind: "asking", ticket: 1 },
-      { kind: "answer", answer: { text: "Because.", cutShort: false } },
+      { kind: "asking", ticket: 1, agent: "claude" },
+      { kind: "answer", answer: { text: "Because.", cutShort: false }, agent: "claude" },
       { kind: "error", error: "No." },
     ] as AskPhase[]) {
       expect(card(phase)).toContain(
-        '<span class="ask-card-tag" title="A preview: it works with Claude Code only for now.">Preview</span>',
+        '<span class="ask-card-tag" title="A preview: how it works may change in later versions.">Preview</span>',
       );
     }
   });
@@ -67,10 +72,12 @@ describe("AskCard", () => {
     const markup = card({ kind: "compose" });
     expect(markup).toContain('aria-label="Your question"');
     expect(markup).toContain(">Why was this changed?</textarea>");
-    expect(markup).toContain("Sends lines 12–18 of B");
-    expect(markup).toContain("and B&#x27;s commit message to Claude Code (Sonnet)");
-    expect(markup).toContain("Nothing is sent until you ask");
-    expect(markup).toContain("A preview: it works with Claude Code only for now.");
+    expect(markup).toContain(
+      "Sends these lines, the file, its diff and B&#x27;s commit message to Claude Code (Sonnet), " +
+        "on your account, only when you ask.",
+    );
+    // Said once, in the header's Preview tag, not again under the question.
+    expect(markup.split("A preview: how it works may change in later versions.").length).toBe(2);
     // B a worktree: no commit message is sent, and the card doesn't say so.
     const worktree = card({ kind: "compose" }, "Why?", lines, false);
     expect(worktree).not.toContain("commit message");
@@ -88,7 +95,7 @@ describe("AskCard", () => {
   });
 
   it("shows the wait with a Stop", () => {
-    const markup = card({ kind: "asking", ticket: 1 }, "Why two?");
+    const markup = card({ kind: "asking", ticket: 1, agent: "claude" }, "Why two?");
     expect(markup).toContain("Why two?");
     expect(markup).toContain("Asking Claude Code…");
     expect(markup).toContain('aria-live="polite"');
@@ -98,7 +105,7 @@ describe("AskCard", () => {
 
   it("shows the answer as text, and says the agent worked it out", () => {
     const text = 'Because <b>x</b> & "y".\nSecond line.';
-    const markup = card({ kind: "answer", answer: { text, cutShort: false } });
+    const markup = card({ kind: "answer", answer: { text, cutShort: false }, agent: "claude" });
     // As text: markup in an answer is shown, never rendered.
     expect(markup).toContain("Because &lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot;.\nSecond line.");
     expect(markup).toContain("Claude Code (Sonnet) worked this out from the diff.");
@@ -106,12 +113,13 @@ describe("AskCard", () => {
     expect(markup).not.toContain("cut short");
     expect(buttons(markup)).toEqual(["", "Ask again"]);
 
-    const cut = card({ kind: "answer", answer: { text: "Long", cutShort: true } });
+    const cut = card({ kind: "answer", answer: { text: "Long", cutShort: true }, agent: "claude" });
     expect(cut).toContain("The answer was too long and is cut short.");
   });
 
   it("labels an example answer as one, in the header, the name and the note", () => {
     const markup = card({ kind: "answer", answer: { text: "Because.", cutShort: false }, example: true });
+    expect(markup).not.toContain("worked this out");
     expect(markup).toContain('aria-label="Ask why, an example: lines 12–18 of B"');
     expect(markup).toContain('<span class="ask-card-tag ask-card-example">Example</span>');
     // The answer describes the card, so it is read when the card opens with it.
@@ -119,12 +127,12 @@ describe("AskCard", () => {
     expect(described).toBeDefined();
     expect(markup).toContain(`<div class="ask-card-answer" id="${described}">`);
     expect(markup).toContain(
-      "An example written for this demo. In the app, your own Claude Code (Sonnet) answers here.",
+      "An example written for this demo. In the app, your own Claude Code or Codex answers here.",
     );
     expect(markup).not.toContain("Claude Code worked this out");
     expect(buttons(markup)).toEqual(["", "Ask again"]);
     // An agent's answer is never labelled as an example.
-    const answer = card({ kind: "answer", answer: { text: "Because.", cutShort: false } });
+    const answer = card({ kind: "answer", answer: { text: "Because.", cutShort: false }, agent: "claude" });
     expect(answer).not.toContain("Example");
     expect(answer).not.toContain("an example");
   });
@@ -133,7 +141,7 @@ describe("AskCard", () => {
     const text =
       "**Why:** `count` *writes* <i>the</i> [total](https://example.com).\n\n" +
       "```\nlet a = <b>1</b>;\n```";
-    const markup = card({ kind: "answer", answer: { text, cutShort: false } });
+    const markup = card({ kind: "answer", answer: { text, cutShort: false }, agent: "claude" });
     expect(markup).toContain(
       "<p><strong>Why:</strong> <code>count</code> <em>writes</em> &lt;i&gt;the&lt;/i&gt; " +
         "[total](https://example.com).</p><pre>let a = &lt;b&gt;1&lt;/b&gt;;</pre>",
@@ -142,7 +150,7 @@ describe("AskCard", () => {
   });
 
   it("offers Copy for agent with an answer and its prompt, and only then", () => {
-    const answer: AskPhase = { kind: "answer", answer: { text: "Because.", cutShort: false } };
+    const answer: AskPhase = { kind: "answer", answer: { text: "Because.", cutShort: false }, agent: "claude" };
     const markup = card(answer, "Why?", lines, true, "the prompt");
     expect(buttons(markup)).toEqual(["", "Copy for agent", "Ask again"]);
     // The status is on the page before anything is copied, so it is announced.
@@ -155,11 +163,52 @@ describe("AskCard", () => {
     expect(buttons(card(answer))).toEqual(["", "Ask again"]);
     for (const phase of [
       { kind: "compose" },
-      { kind: "asking", ticket: 1 },
+      { kind: "asking", ticket: 1, agent: "claude" },
       { kind: "error", error: "No." },
     ] as AskPhase[]) {
       expect(buttons(card(phase, "Why?", lines, true, "the prompt"))).not.toContain("Copy for agent");
     }
+  });
+
+  it("offers both agents when both are installed, and asks the one chosen", () => {
+    const both: AskAgents = { available: ["claude", "codex"], chosen: "codex", refused: [] };
+    const markup = card({ kind: "compose" }, "Why?", lines, true, undefined, both);
+    expect(markup).toContain('role="radiogroup" aria-label="Agent to ask"');
+    expect(markup).toMatch(/aria-checked="true"[^>]*>Codex</);
+    expect(buttons(markup)).toEqual(["", "Claude Code", "Codex", "Ask Codex"]);
+    expect(markup).toContain("B&#x27;s commit message to Codex (GPT-6.2-Sol), on your account");
+    // One installed: no choice to make.
+    const codexOnly: AskAgents = { available: ["codex"], chosen: "codex", refused: [] };
+    const one = card({ kind: "compose" }, "Why?", lines, true, undefined, codexOnly);
+    expect(one).not.toContain("radiogroup");
+    expect(buttons(one)).toEqual(["", "Ask Codex"]);
+  });
+
+  it("names the agent asked while it answers and under its answer", () => {
+    expect(card({ kind: "asking", ticket: 1, agent: "codex" })).toContain("Asking Codex…");
+    const answer = card({
+      kind: "answer",
+      answer: { text: "Because.", cutShort: false },
+      agent: "codex",
+    });
+    expect(answer).toContain("Codex (GPT-6.2-Sol) worked this out from the diff.");
+  });
+
+  it("says what to install when no agent is, and can't ask", () => {
+    const none: AskAgents = {
+      available: [],
+      chosen: null,
+      refused: ["ClueDiff doesn't start the Codex at /x/codex: someone else could replace it."],
+    };
+    const markup = card({ kind: "compose" }, "Why?", lines, true, undefined, none);
+    expect(markup).toContain("Ask why needs Claude Code or Codex. Install one of them and sign in");
+    expect(markup).toContain("ClueDiff doesn&#x27;t start the Codex at /x/codex");
+    expect(markup).not.toContain("Sends lines");
+    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Ask</);
+    // While the agents are looked up: nothing said yet, and no ask.
+    const looking = card({ kind: "compose" }, "Why?", lines, true, undefined, null);
+    expect(looking).not.toContain("Ask why needs");
+    expect(looking).toMatch(/<button[^>]*disabled[^>]*>Ask</);
   });
 
   it("shows what went wrong, with a way back to the question", () => {

@@ -813,7 +813,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-8);
-  padding: var(--space-6) var(--space-6) var(--space-6) var(--space-12);
+  padding: var(--space-6) var(--space-6) var(--space-6) var(--space-16);
   border-bottom: 1px solid var(--border);
 }
 
@@ -851,11 +851,12 @@
   background: transparent;
 }
 
+/* Room between the question, its note and the buttons (CD-403). */
 .ask-card-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
-  padding: var(--space-12);
+  gap: var(--space-12);
+  padding: var(--space-16);
 }
 
 .ask-card-body p {
@@ -866,7 +867,7 @@
 .ask-card-result {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-12);
 }
 
 .ask-card-question {
@@ -940,6 +941,11 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-8);
+}
+
+/* The choice of agent (CD-403), when both are installed: at the left, away from Ask. */
+.ask-card-actions > .segmented {
+  margin-right: auto;
 }
 
 /* "Copied: …" after Copy for agent (CD-390), to the left of the buttons. */

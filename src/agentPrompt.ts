@@ -10,8 +10,8 @@
  * since it was worked out from that untrusted text. Nothing is sent: the
  * user sees the text when pasting it.
  */
-import { AGENT_WITH_MODEL, linesLabel } from "./ask";
-import type { AskLines, Side } from "./backend";
+import { agentWithModel, linesLabel } from "./ask";
+import type { AgentKind, AskLines, Side } from "./backend";
 import { visibleText } from "./compare";
 
 /** One side of the comparison, as its dropdown shows it. */
@@ -73,24 +73,25 @@ function quoted(text: string): string {
  * answer, and a last line for the user's follow-up. Paths go through
  * `visibleText` here, labels already did (once only: a second pass would show
  * `⟨` as a mark too), so a crafted file or branch name can't add lines of its
- * own; the question and answer are quoted line by line. An `example` is an
- * answer written for the online demo, about its made-up files: the prompt
- * says so, as the card does.
+ * own; the question and answer are quoted line by line. `by` is the agent
+ * that answered, or `"example"` for an answer written for the online demo,
+ * about its made-up files: the prompt says so, as the card does.
  */
 export function agentPrompt(
   place: AskPlace,
   lines: AskLines,
   question: string,
   answer: string,
-  example = false,
+  by: AgentKind | "example",
 ): string {
+  const example = by === "example";
   const notes = [
     READ_EARLIER,
     ...(example ? ["These files are the made-up ones of ClueDiff's online demo: they aren't on this computer."] : []),
   ];
   const answered = example
     ? "ClueDiff's online demo shows this example answer (written for the demo, not by an agent):"
-    : `ClueDiff's Ask why answered (${AGENT_WITH_MODEL}, working from the diff only: a likely reason, not a fact):`;
+    : `ClueDiff's Ask why answered (${agentWithModel(by)}, working from the diff only: a likely reason, not a fact):`;
   return [
     "I'm reviewing a change in ClueDiff, a diff viewer, and want to go further than its Ask why answer. Read the code yourself before answering.",
     "",
