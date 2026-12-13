@@ -150,13 +150,14 @@ function recount($: EngineInterface) {
 /**
  * After a shell command: follows a worktree it made, one that's new and that it
  * names (e.g. `git worktree add ../app-work`). Another session's new worktree
- * isn't named in this session's command, so it doesn't take the button.
+ * isn't named in this session's command, so it doesn't take the button; when
+ * two new ones match (the same folder name in two places), neither does.
  */
 function ran($: EngineInterface, command: string) {
   const found = newWorktrees($)
   refresh($, async () => {
     const made = (await found).filter(path => names(command, nameOf(path)))
-    return made.at(-1) ?? null
+    return made.length === 1 ? made[0]! : null
   })
 }
 

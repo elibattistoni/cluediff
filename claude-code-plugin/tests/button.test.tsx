@@ -203,6 +203,22 @@ test("a slow check queued before a shell command doesn't take the worktree it ma
   expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
 })
 
+test('two new worktrees with the folder name the command names: the button stays', async ($, on) => {
+  const w = world()
+  const OTHER = '/elsewhere/app-work'
+  w.worktrees = [MAIN]
+  w.changed[MAIN] = ['a.ts']
+  w.branch[OTHER] = 'feat/other-session'
+  await start($, on, w, () => {
+    w.worktrees = [MAIN, WORK, OTHER]
+    w.changed[WORK] = ['b.ts']
+    w.changed[OTHER] = ['c.ts']
+    return { result: {} }
+  })
+  await $.tool.call({ tool: 'Bash', command: 'git worktree add -b feat/work ../app-work origin/main' })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+})
+
 test("a worktree that was already there isn't followed, though a command names it", async ($, on) => {
   const w = world()
   w.changed = { [MAIN]: ['a.ts'], [WORK]: ['b.ts'] }

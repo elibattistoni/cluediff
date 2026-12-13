@@ -199,7 +199,8 @@ loads the new version.
   last worktree a shell command made. A shell command doesn't say what it changed, so
   otherwise it only updates the number of files. "Made" means: a worktree of the
   session's repository that wasn't there at the last check and whose folder the command
-  names (e.g. `git worktree add -b feat/x ../app-x origin/main`). So another session's new
+  names (e.g. `git worktree add -b feat/x ../app-x origin/main`); when two new ones match
+  (the same folder name in two places), neither. So another session's new
   worktree doesn't take the button, and neither does an existing worktree changed only
   through the shell (an edit there does). The followed worktree is kept with the
   conversation, so a resumed session still has it. Before the first edit or new
