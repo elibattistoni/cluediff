@@ -219,6 +219,22 @@ test('two new worktrees with the folder name the command names: the button stays
   expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
 })
 
+for (const command of ["git worktree add -b feat/spaced '../app work'", 'git worktree add -b feat/spaced ../app\\ work']) {
+  test(`a folder name with a space, quoted or escaped: the button follows it (${command})`, async ($, on) => {
+    const w = world()
+    const SPACED = '/dev/app work'
+    w.worktrees = [MAIN]
+    w.branch[SPACED] = 'feat/spaced'
+    await start($, on, w, () => {
+      w.worktrees = [MAIN, SPACED]
+      w.changed[SPACED] = ['a.ts']
+      return { result: {} }
+    })
+    await $.tool.call({ tool: 'Bash', command })
+    expect(await shownLabel($)).toBe('Open in ClueDiff: feat/spaced · 1 file')
+  })
+}
+
 test("a worktree that was already there isn't followed, though a command names it", async ($, on) => {
   const w = world()
   w.changed = { [MAIN]: ['a.ts'], [WORK]: ['b.ts'] }

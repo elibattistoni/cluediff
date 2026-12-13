@@ -43,10 +43,14 @@ async function worktrees($: EngineInterface) {
     .map(line => line.slice('worktree '.length))
 }
 
-/** Whether a shell command names a folder: as a whole part of a path. */
+/**
+ * Whether a shell command names a folder: as a whole part of a path, quoted or
+ * with its spaces escaped (`../app\ work`).
+ */
 function names(command: string, folder: string) {
   const name = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(^|[\\s/'"=])${name}($|[\\s/'";&|)])`).test(command)
+  const words = command.replace(/\\(\s)/g, '$1')
+  return new RegExp(`(^|[\\s/'"=])${name}($|[\\s/'";&|)])`).test(words)
 }
 
 /** The worktrees at the last check: what's new after a shell command. */
