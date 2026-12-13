@@ -479,6 +479,15 @@ and a test failed once in CI; a plausible cause is one open recorded twice, the 
 after the wait. The reftable test also checks which git commands ran (`GIT_CALLS` in
 `src-tauri/src/git/runner.rs`, tests only), which doesn't depend on timing at all.
 
+A test that runs a script it wrote (a fake `git`, `claude`, `codex` or `open`) writes it with
+`write_script` (`src-tauri/src/testing.rs`), never with `fs::write` and `set_permissions`.
+On Linux, starting a program fails with "Text file busy" (ETXTBSY) while any process holds
+it open for writing, and a process another test thread starts at that moment gets a copy of
+the test's handle (rust-lang/rust#114554). This failed CI at random (CD-374). `write_script`
+has a `sh` of its own write the file, so the test process never holds it open; Pants's
+"sandboxer" does the same. A retry or a lock would have to wrap every place the app starts
+a program, in app code.
+
 ### Speed on a large repository
 
 `large_repo_cost` (in `src-tauri/src/git/tests.rs`, ignored by default) times each step
@@ -620,6 +629,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
   src/settings.rs     The user's settings (settings.json): the git they chose, the open repo tabs
+  src/testing.rs      Tests only: write_script, for scripts a test runs (see "Test")
   src/repos.rs        Open repositories (the repo tabs) behind opaque ids, saved for the next start
   src/open.rs         Folders and files another program asks to open (the cluediff command)
   src/menu.rs         The app's menu: Tauri's default, with Close Window on ⌘⇧W (⌘W closes a repo tab)

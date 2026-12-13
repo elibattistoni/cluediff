@@ -740,7 +740,6 @@ mod tests {
         use super::super::*;
         use super::RECORDS;
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
 
         /// A stand-in for `claude` (or `codex`, with [`fake_codex`]): a
         /// shell script that records how it was started (in `seen/`, next to
@@ -782,8 +781,7 @@ mod tests {
                  {then}\n",
                 seen = seen.display()
             );
-            fs::write(&program, script).unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::testing::write_script(&program, &script);
             let agent = Agent {
                 kind,
                 program,

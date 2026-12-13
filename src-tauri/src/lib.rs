@@ -18,6 +18,8 @@ mod process;
 mod program;
 mod repos;
 mod settings;
+#[cfg(all(test, unix))]
+mod testing;
 mod watch;
 
 use ask::{AgentKind, Agents, Answer, Asks, Choice};

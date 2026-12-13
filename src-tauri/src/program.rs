@@ -187,8 +187,7 @@ mod tests {
         let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-fake-program").unwrap();
         fs::create_dir(dir.path().join("seen")).unwrap();
         let program = dir.path().join("claude");
-        fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::write_script(&program, "#!/bin/sh\nexit 0\n");
         Fake { dir, program }
     }
 

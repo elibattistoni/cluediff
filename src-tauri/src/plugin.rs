@@ -196,7 +196,6 @@ fn shortened(text: &str) -> String {
 mod tests {
     use super::*;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     #[test]
@@ -267,8 +266,7 @@ mod tests {
     fn fake(body: &str) -> (TempDir, Agent) {
         let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-plugin").unwrap();
         let program = dir.path().join("claude");
-        fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::write_script(&program, &format!("#!/bin/sh\n{body}\n"));
         let agent = Agent {
             kind: crate::ask::AgentKind::Claude,
             program,

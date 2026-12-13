@@ -1276,12 +1276,13 @@ const HOOKS: &[&str] = &[
 /// Writes `ran` to `marker` when run.
 #[cfg(unix)]
 fn plant_script(path: &Path, marker: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    write(
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    crate::testing::write_script(
         path,
-        format!("#!/bin/sh\necho \"$0 $@\" >> '{}'\n", marker.display()),
+        &format!("#!/bin/sh\necho \"$0 $@\" >> '{}'\n", marker.display()),
     );
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[cfg(unix)]
