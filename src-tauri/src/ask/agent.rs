@@ -56,9 +56,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::ffi::OsString;
 use std::io::{Read, Write};
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
@@ -172,11 +170,25 @@ impl Agent {
             .ok_or_else(|| {
                 Missing::NotFound("ask why needs the HOME folder, which isn't set".to_owned())
             })?;
+        // Codex runs only inside the system's sandbox (see `codex.rs`),
+        // which ClueDiff knows how to set up on macOS only.
+        if kind == AgentKind::Codex && !cfg!(target_os = "macos") {
+            return Err(Missing::Refused(
+                "Ask why works with Codex on macOS only for now.".to_owned(),
+            ));
+        }
         let installs = install_places(kind, &home);
         let places = candidates(kind, &home, std::env::var_os("PATH"));
         let mut unguarded = None;
+        let mut script = None;
         for place in &places {
             match look(place) {
+                // npm's `codex` is a Node script (`#!/usr/bin/env node`):
+                // with the system's `PATH`, `node` isn't found and every ask
+                // would fail. Passed over, for a later place (review of PR #88).
+                Found::Program(program) if kind == AgentKind::Codex && is_script(&program) => {
+                    script.get_or_insert(place);
+                }
                 Found::Program(program) => {
                     return Ok(Self {
                         kind,
@@ -191,6 +203,16 @@ impl Agent {
             }
         }
         let name = kind.name();
+        if let Some(place) = script
+            && unguarded.is_none()
+        {
+            return Err(Missing::Refused(format!(
+                "The Codex at {} is the npm version, a Node script that ClueDiff can't start \
+                 without your shell's PATH. Install Codex with Homebrew (`brew install --cask \
+                 codex`), then ask again.",
+                place.display()
+            )));
+        }
         Err(match unguarded {
             Some(place) => Missing::Refused(format!(
                 "ClueDiff doesn't start the {name} at {}: someone else on this computer \
@@ -219,6 +241,17 @@ impl Agent {
             "ask why isn't available on Windows yet".to_owned(),
         ))
     }
+}
+
+/// Whether the file at `program` is a script (it starts with `#!`) rather
+/// than a program; one that can't be read counts as a program, and fails
+/// when started.
+#[cfg(unix)]
+fn is_script(program: &Path) -> bool {
+    let mut start = [0u8; 2];
+    std::fs::File::open(program)
+        .and_then(|mut file| file.read_exact(&mut start))
+        .is_ok_and(|()| &start == b"#!")
 }
 
 /// The install folders where `kind`'s program may be, in order. Claude
@@ -292,9 +325,12 @@ fn read_checked_in_thread<R: Read + Send + 'static>(
         }
         let truncated = bytes.len() > cap;
         bytes.truncate(cap);
-        // A line cut at the cap isn't checked: the answer is refused as too
-        // large anyway.
-        if !truncated && checked < bytes.len() {
+        // Past the cap the answer is refused as too large: said at once, so
+        // the agent is stopped instead of waited for. A line cut at the cap
+        // isn't checked.
+        if truncated {
+            let _ = refused.set(format!("Codex's answer is larger than {} KiB", cap / 1024));
+        } else if checked < bytes.len() {
             let end = bytes.len();
             check_up_to(&bytes, end, &mut checked);
         }
@@ -303,22 +339,51 @@ fn read_checked_in_thread<R: Read + Send + 'static>(
     rx
 }
 
+/// The system's sandbox program (macOS), which starts Codex under the rules
+/// of [`codex::sandbox_profile`].
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// The sandbox rules for a run of Codex in `folder`, with real paths (the
+/// rules match the path the system resolves). `~/.codex` that doesn't exist
+/// yet is named as it will be.
+fn codex_sandbox(agent: &Agent, folder: &Path) -> Result<String, String> {
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    // `program` is already its real path (see `crate::program::look`).
+    codex::sandbox_profile(
+        &real(&agent.home),
+        &real(&agent.home.join(".codex")),
+        &real(folder),
+        &agent.program,
+    )
+}
+
 /// Why [`collect`] ended without the output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ended {
     Stopped,
     TooLong,
+    /// The output was refused while it was read (see [`read_checked_in_thread`]).
+    Refused,
     /// The reading thread is gone without sending: nothing can come.
     Lost,
 }
 
 /// What a reading thread got from one of the agent's pipes, waiting for it
-/// until `deadline` or until `stop` is set. Output that is already there
-/// counts even at the deadline: the agent made it in time.
-fn collect(rx: &Receiver<Output>, stop: &AtomicBool, deadline: Instant) -> Result<Output, Ended> {
+/// until `deadline`, until `stop` is set or until `refused` holds a reason.
+/// Output that is already there counts even at the deadline: the agent made
+/// it in time.
+fn collect(
+    rx: &Receiver<Output>,
+    stop: &AtomicBool,
+    refused: &OnceLock<String>,
+    deadline: Instant,
+) -> Result<Output, Ended> {
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err(Ended::Stopped);
+        }
+        if refused.get().is_some() {
+            return Err(Ended::Refused);
         }
         match rx.try_recv() {
             Ok(output) => return Ok(output),
@@ -354,10 +419,20 @@ pub(crate) fn run(
         .map_err(|e| format!("temporary folder: {e}"))?;
 
     let name = agent.kind.name();
-    let mut cmd = Command::new(&agent.program);
-    match agent.kind {
-        AgentKind::Claude => cmd.args(OPTIONS).arg("--system-prompt").arg(system_prompt),
-        AgentKind::Codex => cmd.args(codex::args(system_prompt)),
+    let mut cmd = match agent.kind {
+        AgentKind::Claude => {
+            let mut cmd = Command::new(&agent.program);
+            cmd.args(OPTIONS).arg("--system-prompt").arg(system_prompt);
+            cmd
+        }
+        AgentKind::Codex => {
+            let mut cmd = Command::new(SANDBOX_EXEC);
+            cmd.arg("-p")
+                .arg(codex_sandbox(agent, folder.path())?)
+                .arg(&agent.program)
+                .args(codex::args(system_prompt));
+            cmd
+        }
     };
     cmd.current_dir(folder.path())
         .env_clear()
@@ -438,8 +513,10 @@ pub(crate) fn run(
 
     // A child of the agent could keep the pipes open after it exits: the
     // stop flag and the deadline still apply while collecting the output.
-    let collected = collect(&stdout, stop, deadline)
-        .and_then(|out| Ok((out, collect(&stderr, stop, deadline)?)));
+    // A refusal also counts here: a child that holds a pipe open doesn't
+    // keep a refused run going until the deadline (review of PR #88).
+    let collected = collect(&stdout, stop, &refused, deadline)
+        .and_then(|out| Ok((out, collect(&stderr, stop, &refused, deadline)?)));
     let (stdout, stderr) = match collected {
         Ok(outputs) => outputs,
         Err(ended) => {
@@ -449,6 +526,7 @@ pub(crate) fn run(
             return Err(match ended {
                 Ended::Stopped => STOPPED.to_owned(),
                 Ended::TooLong => too_long(),
+                Ended::Refused => refused.get().cloned().unwrap_or_default(),
                 Ended::Lost => format!("{name}'s answer could not be read"),
             });
         }
@@ -803,6 +881,7 @@ echo '{"type":"thread.started","thread_id":"t"}'
 echo '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Because."}}'
 printf '%s' '{"type":"turn.completed","usage":{}}'"#;
 
+        #[cfg(target_os = "macos")]
         #[test]
         fn starts_codex_with_its_fixed_options_and_reads_its_answer() {
             let fake = fake_codex(CODEX_ANSWER);
@@ -825,6 +904,7 @@ printf '%s' '{"type":"turn.completed","usage":{}}'"#;
             assert!(env.lines().all(|line| !line.starts_with("CARGO_")), "{env}");
         }
 
+        #[cfg(target_os = "macos")]
         #[test]
         fn codex_is_stopped_at_its_first_tool_call() {
             // It announces a command, then would go on for 30 s.
@@ -841,6 +921,7 @@ sleep 30"#,
             assert!(started.elapsed() < Duration::from_secs(10));
         }
 
+        #[cfg(target_os = "macos")]
         #[test]
         fn a_tool_call_is_refused_even_when_codex_answers_and_exits() {
             let fake = fake_codex(
@@ -853,6 +934,7 @@ printf '%s' '{"type":"item.completed","item":{"type":"agent_message","text":"Bec
             assert!(err.contains("(mcp_tool_call)"), "{err}");
         }
 
+        #[cfg(target_os = "macos")]
         #[test]
         fn a_last_line_without_a_line_end_is_checked_too() {
             let fake = fake_codex(
@@ -864,6 +946,59 @@ printf '%s' '{"type":"item.completed","item":{"type":"agent_message","text":"Bec
             assert!(err.contains("(file_change)"), "{err}");
         }
 
+        /// Codex runs under the system's sandbox: what it starts can't read
+        /// the home folder, but can use the ask's folder and `~/.codex`.
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn codex_cant_read_the_home_folder() {
+            let fake = fake_codex(
+                r#"cat "$HOME/secret.txt" > "$seen/home" 2> "$seen/home-error"
+cat "$HOME/.codex/auth.json" > "$seen/codex-home"
+touch here-is-fine
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Because."}}'
+echo '{"type":"turn.completed"}'"#,
+            );
+            fs::create_dir_all(fake.agent.home.join(".codex")).unwrap();
+            fs::write(fake.agent.home.join("secret.txt"), "private").unwrap();
+            fs::write(fake.agent.home.join(".codex/auth.json"), "signed in").unwrap();
+            let answer = fake
+                .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
+                .unwrap();
+            assert_eq!(answer, "Because.");
+            assert_eq!(fake.seen("home"), "");
+            assert!(
+                fake.seen("home-error").contains("Operation not permitted"),
+                "{}",
+                fake.seen("home-error")
+            );
+            assert_eq!(fake.seen("codex-home"), "signed in");
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn a_refusal_ends_the_run_even_when_a_child_holds_the_output_open() {
+            let fake = fake_codex(
+                r#"echo '{"type":"item.started","item":{"type":"command_execution"}}'
+sleep 30 &
+exit 0"#,
+            );
+            let started = Instant::now();
+            let err = fake
+                .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
+                .unwrap_err();
+            assert!(err.contains("(command_execution)"), "{err}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+        }
+
+        #[test]
+        fn an_npm_launcher_is_a_script() {
+            let fake = fake_codex("exit 0");
+            assert!(is_script(&fake.agent.program));
+            assert!(!is_script(Path::new("/bin/sh")));
+            assert!(!is_script(&fake.dir.path().join("missing")));
+        }
+
+        #[cfg(target_os = "macos")]
         #[test]
         fn codex_without_a_sign_in_says_what_to_do() {
             let fake = fake_codex(
@@ -977,16 +1112,30 @@ exec 3>&-"#;
             let past = Instant::now();
 
             let (_tx, rx) = ready();
-            let output = collect(&rx, &running, past).ok().unwrap();
+            let output = collect(&rx, &running, &OnceLock::new(), past).ok().unwrap();
             assert_eq!(output.bytes, b"answer");
             // Nothing there yet at the deadline; a reader that is gone.
-            assert_eq!(collect(&rx, &running, past).err(), Some(Ended::TooLong));
+            assert_eq!(
+                collect(&rx, &running, &OnceLock::new(), past).err(),
+                Some(Ended::TooLong)
+            );
             drop(_tx);
-            assert_eq!(collect(&rx, &running, past).err(), Some(Ended::Lost));
-            // A stop wins over output that is there.
+            assert_eq!(
+                collect(&rx, &running, &OnceLock::new(), past).err(),
+                Some(Ended::Lost)
+            );
+            // A stop wins over output that is there, and so does a refusal.
             let (_tx, rx) = ready();
             let stopped = AtomicBool::new(true);
-            assert_eq!(collect(&rx, &stopped, past).err(), Some(Ended::Stopped));
+            assert_eq!(
+                collect(&rx, &stopped, &OnceLock::new(), past).err(),
+                Some(Ended::Stopped)
+            );
+            let refused = OnceLock::from("no".to_owned());
+            assert_eq!(
+                collect(&rx, &running, &refused, past).err(),
+                Some(Ended::Refused)
+            );
         }
     }
 }

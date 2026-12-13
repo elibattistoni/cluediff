@@ -4,7 +4,7 @@
 //! Codex has no option to run without tools, like Claude Code's
 //! `--tools ""` (codex-cli 0.177.4, 13 Dec 2026). Its `--sandbox read-only`
 //! still lets its shell read any file the user can read: tried with a file
-//! outside the folder it started in, and it read it. So each run has two
+//! outside the folder it started in, and it read it. So each run has three
 //! safeguards on top of what Claude Code's runs get (see `agent.rs`):
 //!
 //! 1. **The tools are turned off.** [`DISABLED_FEATURES`] turns off every
@@ -14,14 +14,24 @@
 //!    read a file, write one or list MCP resources failed with "code-mode
 //!    host is disabled", also from a sub-agent it started. A feature this
 //!    version doesn't know is an error, so a run never goes on with one of
-//!    them silently ignored.
-//! 2. **ClueDiff allows only messages.** [`check_event`] reads each event
+//!    them silently ignored. This is a list of what to block: a later Codex
+//!    can add a tool it doesn't name.
+//! 2. **The system hides the user's files** (macOS only, see
+//!    [`sandbox_profile`]): Codex runs under `sandbox-exec`, which refuses
+//!    every read and write in the home folder but Codex's own `~/.codex`,
+//!    the ask's empty folder and the program file itself. Whatever Codex or
+//!    anything it starts runs, it can't open `~/.ssh` or a repository.
+//!    Tried with `cat` and `ls` under the same rules: "Operation not
+//!    permitted", also from a child shell; Codex signed in and answered.
+//! 3. **ClueDiff allows only messages.** [`check_event`] reads each event
 //!    as it arrives and refuses all but the run's own start, end and
-//!    errors and the agent's messages and reasoning. A tool call shows as
-//!    an `item.started` event before it runs: at the first one, the run is
-//!    stopped (see `agent::run`), before a tool's result can go back to the
-//!    model. Turning tools off is a list of what to block; this is a list of
-//!    what to allow, so a tool that a later Codex adds is stopped too.
+//!    errors and the agent's messages and reasoning: the run is then
+//!    stopped (see `agent::run`). Codex writes these events after the
+//!    fact (a sub-agent is reported once it exists, review of PR #88), so
+//!    this is a quick stop and an error that names what was tried, not a
+//!    wall: a tool may run, under 1 and 2, before it is seen. Codex
+//!    reports events it dropped as a warning: that warning stops the run
+//!    too, since the dropped events can't be checked.
 //!
 //! And, as for Claude Code: no user or project configuration
 //! (`--ignore-user-config`, `--ignore-rules`), no session kept
@@ -29,10 +39,12 @@
 //! (`--skip-git-repo-check`, because it isn't one), the prompt on standard
 //! input (the final `-`), ClueDiff's fixed instructions as
 //! `developer_instructions`, and the user's Codex sign-in (no API key from
-//! the environment).
+//! the environment). Codex itself then loads `~/.codex/.env`, the user's own
+//! file, which may set its `PATH` or a proxy (0.177.4, `load_dotenv`).
 
 use serde::Deserialize;
 use std::ffi::OsString;
+use std::path::Path;
 
 /// The features turned off for every run (`--disable <feature>`). Each one
 /// added a tool, or a way to run one, in codex-cli 0.177.4.
@@ -115,6 +127,55 @@ fn toml_string(text: &str) -> String {
     serde_json::Value::String(text.to_owned()).to_string()
 }
 
+/// The `sandbox-exec` rules for a run (macOS): everything allowed but reading
+/// and writing in `home`, except in `codex_home` (`~/.codex`: Codex's
+/// sign-in, logs and caches), `folder` (the ask's empty folder) and reading
+/// `program` itself (when Codex is installed in the home folder: only the
+/// file, never its folder, which could be the home folder itself). Real
+/// paths: the rules match the path the system resolves.
+/// Network stays open: Codex needs it to answer. A path with a control
+/// character, or that isn't UTF-8, is refused rather than escaped.
+pub(crate) fn sandbox_profile(
+    home: &Path,
+    codex_home: &Path,
+    folder: &Path,
+    program: &Path,
+) -> Result<String, String> {
+    let path = |p: &Path| {
+        p.to_str().and_then(sbpl_string).ok_or_else(|| {
+            format!(
+                "ClueDiff can't keep Codex away from your files with this folder name: {}",
+                p.display()
+            )
+        })
+    };
+    let home_rule = path(home)?;
+    Ok(format!(
+        "(version 1)\n\
+         (allow default)\n\
+         (deny file-read* file-write* (subpath {home_rule}))\n\
+         (allow file-read* file-write* (subpath {}))\n\
+         (allow file-read* file-write* (subpath {}))\n\
+         (allow file-read* (literal {}))\n\
+         (allow file-read-metadata (literal {home_rule}))\n",
+        path(codex_home)?,
+        path(folder)?,
+        path(program)?,
+    ))
+}
+
+/// `text` as a string of the sandbox's rules language: in double quotes,
+/// with `"` and `\\` escaped; `None` with a control character.
+fn sbpl_string(text: &str) -> Option<String> {
+    if text.chars().any(char::is_control) {
+        return None;
+    }
+    Some(format!(
+        "\"{}\"",
+        text.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
+}
+
 /// One event of `codex exec --json`, only what ClueDiff reads.
 #[derive(Deserialize)]
 struct Event {
@@ -136,6 +197,13 @@ struct Item {
     kind: String,
     #[serde(default)]
     text: Option<String>,
+    /// An agent message's phase: `"commentary"` while it works,
+    /// `"final_answer"` for its answer.
+    #[serde(default)]
+    phase: Option<String>,
+    /// An error item's message.
+    #[serde(default)]
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -171,7 +239,7 @@ pub(crate) fn check_event(line: &[u8]) -> Result<(), String> {
     let refused = |what: &str| {
         Err(format!(
             "Codex tried to use a tool ({what}), which ClueDiff doesn't allow during an ask, \
-             so it was stopped before the tool could run. Ask again."
+             so it was stopped. Ask again."
         ))
     };
     let Ok(event) = serde_json::from_slice::<Event>(line) else {
@@ -184,6 +252,17 @@ pub(crate) fn check_event(line: &[u8]) -> Result<(), String> {
         return refused(&shortened_name(&event.kind));
     }
     match event.item {
+        // Codex says so when it dropped events (its stream lagged): those
+        // can't be checked.
+        Some(Item {
+            kind,
+            message: Some(message),
+            ..
+        }) if kind == "error" && message.contains("dropped") && message.contains("events") => Err(
+            "Codex dropped some of its events, so ClueDiff couldn't check them all and \
+                 stopped it. Ask again."
+                .to_owned(),
+        ),
         Some(item) if ITEMS.contains(&item.kind.as_str()) => Ok(()),
         Some(item) => refused(&shortened_name(&item.kind)),
         None => refused("an item without a type"),
@@ -200,13 +279,16 @@ fn shortened_name(name: &str) -> String {
 }
 
 /// The answer in Codex's output: the text of the last `agent_message` that
-/// completed. A failed turn, an `error` event without an answer, or no
-/// answer at all is an error, in Codex's words where it gave some. Without
-/// a sign-in, Codex writes "Error: Not logged in. …" on standard error and
-/// exits with 1 (0.177.4): then the error says what to do, see
-/// [`NOT_SIGNED_IN`].
+/// completed, but one marked as commentary, and only when the turn
+/// completed (`turn.completed`) and Codex exited with 0. An interrupted turn
+/// has no last event and a non-zero exit, so a message written on the way
+/// is never shown as the answer (review of PR #88). Anything else is an
+/// error, in Codex's words where it gave some. Without a sign-in, Codex
+/// writes "Error: Not logged in. …" on standard error and exits with 1
+/// (0.177.4): then the error says what to do, see [`NOT_SIGNED_IN`].
 pub(crate) fn parse(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> Result<String, String> {
     let mut answer = None;
+    let mut completed = false;
     let mut failed = None;
     let mut error = None;
     for line in stdout.split(|&b| b == b'\n') {
@@ -215,12 +297,16 @@ pub(crate) fn parse(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> Result<S
         };
         match event.kind.as_str() {
             "item.completed" => {
-                if let Some(Item { kind, text }) = event.item
+                if let Some(Item {
+                    kind, text, phase, ..
+                }) = event.item
                     && kind == "agent_message"
+                    && phase.as_deref() != Some("commentary")
                 {
                     answer = text;
                 }
             }
+            "turn.completed" => completed = true,
             "turn.failed" => {
                 failed = Some(event.error.and_then(|e| e.message).unwrap_or_default());
             }
@@ -235,10 +321,11 @@ pub(crate) fn parse(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> Result<S
     if let Some(message) = failed {
         return Err(codex_said(&message));
     }
-    match answer {
-        Some(text) if !text.trim().is_empty() => return Ok(text),
-        Some(_) => return Err("Codex returned an empty answer".to_owned()),
-        None => {}
+    if completed && code == Some(0) {
+        match answer {
+            Some(text) if !text.trim().is_empty() => return Ok(text),
+            _ => return Err("Codex returned an empty answer".to_owned()),
+        }
     }
     if let Some(message) = error {
         return Err(codex_said(&message));
@@ -257,10 +344,14 @@ pub(crate) fn parse(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> Result<S
     let exit = code.map_or("no exit code".to_owned(), |code| {
         format!("exit code {code}")
     });
+    let ended = match answer.is_some() || completed {
+        true => "Codex ended before its answer was finished",
+        false => "Codex ended without an answer",
+    };
     match last_error.or(lines.next_back()) {
-        None => Err(format!("Codex ended without an answer ({exit})")),
+        None => Err(format!("{ended} ({exit})")),
         Some(line) => Err(format!(
-            "Codex ended without an answer ({exit}): {}",
+            "{ended} ({exit}): {}",
             super::agent::shortened(line)
         )),
     }
@@ -307,6 +398,38 @@ mod tests {
         ] {
             assert!(!args.contains(&never), "{never}");
         }
+    }
+
+    #[test]
+    fn the_sandbox_hides_the_home_folder_but_codexs_own_and_the_asks() {
+        let profile = sandbox_profile(
+            Path::new("/Users/someone"),
+            Path::new("/Users/someone/.codex"),
+            Path::new("/private/var/folders/x/ask-1"),
+            Path::new("/opt/homebrew/Caskroom/codex/0.177.4/bin/codex"),
+        )
+        .unwrap();
+        assert_eq!(
+            profile,
+            "(version 1)\n\
+             (allow default)\n\
+             (deny file-read* file-write* (subpath \"/Users/someone\"))\n\
+             (allow file-read* file-write* (subpath \"/Users/someone/.codex\"))\n\
+             (allow file-read* file-write* (subpath \"/private/var/folders/x/ask-1\"))\n\
+             (allow file-read* (literal \"/opt/homebrew/Caskroom/codex/0.177.4/bin/codex\"))\n\
+             (allow file-read-metadata (literal \"/Users/someone\"))\n"
+        );
+        // Quotes and backslashes are escaped; a control character is refused.
+        assert_eq!(sbpl_string(r#"/a "b" \c"#).unwrap(), r#""/a \"b\" \\c""#);
+        assert!(
+            sandbox_profile(
+                Path::new("/Users/someone"),
+                Path::new("/Users/someone/.codex"),
+                Path::new("/tmp/a\nb"),
+                Path::new("/bin"),
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -378,6 +501,13 @@ mod tests {
             let err = check_event(line.as_bytes()).unwrap_err();
             assert!(err.contains(named), "{line}: {err}");
         }
+        // Dropped events can't be checked.
+        let lagged = r#"{"type":"item.completed","item":{"type":"error","message":"in-process app-server event stream lagged; dropped 3 events"}}"#;
+        assert!(
+            check_event(lagged.as_bytes())
+                .unwrap_err()
+                .contains("dropped")
+        );
         for not_an_event in ["Reading prompt", "[1,2]", r#"{"no":"type"}"#] {
             let err = check_event(not_an_event.as_bytes()).unwrap_err();
             assert!(err.contains("doesn't recognise"), "{not_an_event}: {err}");
@@ -396,11 +526,32 @@ mod tests {
             "Because."
         );
 
+        // Commentary on the way is never the answer, even when it comes last.
         let two = output(&[
             r#"{"type":"item.completed","item":{"type":"agent_message","text":"First.","phase":"commentary"}}"#,
             ANSWER,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"Then.","phase":"commentary"}}"#,
+            COMPLETED,
         ]);
         assert_eq!(parse(&two, b"", Some(0)).unwrap(), "Because.");
+
+        // Interrupted, or disconnected: no turn.completed and a non-zero
+        // exit. What was written on the way isn't shown as an answer.
+        let interrupted = output(&[
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"Looking at it.","phase":"commentary"}}"#,
+        ]);
+        assert_eq!(
+            parse(&interrupted, b"", Some(1)).unwrap_err(),
+            "Codex ended without an answer (exit code 1)"
+        );
+        let cut = output(&[ANSWER]);
+        assert_eq!(
+            parse(&cut, b"Error: stream closed\n", Some(1)).unwrap_err(),
+            "Codex ended before its answer was finished (exit code 1): Error: stream closed"
+        );
+        // A completed turn with a non-zero exit isn't a success either.
+        let odd = output(&[ANSWER, COMPLETED]);
+        assert!(parse(&odd, b"", Some(1)).is_err());
 
         let failed = output(&[
             ANSWER,
@@ -413,7 +564,11 @@ mod tests {
 
         // An error event counts only without an answer: Codex reports
         // retries that end well as errors too.
-        let retried = output(&[r#"{"type":"error","message":"Reconnecting… 1/5"}"#, ANSWER]);
+        let retried = output(&[
+            r#"{"type":"error","message":"Reconnecting… 1/5"}"#,
+            ANSWER,
+            COMPLETED,
+        ]);
         assert_eq!(parse(&retried, b"", Some(0)).unwrap(), "Because.");
         let lost = output(&[r#"{"type":"error","message":"stream disconnected"}"#]);
         assert_eq!(
@@ -421,8 +576,10 @@ mod tests {
             "Codex: stream disconnected"
         );
 
-        let empty =
-            output(&[r#"{"type":"item.completed","item":{"type":"agent_message","text":" "}}"#]);
+        let empty = output(&[
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":" "}}"#,
+            COMPLETED,
+        ]);
         assert!(
             parse(&empty, b"", Some(0))
                 .unwrap_err()
