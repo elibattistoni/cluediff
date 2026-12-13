@@ -239,8 +239,9 @@ export function AgentSection({ facts, agent, busy, install, enable }: AgentProps
           </p>
           {!codex && (
             <p>
-              It also adds a button above the prompt. It reads the branch and number of
-              changed files with Git and opens the worktree when you press it.
+              It also adds one button above the prompt per session. It follows the last
+              worktree Claude edited and hides when that worktree has no changes.
+              It reads the branch and file count with Git and opens the worktree when pressed.
             </p>
           )}
           <details>

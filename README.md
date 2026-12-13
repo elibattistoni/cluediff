@@ -196,6 +196,10 @@ claude plugin install open-in-cluediff@cluediff
 Claude Code reads an added folder in place: after a `git pull` here, `/reload-plugins`
 loads the new version.
 
+- **One button per session, not one per worktree:** when a session works in two or three
+  worktrees, the button shows only the one below, and moves when Claude edits a file in
+  another. To open the others, ask Claude to "open <branch> in ClueDiff" (the skill), or
+  run `cluediff <path>`.
 - **Which worktree:** that of the last file Claude changed with its edit tools, or the
   last worktree a shell command made. A shell command doesn't say what it changed, so
   otherwise it only updates the number of files. "Made" means: a worktree of the
@@ -208,6 +212,8 @@ loads the new version.
   seconds, would still take it. The followed worktree is kept with the
   conversation, so a resumed session still has it. Before the first edit or new
   worktree, or when that worktree is removed, it's the session's folder.
+- **When it hides:** when the followed worktree has no changes (see below), even if
+  another worktree of the session has some: it doesn't switch to that one by itself.
 - **How many files:** those changed since the branch split off from `main` or `master`
   (local or `origin`'s), with uncommitted and new ones; on `main` itself, since the last
   commit. The app also looks at the other branches, so for a branch made from another
