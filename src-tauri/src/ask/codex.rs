@@ -42,8 +42,9 @@
 //! (`--skip-git-repo-check`, because it isn't one), the prompt on standard
 //! input (the final `-`), ClueDiff's fixed instructions as
 //! `developer_instructions`, and the user's Codex sign-in (no API key from
-//! the environment). Codex itself then loads `~/.codex/.env`, the user's own
-//! file, which may set its `PATH` or a proxy (0.177.4, `load_dotenv`).
+//! the environment). Codex tries to load `~/.codex/.env` itself (0.177.4,
+//! `load_dotenv`), which may set its `PATH` or a proxy; the sandbox refuses
+//! it, so a run gets only the variables ClueDiff passes.
 
 use serde::Deserialize;
 use std::ffi::OsString;
