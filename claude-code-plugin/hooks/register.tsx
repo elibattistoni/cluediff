@@ -58,15 +58,16 @@ let known: string[] | null = null
 let listed: Promise<unknown> = Promise.resolve()
 
 /**
- * Takes the worktrees again; resolves to the new ones, none at the first check.
- * Reads them at once, not when the button's queue gets there: a slow check
- * queued earlier would read them after a later command, and take its worktree
- * as already known. The answers apply in the order they were asked.
+ * Takes the worktrees again; resolves to the new ones since `since` (by default
+ * the last check), none at the first check. Reads them at once, not when the
+ * button's queue gets there: a slow check queued earlier would read them after
+ * a later command, and take its worktree as already known. The answers apply in
+ * the order they were asked.
  */
-function newWorktrees($: EngineInterface) {
+function newWorktrees($: EngineInterface, since?: string[] | null) {
   const reading = worktrees($).catch(() => null)
   const found = listed.then(async () => {
-    const before = known
+    const before = since === undefined ? known : since
     const now = await reading
     if (now !== null) known = now
     return before === null || now === null ? [] : now.filter(path => !before.includes(path))
@@ -152,13 +153,21 @@ function recount($: EngineInterface) {
 }
 
 /**
- * After a shell command: follows a worktree it made, one that's new and that it
- * names (e.g. `git worktree add ../app-work`). Another session's new worktree
- * isn't named in this session's command, so it doesn't take the button; when
- * two new ones match (the same folder name in two places), neither does.
+ * After a shell command: follows a worktree it made, one that's new since
+ * `before` (the worktrees known when the command started) and that it names
+ * (e.g. `git worktree add ../app-work`). Comparing with `before`, a check that
+ * finishes during the command can't take its worktree as already known.
+ *
+ * Another session's new worktree isn't named in this session's command, so it
+ * doesn't take the button; when two new ones match (the same folder name in two
+ * places), neither does. The match is by folder name alone: another session's
+ * new worktree with the name of one this command uses, made in the same
+ * seconds, would still take it.
  */
-function ran($: EngineInterface, command: string) {
-  const found = newWorktrees($)
+function ran($: EngineInterface, command: string, before: string[] | null) {
+  // Before the first check has answered (a command at once after the session
+  // starts), against that check, which still applies first.
+  const found = newWorktrees($, before ?? undefined)
   refresh($, async () => {
     const made = (await found).filter(path => names(command, nameOf(path)))
     return made.length === 1 ? made[0]! : null
@@ -231,8 +240,9 @@ export const register: Register = on => {
   // follows only a worktree it made. One that failed may have changed files
   // before that.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const before = known
     const result = await next(e)
-    if (result.deny === undefined && !result.isReadOnly) ran($, e.command)
+    if (result.deny === undefined && !result.isReadOnly) ran($, e.command, before)
     return result
   })
 

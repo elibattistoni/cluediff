@@ -203,6 +203,27 @@ test("a slow check queued before a shell command doesn't take the worktree it ma
   expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
 })
 
+test("a worktree check that reads after a shell command doesn't take the worktree it made as known", async ($, on) => {
+  const w = world()
+  w.worktrees = [MAIN]
+  w.changed[MAIN] = ['a.ts']
+  let listings = 0
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  // The prompt's check (the second listing) reads only after the command ran.
+  w.hold = e => (e.argv.includes('worktree') && ++listings === 2 ? held : undefined)
+  await start($, on, w, () => {
+    w.worktrees = [MAIN, WORK]
+    w.changed[WORK] = ['b.ts']
+    return { result: {} }
+  })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+  await $.prompt.submit({ text: 'make a worktree' })
+  await $.tool.call({ tool: 'Bash', command: 'git worktree add -b feat/work ../app-work origin/main' })
+  release()
+  expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
+})
+
 test('two new worktrees with the folder name the command names: the button stays', async ($, on) => {
   const w = world()
   const OTHER = '/elsewhere/app-work'
