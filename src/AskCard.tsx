@@ -178,7 +178,7 @@ export function AskCard({
           />
           {agent && (
             <p className="ask-card-note muted">
-              {sentNote(lines, commitMessage, agent)} {PREVIEW_NOTE}
+              {sentNote(commitMessage, agent)}
             </p>
           )}
           {agents && !agent && (

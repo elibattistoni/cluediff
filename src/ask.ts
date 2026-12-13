@@ -46,7 +46,7 @@ export function afterChoices<T>(read: () => Promise<T>): Promise<T> {
   return choices.then(read);
 }
 
-/** Ask why is a preview in R1.0 (T292): said in the card's header and under the question. */
+/** Ask why is a preview in R1.0 (T292): the card's header tag says so, and this when pointed at. */
 export const PREVIEW_NOTE = "A preview: how it works may change in later versions.";
 
 /** In the card when no agent is installed: what to do. */
@@ -141,14 +141,17 @@ export function linesLabel(lines: AskLines): string {
 }
 
 /**
- * What an ask sends and where, said before it is sent. B's commit message
- * goes only when B is a commit (`commitMessage`): a worktree has none.
+ * What an ask sends and where, said before it is sent, in few words: the
+ * card's header names the lines and says it is a preview. B's commit message
+ * goes only when B is a commit (`commitMessage`): a worktree has none. Of a
+ * large file only the part around the lines goes (see the README): "the
+ * file" says more, never less.
  */
-export function sentNote(lines: AskLines, commitMessage: boolean, agent: AgentKind): string {
+export function sentNote(commitMessage: boolean, agent: AgentKind): string {
   const what = commitMessage
-    ? `${linesLabel(lines)}, this file's diff, the file (or, if it's large, the part around them) and B's commit message`
-    : `${linesLabel(lines)}, this file's diff and the file (or, if it's large, the part around them)`;
-  return `Sends ${what} to ${agentWithModel(agent)}, on your own account. Nothing is sent until you ask.`;
+    ? "these lines, the file, its diff and B's commit message"
+    : "these lines, the file and its diff";
+  return `Sends ${what} to ${agentWithModel(agent)}, on your account, only when you ask.`;
 }
 
 /** Why these lines and this question can't be asked, or `null` when they can. */

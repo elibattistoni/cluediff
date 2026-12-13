@@ -72,10 +72,12 @@ describe("AskCard", () => {
     const markup = card({ kind: "compose" });
     expect(markup).toContain('aria-label="Your question"');
     expect(markup).toContain(">Why was this changed?</textarea>");
-    expect(markup).toContain("Sends lines 12–18 of B");
-    expect(markup).toContain("and B&#x27;s commit message to Claude Code (Sonnet)");
-    expect(markup).toContain("Nothing is sent until you ask");
-    expect(markup).toContain("A preview: how it works may change in later versions.");
+    expect(markup).toContain(
+      "Sends these lines, the file, its diff and B&#x27;s commit message to Claude Code (Sonnet), " +
+        "on your account, only when you ask.",
+    );
+    // Said once, in the header's Preview tag, not again under the question.
+    expect(markup.split("A preview: how it works may change in later versions.").length).toBe(2);
     // B a worktree: no commit message is sent, and the card doesn't say so.
     const worktree = card({ kind: "compose" }, "Why?", lines, false);
     expect(worktree).not.toContain("commit message");
@@ -174,7 +176,7 @@ describe("AskCard", () => {
     expect(markup).toContain('role="radiogroup" aria-label="Agent to ask"');
     expect(markup).toMatch(/aria-checked="true"[^>]*>Codex</);
     expect(buttons(markup)).toEqual(["", "Claude Code", "Codex", "Ask Codex"]);
-    expect(markup).toContain("B&#x27;s commit message to Codex (GPT-6.2-Sol), on your own account");
+    expect(markup).toContain("B&#x27;s commit message to Codex (GPT-6.2-Sol), on your account");
     // One installed: no choice to make.
     const codexOnly: AskAgents = { available: ["codex"], chosen: "codex", refused: [] };
     const one = card({ kind: "compose" }, "Why?", lines, true, undefined, codexOnly);
