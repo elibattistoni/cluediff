@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-use-with-agents"
+description = "Enables the use_with_agents command without any pre-configured scope."
+commands.allow = ["use_with_agents"]
+
+[[permission]]
+identifier = "deny-use-with-agents"
+description = "Denies the use_with_agents command without any pre-configured scope."
+commands.deny = ["use_with_agents"]

@@ -333,10 +333,10 @@
   max-width: 36ch;
 }
 
-/* "Use with Claude Code" (UseWithClaude.tsx, a modal <dialog> opened from
+/* "Use with Claude Code / Codex" (UseWithAgents.tsx, a modal <dialog> opened from
    the ClueDiff menu): a card in the middle of the window, as the ask card
    looks. Closed, the browser hides it. */
-.use-with-claude[open] {
+.use-with-agents[open] {
   box-sizing: border-box;
   width: min(560px, calc(100% - 2 * var(--space-24)));
   max-height: calc(100% - 2 * var(--space-24));
@@ -350,50 +350,54 @@
   color: var(--text);
 }
 
-.use-with-claude::backdrop {
+.use-with-agents::backdrop {
   background: rgb(0 0 0 / 25%);
 }
 
-.use-with-claude-title {
+.use-with-agents-title {
   flex: 1;
   margin: 0;
   font: inherit;
   font-weight: 600;
 }
 
-.use-with-claude-step {
+.use-with-agents-step {
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
 }
 
-.use-with-claude-step + .use-with-claude-step {
+.use-with-agents-step ~ .use-with-agents-step {
   padding-top: var(--space-12);
   border-top: 1px solid var(--border);
 }
 
-.use-with-claude-step h2 {
+.use-with-agents-step h2 {
   margin: 0;
   font: inherit;
   font-weight: 600;
 }
 
-.use-with-claude-step ul {
-  margin: 0;
-  padding-left: var(--space-16);
+.use-with-agents-step h3 {
+  margin: var(--space-6) 0 0;
+  font: inherit;
+  font-weight: 600;
 }
 
-.use-with-claude-step li + li {
-  margin-top: var(--space-6);
+.use-with-agents .ask-card-header {
+  position: sticky;
+  top: 0;
+  background: var(--raised);
+  z-index: 1;
 }
 
-.use-with-claude code {
+.use-with-agents code {
   font-family: var(--mono);
   font-size: 12.5px;
 }
 
 /* The commands and the skill's text, as they are: they scroll sideways. */
-.use-with-claude-code {
+.use-with-agents-code {
   margin: 0;
   padding: var(--space-6) var(--space-8);
   overflow-x: auto;
@@ -406,25 +410,25 @@
 }
 
 /* A line to paste into Terminal: what it does, the line, its Copy button. */
-.use-with-claude-terminal {
+.use-with-agents-terminal {
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
 }
 
-.use-with-claude-line {
+.use-with-agents-line {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.use-with-claude-skill {
+.use-with-agents-skill {
   max-height: 240px;
   margin-top: var(--space-6);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.use-with-claude summary {
+.use-with-agents summary {
   cursor: pointer;
 }
 

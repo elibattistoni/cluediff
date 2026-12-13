@@ -1,4 +1,4 @@
-//! "Use with Claude Code" (Notion CD-399): installs the `cluediff` command
+//! "Use with Claude Code / Codex" (Notion CD-399): installs the `cluediff` command
 //! from the app, as VS Code installs `code`.
 //!
 //! The script ships inside the app (`Contents/Resources/cluediff`, from
@@ -64,7 +64,7 @@ pub fn state(link: &Path, script: &Path) -> CommandState {
 }
 
 /// Whether `target` is the script inside a ClueDiff app.
-fn is_app_script(target: &Path) -> bool {
+pub(crate) fn is_app_script(target: &Path) -> bool {
     target.is_absolute() && target.ends_with(SCRIPT_IN_APP)
 }
 

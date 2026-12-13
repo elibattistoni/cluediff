@@ -18,7 +18,7 @@ import type {
   OpenRepos,
   PickedRepo,
   GitInfo,
-  UseWithClaude,
+  UseWithAgents,
   WatchSignal,
   Worktree,
 } from "./types";
@@ -56,10 +56,11 @@ export function createTauriBackend(): Backend {
         listening = false;
       };
     },
-    useWithClaude: () => invoke<UseWithClaude>("use_with_claude"),
+    useWithAgents: () => invoke<UseWithAgents>("use_with_agents"),
     installCommand: () => invoke<void>("install_command"),
     removeCommand: () => invoke<void>("remove_command"),
-    installPlugin: () => invoke<void>("install_plugin"),
+    installPlugin: (agent) => invoke<void>("install_plugin", { agent }),
+    enableCodexHandler: () => invoke<void>("enable_codex_handler"),
     closeWindow: () => getCurrentWindow().close(),
     gitInfo: () => invoke<GitInfo>("git_info"),
     chooseGit: () => invoke<GitInfo | null>("choose_git"),

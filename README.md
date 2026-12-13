@@ -113,7 +113,7 @@ also if the branch is rebased meanwhile.
 
 It needs `ClueDiff.app` in an Applications folder ("Build the macOS app"; `CLUEDIFF_APP`
 names another copy). **To install the command:** menu **ClueDiff → Use with Claude
-Code…**, then **Install command**, or the Terminal line the panel shows. The app ships
+Code / Codex…**, then **Install command**, or the Terminal line the panel shows. The app ships
 the script (`Contents/Resources/cluediff`) and links it at `/usr/local/bin/cluediff`
 (`src-tauri/src/install.rs`):
 
@@ -162,8 +162,8 @@ A Claude Code plugin (`claude-code-plugin/`) adds two things:
 - **A skill**, `open-in-cluediff` (`claude-code-plugin/skills/open-in-cluediff/SKILL.md`):
   asked to "open this in ClueDiff", Claude finds the worktree or file and runs `cluediff`.
 
-**To install it from the app:** menu **ClueDiff → Use with Claude Code…**, then
-**Install plugin** (after the command). The panel first shows what it installs: the two
+**To install it from the app:** menu **ClueDiff → Use with Claude Code / Codex…**, then
+**Install Claude Code plugin** (after the command). The panel first shows what it installs: the two
 parts above, the skill's text and the commands it runs with the user's own Claude Code
 (found as for Ask why), for their user (`src-tauri/src/plugin.rs`):
 
@@ -184,8 +184,7 @@ claude plugin install open-in-cluediff@cluediff --scope user
   turned-off one gets the command that turns it on, a project's own install doesn't count.
 - Claude Code doesn't update a third-party plugin on its own: an app update doesn't
   update the plugin. Not handled yet.
-- The page asks for these actions, but chooses nothing: each command takes no argument
-  from it.
+- The page selects the agent. Rust chooses the program, arguments and release tag.
 
 To install it from this folder instead (then start a new session):
 
@@ -228,9 +227,25 @@ checks it (none of them run in CI, which has no Claude Code).
 
 ### Open from Codex
 
-Install the `cluediff` command first ("Open from the terminal"). To give Codex the
-`open-in-cluediff` skill, run these commands in Terminal. Replace `v1.0.0` with the
-release tag for your installed ClueDiff version:
+Open **ClueDiff → Use with Claude Code / Codex…** on macOS. The panel looks for both
+command-line tools using the same checks as Ask why. It shows setup instructions
+for missing tools. Use the Codex section for either or both of these options.
+
+**Open a changed file in ChatGPT desktop.** Choose **Enable Open with ClueDiff**,
+then restart ChatGPT. In Review, right-click a changed file and choose
+**Open with → ClueDiff**. This works across local projects. It uses the launcher
+inside the app in Applications, so it works without the plugin or a command on
+your shell's path. To undo, remove only the
+`[desktop.custom_file_handlers.cluediff]` table from `~/.codex/config.toml` and
+restart ChatGPT. See [desktop setup details](docs/codex-opening.md#open-with).
+
+**Ask Codex to open a worktree or file.** Install the shared `cluediff` command
+first ("Open from the terminal"). Read the skill and the two commands in the panel,
+then choose **Install Codex plugin**. This adds the skill to your default
+`~/.codex` profile. The button above the prompt belongs to Claude Code only.
+
+For a custom `CODEX_HOME`, run the commands in Terminal with that variable set.
+Replace `v1.0.0` with your installed ClueDiff release tag.
 
 ```sh
 codex plugin marketplace add https://github.com/elibattistoni/cluediff.git --ref v1.0.0
@@ -242,7 +257,9 @@ In a new Codex session, ask "open this in ClueDiff" or "show me the diff of
 and passes the absolute worktree or file path to `cluediff`. Codex may ask for
 permission to launch the app outside its sandbox.
 
-**Update after a ClueDiff release.** Run `codex plugin marketplace remove cluediff`,
+**Update after a ClueDiff release.** The panel leaves existing marketplaces alone.
+Check the source with `codex plugin marketplace list --json`. If `cluediff` points
+to this repository and you want to switch tags, run `codex plugin marketplace remove cluediff`,
 then repeat the two install commands above with the new release tag. Open a new
 Codex session to use the updated skill.
 
@@ -427,10 +444,8 @@ check the new packages, then run `scripts/update-app --packages-checked`.
 The full list is the release task in Notion (T290). One step is specific to ClueDiff:
 **every release pushes the tag `v<version>`** (the `version` in
 `src-tauri/tauri.conf.json`, e.g. `v1.0.0`) **before the build is published**. The app's
-"Use with Claude Code" panel installs the Claude Code plugin from the public repository
-at that tag (`claude plugin marketplace add elibattistoni/cluediff#v<version>`, see
-`src-tauri/src/plugin.rs`). Codex users add the marketplace from that same tag
-using the commands in "Open from Codex". Both installs require the tag to exist.
+"Use with Claude Code / Codex" panel installs both plugins from that tag of the
+public repository (see `src-tauri/src/plugin.rs`). Both installs require the tag to exist.
 
 1. Bump `version` in `src-tauri/tauri.conf.json` and `package.json`, and in
    `claude-code-plugin/.claude-plugin/plugin.json` when the Claude Code plugin changes
@@ -439,9 +454,10 @@ using the commands in "Open from Codex". Both installs require the tag to exist.
    change affects both plugins.
 2. Tag the commit the release is built from: `git tag v<version>`, then
    `git push origin v<version>`.
-3. Check both installs from the tag. Install the Claude Code plugin from the built app's
-   panel. Install the Codex plugin with the commands above in a clean Codex profile,
-   then ask it to open the task worktree and a changed file's diff. Once an earlier
+3. Check both installs from the tag using the built app's setup panel. With a clean
+   Codex profile, ask Codex to open the task worktree and a changed file's diff.
+   Enable Open with, restart ChatGPT and verify the icon and the selected file's
+   diff in two local projects ([checklist](docs/codex-opening.md#open-with)). Once an earlier
    tag includes the Codex plugin, also check the update from that tag to the new one.
 
 Never move or delete a pushed tag: users who installed from it must keep getting the
@@ -1211,7 +1227,10 @@ Decisions:
   the window; the app's menu leaves ⌘W to the page, see `src-tauri/src/menu.rs`). No
   shell, filesystem or opener plugin. To add a command: register it in `lib.rs`, list it
   in `build.rs`, and grant `allow-<command-name>` in the capability. Grant only commands
-  the UI calls. Twelve commands aren't read-only git: `ask_why` and `stop_ask` start and
+  the UI calls. The setup panel uses `listen_menu` and `use_with_agents` to display
+  the options. Its buttons call `install_command`, `remove_command`, `install_plugin`
+  and `enable_codex_handler`. Only the choice of plugin takes an argument.
+  Other commands outside read-only git include the following. `ask_why` and `stop_ask` start and
   stop the user's Claude Code or Codex, `ask_agents` looks for them and
   `choose_ask_agent` saves the user's choice in the settings file (see "Ask why" below); `watch_sides` watches folders (see "Refreshing on its own") and reports
   through a channel the page passes in, so the window needs no event permission;

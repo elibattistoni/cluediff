@@ -340,6 +340,7 @@ dependencies = [
 name = "cluediff"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "libc",
  "notify",
  "rfd",
@@ -349,6 +350,7 @@ dependencies = [
  "sha2",
  "tauri",
  "tauri-build",
+ "toml",
  "windows-sys 0.61.2",
 ]
 

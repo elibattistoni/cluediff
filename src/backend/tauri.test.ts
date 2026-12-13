@@ -115,23 +115,27 @@ describe("tauri backend: use with Claude Code", () => {
     const [command, args] = invoke.mock.calls[0];
     expect(command).toBe("listen_menu");
     const channel = args.onItem as InstanceType<typeof FakeChannel<MenuItem>>;
-    channel.onmessage("useWithClaudeCode");
+    channel.onmessage("useWithAgents");
     stop();
-    channel.onmessage("useWithClaudeCode");
-    expect(heard).toEqual(["useWithClaudeCode"]);
+    channel.onmessage("useWithAgents");
+    expect(heard).toEqual(["useWithAgents"]);
   });
 
-  it("calls each command with no arguments: the page chooses nothing", async () => {
+  it("the page chooses only the agent, never a command or path", async () => {
     const backend = createTauriBackend();
-    await backend.useWithClaude();
+    await backend.useWithAgents();
     await backend.installCommand();
     await backend.removeCommand();
-    await backend.installPlugin();
+    await backend.installPlugin("claude");
+    await backend.installPlugin("codex");
+    await backend.enableCodexHandler();
     expect(invoke.mock.calls).toEqual([
-      ["use_with_claude"],
+      ["use_with_agents"],
       ["install_command"],
       ["remove_command"],
-      ["install_plugin"],
+      ["install_plugin", { agent: "claude" }],
+      ["install_plugin", { agent: "codex" }],
+      ["enable_codex_handler"],
     ]);
   });
 });

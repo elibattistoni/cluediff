@@ -92,18 +92,37 @@ fn lock_between_apps(file: &Path) -> std::io::Result<fs::File> {
 /// through, and two ClueDiff windows saving at once can't mix their files.
 pub(crate) fn save(file: &Path, settings: &Settings) -> Result<(), String> {
     let failed = |e: &dyn std::fmt::Display| format!("couldn't save the settings: {e}");
-    let folder = file.parent().ok_or_else(|| failed(&"no folder"))?;
-    private_folder().create(folder).map_err(|e| failed(&e))?;
     let json = serde_json::to_vec_pretty(settings).map_err(|e| failed(&e))?;
-    replace_through(file, &new_file_name(file), &json).map_err(|e| failed(&e))
+    save_checked(file, &json, || Ok(())).map_err(|e| failed(&e))
+}
+
+/// For settings shared with another program, recheck the original
+/// immediately before replacing it.
+pub(crate) fn save_checked(
+    file: &Path,
+    bytes: &[u8],
+    check: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    private_folder().create(
+        file.parent()
+            .ok_or(std::io::Error::other("no settings folder"))?,
+    )?;
+    replace_through(file, &new_file_name(file), bytes, check)
 }
 
 /// Writes `bytes` to a new file at `next`, then renames it to `file`. If
 /// that fails after `next` was created, `next` is removed; a file that was
 /// already at `next` (the create is refused) is never touched.
-fn replace_through(file: &Path, next: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn replace_through(
+    file: &Path,
+    next: &Path,
+    bytes: &[u8],
+    check: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let new = open_new(next)?;
-    let written = write_all_to(new, bytes).and_then(|()| fs::rename(next, file));
+    let written = write_all_to(new, bytes)
+        .and_then(|()| check())
+        .and_then(|()| fs::rename(next, file));
     if written.is_err() {
         let _ = fs::remove_file(next);
     }
@@ -156,6 +175,20 @@ fn write_all_to(mut file: fs::File, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::git::TempDir;
+
+    #[test]
+    fn a_concurrent_edit_keeps_the_other_writers_settings() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-settings").unwrap();
+        let file = dir.path().join("config.toml");
+        fs::write(&file, "original").unwrap();
+        let result = save_checked(&file, b"ours", || {
+            fs::write(&file, "theirs")?;
+            Err(std::io::Error::other("changed"))
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), "theirs");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     /// Another app holding the lock (here another handle on the lock file,
     /// which `flock` and `LockFileEx` treat alike): an update waits for it.
@@ -274,7 +307,7 @@ mod tests {
         let file = dir.path().join(FILE_NAME);
         let taken = dir.path().join("taken.new");
         fs::write(&taken, "someone else's").unwrap();
-        assert!(replace_through(&file, &taken, b"{}").is_err());
+        assert!(replace_through(&file, &taken, b"{}", || Ok(())).is_err());
         assert_eq!(fs::read_to_string(&taken).unwrap(), "someone else's");
         assert!(!file.exists());
     }

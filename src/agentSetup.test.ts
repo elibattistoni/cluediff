@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandActions, commandLine, latestOnly, pluginBlocked, terminalLines } from "./claudeSetup";
+import { commandActions, commandLine, latestOnly, pluginBlocked, terminalLines } from "./agentSetup";
 
 const LINK = "/usr/local/bin/cluediff";
 

@@ -6,8 +6,8 @@
 //! tab keys. A menu item with ⌘W would take the key before the page sees it;
 //! with no tab left, the page closes the window itself.
 //!
-//! "Use with Claude Code…" (ClueDiff menu, CD-399) opens the page's panel
-//! that installs the `cluediff` command and the Claude Code plugin: the menu
+//! "Use with Claude Code / Codex…" (ClueDiff menu, CD-399) opens the page's panel
+//! that installs the `cluediff` command and agent integrations: the menu
 //! only tells the page ([`Requests`]); nothing is installed from here.
 
 use serde::Serialize;
@@ -20,14 +20,14 @@ use tauri::{AppHandle, Manager, Runtime};
 
 /// The id of the "Close Window" item.
 const CLOSE_WINDOW: &str = "close-window";
-/// The id of the "Use with Claude Code…" item.
-const USE_WITH_CLAUDE: &str = "use-with-claude-code";
+/// The id of the "Use with Claude Code / Codex…" item.
+const USE_WITH_AGENTS: &str = "use-with-agents";
 
 /// A menu item the page handles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Item {
-    UseWithClaudeCode,
+    UseWithAgents,
 }
 
 /// Tells the page about an item; `false` when the page is gone.
@@ -124,8 +124,8 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                     &PredefinedMenuItem::separator(app)?,
                     &MenuItem::with_id(
                         app,
-                        USE_WITH_CLAUDE,
-                        "Use with Claude Code…",
+                        USE_WITH_AGENTS,
+                        "Use with Claude Code / Codex…",
                         true,
                         None::<&str>,
                     )?,
@@ -183,10 +183,10 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 /// Handles the menu's own items ("Close Window": the window in front;
-/// "Use with Claude Code…": told to the page, and its window shown).
+/// "Use with Claude Code / Codex…": told to the page, and its window shown).
 pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
-    if event.id() == USE_WITH_CLAUDE {
-        app.state::<Requests>().tell(Item::UseWithClaudeCode);
+    if event.id() == USE_WITH_AGENTS {
+        app.state::<Requests>().tell(Item::UseWithAgents);
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.unminimize();
             let _ = window.set_focus();
@@ -214,22 +214,22 @@ mod tests {
     #[test]
     fn an_item_chosen_before_the_page_listens_is_told_once_it_does() {
         let requests = Requests::default();
-        requests.tell(Item::UseWithClaudeCode);
+        requests.tell(Item::UseWithAgents);
         let heard = Arc::new(Mutex::new(Vec::new()));
         let into = Arc::clone(&heard);
         requests.listen(move |item| {
             into.lock().unwrap().push(item);
             true
         });
-        requests.tell(Item::UseWithClaudeCode);
-        assert_eq!(*heard.lock().unwrap(), [Item::UseWithClaudeCode; 2]);
+        requests.tell(Item::UseWithAgents);
+        assert_eq!(*heard.lock().unwrap(), [Item::UseWithAgents; 2]);
     }
 
     #[test]
     fn a_page_that_is_gone_leaves_the_item_for_the_next() {
         let requests = Requests::default();
         requests.listen(|_| false);
-        requests.tell(Item::UseWithClaudeCode);
+        requests.tell(Item::UseWithAgents);
         let heard = Arc::new(Mutex::new(0));
         let into = Arc::clone(&heard);
         requests.listen(move |_| {
