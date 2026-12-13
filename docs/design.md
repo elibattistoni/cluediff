@@ -749,7 +749,10 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   selection ends on, not under the whole wrapped line (CD-383): under a few words at
   the start of a long line it stays near them, and covers the start of that line's
   next row instead. A selection that takes the whole line (a triple click) keeps it
-  under all of it. The card still goes under the whole line. Its tooltip names the lines ("Ask why about lines 12–18
+  under all of it. The card still goes under the whole line. One selection at a time
+  (CD-382): a click in the other side's text (also on its unchanged-lines bar, which
+  puts its cursor there) or a key there clears this side's selection and hides its
+  button, without scrolling. Its tooltip names the lines ("Ask why about lines 12–18
   of B").
 - **The card** (`.ask-card`, `AskCard.tsx`) takes the button's place: at most 520 px
   wide, `raised` background, 1 px `border`, `radius`, the floating shadow of
