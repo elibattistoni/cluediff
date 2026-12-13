@@ -116,7 +116,7 @@ describe("agentPrompt", () => {
 
   it("names the agent that answered", () => {
     expect(agentPrompt(place, lines, "Why?", "Because.", "codex")).toContain(
-      "ClueDiff's Ask why answered (Codex, working from the diff only: a likely reason, not a fact):",
+      "ClueDiff's Ask why answered (Codex (GPT-6.2-Sol), working from the diff only: a likely reason, not a fact):",
     );
   });
 });

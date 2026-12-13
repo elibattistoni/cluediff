@@ -18,13 +18,13 @@ export function agentName(agent: AgentKind): string {
 }
 
 /**
- * "Claude Code (Sonnet)": the agent, named with its model when ClueDiff
- * chooses it. Claude Code is always asked for Sonnet (`--model sonnet`,
- * `OPTIONS` in `src-tauri/src/ask/agent.rs`); Codex answers with its own
- * default model (`src-tauri/src/ask/codex.rs`), so only "Codex".
+ * "Claude Code (Sonnet)": the agent, named with the model ClueDiff asks it
+ * for. Claude Code is always asked for Sonnet (`--model sonnet`, `OPTIONS` in
+ * `src-tauri/src/ask/agent.rs`), Codex for GPT-6.2-Sol (`MODEL` in
+ * `src-tauri/src/ask/codex.rs`): keep them in step.
  */
 export function agentWithModel(agent: AgentKind): string {
-  return agent === "claude" ? `${agentName(agent)} (Sonnet)` : agentName(agent);
+  return `${agentName(agent)} (${agent === "claude" ? "Sonnet" : "GPT-6.2-Sol"})`;
 }
 
 /** The choice saves in flight: each waits for the one before (see `saveChoice`). */

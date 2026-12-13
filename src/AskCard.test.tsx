@@ -174,7 +174,7 @@ describe("AskCard", () => {
     expect(markup).toContain('role="radiogroup" aria-label="Agent to ask"');
     expect(markup).toMatch(/aria-checked="true"[^>]*>Codex</);
     expect(buttons(markup)).toEqual(["", "Claude Code", "Codex", "Ask Codex"]);
-    expect(markup).toContain("B&#x27;s commit message to Codex, on your own account");
+    expect(markup).toContain("B&#x27;s commit message to Codex (GPT-6.2-Sol), on your own account");
     // One installed: no choice to make.
     const codexOnly: AskAgents = { available: ["codex"], chosen: "codex", refused: [] };
     const one = card({ kind: "compose" }, "Why?", lines, true, undefined, codexOnly);
@@ -189,7 +189,7 @@ describe("AskCard", () => {
       answer: { text: "Because.", cutShort: false },
       agent: "codex",
     });
-    expect(answer).toContain("Codex worked this out from the diff.");
+    expect(answer).toContain("Codex (GPT-6.2-Sol) worked this out from the diff.");
   });
 
   it("says what to install when no agent is, and can't ask", () => {

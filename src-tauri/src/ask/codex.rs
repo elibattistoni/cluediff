@@ -87,17 +87,33 @@ pub(crate) const OPTIONS: &[&str] = &[
     "--skip-git-repo-check",
 ];
 
+/// The model every run asks: Codex's "fast, go-to model for coding and
+/// everyday work", as Sonnet is for Claude Code, rather than its default,
+/// its newest and most capable model, which uses more of the user's quota
+/// (Elisa's decision, 13 Dec 2026). The card names it "GPT-6.2-Sol"
+/// (`agentWithModel` in `src/ask.ts`). Codex has no alias that follows a
+/// family, as `sonnet` does: when OpenAI retires this one, asks fail with
+/// [`MODEL_GONE`] until it is moved to the next one (see the README).
+pub(crate) const MODEL: &str = "gpt-6.2-sol";
+
 /// The configuration of every run (`-c <key=value>`), after the features:
-/// no web search, and little reasoning: enough for an answer of about 80
-/// words, faster and lighter on the user's quota (as Sonnet is for Claude
-/// Code). The model is Codex's default: there is no alias that follows a
-/// family, as `sonnet` does.
-pub(crate) const SETTINGS: &[&str] = &["web_search=\"disabled\"", "model_reasoning_effort=\"low\""];
+/// [`MODEL`], no web search, and little reasoning: enough for an answer of
+/// about 80 words, faster and lighter on the user's quota.
+pub(crate) const SETTINGS: &[&str] = &[
+    "model=\"gpt-6.2-sol\"",
+    "web_search=\"disabled\"",
+    "model_reasoning_effort=\"low\"",
+];
 
 /// What to do when Codex isn't signed in. Its own message names
 /// `CODEX_API_KEY`, which ClueDiff doesn't pass on.
 pub(crate) const NOT_SIGNED_IN: &str = "Codex isn't signed in. Run `codex login` in a terminal, \
      then ask again.";
+
+/// What to do when Codex no longer offers [`MODEL`] (or not to this
+/// account): a later ClueDiff asks the next one.
+pub(crate) const MODEL_GONE: &str = "Codex no longer offers the model ClueDiff asks \
+     (GPT-6.2-Sol). Update ClueDiff, then ask again.";
 
 /// What to do when Codex doesn't know one of [`DISABLED_FEATURES`]: it is
 /// older (or much newer) than the one ClueDiff was tried with.
@@ -404,6 +420,11 @@ pub(crate) fn parse(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> Result<S
         message => format!("Codex: {}", super::agent::shortened(message)),
     };
     if let Some(message) = failed {
+        // Codex says so when the model is gone or not offered to this
+        // account (0.177.4: "The '<model>' model is not supported …").
+        if message.contains(&format!("'{MODEL}'")) && message.contains("not supported") {
+            return Err(format!("{} {MODEL_GONE}", codex_said(&message)));
+        }
         return Err(codex_said(&message));
     }
     if completed && code == Some(0) {
@@ -464,6 +485,8 @@ mod tests {
             args.windows(2)
                 .any(|p| p == ["-c", "web_search=\"disabled\""])
         );
+        let model = format!("model=\"{MODEL}\"");
+        assert!(args.windows(2).any(|p| p == ["-c", model.as_str()]));
         assert!(args.contains(&r#"developer_instructions="Say \"why\".\nNo tools.""#));
         // Its databases and logs in the ask's folder, not in ~/.codex.
         for setting in ["sqlite_home", "log_dir"] {
@@ -733,6 +756,17 @@ mod tests {
         // An older Codex, without one of the features.
         let old = b"Error: Unknown feature flag: code_mode_host\n";
         assert_eq!(parse(b"", old, Some(1)).unwrap_err(), UNKNOWN_FEATURE);
+
+        // The model is gone (0.177.4's words): the card says to update ClueDiff.
+        let gone = output(&[
+            r#"{"type":"turn.failed","error":{"message":"The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account."}}"#,
+        ]);
+        let err = parse(&gone, b"", Some(1)).unwrap_err();
+        assert!(
+            err.starts_with("Codex: The 'gpt-6.2-sol' model is not supported"),
+            "{err}"
+        );
+        assert!(err.ends_with(MODEL_GONE), "{err}");
         // Its own error line, not the warnings before it.
         let other = b"WARNING: This thread is configured to ask a human.\n- To review\nError: unexpected argument '--x'\n\nUsage: codex exec\n";
         assert_eq!(

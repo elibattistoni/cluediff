@@ -1342,7 +1342,8 @@ Decisions:
        --ignore-user-config --ignore-rules --skip-git-repo-check`, then `--disable` for 17
        features (`DISABLED_FEATURES`: the shell, unified exec, code mode, apps, plugins,
        hooks, sub-agents, image tools, browser and computer use, …), `-c
-       web_search="disabled"`, `-c model_reasoning_effort="low"`, ClueDiff's fixed text as
+       model="gpt-6.2-sol"`, `-c web_search="disabled"`, `-c
+       model_reasoning_effort="low"`, ClueDiff's fixed text as
        `-c developer_instructions=<TOML string>`, and `-` (the prompt on standard input).
        With these, every attempt to read a file, write one or list MCP resources failed
        ("code-mode host is disabled"), also from a sub-agent it could still start. A
@@ -1700,10 +1701,18 @@ Ask why (a preview in 1.0):
   user's quota than Opus (decided on 8 Dec 2026, T292). Each ask uses that account's quota.
   An organisation's model allowlist can make Claude Code answer with another model; the
   card still says Sonnet (ClueDiff doesn't read which model answered).
-- Codex answers with its own default model and little reasoning (`model_reasoning_effort
-  = "low"`), and the card names no model: Codex has no alias that follows a model family,
-  as `sonnet` does. One real ask through ClueDiff's code took 4.6 s (codex-cli 0.177.4),
-  and 5.1 s inside the system sandbox.
+- Codex is always asked for GPT-6.2-Sol (`MODEL` in `ask/codex.rs`), with little
+  reasoning (`model_reasoning_effort = "low"`), and the card says "Codex (GPT-6.2-Sol)".
+  Codex's default would be its newest and most capable model (GPT-6.3-Astra on 13 Dec
+  2026), which uses more of the user's quota; GPT-6.2-Sol is the one Codex calls its
+  "fast, go-to model for coding and everyday work", as Sonnet is for Claude Code
+  (Elisa's decision, 13 Dec 2026). Codex has no alias that follows a family, as `sonnet`
+  does: when OpenAI retires GPT-6.2-Sol, or an account isn't offered it, Codex fails the
+  turn ("The '…' model is not supported …") and the card adds that ClueDiff needs an
+  update. Then move `MODEL`, `SETTINGS` and `agentWithModel` in `src/ask.ts` to the next
+  model of the same kind (`~/.codex/models_cache.json` lists them with a description).
+  One real ask through ClueDiff's code took 4.6 s with Codex's default model, and 3 s
+  for GPT-6.2-Sol in a trial by hand (codex-cli 0.177.4).
 - Codex was tried with codex-cli 0.177.4 only. A later version may add a tool that the
   features turned off don't cover: it still can't open the user's files (the system
   sandbox), and an ask where Codex uses it stops with an error that names it, until

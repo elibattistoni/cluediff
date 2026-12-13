@@ -260,12 +260,12 @@ describe("the card's texts", () => {
     );
   });
 
-  it("names the agent chosen, with its model only when ClueDiff chooses it", () => {
+  it("names the agent chosen, with the model ClueDiff asks it for", () => {
     expect(agentName("claude")).toBe("Claude Code");
     expect(agentName("codex")).toBe("Codex");
     expect(agentWithModel("claude")).toBe("Claude Code (Sonnet)");
-    expect(agentWithModel("codex")).toBe("Codex");
-    expect(sentNote(some, true, "codex")).toContain("to Codex, on your own account");
+    expect(agentWithModel("codex")).toBe("Codex (GPT-6.2-Sol)");
+    expect(sentNote(some, true, "codex")).toContain("to Codex (GPT-6.2-Sol), on your own account");
   });
 
   it("refuses too many lines, no question and a too long one", () => {
