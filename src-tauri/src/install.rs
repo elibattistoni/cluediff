@@ -384,11 +384,8 @@ mod tests {
         let resources = root.join("Applications/ClueDiff.app/Contents/Resources");
         fs::create_dir_all(&resources).unwrap();
         let script = resources.join("cluediff");
-        fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/cluediff"),
-            &script,
-        )
-        .unwrap();
+        let launcher = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/cluediff");
+        crate::testing::write_script(&script, &fs::read_to_string(launcher).unwrap());
         let link = root.join("bin/cluediff");
         symlink(&script, &link).unwrap();
         // A fake `open` that says what it was asked to open.
