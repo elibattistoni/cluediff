@@ -135,3 +135,40 @@ The [configuration format](https://github.com/openai/plugins/blob/main/plugins/b
 is project-local. Codex’s [integrated terminal](https://learn.chatgpt.com/docs/integrated-terminal)
 is scoped to the chat’s project or worktree. The launcher currently runs on macOS.
 Codex supports platform-specific action commands for future Linux and Windows launchers.
+
+## Open with
+
+The desktop [custom file handler](https://learn.chatgpt.com/docs/config-file/config-advanced#add-custom-file-handlers)
+is a user setting. The Environment action above belongs to a single project.
+ClueDiff offers both the plugin and the file handler when it finds a usable
+Codex CLI. Only the plugin needs the shared command.
+
+- The plugin installer runs the two commands shown in the panel in an empty
+  directory with the user's home and the system path. It reads `installed` from
+  `codex plugin list --json` and checks the full plugin ID and enabled flag.
+  Codex can print a line of private settings on a parse error, so the panel
+  shows a short explanation and leaves detailed diagnostics in Terminal.
+- **Enable Open with ClueDiff** adds `[desktop.custom_file_handlers.cluediff]` in
+  the default user profile. The label is ClueDiff. The absolute command points to
+  the bundled launcher. Codex passes the selected path as its argument. The
+  32 px app icon is embedded as a PNG data URL because an absolute icon path
+  failed to render in the native menu during the macOS check.
+- `src-tauri/src/codex_handler.rs` validates the TOML before and after appending
+  the entry. Existing text and comments stay intact. The same entry is a no-op.
+  Conflicting entries, linked files and invalid settings are left alone.
+  The app writes a private temporary file, checks for intervening edits and
+  renames it into place. Other editors can still write between the check and
+  rename. Avoid simultaneous edits during setup.
+
+### Desktop verification
+
+On a clean signed-in macOS profile with Codex, run a test build from Applications.
+Use the release tag matching the build for the plugin check.
+
+1. Install the shared command and Codex plugin. In a new Codex session, ask
+   "open this in ClueDiff" and confirm the chat's worktree opens.
+2. Enable Open with and restart ChatGPT. In Review, right-click a changed file,
+   confirm the ClueDiff icon in **Open with**, and select it. Verify the selected
+   file's diff in ClueDiff. Repeat with a different file in a second local project.
+3. Reopen setup. Check that the entry is enabled once and other settings remain.
+   Check the agent sections with only Claude Code and only Codex installed.
