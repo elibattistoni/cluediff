@@ -64,7 +64,7 @@ pub fn state(link: &Path, script: &Path) -> CommandState {
 }
 
 /// Whether `target` is the script inside a ClueDiff app.
-fn is_app_script(target: &Path) -> bool {
+pub(crate) fn is_app_script(target: &Path) -> bool {
     target.is_absolute() && target.ends_with(SCRIPT_IN_APP)
 }
 

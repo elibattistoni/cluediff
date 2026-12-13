@@ -18,6 +18,8 @@ pub enum Status {
 }
 
 const CONFLICT: &str = "Can't add ClueDiff without changing an existing setting. Check desktop.custom_file_handlers.cluediff in ~/.codex/config.toml. Nothing changed.";
+const OTHER_APP: &str = "Open with points to another copy of ClueDiff. To switch, remove only the [desktop.custom_file_handlers.cluediff] table from ~/.codex/config.toml and reopen setup.";
+const PARENT: &str = "ClueDiff can't extend the existing desktop or desktop.custom_file_handlers settings in ~/.codex/config.toml. Check their table format. Nothing changed.";
 const UNSAFE: &str = "Can't safely edit ~/.codex/config.toml. Check the folder, file and permissions. ClueDiff leaves links alone.";
 
 fn read(folder: &Path) -> Result<Option<String>, String> {
@@ -56,6 +58,33 @@ fn read(folder: &Path) -> Result<Option<String>, String> {
 fn updated(original: &str, script: &str) -> Result<Option<String>, String> {
     let config: toml::Table = toml::from_str(original)
         .map_err(|_| "Can't parse ~/.codex/config.toml. Fix the TOML before enabling Open with.")?;
+    if let Some(found) = config
+        .get("desktop")
+        .and_then(|d| d.get("custom_file_handlers"))
+        .and_then(|h| h.get("cluediff"))
+    {
+        let entry = found.as_table().ok_or(CONFLICT)?;
+        let command = entry
+            .get("command")
+            .and_then(|v| v.as_str())
+            .ok_or(CONFLICT)?;
+        if command != script && crate::install::is_app_script(Path::new(command)) {
+            return Err(OTHER_APP.into());
+        }
+        // The bundled PNG can change between releases. Ignore its bytes,
+        // but never assume extra fields (e.g. args or input) are harmless.
+        if command == script
+            && entry.len() == 3
+            && entry.get("label").and_then(|v| v.as_str()) == Some("ClueDiff")
+            && entry
+                .get("icon")
+                .and_then(|v| v.as_str())
+                .is_some_and(|icon| icon.starts_with("data:image/png;base64,"))
+        {
+            return Ok(None);
+        }
+        return Err(CONFLICT.into());
+    }
     let icon = format!(
         "data:image/png;base64,{}",
         STANDARD.encode(include_bytes!("../icons/32x32.png"))
@@ -65,21 +94,11 @@ fn updated(original: &str, script: &str) -> Result<Option<String>, String> {
         command = (script)
         icon = (icon)
     };
-    if let Some(found) = config
-        .get("desktop")
-        .and_then(|d| d.get("custom_file_handlers"))
-        .and_then(|h| h.get("cluediff"))
-    {
-        if found.as_table() == Some(&handler) {
-            return Ok(None);
-        }
-        return Err(CONFLICT.into());
-    }
     let entry = toml::to_string(&handler).map_err(|_| UNSAFE)?;
     let next = format!("{original}\n[desktop.custom_file_handlers.cluediff]\n{entry}");
     // An inline table can't be extended. An array of tables would put
     // the entry under the wrong parent. In either case leave it alone.
-    let parsed: toml::Table = toml::from_str(&next).map_err(|_| CONFLICT)?;
+    let parsed: toml::Table = toml::from_str(&next).map_err(|_| PARENT)?;
     if parsed
         .get("desktop")
         .and_then(|d| d.get("custom_file_handlers"))
@@ -87,7 +106,7 @@ fn updated(original: &str, script: &str) -> Result<Option<String>, String> {
         .and_then(|v| v.as_table())
         != Some(&handler)
     {
-        return Err(CONFLICT.into());
+        return Err(PARENT.into());
     }
     Ok(Some(next))
 }
@@ -146,6 +165,46 @@ mod tests {
         );
         assert_eq!(updated(&after, path), Ok(None));
         assert!(updated(&after, "/different").is_err());
+    }
+
+    #[test]
+    fn an_older_png_is_fine_but_changed_arguments_are_not() {
+        let png = STANDARD.encode(include_bytes!("../icons/128x128.png"));
+        let old = format!(
+            "[desktop.custom_file_handlers.cluediff]\nlabel = 'ClueDiff'\ncommand = '/app'\nicon = 'data:image/png;base64,{png}'\n"
+        );
+        assert_eq!(updated(&old, "/app"), Ok(None));
+        for extra in ["args = ['--other']", "input = 'json_argument'"] {
+            assert_eq!(
+                updated(&format!("{old}{extra}"), "/app"),
+                Err(CONFLICT.into())
+            );
+        }
+    }
+
+    #[test]
+    fn distinguishes_another_app_from_unrelated_commands() {
+        let path = "/Applications/ClueDiff.app/Contents/Resources/cluediff";
+        let other = updated("", path).unwrap().unwrap();
+        assert_eq!(
+            updated(&other, &format!("/Users/Jo{path}")),
+            Err(OTHER_APP.into())
+        );
+        let custom = updated("", "/custom").unwrap().unwrap();
+        assert_eq!(updated(&custom, path), Err(CONFLICT.into()));
+    }
+
+    #[test]
+    fn points_to_the_parent_when_no_cluediff_entry_exists() {
+        for original in [
+            "desktop = { other = true }",
+            "[desktop]\ncustom_file_handlers = { other = {} }",
+            "[[desktop.custom_file_handlers]]",
+            "[[desktop]]",
+        ] {
+            assert_eq!(updated(original, "/app"), Err(PARENT.into()), "{original}");
+        }
+        assert!(!PARENT.contains("custom_file_handlers.cluediff"));
     }
 
     #[test]
