@@ -199,7 +199,9 @@ export function UseWithClaude({ backend, onClose }: Props) {
                       A button above the prompt, e.g.{" "}
                       <code>[ Open in ClueDiff: my-branch · 4 files ]</code>, when the worktree
                       Claude is changing has changes. It reads the worktree with git, read-only,
-                      and runs <code>cluediff</code> on it when you press it.
+                      and runs <code>cluediff</code> on it when you press it. One button per
+                      session: if Claude works in several worktrees, it shows the last one Claude
+                      edited.
                     </li>
                     <li>
                       A skill: when you ask Claude to "open this in ClueDiff", it runs{" "}
