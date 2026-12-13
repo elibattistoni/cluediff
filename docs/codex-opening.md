@@ -156,9 +156,15 @@ Codex CLI. Only the plugin needs the shared command.
 - `src-tauri/src/codex_handler.rs` validates the TOML before and after appending
   the entry. Existing text and comments stay intact. The same entry is a no-op.
   Conflicting entries, linked files and invalid settings are left alone.
-  The app writes a private temporary file, checks for intervening edits and
-  renames it into place. Other editors can still write between the check and
-  rename. Avoid simultaneous edits during setup.
+  A different embedded PNG from an older release is fine. If you move ClueDiff,
+  check which copy the handler points to before removing that table and
+  enabling the entry again.
+- The app writes a private temporary file, checks for intervening edits and
+  renames it into place. This replaces the file with a new one owned by the
+  current user with owner-only permissions (0600). Custom access rules and
+  extended attributes on the original file do not carry over. Other editors
+  can still write between the check and rename. Avoid simultaneous edits
+  during setup.
 
 ### Desktop verification
 
