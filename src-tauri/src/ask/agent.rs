@@ -343,18 +343,44 @@ fn read_checked_in_thread<R: Read + Send + 'static>(
 /// of [`codex::sandbox_profile`].
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
-/// The sandbox rules for a run of Codex in `folder`, with real paths (the
-/// rules match the path the system resolves). `~/.codex` that doesn't exist
-/// yet is named as it will be.
+/// The sandbox rules for a run of Codex in `folder` (see [`codex_paths`]).
 fn codex_sandbox(agent: &Agent, folder: &Path) -> Result<String, String> {
-    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    // `program` is already its real path (see `crate::program::look`).
-    codex::sandbox_profile(
-        &real(&agent.home),
-        &real(&agent.home.join(".codex")),
-        &real(folder),
-        &agent.program,
-    )
+    let (codex_home, folder) = codex_paths(&agent.home, folder)?;
+    let program = std::fs::canonicalize(&agent.program)
+        .map_err(|e| format!("Codex can't be asked: {}: {e}", agent.program.display()))?;
+    codex::sandbox_profile(&codex_home, &folder, &program)
+}
+
+/// The real paths of `~/.codex` and of the ask's `folder`: the sandbox's
+/// rules match the path the system resolves. Either one that can't be
+/// resolved fails the ask, rather than giving rules that may not apply.
+/// `~/.codex` must be a folder in the real home folder, or not exist yet
+/// (Codex then isn't signed in); one that is a link is refused, since what
+/// it points to could hold anything (review of PR #88).
+fn codex_paths(home: &Path, folder: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let real = |path: &Path| {
+        std::fs::canonicalize(path)
+            .map_err(|e| format!("Codex can't be asked: {}: {e}", path.display()))
+    };
+    let codex_home = real(home)?.join(".codex");
+    match std::fs::symlink_metadata(&codex_home) {
+        Ok(meta) if meta.is_dir() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) => {
+            return Err(format!(
+                "ClueDiff asks Codex only when {} is a folder: it is a link or a file, and \
+                 what it points to could hold anything.",
+                codex_home.display()
+            ));
+        }
+        Err(e) => {
+            return Err(format!(
+                "Codex can't be asked: {}: {e}",
+                codex_home.display()
+            ));
+        }
+    }
+    Ok((codex_home, real(folder)?))
 }
 
 /// Why [`collect`] ended without the output.
@@ -430,7 +456,9 @@ pub(crate) fn run(
             cmd.arg("-p")
                 .arg(codex_sandbox(agent, folder.path())?)
                 .arg(&agent.program)
-                .args(codex::args(system_prompt));
+                .args(codex::args(system_prompt))
+                // Its temporary files in the ask's folder: `/tmp` is closed to it.
+                .env("TMPDIR", folder.path());
             cmd
         }
     };
@@ -692,6 +720,7 @@ mod tests {
         struct Fake {
             dir: TempDir,
             agent: Agent,
+            seen: PathBuf,
         }
 
         fn fake(then: &str) -> Fake {
@@ -704,8 +733,15 @@ mod tests {
 
         fn fake_of(kind: AgentKind, then: &str) -> Fake {
             let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-fake-agent").unwrap();
-            let seen = dir.path().join("seen");
-            fs::create_dir(&seen).unwrap();
+            let home = dir.path().join("home");
+            // Codex's sandbox lets it write only in a few places: the fake
+            // records in one of them.
+            let seen = match kind {
+                AgentKind::Claude => dir.path().join("seen"),
+                AgentKind::Codex => home.join(".codex/cache/seen"),
+            };
+            fs::create_dir_all(&seen).unwrap();
+            fs::create_dir_all(&home).unwrap();
             let program = dir.path().join(kind.program());
             let script = format!(
                 "#!/bin/sh\n\
@@ -722,14 +758,14 @@ mod tests {
             let agent = Agent {
                 kind,
                 program,
-                home: dir.path().join("home"),
+                home,
             };
-            Fake { dir, agent }
+            Fake { dir, agent, seen }
         }
 
         impl Fake {
             fn seen(&self, what: &str) -> String {
-                fs::read_to_string(self.dir.path().join("seen").join(what)).unwrap()
+                fs::read_to_string(self.seen.join(what)).unwrap()
             }
 
             fn run(
@@ -947,31 +983,57 @@ printf '%s' '{"type":"item.completed","item":{"type":"agent_message","text":"Bec
         }
 
         /// Codex runs under the system's sandbox: what it starts can't read
-        /// the home folder, but can use the ask's folder and `~/.codex`.
+        /// the home folder, a file elsewhere (here in the temporary folder)
+        /// or Codex's own history, but can read its sign-in and use the
+        /// ask's folder.
         #[cfg(target_os = "macos")]
         #[test]
-        fn codex_cant_read_the_home_folder() {
+        fn codex_cant_read_the_users_files() {
             let fake = fake_codex(
-                r#"cat "$HOME/secret.txt" > "$seen/home" 2> "$seen/home-error"
+                r#"for f in "$HOME/secret.txt" "$HOME/../outside.txt" "$HOME/.codex/history.jsonl"; do
+  head -c1 "$f" >/dev/null 2>&1 && echo "read $f" >> "$seen/read"
+done
 cat "$HOME/.codex/auth.json" > "$seen/codex-home"
-touch here-is-fine
+touch here-is-fine && echo ok > "$seen/folder"
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"Because."}}'
 echo '{"type":"turn.completed"}'"#,
             );
-            fs::create_dir_all(fake.agent.home.join(".codex")).unwrap();
-            fs::write(fake.agent.home.join("secret.txt"), "private").unwrap();
-            fs::write(fake.agent.home.join(".codex/auth.json"), "signed in").unwrap();
+            let home = &fake.agent.home;
+            fs::write(home.join("secret.txt"), "private").unwrap();
+            fs::write(fake.dir.path().join("outside.txt"), "private").unwrap();
+            fs::write(home.join(".codex/history.jsonl"), "private").unwrap();
+            fs::write(home.join(".codex/auth.json"), "signed in").unwrap();
             let answer = fake
                 .run("why?", Duration::from_secs(30), &AtomicBool::new(false))
                 .unwrap();
             assert_eq!(answer, "Because.");
-            assert_eq!(fake.seen("home"), "");
-            assert!(
-                fake.seen("home-error").contains("Operation not permitted"),
-                "{}",
-                fake.seen("home-error")
-            );
+            assert!(!fake.seen.join("read").exists(), "{}", fake.seen("read"));
             assert_eq!(fake.seen("codex-home"), "signed in");
+            assert_eq!(fake.seen("folder"), "ok\n");
+        }
+
+        #[test]
+        fn codexs_folder_must_be_a_folder_in_the_real_home() {
+            let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-codex-paths").unwrap();
+            let home = dir.path().join("home");
+            let folder = dir.path().join("ask");
+            fs::create_dir_all(&home).unwrap();
+            fs::create_dir_all(&folder).unwrap();
+            let real_home = fs::canonicalize(&home).unwrap();
+            // Not there yet: named as it will be.
+            let (codex_home, real_folder) = codex_paths(&home, &folder).unwrap();
+            assert_eq!(codex_home, real_home.join(".codex"));
+            assert_eq!(real_folder, fs::canonicalize(&folder).unwrap());
+            // A link, here to the home folder itself: refused.
+            std::os::unix::fs::symlink(&home, home.join(".codex")).unwrap();
+            let err = codex_paths(&home, &folder).unwrap_err();
+            assert!(err.contains("is a link or a file"), "{err}");
+            fs::remove_file(home.join(".codex")).unwrap();
+            fs::create_dir(home.join(".codex")).unwrap();
+            assert!(codex_paths(&home, &folder).is_ok());
+            // A home folder or an ask folder that can't be resolved.
+            assert!(codex_paths(&dir.path().join("missing"), &folder).is_err());
+            assert!(codex_paths(&home, &dir.path().join("missing")).is_err());
         }
 
         #[cfg(target_os = "macos")]

@@ -18,11 +18,13 @@
 //!    can add a tool it doesn't name.
 //! 2. **The system hides the user's files** (macOS only, see
 //!    [`sandbox_profile`]): Codex runs under `sandbox-exec`, which refuses
-//!    every read and write in the home folder but Codex's own `~/.codex`,
-//!    the ask's empty folder and the program file itself. Whatever Codex or
-//!    anything it starts runs, it can't open `~/.ssh` or a repository.
-//!    Tried with `cat` and `ls` under the same rules: "Operation not
-//!    permitted", also from a child shell; Codex signed in and answered.
+//!    every read and write of a file but in the system's folders, the ask's
+//!    empty folder, the program file and the few files a run needs in
+//!    `~/.codex` (not its past sessions, history or settings). Whatever
+//!    Codex or anything it starts runs, it can't open a repository, `~/.ssh`
+//!    or a file in `/tmp`. Tried with `head` under the same rules: refused,
+//!    also from a child shell; Codex signed in and answered. Still readable:
+//!    Codex's sign-in (`auth.json`) and system files; the network is open.
 //! 3. **ClueDiff allows only messages.** [`check_event`] reads each event
 //!    as it arrives and refuses all but the run's own start, end and
 //!    errors and the agent's messages and reasoning: the run is then
@@ -127,16 +129,44 @@ fn toml_string(text: &str) -> String {
     serde_json::Value::String(text.to_owned()).to_string()
 }
 
-/// The `sandbox-exec` rules for a run (macOS): everything allowed but reading
-/// and writing in `home`, except in `codex_home` (`~/.codex`: Codex's
-/// sign-in, logs and caches), `folder` (the ask's empty folder) and reading
-/// `program` itself (when Codex is installed in the home folder: only the
-/// file, never its folder, which could be the home folder itself). Real
-/// paths: the rules match the path the system resolves.
-/// Network stays open: Codex needs it to answer. A path with a control
-/// character, or that isn't UTF-8, is refused rather than escaped.
+/// The system folders Codex reads from: its libraries, certificates, time
+/// zones and the like. Nothing of the user's is in them.
+const SYSTEM_READS: [&str; 8] = [
+    "/System",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/Library",
+    "/private/etc",
+    "/private/var/db",
+    "/dev",
+];
+
+/// What a run needs in `~/.codex` (0.177.4, tried one by one on 13 Dec
+/// 2026): files it only reads, then those it also writes. Its past sessions,
+/// history, memories, settings and worktrees aren't among them.
+const CODEX_READS: [&str; 2] = [".env", "AGENTS.md"];
+const CODEX_FILES: [&str; 7] = [
+    "auth.json",
+    "auth.json.lock",
+    "auth.lock",
+    "installation_id",
+    "version.json",
+    ".sandbox_migration",
+    "models_cache.json",
+];
+const CODEX_FOLDERS: [&str; 4] = ["cache", ".tmp", "tmp", "sqlite"];
+
+/// The `sandbox-exec` rules for a run (macOS). Every read and write of a file
+/// is refused, then allowed back only for: [`SYSTEM_READS`] and `program`
+/// (read), `folder`, the ask's empty folder and Codex's temporary folder
+/// (read and write), and in `codex_home` (`~/.codex`) only what a run needs
+/// ([`CODEX_READS`], [`CODEX_FILES`], [`CODEX_FOLDERS`]). A file's details
+/// (that it exists, its size) can be read anywhere, a folder's list can't.
+/// The network stays open: Codex needs it to answer. Real paths: the rules
+/// match the path the system resolves. A path with a control character, or
+/// that isn't UTF-8, is refused rather than escaped.
 pub(crate) fn sandbox_profile(
-    home: &Path,
     codex_home: &Path,
     folder: &Path,
     program: &Path,
@@ -149,18 +179,46 @@ pub(crate) fn sandbox_profile(
             )
         })
     };
-    let home_rule = path(home)?;
+    let rule = |filter: &str, p: &Path| Ok::<_, String>(format!("({filter} {})", path(p)?));
+    let all = |rules: Vec<Result<String, String>>| {
+        rules
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .map(|r| r.join(" "))
+    };
+    let system = all(SYSTEM_READS
+        .iter()
+        .map(|dir| rule("subpath", Path::new(dir)))
+        .collect())?;
+    let codex_reads = all(CODEX_READS
+        .iter()
+        .map(|name| rule("literal", &codex_home.join(name)))
+        .collect())?;
+    let codex_writes = all(std::iter::once(rule("literal", codex_home))
+        .chain(
+            CODEX_FILES
+                .iter()
+                .map(|name| rule("literal", &codex_home.join(name))),
+        )
+        .chain(
+            CODEX_FOLDERS
+                .iter()
+                .map(|name| rule("subpath", &codex_home.join(name))),
+        )
+        .collect())?;
     Ok(format!(
         "(version 1)\n\
          (allow default)\n\
-         (deny file-read* file-write* (subpath {home_rule}))\n\
-         (allow file-read* file-write* (subpath {}))\n\
-         (allow file-read* file-write* (subpath {}))\n\
-         (allow file-read* (literal {}))\n\
-         (allow file-read-metadata (literal {home_rule}))\n",
-        path(codex_home)?,
-        path(folder)?,
-        path(program)?,
+         (deny file-read* file-write*)\n\
+         (allow file-read-metadata)\n\
+         (allow file-read* (literal \"/\") {system} {})\n\
+         (allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") \
+         (literal \"/dev/dtracehelper\"))\n\
+         (allow file-read* file-write* {})\n\
+         (allow file-read* {codex_reads})\n\
+         (allow file-read* file-write* {codex_writes})\n",
+        rule("literal", program)?,
+        rule("subpath", folder)?,
     ))
 }
 
@@ -401,32 +459,52 @@ mod tests {
     }
 
     #[test]
-    fn the_sandbox_hides_the_home_folder_but_codexs_own_and_the_asks() {
+    fn the_sandbox_allows_only_the_system_the_ask_and_what_codex_needs() {
         let profile = sandbox_profile(
-            Path::new("/Users/someone"),
             Path::new("/Users/someone/.codex"),
             Path::new("/private/var/folders/x/ask-1"),
             Path::new("/opt/homebrew/Caskroom/codex/0.177.4/bin/codex"),
         )
         .unwrap();
+        let lines: Vec<&str> = profile.lines().collect();
+        // Everything refused first: later rules win, so only what follows
+        // is allowed back.
         assert_eq!(
-            profile,
-            "(version 1)\n\
-             (allow default)\n\
-             (deny file-read* file-write* (subpath \"/Users/someone\"))\n\
-             (allow file-read* file-write* (subpath \"/Users/someone/.codex\"))\n\
-             (allow file-read* file-write* (subpath \"/private/var/folders/x/ask-1\"))\n\
-             (allow file-read* (literal \"/opt/homebrew/Caskroom/codex/0.177.4/bin/codex\"))\n\
-             (allow file-read-metadata (literal \"/Users/someone\"))\n"
+            lines[..4],
+            [
+                "(version 1)",
+                "(allow default)",
+                "(deny file-read* file-write*)",
+                "(allow file-read-metadata)"
+            ]
         );
+        assert!(lines[4].starts_with("(allow file-read* (literal \"/\") (subpath \"/System\")"));
+        assert!(
+            lines[4].ends_with("(literal \"/opt/homebrew/Caskroom/codex/0.177.4/bin/codex\"))")
+        );
+        assert_eq!(
+            lines[6],
+            "(allow file-read* file-write* (subpath \"/private/var/folders/x/ask-1\"))"
+        );
+        assert_eq!(
+            lines[7],
+            "(allow file-read* (literal \"/Users/someone/.codex/.env\") \
+             (literal \"/Users/someone/.codex/AGENTS.md\"))"
+        );
+        assert!(lines[8].contains("(literal \"/Users/someone/.codex/auth.json\")"));
+        assert!(lines[8].contains("(subpath \"/Users/someone/.codex/cache\")"));
+        // Never the home folder, nor all of ~/.codex.
+        assert!(!profile.contains("(subpath \"/Users/someone\")"));
+        assert!(!profile.contains("(subpath \"/Users/someone/.codex\")"));
+        assert_eq!(lines.len(), 9);
+
         // Quotes and backslashes are escaped; a control character is refused.
         assert_eq!(sbpl_string(r#"/a "b" \c"#).unwrap(), r#""/a \"b\" \\c""#);
         assert!(
             sandbox_profile(
-                Path::new("/Users/someone"),
                 Path::new("/Users/someone/.codex"),
                 Path::new("/tmp/a\nb"),
-                Path::new("/bin"),
+                Path::new("/bin/sh"),
             )
             .is_err()
         );
