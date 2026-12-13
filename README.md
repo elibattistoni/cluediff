@@ -1307,9 +1307,12 @@ Decisions:
        every read and write of a file, then allow back only:
        - reading a few system folders (`SYSTEM_READS`: `/System`, `/usr/lib`,
          `/usr/libexec`, `/usr/share`, `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`,
-         `/private/etc`, `/dev`, `/private/var/db/timezone`) and the program file. Not
-         `/usr/local`, `/Library` or the rest of `/private/var/db`, which can hold the data
-         of programs the user installed (e.g. an Intel Homebrew database). `/System`
+         `/private/etc`, `/private/var/db/timezone`), four devices (`DEVICE_READS`:
+         `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`) and the program file;
+         writing `/dev/null` and `/dev/dtracehelper`. Not `/usr/local`, `/Library` or the
+         rest of `/private/var/db`, which can hold the data of programs the user installed
+         (e.g. an Intel Homebrew database), nor the rest of `/dev`, which holds the user's
+         open terminals (reading one takes what is typed in it). `/System`
          doesn't open the user's files through `/System/Volumes/Data`: the sandbox matches
          the path it resolves (tried with a file in the home folder and one in `/tmp`);
        - reading and writing the ask's empty folder, which is also Codex's `TMPDIR`, and
@@ -1324,8 +1327,8 @@ Decisions:
        Everything else in `~/.codex` stays closed: past sessions, `history.jsonl`, its
        databases (also Codex Desktop's `sqlite/`), memories, settings, `.env`,
        `AGENTS.md`, worktrees. A file's details (that it exists, its size) can be read
-       anywhere; folders can be listed only in the allowed system folders and the ask's
-       folder. The home folder, the ask's folder and the program must resolve to real
+       anywhere; folders can be listed only in the allowed system folders, the ask's
+       folder and the top folder `/`. The home folder, the ask's folder and the program must resolve to real
        paths (the rules match the path the system resolves), and a `~/.codex` that is a
        link is refused, since it could point to anything; a path with a control character
        or a `"`, or that isn't UTF-8, fails the ask instead of being escaped. The rules
@@ -1361,8 +1364,11 @@ Decisions:
     permitted", find the file the new version needs (in `~/.codex` or a system folder)
     and add it to the sandbox's lists (`CODEX_FILES`, `SYSTEM_READS`). Decided on 13 Dec 2026 (CD-403), instead
     of keeping Codex for 1.1: it can't run without tools, but with these safeguards a
-    steered Codex can't open the user's files (only Codex's own sign-in and system files), and the worst it does is a wrong answer or
-    a stopped ask. The system sandbox was added after the review of PR #88.
+    steered Codex can't open the user's files. What it can still reach is what the
+    sandbox allows above: Codex's sign-in (read and write), its installation id and system
+    files, with the network open; if safeguards 1 and 3 both failed, a tool could send
+    those somewhere. The system sandbox was added after the review of PR #88, and narrowed
+    over four review rounds.
   - **Which agent:** `Agent::find` looks for each (`ask_agents`, each time a card opens,
     so one installed while the app runs counts). One found: the card asks it. Both: the
     card shows a "Claude Code | Codex" switch, and the choice is saved in the settings file
