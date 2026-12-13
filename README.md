@@ -202,7 +202,9 @@ loads the new version.
   names (e.g. `git worktree add -b feat/x ../app-x origin/main`); when two new ones match
   (the same folder name in two places), neither. So another session's new
   worktree doesn't take the button, and neither does an existing worktree changed only
-  through the shell (an edit there does). The followed worktree is kept with the
+  through the shell (an edit there does). The match is by folder name alone, so another
+  session's new worktree with the name of one the command uses, made in the same
+  seconds, would still take it. The followed worktree is kept with the
   conversation, so a resumed session still has it. Before the first edit or new
   worktree, or when that worktree is removed, it's the session's folder.
 - **How many files:** those changed since the branch split off from `main` or `master`
