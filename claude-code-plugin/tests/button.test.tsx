@@ -45,6 +45,8 @@ function answer(w: ReturnType<typeof world>, argv: readonly string[], cwd: strin
   if (top === undefined) return no
   const args = argv.slice(4) // git --no-optional-locks -c core.fsmonitor=false
   switch (args[0]) {
+    case 'worktree':
+      return ok(w.worktrees.map(path => `worktree ${path}\nHEAD head\n\n`).join(''))
     case 'rev-parse':
       return ok(args[1] === '--show-toplevel' ? `${top}\n` : 'head\n')
     case 'symbolic-ref':
@@ -146,6 +148,48 @@ test('a shell command updates the count, also when it fails', async ($, on) => {
   expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
   await $.tool.call({ tool: 'Bash', command: 'make' })
   expect(await shownLabel($)).toBe('Open in ClueDiff: main · 2 files')
+})
+
+test('a shell command that makes a worktree: the button follows it, and later commands update its count', async ($, on) => {
+  const w = world()
+  w.worktrees = [MAIN]
+  let step = 0
+  await start($, on, w, () => {
+    step += 1
+    if (step === 1) {
+      w.worktrees = [MAIN, WORK]
+      w.changed[WORK] = ['a.ts']
+    } else {
+      w.changed[WORK] = ['a.ts', 'b.ts']
+    }
+    return { result: {} }
+  })
+  expect(await shownLabel($)).toBe(undefined)
+  await $.tool.call({ tool: 'Bash', command: 'git worktree add --no-track -b feat/work ../app-work origin/main' })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
+  await $.tool.call({ tool: 'Bash', command: `cd ${WORK} && sed -i '' s/a/b/ b.ts` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 2 files')
+})
+
+test("a new worktree the command doesn't name, e.g. another session's: the button stays", async ($, on) => {
+  const w = world()
+  w.worktrees = [MAIN]
+  w.changed[MAIN] = ['a.ts']
+  await start($, on, w, () => {
+    w.worktrees = [MAIN, WORK]
+    w.changed[WORK] = ['b.ts']
+    return { result: {} }
+  })
+  await $.tool.call({ tool: 'Bash', command: 'git worktree add ../app-work-other' })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+})
+
+test("a worktree that was already there isn't followed, though a command names it", async ($, on) => {
+  const w = world()
+  w.changed = { [MAIN]: ['a.ts'], [WORK]: ['b.ts'] }
+  await start($, on, w)
+  await $.tool.call({ tool: 'Bash', command: `cd ${WORK} && make` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
 })
 
 test("the followed worktree is removed: back to the session's folder", async ($, on) => {

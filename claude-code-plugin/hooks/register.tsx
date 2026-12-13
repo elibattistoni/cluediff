@@ -34,6 +34,32 @@ const topOf = ($: EngineInterface, folder: string) =>
 /** The last part of a path. */
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
+/** The session repository's worktrees, as git lists them. */
+async function worktrees($: EngineInterface) {
+  const listed = await git($, await $.session.cwd(), ['worktree', 'list', '--porcelain'])
+  if (listed === null) return null
+  return lines(listed)
+    .filter(line => line.startsWith('worktree '))
+    .map(line => line.slice('worktree '.length))
+}
+
+/** Whether a shell command names a folder: as a whole part of a path. */
+function names(command: string, folder: string) {
+  const name = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(^|[\\s/'"=])${name}($|[\\s/'";&|)])`).test(command)
+}
+
+/** The worktrees at the last check: what's new after a shell command. */
+let known: string[] | null = null
+
+/** Takes the worktrees again; the new ones, none at the first check. */
+async function newWorktrees($: EngineInterface) {
+  const before = known
+  const now = await worktrees($)
+  if (now !== null) known = now
+  return before === null || now === null ? [] : now.filter(path => !before.includes(path))
+}
+
 /**
  * A worktree's changes since its branch split off from main, with uncommitted
  * and new files.
@@ -101,6 +127,24 @@ function refresh($: EngineInterface, find?: () => Promise<string | null>) {
     .catch(() => {})
 }
 
+/** Notes the worktrees there are now, so a later shell command sees what it added. */
+const recount = ($: EngineInterface) =>
+  refresh($, async () => {
+    await newWorktrees($)
+    return null
+  })
+
+/**
+ * After a shell command: follows a worktree it made, one that's new and that it
+ * names (e.g. `git worktree add ../app-work`). Another session's new worktree
+ * isn't named in this session's command, so it doesn't take the button.
+ */
+const ran = ($: EngineInterface, command: string) =>
+  refresh($, async () => {
+    const made = (await newWorktrees($)).filter(path => names(command, nameOf(path)))
+    return made.at(-1) ?? null
+  })
+
 /** After an edit: follows the file's worktree. */
 const edited = ($: EngineInterface, file: string) =>
   refresh($, () => topOf($, file.slice(0, file.lastIndexOf('/')) || '/'))
@@ -128,18 +172,18 @@ async function open($: EngineInterface, path: string) {
 
 export const register: Register = on => {
   on('session.start', ($, e, next) => {
-    refresh($)
+    recount($)
     return next(e)
   })
 
   // Edits made outside Claude, e.g. in the editor, show at the next prompt.
   on('prompt.submit', ($, e, next) => {
-    refresh($)
+    recount($)
     return next(e)
   })
 
   on('turn.complete', ($, e, next) => {
-    refresh($)
+    recount($)
     return next(e)
   })
 
@@ -163,12 +207,13 @@ export const register: Register = on => {
     return ran
   })
 
-  // A shell command doesn't say what it changed, so it only updates the count.
-  // One that failed may have changed files before that.
+  // A shell command doesn't say what it changed: it updates the count, and
+  // follows only a worktree it made. One that failed may have changed files
+  // before that.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const ran = await next(e)
-    if (ran.deny === undefined && !ran.isReadOnly) refresh($)
-    return ran
+    const result = await next(e)
+    if (result.deny === undefined && !result.isReadOnly) ran($, e.command)
+    return result
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
