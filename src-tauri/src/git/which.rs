@@ -549,8 +549,7 @@ mod tests {
         fs::create_dir(&bin).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
         let git = bin.join("git");
-        fs::write(&git, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
-        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::write_script(&git, &format!("#!/bin/sh\necho '{version}'\n"));
         git
     }
 
@@ -732,12 +731,10 @@ mod tests {
         let keg_bin = prefix.join("Cellar/git").join(version).join("bin");
         private_tree(&keg_bin);
         let versioned = keg_bin.join("git");
-        fs::write(
+        crate::testing::write_script(
             &versioned,
-            format!("#!/bin/sh\necho 'git version {version}'\n"),
-        )
-        .unwrap();
-        fs::set_permissions(&versioned, fs::Permissions::from_mode(0o755)).unwrap();
+            &format!("#!/bin/sh\necho 'git version {version}'\n"),
+        );
         private_tree(&prefix.join("bin"));
         let link = prefix.join("bin/git");
         let _ = fs::remove_file(&link);
@@ -788,8 +785,7 @@ mod tests {
         let dir = folder();
         private_tree(&dir.path().join("tools/git-stable/bin"));
         let stable = dir.path().join("tools/git-stable/bin/git");
-        fs::write(&stable, "#!/bin/sh\necho 'git version 2.54.0'\n").unwrap();
-        fs::set_permissions(&stable, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::write_script(&stable, "#!/bin/sh\necho 'git version 2.54.0'\n");
         private_tree(&dir.path().join("bin"));
         let alias = dir.path().join("bin/git");
         std::os::unix::fs::symlink(&stable, &alias).unwrap();
@@ -827,7 +823,7 @@ mod tests {
     /// A fake git that hangs.
     fn hanging_git(dir: &TempDir, name: &str) -> PathBuf {
         let git = fake_git(dir, name, "git version 2.54.0");
-        fs::write(&git, "#!/bin/sh\nsleep 30\n").unwrap();
+        crate::testing::write_script(&git, "#!/bin/sh\nsleep 30\n");
         git
     }
 

@@ -394,12 +394,10 @@ mod tests {
         // A fake `open` that says what it was asked to open.
         let fake = root.join("fake");
         fs::create_dir_all(&fake).unwrap();
-        fs::write(
-            fake.join("open"),
+        crate::testing::write_script(
+            &fake.join("open"),
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$SEEN\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(fake.join("open"), fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let worktree = root.join("worktree");
         fs::create_dir_all(worktree.join(".git")).unwrap();
         let seen = root.join("seen");
