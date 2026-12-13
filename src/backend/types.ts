@@ -6,8 +6,8 @@
  *   lets the UI run with `npm run dev` without Tauri.
  *
  * Every method is read-only: ClueDiff never writes to a repository. Only
- * the "Use with Claude Code" methods (`installCommand`, `removeCommand`,
- * `installPlugin`) change the user's computer, each from its own button.
+ * the "Use with Claude Code / Codex" methods (`installCommand`, `removeCommand`,
+ * `installPlugin`, `enableCodexHandler`) change the user's computer, each from its own button.
  * `pickRepo` only opens a folder picker; `askWhy` sends lines of a file to
  * the user's own Claude Code and returns its answer.
  * `repo` is the id `pickRepo` or `openRepos` returned, never a path: the
@@ -49,8 +49,8 @@ export interface Backend {
    * no menu.
    */
   listenMenu(onItem: (item: MenuItem) => void): Promise<() => void>;
-  /** What the "Use with Claude Code" panel shows. Desktop app only. */
-  useWithClaude(): Promise<UseWithClaude>;
+  /** What the "Use with Claude Code / Codex" panel shows. Desktop app only. */
+  useWithAgents(): Promise<UseWithAgents>;
   /**
    * Installs the `cluediff` command, where the user may write to its folder
    * (else the panel shows `command.terminal`: ClueDiff never asks for the
@@ -59,8 +59,10 @@ export interface Backend {
   installCommand(): Promise<void>;
   /** Removes the `cluediff` command, only if it's ClueDiff's. */
   removeCommand(): Promise<void>;
-  /** Installs the Claude Code plugin with the user's Claude Code. */
-  installPlugin(): Promise<void>;
+  /** Installs the selected plugin with the corresponding agent. */
+  installPlugin(agent: AgentKind): Promise<void>;
+  /** Adds the fixed ClueDiff entry to Codex's user-level Open with menu. */
+  enableCodexHandler(): Promise<void>;
   /**
    * Closes the window (⌘W with no repo tab open). The demo can't: a page
    * in a browser doesn't close the browser's tab.
@@ -227,7 +229,7 @@ export type OpenedPath =
   | { kind: "failed"; error: string };
 
 /** An app menu item the page handles (Rust `menu::Item`). */
-export type MenuItem = "useWithClaudeCode";
+export type MenuItem = "useWithAgents";
 
 /** What is where the `cluediff` command goes (Rust `install::CommandState`). */
 export type CommandState =
@@ -238,17 +240,19 @@ export type CommandState =
   /** Something that isn't ClueDiff's: never touched. */
   | { kind: "taken" };
 
-/** Whether the Claude Code plugin is installed (Rust `PluginStatus`). */
+/** Whether the agent plugin is installed (Rust `PluginStatus`). */
 export type PluginStatus =
   | { kind: "installed" }
-  /** Installed for the user, but turned off in Claude Code. */
+  /** Installed for the user, but turned off in the agent. */
   | { kind: "turnedOff" }
   | { kind: "missing" }
-  /** Claude Code wasn't found, or couldn't say. */
+  /** No usable CLI. */
+  | { kind: "unavailable"; error: string }
+  /** The CLI couldn't list plugins. */
   | { kind: "unknown"; error: string };
 
-/** The "Use with Claude Code" panel's facts (Rust `UseWithClaude`, in `lib.rs`). */
-export interface UseWithClaude {
+/** The "Use with Claude Code / Codex" panel's facts (Rust `UseWithAgents`, in `lib.rs`). */
+export interface UseWithAgents {
   /** Where the command goes, e.g. `/usr/local/bin/cluediff`. */
   link: string;
   command: {
@@ -263,13 +267,22 @@ export interface UseWithClaude {
      */
     terminal: { install: string | null; remove: string | null } | null;
   };
-  plugin: PluginStatus;
+  claude: PluginSetup;
+  codex: PluginSetup;
+  handler:
+    | { kind: "enabled" }
+    | { kind: "available"; launcher: string }
+    | { kind: "blocked"; error: string }
+    | null;
   /** The plugin's id in Claude Code, e.g. `open-in-cluediff@cluediff`. */
   pluginId: string;
-  /** The commands that install the plugin, as typed in a terminal. */
-  pluginCommands: string[];
   /** The text of the skill the plugin ships. */
   skill: string;
+}
+
+interface PluginSetup {
+  status: PluginStatus;
+  commands: string[];
 }
 
 /** The top folder's id. */

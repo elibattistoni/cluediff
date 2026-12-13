@@ -121,7 +121,7 @@ impl AgentKind {
     }
 
     /// The name of its program.
-    fn program(self) -> &'static str {
+    pub(crate) fn program(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",

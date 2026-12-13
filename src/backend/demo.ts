@@ -761,8 +761,8 @@ const DEMO_GIT: GitInfo = {
 export const DEMO_ANSWER_MS = 700;
 
 /** Backend with fake data, for the browser-only demo. No git, no network. */
-/** What the "Use with Claude Code" methods reject with in the demo. */
-const DESKTOP_ONLY = "Use with Claude Code is in the desktop app only.";
+/** What the "Use with Claude Code / Codex" methods reject with in the demo. */
+const DESKTOP_ONLY = "Use with Claude Code / Codex is in the desktop app only.";
 
 export function createDemoBackend(): Backend {
   const kept: Kept[] = [];
@@ -788,13 +788,16 @@ export function createDemoBackend(): Backend {
     listenOpens: async () => () => {},
     // No app menu, nothing to install: the page never opens the panel.
     listenMenu: async () => () => {},
-    useWithClaude: async () => {
+    useWithAgents: async () => {
       throw new Error(DESKTOP_ONLY);
     },
     installCommand: async () => {
       throw new Error(DESKTOP_ONLY);
     },
     removeCommand: async () => {
+      throw new Error(DESKTOP_ONLY);
+    },
+    enableCodexHandler: async () => {
       throw new Error(DESKTOP_ONLY);
     },
     installPlugin: async () => {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Backend, UseWithClaude as Facts } from "./backend";
+import type { AgentKind, Backend, UseWithAgents as Facts } from "./backend";
 import { copyText } from "./clipboard";
 import { errorMessage } from "./compare";
 import { Button, CloseIcon, IconButton } from "./ui";
-import { commandActions, commandLine, latestOnly, pluginBlocked, terminalLines } from "./claudeSetup";
+import { commandActions, commandLine, latestOnly, pluginBlocked, terminalLines } from "./agentSetup";
 
 interface Props {
   backend: Backend;
@@ -11,21 +11,21 @@ interface Props {
 }
 
 /** What the panel is doing: nothing, or one install or removal at a time. */
-type Busy = null | "installCommand" | "removeCommand" | "installPlugin";
+type Busy = null | "installCommand" | "removeCommand" | AgentKind | "handler";
 
 /** How long a Copy button reads "Copied". */
 const COPIED_MS = 2500;
 
 /**
- * "Use with Claude Code" (CD-399), from the ClueDiff menu: installs the
- * `cluediff` command, then the Claude Code plugin, showing everything the
- * plugin installs before it does. Where the command's folder needs a
+ * "Use with Claude Code / Codex" (CD-399), from the ClueDiff menu: installs the
+ * `cluediff` command, the plugins and the Codex file handler. The panel
+ * previews each plugin before installing it. Where the command's folder needs a
  * password, it shows the line to paste into Terminal instead of a button:
  * ClueDiff never asks for the password (see `install.rs`). A native modal
  * dialog: the app behind it can't take the focus; Esc or the close button
  * closes it.
  */
-export function UseWithClaude({ backend, onClose }: Props) {
+export function UseWithAgents({ backend, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [facts, setFacts] = useState<Facts | null>(null);
   /** Why reading what's installed failed, the last time it was read. */
@@ -41,7 +41,7 @@ export function UseWithClaude({ backend, onClose }: Props) {
   const load = useCallback(
     () =>
       reads.track(
-        backend.useWithClaude(),
+        backend.useWithAgents(),
         (next) => {
           setFacts(next);
           setLoadError(null);
@@ -94,16 +94,16 @@ export function UseWithClaude({ backend, onClose }: Props) {
   return (
     <dialog
       ref={dialog}
-      className="use-with-claude"
-      aria-labelledby="use-with-claude-title"
+      className="use-with-agents"
+      aria-labelledby="use-with-agents-title"
       onCancel={(event) => {
         event.preventDefault();
         if (busy === null) close();
       }}
     >
       <div className="ask-card-header">
-        <h1 id="use-with-claude-title" className="use-with-claude-title">
-          Use with Claude Code
+        <h1 id="use-with-agents-title" className="use-with-agents-title">
+          Use with Claude Code / Codex
         </h1>
         <IconButton
           className="ask-card-close"
@@ -122,11 +122,11 @@ export function UseWithClaude({ backend, onClose }: Props) {
           )
         ) : (
           <>
-            <section className="use-with-claude-step" aria-labelledby="use-with-claude-command">
-              <h2 id="use-with-claude-command">1. The cluediff command</h2>
+            <section className="use-with-agents-step" aria-labelledby="use-with-agents-command">
+              <h2 id="use-with-agents-command">The cluediff command</h2>
               <p>
                 <code>cluediff [path]</code> opens a worktree, or a file's diff, in ClueDiff from
-                a terminal. The plugin's button runs it.
+                a terminal. Both plugins use it.
               </p>
               <p>{commandLine(facts.command.state, facts.link)}</p>
               {facts.command.problem !== null && commandActions(facts.command.state).install ? (
@@ -138,10 +138,10 @@ export function UseWithClaude({ backend, onClose }: Props) {
                     Terminal, which asks for it there. The panel checks again when you come back.
                   </p>
                   {terminalLines(facts.command.state, facts.command.terminal).map(({ label, line }, index, lines) => (
-                    <div key={line} className="use-with-claude-terminal">
+                    <div key={line} className="use-with-agents-terminal">
                       <p>{label}</p>
                       {/* Wrapped, never cut: what is copied is all on screen. */}
-                      <pre className="use-with-claude-code use-with-claude-line">{line}</pre>
+                      <pre className="use-with-agents-code use-with-agents-line">{line}</pre>
                       <div className="ask-card-actions">
                         <span className="ask-card-copied muted" role="status">
                           {copied === line ? "Copied: paste it into Terminal." : ""}
@@ -179,69 +179,125 @@ export function UseWithClaude({ backend, onClose }: Props) {
               )}
             </section>
 
-            <section className="use-with-claude-step" aria-labelledby="use-with-claude-plugin">
-              <h2 id="use-with-claude-plugin">2. The Claude Code plugin</h2>
-              {facts.plugin.kind === "installed" ? (
-                <p>
-                  Installed. It shows in new Claude Code sessions, or after{" "}
-                  <code>/reload-plugins</code>.
-                </p>
-              ) : facts.plugin.kind === "turnedOff" ? (
-                <p>
-                  Installed, but turned off in your Claude Code. Turn it on in <code>/plugin</code>, or
-                  with <code>claude plugin enable {facts.pluginId} --scope user</code>.
-                </p>
-              ) : (
-                <>
-                  <p>It adds two things to your Claude Code, for your user:</p>
-                  <ul>
-                    <li>
-                      A button above the prompt, e.g.{" "}
-                      <code>[ Open in ClueDiff: my-branch · 4 files ]</code>, when the worktree
-                      Claude is changing has changes. It reads the worktree with git, read-only,
-                      and runs <code>cluediff</code> on it when you press it.
-                    </li>
-                    <li>
-                      A skill: when you ask Claude to "open this in ClueDiff", it runs{" "}
-                      <code>cluediff</code> on the worktree or file you mean.
-                    </li>
-                  </ul>
-                  <p>ClueDiff installs it with your Claude Code, by running:</p>
-                  <pre className="use-with-claude-code">{facts.pluginCommands.join("\n")}</pre>
-                  <p className="ask-card-note muted">
-                    It goes into Claude Code's usual settings folder, <code>~/.claude</code>. If you
-                    point Claude Code elsewhere with <code>CLAUDE_CONFIG_DIR</code>, run these
-                    commands yourself with it set.
-                  </p>
-                  <p className="ask-card-note muted">
-                    From this version's release of the public repository, folder{" "}
-                    <code>claude-code-plugin</code>: its code is there to read.
-                  </p>
-                  <details>
-                    <summary>The skill's text</summary>
-                    <pre className="use-with-claude-code use-with-claude-skill">{facts.skill}</pre>
-                  </details>
-                  {pluginBlocked(facts.command.state, facts.plugin) !== null ? (
-                    <p className="ask-card-problem">{pluginBlocked(facts.command.state, facts.plugin)}</p>
-                  ) : (
-                    <div className="ask-card-actions">
-                      <Button
-                        variant="primary"
-                        disabled={busy !== null}
-                        onClick={() => run("installPlugin", backend.installPlugin)}
-                      >
-                        {busy === "installPlugin" ? "Installing…" : "Install plugin"}
-                      </Button>
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
+            {(["claude", "codex"] as const).map((agent) => (
+              <AgentSection
+                key={agent}
+                agent={agent}
+                facts={facts}
+                busy={busy}
+                install={() => run(agent, () => backend.installPlugin(agent))}
+                enable={() => run("handler", backend.enableCodexHandler)}
+              />
+            ))}
             {loadError !== null && <p className="ask-card-problem">{loadError}</p>}
-            {error !== null && <p className="ask-card-problem">{error}</p>}
+            {error !== null && <p role="alert" className="ask-card-problem">{error}</p>}
           </>
         )}
       </div>
     </dialog>
+  );
+}
+
+interface AgentProps {
+  facts: Facts;
+  agent: AgentKind;
+  busy: Busy;
+  install: () => void;
+  enable: () => void;
+}
+
+/** Missing agents get setup guidance, never an install button. */
+export function AgentSection({ facts, agent, busy, install, enable }: AgentProps) {
+  const { status, commands } = facts[agent];
+  if (status.kind === "unavailable") {
+    return <p className="ask-card-note muted">{status.error}</p>;
+  }
+  const codex = agent === "codex";
+  const name = codex ? "Codex" : "Claude Code";
+  const blocked = pluginBlocked(facts.command.state, status);
+  const handler = codex ? facts.handler : null;
+  return (
+    <section className="use-with-agents-step" aria-label={name}>
+      <h2>{name}</h2>
+      {status.kind === "installed" ? (
+        <p>
+          Plugin installed. {codex ? "Start a new Codex session." : <>Start a new session or run <code>/reload-plugins</code>.</>}
+        </p>
+      ) : status.kind === "turnedOff" ? (
+        <p>
+          Plugin installed but turned off. {codex ? (
+            <>Enable Open in ClueDiff in Codex’s plugin settings.</>
+          ) : (
+            <>Turn it on in <code>/plugin</code> or run <code>claude plugin enable {facts.pluginId} --scope user</code>.</>
+          )}
+        </p>
+      ) : (
+        <>
+          <p>
+            Ask {name} to “open this in ClueDiff”. The plugin adds a skill that runs{" "}
+            <code>cluediff</code> on the worktree or file you mean.
+          </p>
+          {!codex && (
+            <p>
+              It also adds a button above the prompt. It reads the branch and number of
+              changed files with Git and opens the worktree when you press it.
+            </p>
+          )}
+          <details>
+            <summary>Read the skill</summary>
+            <pre className="use-with-agents-code use-with-agents-skill">{facts.skill}</pre>
+          </details>
+          <p>
+            ClueDiff runs these commands to install the plugin from this release into{" "}
+            <code>{codex ? "~/.codex" : "~/.claude"}</code>.
+          </p>
+          <pre className="use-with-agents-code use-with-agents-line">{commands.join("\n")}</pre>
+          <p className="ask-card-note muted">
+            If you use <code>{codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"}</code>, run the commands
+            yourself with it set.
+          </p>
+          {blocked !== null ? (
+            <p className="ask-card-problem">{blocked}</p>
+          ) : (
+            <div className="ask-card-actions">
+              <Button variant="primary" disabled={busy !== null} onClick={install}>
+                {busy === agent ? "Installing…" : `Install ${name} plugin`}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+      {handler && (
+        <>
+          <h3>Open with ClueDiff</h3>
+          <p>
+            In ChatGPT desktop, right-click a changed file in Review and choose{" "}
+            <strong>Open with → ClueDiff</strong> to see its diff in any local project.
+          </p>
+          {handler.kind === "enabled" ? (
+            <p role="status">Enabled. Restart ChatGPT to see the menu item.</p>
+          ) : handler.kind === "blocked" ? (
+            <p className="ask-card-problem">{handler.error}</p>
+          ) : (
+            <>
+              <p>
+                Adds the ClueDiff icon and launcher to <code>~/.codex/config.toml</code>.
+                No plugin or terminal command required. Restart ChatGPT after enabling.
+              </p>
+              <pre className="use-with-agents-code use-with-agents-line">{handler.launcher}</pre>
+              <div className="ask-card-actions">
+                <Button disabled={busy !== null} onClick={enable}>
+                  {busy === "handler" ? "Enabling…" : "Enable Open with ClueDiff"}
+                </Button>
+              </div>
+            </>
+          )}
+          <p className="ask-card-note muted">
+            For the whole worktree, add an <strong>Open in ClueDiff</strong> action in each
+            project’s Environment settings. Use <code>cluediff "$PWD"</code> after installing the command.
+          </p>
+        </>
+      )}
+    </section>
   );
 }

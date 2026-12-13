@@ -5,6 +5,8 @@
 compile_error!("ClueDiff doesn't support Windows yet: see the README, \"Platforms\".");
 
 mod ask;
+#[cfg(unix)]
+mod codex_handler;
 mod comparisons;
 mod git;
 #[cfg(unix)]
@@ -527,19 +529,19 @@ async fn listen_menu(
     Ok(())
 }
 
-/// The "Use with Claude Code" panel: what is installed, and what installing
+/// The "Use with Claude Code / Codex" panel: what is installed, and what installing
 /// the plugin does (see `install.rs` and `plugin.rs`).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct UseWithClaude {
+struct UseWithAgents {
     /// Where the command goes.
     link: &'static str,
     command: CommandStatus,
-    plugin: PluginStatus,
+    claude: PluginSetup,
+    codex: PluginSetup,
+    handler: Option<codex_handler::Status>,
     /// The plugin's id in Claude Code, for the command that turns it on.
     plugin_id: &'static str,
-    /// The commands that install the plugin, each as typed in a terminal.
-    plugin_commands: Vec<String>,
     /// The skill the plugin ships.
     skill: &'static str,
 }
@@ -560,11 +562,14 @@ struct CommandStatus {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum PluginStatus {
+    Unavailable {
+        error: String,
+    },
     Installed,
     /// Installed for the user, but turned off.
     TurnedOff,
     Missing,
-    /// Claude Code wasn't found, or couldn't say.
+    /// The agent was found but couldn't list plugins.
     Unknown {
         error: String,
     },
@@ -580,9 +585,52 @@ fn app_script(app: &tauri::AppHandle) -> (std::path::PathBuf, Result<std::path::
     (resources.join("cluediff"), script)
 }
 
+#[derive(Serialize)]
+struct PluginSetup {
+    status: PluginStatus,
+    commands: Vec<String>,
+}
+
+#[cfg(unix)]
+fn setup(
+    kind: AgentKind,
+    version: &str,
+    agent: &Result<ask::agent::Agent, ask::agent::Missing>,
+) -> PluginSetup {
+    let status = match agent {
+        Err(ask::agent::Missing::NotFound(_)) => PluginStatus::Unavailable {
+            error: format!(
+                "{} not found. To install it with Homebrew, run brew install --cask {}.",
+                kind.name(),
+                if kind == AgentKind::Claude {
+                    "claude-code"
+                } else {
+                    "codex"
+                }
+            ),
+        },
+        Err(ask::agent::Missing::Refused(error)) => PluginStatus::Unavailable {
+            error: error.clone(),
+        },
+        Ok(agent) => match plugin::installed(agent) {
+            Ok(plugin::Listed::On) => PluginStatus::Installed,
+            Ok(plugin::Listed::Off) => PluginStatus::TurnedOff,
+            Ok(plugin::Listed::Missing) => PluginStatus::Missing,
+            Err(error) => PluginStatus::Unknown { error },
+        },
+    };
+    PluginSetup {
+        status,
+        commands: plugin::commands(kind, version)
+            .iter()
+            .map(|words| format!("{} {}", kind.program(), words.join(" ")))
+            .collect(),
+    }
+}
+
 #[cfg(unix)]
 #[tauri::command]
-async fn use_with_claude(app: tauri::AppHandle) -> Result<UseWithClaude, String> {
+async fn use_with_agents(app: tauri::AppHandle) -> Result<UseWithAgents, String> {
     let version = app.package_info().version.to_string();
     blocking(move || {
         let (bundled, script) = app_script(&app);
@@ -592,24 +640,25 @@ async fn use_with_claude(app: tauri::AppHandle) -> Result<UseWithClaude, String>
             terminal: (!install::can_write(link)).then(|| install::terminal(link, &bundled)),
             problem: script.err(),
         };
-        let plugin = match ask::agent::Agent::find(AgentKind::Claude)
-            .map_err(String::from)
-            .and_then(|agent| plugin::installed(&agent))
-        {
-            Ok(plugin::Listed::On) => PluginStatus::Installed,
-            Ok(plugin::Listed::Off) => PluginStatus::TurnedOff,
-            Ok(plugin::Listed::Missing) => PluginStatus::Missing,
-            Err(error) => PluginStatus::Unknown { error },
-        };
-        Ok(UseWithClaude {
+        let claude = ask::agent::Agent::find(AgentKind::Claude);
+        let codex = ask::agent::Agent::find(AgentKind::Codex);
+        let handler = codex.as_ref().ok().map(|agent| {
+            command
+                .problem
+                .as_ref()
+                .map_or_else(
+                    || codex_handler::status(&agent.home, &bundled),
+                    |problem| Err(problem.clone()),
+                )
+                .unwrap_or_else(|error| codex_handler::Status::Blocked { error })
+        });
+        Ok(UseWithAgents {
             link: install::LINK,
             command,
-            plugin,
+            claude: setup(AgentKind::Claude, &version, &claude),
+            codex: setup(AgentKind::Codex, &version, &codex),
+            handler,
             plugin_id: plugin::PLUGIN_ID,
-            plugin_commands: plugin::commands(&version)
-                .iter()
-                .map(|words| format!("claude {}", words.join(" ")))
-                .collect(),
             skill: plugin::SKILL,
         })
     })
@@ -638,23 +687,33 @@ async fn remove_command(app: tauri::AppHandle) -> Result<(), String> {
     .await
 }
 
-/// Installs the Claude Code plugin, once the command is installed: the
-/// plugin's button runs it.
+/// Each agent's skill needs the shared command.
 #[cfg(unix)]
 #[tauri::command]
-async fn install_plugin(app: tauri::AppHandle) -> Result<(), String> {
+async fn install_plugin(app: tauri::AppHandle, agent: AgentKind) -> Result<(), String> {
     let version = app.package_info().version.to_string();
     blocking(move || {
-        let (bundled, _) = app_script(&app);
+        let bundled = app_script(&app).1?;
         if install::state(std::path::Path::new(install::LINK), &bundled)
             != install::CommandState::Installed
         {
-            return Err(
-                "Install the cluediff command first: the plugin's button runs it.".to_owned(),
-            );
+            return Err("Install the cluediff command first.".to_owned());
         }
-        let agent = ask::agent::Agent::find(AgentKind::Claude)?;
+        let agent = ask::agent::Agent::find(agent)?;
         plugin::install(&agent, &version)
+    })
+    .await
+}
+
+/// The page supplies neither a config file nor a command. The handler
+/// goes straight to the app launcher, independent of /usr/local/bin.
+#[cfg(unix)]
+#[tauri::command]
+async fn enable_codex_handler(app: tauri::AppHandle) -> Result<(), String> {
+    blocking(move || {
+        let script = app_script(&app).1?;
+        let agent = ask::agent::Agent::find(AgentKind::Codex)?;
+        codex_handler::enable(&agent.home, &script)
     })
     .await
 }
@@ -760,10 +819,11 @@ pub fn run() {
             listen_opens,
             watch_sides,
             listen_menu,
-            use_with_claude,
+            use_with_agents,
             install_command,
             remove_command,
             install_plugin,
+            enable_codex_handler,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -841,10 +901,11 @@ mod tests {
                 "allow-listen-opens",
                 "allow-watch-sides",
                 "allow-listen-menu",
-                "allow-use-with-claude",
+                "allow-use-with-agents",
                 "allow-install-command",
                 "allow-remove-command",
                 "allow-install-plugin",
+                "allow-enable-codex-handler",
                 // ⌘W with no repo tab open closes the window (see `menu.rs`).
                 "core:window:allow-close",
             ])

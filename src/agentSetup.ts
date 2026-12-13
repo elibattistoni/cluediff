@@ -1,4 +1,4 @@
-import type { CommandState, PluginStatus, UseWithClaude } from "./backend";
+import type { CommandState, PluginStatus, UseWithAgents } from "./backend";
 
 /** What the panel says about the `cluediff` command, at `link`. */
 export function commandLine(state: CommandState, link: string): string {
@@ -35,7 +35,7 @@ export interface TerminalLine {
  */
 export function terminalLines(
   state: CommandState,
-  terminal: UseWithClaude["command"]["terminal"],
+  terminal: UseWithAgents["command"]["terminal"],
 ): TerminalLine[] {
   if (terminal === null) return [];
   const lines: TerminalLine[] = [];
@@ -49,13 +49,13 @@ export function terminalLines(
 }
 
 /**
- * Why the plugin can't be installed now, or `null` when it can. Its button
- * runs the command, so the command comes first.
+ * Why the plugin can't be installed now, or `null` when it can. Both skills
+ * need the shared command.
  */
 export function pluginBlocked(command: CommandState, plugin: PluginStatus): string | null {
   if (plugin.kind === "installed" || plugin.kind === "turnedOff") return null;
-  if (plugin.kind === "unknown") return plugin.error;
-  if (command.kind !== "installed") return "Install the cluediff command first: the plugin's button runs it.";
+  if (plugin.kind === "unknown" || plugin.kind === "unavailable") return plugin.error;
+  if (command.kind !== "installed") return "Install the cluediff command first.";
   return null;
 }
 

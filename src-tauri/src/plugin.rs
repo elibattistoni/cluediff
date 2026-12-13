@@ -1,18 +1,9 @@
-//! "Use with Claude Code" (Notion CD-399): installs ClueDiff's Claude Code
-//! plugin (`claude-code-plugin/`: the button above the prompt and the
-//! "open in ClueDiff" skill) with the user's own Claude Code.
-//!
-//! - The page first shows what is installed ([`SKILL`], what the button
-//!   runs, [`commands`]); the app installs only after the user says yes there.
-//! - From the public repository at the tag of this app's version
-//!   ([`marketplace_source`]): what is installed is the code of the app's
-//!   own release, never whatever is on `main`.
-//! - Only fixed commands, with no text from a repository or the page.
-//! - The user's Claude Code, found as for Ask why ([`Agent::find`]); with
-//!   their sign-in and settings, as they would run it themselves, but in an
-//!   empty folder, so no project's settings take part. HTTPS, so a missing
-//!   SSH key doesn't matter (`CLAUDE_CODE_PLUGIN_PREFER_HTTPS`).
+//! The two plugins share one skill, marketplace name and id. Show the
+//! commands before installing, then run those exact arguments with the
+//! user's agent in an empty private folder. No project settings or shell.
+//! Each marketplace is pinned to the running app's release tag.
 
+use crate::ask::AgentKind;
 use crate::ask::agent::Agent;
 use crate::git::{ASK_PREFIX, TempDir, private_dir};
 use crate::process::{has_exited, kill, kill_group, read_capped_in_thread, spawn};
@@ -32,7 +23,7 @@ const REPOSITORY: &str = "elibattistoni/cluediff";
 /// The skill the plugin ships, as shown before installing.
 pub const SKILL: &str = include_str!("../../claude-code-plugin/skills/open-in-cluediff/SKILL.md");
 
-/// How long one `claude plugin` command may take (it clones the repository).
+/// How long one `plugin` command may take (it clones the repository).
 const LIMIT: Duration = Duration::from_secs(120);
 /// Maximum bytes read from a command's output.
 const MAX_OUTPUT: usize = 1024 * 1024;
@@ -44,10 +35,18 @@ pub fn marketplace_source(version: &str) -> String {
     format!("{REPOSITORY}#v{version}")
 }
 
-/// The commands that install the plugin, after `claude`.
-pub fn commands(version: &str) -> [Vec<String>; 2] {
+/// After the program name. No arguments come from the webview.
+pub fn commands(kind: AgentKind, version: &str) -> [Vec<String>; 2] {
     let words = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
     let mut add = words(&["plugin", "marketplace", "add"]);
+    if kind == AgentKind::Codex {
+        add.extend([
+            format!("https://github.com/{REPOSITORY}.git"),
+            "--ref".into(),
+            format!("v{version}"),
+        ]);
+        return [add, words(&["plugin", "add", PLUGIN_ID])];
+    }
     add.push(marketplace_source(version));
     add.extend(words(&["--scope", "user"]));
     [
@@ -67,11 +66,38 @@ pub enum Listed {
     Off,
 }
 
-/// Whether the plugin is installed for the user, from `claude plugin list
-/// --json`.
+/// Whether the plugin is installed for the user.
 pub fn installed(agent: &Agent) -> Result<Listed, String> {
     let out = run(agent, &["plugin", "list", "--json"])?;
-    is_listed(&out)
+    match agent.kind {
+        AgentKind::Codex => codex_listed(&out),
+        AgentKind::Claude => is_listed(&out),
+    }
+}
+
+/// Codex returns an object. Only installed entries count, even if a
+/// marketplace advertises a plugin with the same name.
+fn codex_listed(out: &str) -> Result<Listed, String> {
+    #[derive(Deserialize)]
+    struct List {
+        installed: Vec<Entry>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Entry {
+        plugin_id: String,
+        enabled: bool,
+    }
+
+    let list: List = serde_json::from_str(out)
+        .map_err(|_| "Couldn't read Codex's list of plugins.".to_owned())?;
+    Ok(
+        match list.installed.iter().find(|e| e.plugin_id == PLUGIN_ID) {
+            None => Listed::Missing,
+            Some(entry) if entry.enabled => Listed::On,
+            Some(_) => Listed::Off,
+        },
+    )
 }
 
 /// Whether `claude plugin list --json`'s output holds the plugin. The
@@ -110,17 +136,17 @@ fn is_listed(out: &str) -> Result<Listed, String> {
 
 /// Installs the plugin: adds the marketplace, then the plugin.
 pub fn install(agent: &Agent, version: &str) -> Result<(), String> {
-    for command in commands(version) {
+    for command in commands(agent.kind, version) {
         let words: Vec<&str> = command.iter().map(String::as_str).collect();
         run(agent, &words)?;
     }
     Ok(())
 }
 
-/// Runs `claude <args>` and returns its standard output; its own message
-/// as the error when it fails.
+/// Runs the agent and returns its standard output. Codex errors can
+/// quote settings, so keep its diagnostic output out of the webview.
 fn run(agent: &Agent, args: &[&str]) -> Result<String, String> {
-    let shown = format!("claude {}", args.join(" "));
+    let shown = format!("{} {}", agent.kind.program(), args.join(" "));
     // Empty and private, deleted afterwards: no project settings in it.
     let folder = TempDir::new_in(&private_dir()?, ASK_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
@@ -130,10 +156,12 @@ fn run(agent: &Agent, args: &[&str]) -> Result<String, String> {
         .env_clear()
         .env("HOME", &agent.home)
         .env("PATH", PATH)
-        .env("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if agent.kind == AgentKind::Claude {
+        cmd.env("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1");
+    }
     for name in ["USER", "LOGNAME"] {
         if let Some(value) = std::env::var_os(name) {
             cmd.env(name, value);
@@ -178,6 +206,18 @@ fn run(agent: &Agent, args: &[&str]) -> Result<String, String> {
         } else {
             err.trim()
         };
+        if agent.kind == AgentKind::Codex {
+            let reason = if message.contains("already added from a different source") {
+                "A different cluediff marketplace is configured. Check its source in Codex before switching releases."
+            } else if message.contains("config.toml") {
+                "Check your Codex settings in ~/.codex/config.toml."
+            } else if args.starts_with(&["plugin", "marketplace", "add"]) {
+                "Check your connection and whether this release tag is published."
+            } else {
+                "Check your Codex version and run the command in Terminal for details."
+            };
+            return Err(format!("{shown} failed. {reason}"));
+        }
         return Err(format!("{shown} failed: {}", shortened(message)));
     }
     Ok(out)
@@ -201,7 +241,7 @@ mod tests {
     #[test]
     fn installs_from_the_tag_of_the_apps_version() {
         assert_eq!(marketplace_source("1.0.0"), "elibattistoni/cluediff#v1.0.0");
-        let [add, install] = commands("1.0.0");
+        let [add, install] = commands(AgentKind::Claude, "1.0.0");
         assert_eq!(
             add,
             [
@@ -339,6 +379,56 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn codex_installs_from_the_release_and_keeps_a_conflicting_marketplace() {
+        let (dir, mut agent) = fake(r#"echo "$*" >> "$HOME/seen""#);
+        agent.kind = AgentKind::Codex;
+        install(&agent, "1.2.3").unwrap();
+        assert_eq!(
+            seen(dir.path()),
+            "plugin marketplace add https://github.com/elibattistoni/cluediff.git --ref v1.2.3\nplugin add open-in-cluediff@cluediff\n"
+        );
+        let (dir, mut agent) = fake(
+            r#"echo "$*" >> "$HOME/seen"; echo "already added from a different source" >&2; exit 1"#,
+        );
+        agent.kind = AgentKind::Codex;
+        assert!(
+            install(&agent, "1.2.3")
+                .unwrap_err()
+                .contains("different cluediff marketplace")
+        );
+        assert_eq!(seen(dir.path()).lines().count(), 1);
+    }
+
+    #[test]
+    fn codex_errors_never_quote_the_users_settings() {
+        let (_dir, mut agent) = fake(r#"echo "config.toml: invalid_setting = secret" >&2; exit 1"#);
+        agent.kind = AgentKind::Codex;
+        let error = installed(&agent).unwrap_err();
+        assert!(error.contains("config.toml"));
+        assert!(!error.contains("secret"));
+    }
+
+    #[test]
+    fn codex_lists_only_the_installed_plugin_from_this_marketplace() {
+        let listed = |id: &str, enabled| {
+            codex_listed(
+                &serde_json::json!({
+                    "installed":[{"pluginId":id, "enabled":enabled}]
+                })
+                .to_string(),
+            )
+        };
+        assert_eq!(listed(PLUGIN_ID, true), Ok(Listed::On));
+        assert_eq!(listed(PLUGIN_ID, false), Ok(Listed::Off));
+        assert_eq!(listed("open-in-cluediff@other", true), Ok(Listed::Missing));
+        assert_eq!(
+            codex_listed(r#"{"installed":[], "available":[{}]}"#),
+            Ok(Listed::Missing)
+        );
+        assert!(codex_listed("[]").is_err());
     }
 
     #[test]
