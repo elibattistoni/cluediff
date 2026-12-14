@@ -115,6 +115,20 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   console errors, no policy violations, no request outside the site. Not yet on a real phone.
   The Ask why examples and the page's buttons were checked the same way, in both engines.
 
+## The guide's address (cluediff.com/guide/)
+
+The app opens the user guide at `https://cluediff.com/guide/`: Help → ClueDiff Guide, and
+"Learn more" links to its sections (`#claude-code` and so on; the list is "Links from the
+app" in `docs/guide/README.md`), CD-414.
+
+Until the guide page exists (CD-413), `site/guide/index.html` holds a placeholder there,
+so those links never land on a "page not found": it says the guide is coming and points to
+the demo and the README. It is a second input of the site build (`site/vite.config.ts`),
+with the product page's styles plus `site/guide/guide.css`, and `check-pages.mjs` gives it
+the product page's checks (the same CSP, no scripts). CD-413 replaces it at the same
+address: installed apps keep linking there, so the address and the section anchors never
+change.
+
 ## Domain
 
 cluediff.com is registered at Namecheap and points to GitHub Pages since 5 Dec 2026 (T282):
@@ -138,7 +152,8 @@ cluediff.com is registered at Namecheap and points to GitHub Pages since 5 Dec 2
 
 ## Stack
 
-- **Plain HTML and CSS, no JavaScript.** One `site/index.html`, one `site/site.css`.
+- **Plain HTML and CSS, no JavaScript.** One `site/index.html`, one `site/site.css`
+  (plus the guide's placeholder, see "The guide's address").
 - **Vite** builds it, because the repo already has it (no new packages). It lets the page
   use the app's files from one source: `src/styles/fonts.css` with the bundled Geist and
   Geist Mono, and `src-tauri/icons/app-icon-32.svg` for the logo. The build gives these

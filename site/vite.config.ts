@@ -1,8 +1,11 @@
 /*
  * The product page (cluediff.com): a static page built with Vite from
- * site/index.html, so it can use the app's fonts and icon from one source.
+ * site/index.html, so it can use the app's fonts and icon from one source;
+ * and site/guide/index.html, the placeholder at cluediff.com/guide/ until the
+ * guide page (CD-413) replaces it.
  * Run with `npm run site:dev`; how it is built and deployed: docs/site.md.
  */
+import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 
 // Only the page's own files: no scripts, no third-party requests. Added at
@@ -38,6 +41,12 @@ export default defineConfig({
     emptyOutDir: true,
     // Fonts and icons stay files (no data: URLs), which the CSP needs.
     assetsInlineLimit: 0,
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL("index.html", import.meta.url)),
+        guide: fileURLToPath(new URL("guide/index.html", import.meta.url)),
+      },
+    },
   },
   server: { port: 1430, strictPort: true },
   preview: { port: 1431, strictPort: true },

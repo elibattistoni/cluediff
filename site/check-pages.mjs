@@ -30,6 +30,15 @@ const POLICIES = {
     "base-uri": ["'none'"],
     "form-action": ["'none'"],
   },
+  // The placeholder until the guide page (CD-413): the product page's policy.
+  "guide/index.html": {
+    "default-src": ["'none'"],
+    "style-src": ["'self'"],
+    "font-src": ["'self'"],
+    "img-src": ["'self'"],
+    "base-uri": ["'none'"],
+    "form-action": ["'none'"],
+  },
   "demo/index.html": {
     "default-src": ["'none'"],
     "script-src": ["'self'"],
@@ -119,11 +128,13 @@ function filesUnder(dir) {
     .filter((path) => statSync(join(dist, path)).isFile());
 }
 
-// The product page: its policy, and no scripts at all.
-const site = page("index.html");
-if (site !== null) {
-  checkPolicy("index.html", site);
-  if (/<script[\s>]/i.test(site)) problems.push("index.html has a <script> tag: the page has no scripts");
+// The product page and the guide's address (the app links there): their
+// policy, and no scripts at all.
+for (const path of ["index.html", "guide/index.html"]) {
+  const html = page(path);
+  if (html === null) continue;
+  checkPolicy(path, html);
+  if (/<script[\s>]/i.test(html)) problems.push(`${path} has a <script> tag: the page has no scripts`);
 }
 
 const demoBase = `${SITE}/demo/`;
@@ -176,4 +187,6 @@ if (problems.length > 0) {
   console.error(`site/dist is not ready to publish:\n- ${problems.join("\n- ")}`);
   process.exit(1);
 }
-console.log(`site/dist: the product page and the demo (${scripts.length} scripts) are ready to publish.`);
+console.log(
+  `site/dist: the product page, the guide's placeholder and the demo (${scripts.length} scripts) are ready to publish.`,
+);
