@@ -148,9 +148,12 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   missing from README's table or a row without its file, a title unlike the table's,
   a file not starting with one `#` heading, a link in a title (the list of sections
   links to it), a heading deeper than `#####`, two equal addresses, a link to a missing
-  file or part, a link that is neither `https://` nor within the guide, raw HTML, a
-  picture that isn't a `.png` file in `docs/guide/images/` (an SVG published on the site
-  could run code when opened at its own address), or one without alt text. Codex
+  file or part, a link that is neither a valid `https://` address nor within the guide,
+  raw HTML (also in a picture's alt text), a picture that isn't a plain `.png` file in
+  `docs/guide/images/` (an SVG published on the site could run code when opened at its
+  own address; a symbolic link could publish a file from elsewhere), or one without alt
+  text. Attributes are escaped as marked escapes them: an entity already written
+  (`&amp;`, `&#38;`) stays for the browser to read. Codex
   review of PR #104 found the gaps in the first version.
 - **Pictures** (none yet; CD-422): `![alt](images/x.png)` becomes an `<img>` with the
   path from `site/guide/`, so Vite copies the file into the build with a hashed name.
