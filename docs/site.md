@@ -264,7 +264,7 @@ as it was then, copying its sizes from `src/ui/ui.css` and `src/App.css`:
 - **Files panel**, 272 px like the app's default: "Files" with the count, then
   **Changed | All** (Changed on) and the **Ignored** toggle (off) on a second row, then the
   folder tree: 32 px rows, a 12 px chevron and the file count on a folder, files indented
-  16 px per level, each file with its added and removed lines at the end of its row.
+  16 px per level, each file with its added and removed lines at the end of its row (both numbers, a zero included, as in the app).
 - **Kind badges:** the app's symbols (T137), inline SVG with its 3-unit stroke:
   • modified, + added, − deleted.
 
@@ -325,6 +325,6 @@ becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
 - **App window:** check that the drawing still matches the app (see "The drawn app window"),
   or replace it with the online demo.
 - **Features shipped after this page was written:** the drawn window shows them since T283
-  (repository tabs, the History view, Changed | All, line counts); the page's text doesn't
+  (repository tabs, the History icon, Changed | All, line counts); the page's text doesn't
   yet (refresh while agents work, tabs, Open in ClueDiff: CD-393).
 - **Not designed yet:** a link-preview image (`og:image`), any motion.
