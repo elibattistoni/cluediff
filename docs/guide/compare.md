@@ -18,24 +18,30 @@ Each dropdown lists:
   files;
 - **Local branches** and **Remote branches:** their last commit.
 
-A commit you click in [History](history.md) shows up in the dropdowns under
-**Commits**.
+To look at one commit, click it in [History](history.md): B becomes that commit and A the
+commit before it, both under **Commits** at the top of their dropdown. Picking a branch
+or worktree on one side replaces the commit there, and clicking another commit replaces
+both.
 
-## A repository without commits
+## A folder without commits
 
-In a repository without commits yet, A is **Nothing (no commits yet)**, and every file
-shows as added. A stays so after the first commit, until you pick another A or open the
-folder again.
+When the folder you opened has no commits yet, A is **Nothing (no commits yet)**, and
+every file in it shows as added (except the files git ignores).
+
+A stays so after the first commit, so the new files don't drop out of the comparison.
+To go back to the usual A, pick another A, or close the tab and open the folder again.
 
 ## Opened from a terminal or an agent
 
 When the folder is opened with the [`cluediff` command](terminal-command.md), or by
-Claude Code or Codex, A is **where the branch split off**, not your local `main`. Your
-`main` is often behind the one the agent started from, and what others merged in between
-would look like the agent's changes.
+Claude Code or Codex, A is **where the branch split off** from its base branch (or where
+it **last synced** with it, if the base was merged in since), not your local `main`.
+Your `main` is often behind the one the agent started from, and what others merged in
+between would look like the agent's changes.
 
-- If nothing is committed on the branch yet, A is the branch's last commit: you see only
-  the uncommitted changes.
+- If ClueDiff finds no base (for example, the branch is already merged into `main`), A
+  is the branch's last commit: you see only the uncommitted changes.
 - A and B you had picked by hand in that tab are replaced.
-- A stays that commit until the folder is opened that way again, also if the branch is
-  rebased meanwhile.
+- A stays that commit, unless you pick another A, until the folder is opened that way
+  again, also if the branch is rebased meanwhile. After ClueDiff restarts, the tab starts
+  again from the usual A.

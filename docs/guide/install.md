@@ -8,14 +8,13 @@ ClueDiff runs on macOS, on Macs with Apple Silicon (M1 or later).
 2. Open the disk image you downloaded.
 3. Drag **ClueDiff** to the **Applications** folder.
 
-**Move the app to Applications before you use it.** macOS runs a downloaded app from a
-hidden temporary place until it's moved. From there, the
-[`cluediff` command](terminal-command.md) can't be installed, and Claude Code and Codex
-can't open ClueDiff for you.
+**Move the app to Applications before you use it.** The
+[`cluediff` command](terminal-command.md), which Claude Code and Codex use to open
+ClueDiff for you, can only be installed from the app in Applications.
 
 ## First launch
 
-Open ClueDiff from Applications or Launchpad. The first time, macOS asks whether you
+Open ClueDiff from Finder → **Applications**. The first time, macOS asks whether you
 want to open an app downloaded from the internet: choose **Open**.
 
 The start screen shows **Open repository…**. See

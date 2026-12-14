@@ -4,11 +4,13 @@ ClueDiff shows two versions of a git repository side by side, so you can review 
 coding agent changed. One version is **A** (usually where you started, such as `main`),
 the other is **B** (usually the worktree or branch the agent works in).
 
-You can compare any two of these:
+A and B can each be:
 
 - a worktree, with its uncommitted and new files;
-- a local or remote branch;
-- a commit, picked from [History](history.md).
+- a local or remote branch.
+
+To look at a single commit, click it in [History](history.md): B becomes that commit and
+A the commit before it.
 
 ## It only reads
 
@@ -22,9 +24,10 @@ Comparing and History work offline: your code stays on your Mac.
 
 Two things use the network, and only when you start them:
 
-- [Ask why](ask-why.md) sends the lines you selected, and what they need around them, to
-  your own Claude Code or Codex. [What Ask why sends](what-ask-why-sends.md) lists every
-  part.
+- [**Ask why**](ask-why.md) sends your question, the lines you selected, the file they're
+  in (or the part around them), its diff and, when B is a branch or a commit, B's commit
+  message to your own Claude Code (and so to Anthropic) or Codex (and so to OpenAI).
+  [What Ask why sends](what-ask-why-sends.md) lists every part.
 - Installing or updating the plugins for Claude Code and Codex downloads them.
 
 ## What it costs

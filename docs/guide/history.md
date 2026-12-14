@@ -5,18 +5,22 @@ commit by commit. Open it with its icon at the top of the left panel, next to **
 
 ## The branch shown
 
-The dropdown at the top picks the branch: a worktree's branch, or any local or remote
-branch.
+The dropdown at the top picks the branch. It starts at the branch of the folder you
+opened (under **Worktrees**), and also lists every local and remote branch.
 
-Under it, a line says where the branch split off from its base branch, for example
-"Branched from main · 3 commits only on this branch". After the base branch was merged
-into it, the line says "Last synced with" instead.
+Under it, a line says where the branch split off from its base branch, with the base in
+a dropdown and how many commits are only on this branch: **Branched from** `main`
+**· 3 only here**. After the base branch was merged into it, the line says **Last synced
+with** instead.
 
-- The base is found on its own (**Automatic**). Pick another branch in the dropdown if
-  the guess is wrong, or **Automatic** to go back.
-- A branch already merged says so: "Merged into main: all its commits are there." (or
-  "Squash-merged into main: all its changes are there.").
-- A branch with no commits of its own says "No commits of its own yet".
+- The base is found on its own (**Automatic**). Pick another branch in the base dropdown
+  if the guess is wrong, or **Automatic** to go back. ClueDiff remembers your choice.
+- On `main` or `master` there is no base line, unless you picked a base.
+- A branch already merged into `main` or `master` gets a note instead: **Merged into
+  main: all its commits are there.** (or **Squash-merged into main: all its changes are
+  there.**).
+- A branch with no commits of its own gets **No commits of its own yet: at the tip of
+  main.**
 
 ## The commit list
 
@@ -24,7 +28,8 @@ Each row shows the commit's message, its short id, author and how long ago it wa
 with a git graph on the left: the
 lines show how branches split and join, and a merge is a ring. Commits only on this
 branch are marked, and so is the commit the branch split off from. Hold the pointer over
-a row for the full details.
+a row to see its message's first line, the full date and, for a merge, how many parents
+it has.
 
 More commits load as you scroll.
 

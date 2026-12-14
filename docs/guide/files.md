@@ -3,16 +3,17 @@
 The **Files** view on the left lists what changed between A and B. Click a file to see
 its [diff](diff.md).
 
-## Changed | All
+## **Changed** | **All**
 
 - **Changed** shows only the files that differ.
 - **All** adds B's unchanged files. An unchanged file opens read-only, on its own, with
-  the note "Unchanged: same in A and B".
+  the note **Unchanged: same in A and B**.
 
 ## The folder tree
 
-Files are grouped by folder, and each folder shows how many files it holds. A folder
-that holds only one folder shares its row with it, for example `src-tauri/src`.
+Files are grouped by folder. The number next to a folder counts the changed files in it,
+also under **All**; a folder without changes has none. A chain of folders that each hold
+only one folder is shown on one row, for example `src-tauri/src`.
 
 Click a folder to close or open it.
 
@@ -33,31 +34,32 @@ Hold the pointer over a symbol to see its name.
 ## Line counts
 
 Next to each changed file, `+12 −3` says how many lines were added and removed. The
-counts appear shortly after the list, and only for the first 300 files. Binary files and
-files over 5 MB have none.
+counts appear shortly after the list, for the first 300 changed files. Binary files and
+files over 5 MiB have none.
 
 ## Ignored files
 
-The **Ignored** switch shows the files git ignores (from `.gitignore`), such as
-`node_modules`. It is there only when A or B is a worktree: branches and commits have no
-ignored files.
+The **Ignored** switch shows the names git ignores (from `.gitignore` and git's other
+ignore rules), such as `node_modules`. You can turn it on when A or B is a worktree:
+branches and commits have no ignored files, so otherwise it is greyed out.
 
-Ignored files are listed by name only: they aren't compared and don't open.
+Ignored files and folders are listed by name only: they aren't compared and don't open.
 
-## What isn't compared
+## Not compared
 
-A note above the list names what ClueDiff leaves out, on each side:
+A **Not compared** note above the list names what ClueDiff leaves out, on each side:
 
-- **Folders holding a `.git`:** repositories inside the folder.
-- **Files with more than one name (hard links).**
+- **folders holding a `.git`:** repositories inside the folder that git doesn't track;
+- **files with more than one name (hard links).**
 
 A **submodule** shows only which commit it points to, on each side, not the changes
 inside it.
 
 ## The keyboard
 
-- **Up** and **Down** move through the rows, and open each file.
-- **Left** and **Right** close and open a folder.
+- **Up** and **Down** move through the rows; a file opens when you reach it.
+- **Right** opens a closed folder, or goes to the first row of an open one.
+- **Left** closes an open folder, or goes to the folder the row is in.
 
 ## Wider or narrower
 
