@@ -583,14 +583,6 @@ figure {
   white-space: nowrap;
 }
 
-.tag {
-  padding: 1px 6px;
-  border-radius: var(--radius-small);
-  background: var(--border);
-  color: var(--muted);
-  font-size: 11px;
-}
-
 .window-spacer {
   flex: 1;
 }
@@ -915,11 +907,331 @@ figure {
   color: var(--syntax-type);
 }
 
+.c {
+  color: var(--syntax-comment);
+}
+
 .screen figcaption {
   margin-top: 20px;
   text-align: center;
   font-size: 14px;
   color: var(--muted);
+}
+
+/* ---------- Ask why: the card, drawn, in four steps ---------- */
+
+/* A piece of side B with the asked lines, then the button or the card under them, as in
+   the app (src/App.css, "Ask why"). One image for screen readers. Design: docs/site.md,
+   "The Ask why drawing". */
+.ask {
+  margin-top: 24px;
+}
+
+.ask-scene {
+  container-type: inline-size;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-large);
+  background: var(--bg);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.45);
+}
+
+/* The code shrinks with the drawing, so its longest line (15) is never cut: 35 em is
+   that line with its gutter. */
+.ask-code {
+  padding-bottom: 6px;
+  font-family: var(--mono);
+  font-size: min(12.5px, 2.8cqi);
+}
+
+.ask-code .cl {
+  height: 1.76em;
+  line-height: 1.76em;
+}
+
+.ask-code .cl-n {
+  width: 3.83em;
+  font-size: 0.92em;
+}
+
+.ask-code .cl-m {
+  width: 1.28em;
+}
+
+/* On a phone the path doesn't fit beside the branch: only the branch stays. */
+@container (max-width: 400px) {
+  .ask-scene .code-path {
+    display: none;
+  }
+}
+
+/* Step 1: the asked lines selected, as the editor shows a selection (the other steps: see
+   "Which step shows"). */
+.ask-asked {
+  box-shadow: inset 0 0 0 100vmax var(--site-selection);
+}
+
+/* The four steps share one place: the drawing keeps the height of the tallest. */
+.ask-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 2px 14px 16px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.ask-frame {
+  grid-area: 1 / 1;
+  align-self: start;
+}
+
+/* Step 1 by default: the button. The cards wait hidden (see "Which step shows"). */
+.ask-frame-question,
+.ask-frame-answer,
+.ask-card-copied {
+  visibility: hidden;
+  opacity: 0;
+}
+
+.ask-button {
+  height: 26px;
+  border-color: var(--accent);
+  box-shadow: var(--shadow-float);
+}
+
+.ask-card {
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+}
+
+.ask-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ask-card-title {
+  font-weight: 600;
+}
+
+.ask-card-tag {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.ask-card-lines {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.ask-card-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
+.ask-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.ask-card-body code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.ask-card-question {
+  min-height: 52px;
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.ask-card-asked {
+  font-weight: 600;
+}
+
+.ask-card-note,
+.ask-card-copied {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.ask-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ask-card-copied {
+  margin-right: auto;
+}
+
+/* The app's main button: Ask Claude Code. */
+.window-button.is-primary {
+  color: var(--accent-text);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+/* Under the drawing: the step chips (radios), then Next on its own line at the right, so
+   the chips don't move when it reads "Start again". */
+.ask-controls {
+  display: none;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.ask-steps {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--site-text-soft);
+}
+
+.ask-steps label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.ask-steps label:hover {
+  border-color: var(--muted);
+}
+
+/* The radio itself is hidden: its chip shows the keyboard focus. */
+.ask-steps label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ask-next-slot {
+  margin-left: auto;
+}
+
+.ask-next {
+  display: none;
+  height: 30px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.ask-next:hover {
+  border-color: var(--muted);
+}
+
+.ask-step-n {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--border);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.ask figcaption {
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+/*
+ * Which step shows: the visitor picks it with the step chips or Next (radios,
+ * CSS only: the page runs no script). Step 1 is the base rules above; each
+ * rule here is one step's change. Hidden frames keep their place (visibility),
+ * so the drawing keeps the height of the tallest.
+ */
+.ask:has(#ask-step-2:checked) .ask-frame-question,
+.ask:has(#ask-step-3:checked) .ask-frame-answer,
+.ask:has(#ask-step-4:checked) .ask-frame-answer,
+.ask:has(#ask-step-4:checked) .ask-card-copied {
+  visibility: visible;
+  opacity: 1;
+}
+
+.ask:has(#ask-step-1:not(:checked)) .ask-frame-button {
+  visibility: hidden;
+  opacity: 0;
+}
+
+/* After step 1 the focus is in the card: the lines keep the app's accent line instead. */
+.ask:has(#ask-step-1:not(:checked)) .ask-asked {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* The chips and Next only where :has() picks the step; elsewhere the drawing stays on
+   step 1 with no controls that would do nothing. */
+@supports selector(:has(*)) {
+  .ask-controls {
+    display: flex;
+  }
+}
+
+/* The chip of the step shown, and the Next for it. */
+.ask-steps label:has(input:checked) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.ask-steps label:has(input:checked) .ask-step-n {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.ask:has(#ask-step-1:checked) .ask-next-from-1,
+.ask:has(#ask-step-2:checked) .ask-next-from-2,
+.ask:has(#ask-step-3:checked) .ask-next-from-3,
+.ask:has(#ask-step-4:checked) .ask-next-from-4 {
+  display: inline-flex;
+}
+
+/* A short fade between steps, only with motion allowed. */
+@media (prefers-reduced-motion: no-preference) {
+  .ask-frame,
+  .ask-card-copied {
+    transition:
+      opacity 0.2s ease,
+      visibility 0.2s;
+  }
 }
 
 /* ---------- The facts: added lines on side B only ---------- */
@@ -963,13 +1275,6 @@ figure {
   text-wrap: pretty;
   font-size: 18px;
   line-height: 28px;
-}
-
-/* "Preview" next to a feature's name (Ask why, T292). */
-.content h3 .tag {
-  margin-left: 6px;
-  vertical-align: 2px;
-  font-weight: 400;
 }
 
 /* ---------- Download ---------- */

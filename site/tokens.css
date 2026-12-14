@@ -54,9 +54,14 @@
   --radius-large: 12px;
   --radius-mark: 3px;
 
+  /* Shadows */
+  --shadow-float: 0 1px 2px rgb(0 0 0 / 0.4), 0 16px 40px rgb(0 0 0 / 0.5);
+
   /* Site only: body text under a heading, and a hovered link. */
   --site-text-soft: #c9ceda;
   --site-accent-hover: #a9c1ff;
+  /* Site only: selected lines in the Ask why drawing (its step 1). */
+  --site-selection: #1f3459;
 
   color-scheme: dark;
 }

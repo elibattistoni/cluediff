@@ -193,35 +193,6 @@
             </div>
             <div class="side-a spacer"></div>
             <div class="side-b spacer"></div>
-
-            <div class="side-a removed">
-              <div class="line">
-                <span class="ln" aria-hidden="true">15</span>
-                <span class="mk mk-removed" aria-hidden="true">−</span>
-                <div class="content">
-                  <h3><span class="sr-only">Without ClueDiff: </span>The agent's reasons are gone</h3>
-                  <p>The diff shows what changed, not why. The session that made the change is closed.</p>
-                </div>
-              </div>
-            </div>
-            <div class="side-b added">
-              <div class="line">
-                <span class="ln" aria-hidden="true">15</span>
-                <span class="mk mk-added" aria-hidden="true">+</span>
-                <div class="content">
-                  <!-- Ask why ships in 1.0 as a preview (T292), with Claude Code or Codex (CD-403): the app's card says the same, in short. -->
-                  <h3>Ask why <span class="tag">Preview</span></h3>
-                  <p>
-                    Select lines in the diff and ask your own Claude Code or Codex why they changed. It sends them, with
-                    the file's diff, the file itself (or the part around them) and the commit message, if there is one,
-                    to Anthropic or OpenAI. Claude Code runs with no tools; Codex with its tools turned off, in a
-                    macOS sandbox that keeps it away from your files. Nothing is sent until you ask.
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div class="side-a spacer"></div>
-            <div class="side-b spacer"></div>
           </div>
         </section>
 
@@ -233,7 +204,7 @@
               <div
                 class="window"
                 role="img"
-                aria-label="The ClueDiff window with checkout-service and notes-app open in tabs. In checkout-service, the main branch is on the left and an agent's worktree on the right. The Files view lists five changed files in a folder tree, each marked as added, deleted or modified, with its added and removed lines, and one file is open side by side."
+                aria-label="The ClueDiff window with checkout-service and notes-app open in tabs. In checkout-service, the main branch is on the left and an agent's worktree on the right. The Files view lists nine changed files in a folder tree, each marked as added, deleted or modified, with its added and removed lines, and one file is open side by side."
               >
                 <div class="window-tabs">
                   <span class="window-dots"><span></span><span></span><span></span></span>
@@ -324,7 +295,7 @@
                     </span>
                   </div>
                   <div class="window-sidebar">
-                    <div class="sidebar-heading">Files <span class="count">5</span></div>
+                    <div class="sidebar-heading">Files <span class="count">9</span></div>
                     <div class="sidebar-controls">
                       <span class="window-segmented"><span class="is-on">Changed</span><span>All</span></span>
                       <span class="window-button">
@@ -336,13 +307,18 @@
                       </span>
                     </div>
                     <div class="sidebar-list">
-                      <div class="file folder"><svg class="icon icon-muted" width="12" height="12" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg><span>src/payments</span><span class="folder-count">4</span></div>
+                      <div class="file folder"><svg class="icon icon-muted" width="12" height="12" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg><span>docs</span><span class="folder-count">1</span></div>
+                      <div class="file in-folder"><span class="kind kind-modified"><svg class="icon" width="12" height="12" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor" /></svg></span><span>payments.md</span><span class="line-counts"><span class="line-added">+12</span> <span class="line-removed">−3</span></span></div>
+                      <div class="file folder"><svg class="icon icon-muted" width="12" height="12" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg><span>src/payments</span><span class="folder-count">5</span></div>
                       <div class="file in-folder"><span class="kind kind-added"><svg class="icon" width="12" height="12" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></svg></span><span>backoff.ts</span><span class="line-counts"><span class="line-added">+24</span> <span class="line-removed">−0</span></span></div>
                       <div class="file in-folder"><span class="kind kind-modified"><svg class="icon" width="12" height="12" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor" /></svg></span><span>client.ts</span><span class="line-counts"><span class="line-added">+3</span> <span class="line-removed">−1</span></span></div>
                       <div class="file in-folder"><span class="kind kind-deleted"><svg class="icon" width="12" height="12" viewBox="0 0 24 24"><path d="M5 12h14" /></svg></span><span>legacy-retry.ts</span><span class="line-counts"><span class="line-added">+0</span> <span class="line-removed">−41</span></span></div>
-                      <div class="file in-folder is-selected"><span class="kind kind-modified"><svg class="icon" width="12" height="12" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor" /></svg></span><span>retry.ts</span><span class="line-counts"><span class="line-added">+6</span> <span class="line-removed">−1</span></span></div>
-                      <div class="file folder"><svg class="icon icon-muted" width="12" height="12" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg><span>tests</span><span class="folder-count">1</span></div>
+                      <div class="file in-folder is-selected"><span class="kind kind-modified"><svg class="icon" width="12" height="12" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor" /></svg></span><span>retry.ts</span><span class="line-counts"><span class="line-added">+7</span> <span class="line-removed">−1</span></span></div>
+                      <div class="file in-folder"><span class="kind kind-modified"><svg class="icon" width="12" height="12" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor" /></svg></span><span>types.ts</span><span class="line-counts"><span class="line-added">+2</span> <span class="line-removed">−0</span></span></div>
+                      <div class="file folder"><svg class="icon icon-muted" width="12" height="12" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg><span>tests</span><span class="folder-count">2</span></div>
+                      <div class="file in-folder"><span class="kind kind-added"><svg class="icon" width="12" height="12" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></svg></span><span>backoff.test.ts</span><span class="line-counts"><span class="line-added">+31</span> <span class="line-removed">−0</span></span></div>
                       <div class="file in-folder"><span class="kind kind-modified"><svg class="icon" width="12" height="12" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor" /></svg></span><span>retry.test.ts</span><span class="line-counts"><span class="line-added">+18</span> <span class="line-removed">−2</span></span></div>
+                      <div class="file"><span class="kind kind-modified"><svg class="icon" width="12" height="12" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor" /></svg></span><span>package.json</span><span class="line-counts"><span class="line-added">+1</span> <span class="line-removed">−0</span></span></div>
                     </div>
                   </div>
                   <div class="code">
@@ -351,22 +327,48 @@
                         <span class="badge badge-a">A</span><span>main</span
                         ><span class="code-path">src/payments/retry.ts</span>
                       </div>
-                      <div class="cl"><span class="cl-n">12</span><span class="cl-m"></span><span class="cl-t"><span class="k">export async function</span> <span class="f">charge</span>(order: <span class="t">Order</span>) {</span></div>
-                      <div class="cl"><span class="cl-n">13</span><span class="cl-m"></span><span class="cl-t">  <span class="k">const</span> res = <span class="k">await</span> client.<span class="f">post</span>(url, order);</span></div>
-                      <div class="cl cl-removed"><span class="cl-n">14</span><span class="cl-m">−</span><span class="cl-t">  <span class="k">if</span> (!res.ok) <span class="cl-word"><span class="k">throw new</span> <span class="t">Error</span>(<span class="s">"charge failed"</span>);</span></span></div>
+                      <div class="cl"><span class="cl-n">1</span><span class="cl-m"></span><span class="cl-t"><span class="k">import</span> { client } <span class="k">from</span> <span class="s">"./client"</span>;</span></div>
+                      <div class="cl cl-filler"></div>
+                      <div class="cl"><span class="cl-n">2</span><span class="cl-m"></span><span class="cl-t"><span class="k">import type</span> { <span class="t">Order</span> } <span class="k">from</span> <span class="s">"./types"</span>;</span></div>
+                      <div class="cl"><span class="cl-n">3</span><span class="cl-m"></span><span class="cl-t"></span></div>
+                      <div class="cl"><span class="cl-n">4</span><span class="cl-m"></span><span class="cl-t"><span class="c">// Where new charges go.</span></span></div>
+                      <div class="cl"><span class="cl-n">5</span><span class="cl-m"></span><span class="cl-t"><span class="k">const</span> url = <span class="s">"/v1/charges"</span>;</span></div>
+                      <div class="cl"><span class="cl-n">6</span><span class="cl-m"></span><span class="cl-t"></span></div>
+                      <div class="cl"><span class="cl-n">7</span><span class="cl-m"></span><span class="cl-t"><span class="k">type</span> <span class="t">Receipt</span> = { id: <span class="t">string</span>; total: <span class="t">number</span> };</span></div>
+                      <div class="cl"><span class="cl-n">8</span><span class="cl-m"></span><span class="cl-t"></span></div>
+                      <div class="cl"><span class="cl-n">9</span><span class="cl-m"></span><span class="cl-t"><span class="c">// Called once per checkout.</span></span></div>
+                      <div class="cl"><span class="cl-n">10</span><span class="cl-m"></span><span class="cl-t"><span class="c">// Returns the service's receipt.</span></span></div>
+                      <div class="cl"><span class="cl-n">11</span><span class="cl-m"></span><span class="cl-t"><span class="k">export async function</span> <span class="f">charge</span>(order: <span class="t">Order</span>) {</span></div>
+                      <div class="cl"><span class="cl-n">12</span><span class="cl-m"></span><span class="cl-t">  <span class="k">const</span> res = <span class="k">await</span> client.<span class="f">post</span>(url, order);</span></div>
+                      <div class="cl cl-removed"><span class="cl-n">13</span><span class="cl-m">−</span><span class="cl-t">  <span class="k">if</span> (!res.ok) <span class="cl-word"><span class="k">throw new</span> <span class="t">Error</span>(<span class="s">"charge failed"</span>);</span></span></div>
                       <div class="cl cl-filler"></div>
                       <div class="cl cl-filler"></div>
                       <div class="cl cl-filler"></div>
                       <div class="cl cl-filler"></div>
                       <div class="cl cl-filler"></div>
-                      <div class="cl"><span class="cl-n">15</span><span class="cl-m"></span><span class="cl-t">  <span class="k">return</span> res.<span class="f">json</span>();</span></div>
-                      <div class="cl"><span class="cl-n">16</span><span class="cl-m"></span><span class="cl-t">}</span></div>
+                      <div class="cl"><span class="cl-n">14</span><span class="cl-m"></span><span class="cl-t">  <span class="k">return</span> res.<span class="f">json</span>();</span></div>
+                      <div class="cl"><span class="cl-n">15</span><span class="cl-m"></span><span class="cl-t">}</span></div>
+                      <div class="cl"><span class="cl-n">16</span><span class="cl-m"></span><span class="cl-t"></span></div>
+                      <div class="cl"><span class="cl-n">17</span><span class="cl-m"></span><span class="cl-t"><span class="k">export function</span> <span class="f">refund</span>(id: <span class="t">string</span>) {</span></div>
+                      <div class="cl"><span class="cl-n">18</span><span class="cl-m"></span><span class="cl-t">  <span class="k">return</span> client.<span class="f">post</span>(url + <span class="s">"/refund"</span>, { id });</span></div>
+                      <div class="cl"><span class="cl-n">19</span><span class="cl-m"></span><span class="cl-t">}</span></div>
                     </div>
                     <div class="code-side">
                       <div class="code-header">
                         <span class="badge badge-b">B</span><span>agent/retry · retry-wt</span
                         ><span class="code-path">src/payments/retry.ts</span>
                       </div>
+                      <div class="cl"><span class="cl-n">1</span><span class="cl-m"></span><span class="cl-t"><span class="k">import</span> { client } <span class="k">from</span> <span class="s">"./client"</span>;</span></div>
+                      <div class="cl cl-added"><span class="cl-n">2</span><span class="cl-m">+</span><span class="cl-t"><span class="k">import</span> { <span class="f">retry</span> } <span class="k">from</span> <span class="s">"./backoff"</span>;</span></div>
+                      <div class="cl"><span class="cl-n">3</span><span class="cl-m"></span><span class="cl-t"><span class="k">import type</span> { <span class="t">Order</span> } <span class="k">from</span> <span class="s">"./types"</span>;</span></div>
+                      <div class="cl"><span class="cl-n">4</span><span class="cl-m"></span><span class="cl-t"></span></div>
+                      <div class="cl"><span class="cl-n">5</span><span class="cl-m"></span><span class="cl-t"><span class="c">// Where new charges go.</span></span></div>
+                      <div class="cl"><span class="cl-n">6</span><span class="cl-m"></span><span class="cl-t"><span class="k">const</span> url = <span class="s">"/v1/charges"</span>;</span></div>
+                      <div class="cl"><span class="cl-n">7</span><span class="cl-m"></span><span class="cl-t"></span></div>
+                      <div class="cl"><span class="cl-n">8</span><span class="cl-m"></span><span class="cl-t"><span class="k">type</span> <span class="t">Receipt</span> = { id: <span class="t">string</span>; total: <span class="t">number</span> };</span></div>
+                      <div class="cl"><span class="cl-n">9</span><span class="cl-m"></span><span class="cl-t"></span></div>
+                      <div class="cl"><span class="cl-n">10</span><span class="cl-m"></span><span class="cl-t"><span class="c">// Called once per checkout.</span></span></div>
+                      <div class="cl"><span class="cl-n">11</span><span class="cl-m"></span><span class="cl-t"><span class="c">// Returns the service's receipt.</span></span></div>
                       <div class="cl"><span class="cl-n">12</span><span class="cl-m"></span><span class="cl-t"><span class="k">export async function</span> <span class="f">charge</span>(order: <span class="t">Order</span>) {</span></div>
                       <div class="cl"><span class="cl-n">13</span><span class="cl-m"></span><span class="cl-t">  <span class="k">const</span> res = <span class="k">await</span> client.<span class="f">post</span>(url, order);</span></div>
                       <div class="cl cl-added"><span class="cl-n">14</span><span class="cl-m">+</span><span class="cl-t">  <span class="k">if</span> (!res.ok) {</span></div>
@@ -377,6 +379,10 @@
                       <div class="cl cl-added"><span class="cl-n">19</span><span class="cl-m">+</span><span class="cl-t">  }</span></div>
                       <div class="cl"><span class="cl-n">20</span><span class="cl-m"></span><span class="cl-t">  <span class="k">return</span> res.<span class="f">json</span>();</span></div>
                       <div class="cl"><span class="cl-n">21</span><span class="cl-m"></span><span class="cl-t">}</span></div>
+                      <div class="cl"><span class="cl-n">22</span><span class="cl-m"></span><span class="cl-t"></span></div>
+                      <div class="cl"><span class="cl-n">23</span><span class="cl-m"></span><span class="cl-t"><span class="k">export function</span> <span class="f">refund</span>(id: <span class="t">string</span>) {</span></div>
+                      <div class="cl"><span class="cl-n">24</span><span class="cl-m"></span><span class="cl-t">  <span class="k">return</span> client.<span class="f">post</span>(url + <span class="s">"/refund"</span>, { id });</span></div>
+                      <div class="cl"><span class="cl-n">25</span><span class="cl-m"></span><span class="cl-t">}</span></div>
                     </div>
                   </div>
                 </div>
@@ -384,6 +390,164 @@
             </div>
             <figcaption>Two repositories in tabs. The main branch on the left, an agent's worktree on the right.</figcaption>
           </figure>
+        </section>
+
+        <section aria-labelledby="ask-why">
+          <h2 class="bar" id="ask-why">@@ ask why @@</h2>
+          <div class="diff pairs">
+            <div class="side-a spacer"></div>
+            <div class="side-b spacer"></div>
+
+            <div class="side-a removed">
+              <div class="line">
+                <span class="ln" aria-hidden="true">15</span>
+                <span class="mk mk-removed" aria-hidden="true">−</span>
+                <div class="content">
+                  <h3><span class="sr-only">Without ClueDiff: </span>The agent's reasons are gone</h3>
+                  <p>The diff shows what changed, not why. The session that made the change is closed.</p>
+                </div>
+              </div>
+            </div>
+            <div class="side-b added">
+              <div class="line">
+                <span class="ln" aria-hidden="true">15</span>
+                <span class="mk mk-added" aria-hidden="true">+</span>
+                <div class="content">
+                  <!-- Ask why ships in 1.0 as a preview (T292), with Claude Code or Codex (CD-403). What is sent: never less
+                       than the app's card says (docs/guide/README.md, "what-ask-why-sends"). No "Preview" chip here (CD-402). -->
+                  <h3>Ask why</h3>
+                  <p>
+                    Select lines and ask your own Claude Code or Codex why they changed. Nothing is sent until you ask:
+                    then the lines, the file, its diff and the commit message, if there is one, go to Anthropic or
+                    OpenAI. The agent gets no tools and can't open your files. In preview in 1.0.
+                  </p>
+                  <!-- The Ask why card, drawn to match the app (docs/site.md, "The Ask why drawing"): four steps the
+                       visitor moves through, CSS only (the step radios below pick what shows). -->
+                  <figure class="ask">
+                    <div
+                      class="ask-scene"
+                      role="img"
+                      aria-label="The Ask why card in ClueDiff. Six added lines are selected in side B and the Ask why button shows under them. The card asks “Why was this changed?” and says what it sends to Claude Code. The answer explains the new retries and warns that retrying a payment can charge twice. Copy for agent copies where the lines are, the question and the answer, to paste into your own agent."
+                    >
+                      <div class="code-header">
+                        <span class="badge badge-b">B</span><span>agent/retry · retry-wt</span
+                        ><span class="code-path">src/payments/retry.ts</span>
+                      </div>
+                      <div class="ask-code">
+                        <div class="cl"><span class="cl-n">13</span><span class="cl-m"></span><span class="cl-t">  <span class="k">const</span> res = <span class="k">await</span> client.<span class="f">post</span>(url, order);</span></div>
+                        <div class="cl cl-added ask-asked"><span class="cl-n">14</span><span class="cl-m">+</span><span class="cl-t">  <span class="k">if</span> (!res.ok) {</span></div>
+                        <div class="cl cl-added ask-asked"><span class="cl-n">15</span><span class="cl-m">+</span><span class="cl-t">    <span class="k">return</span> <span class="f">retry</span>(() =&gt; client.<span class="f">post</span>(url, order), {</span></div>
+                        <div class="cl cl-added ask-asked"><span class="cl-n">16</span><span class="cl-m">+</span><span class="cl-t">      attempts: 3,</span></div>
+                        <div class="cl cl-added ask-asked"><span class="cl-n">17</span><span class="cl-m">+</span><span class="cl-t">      backoff: <span class="s">"exponential"</span>,</span></div>
+                        <div class="cl cl-added ask-asked"><span class="cl-n">18</span><span class="cl-m">+</span><span class="cl-t">    });</span></div>
+                        <div class="cl cl-added ask-asked"><span class="cl-n">19</span><span class="cl-m">+</span><span class="cl-t">  }</span></div>
+                      </div>
+                      <div class="ask-stage">
+                        <div class="ask-frame ask-frame-button">
+                          <span class="window-button ask-button">Ask why</span>
+                        </div>
+                        <div class="ask-frame ask-frame-question">
+                          <div class="ask-card">
+                            <div class="ask-card-header">
+                              <span class="ask-card-title">Ask why</span>
+                              <span class="ask-card-tag">Preview</span>
+                              <span class="ask-card-lines">lines 14–19 of B</span>
+                              <span class="ask-card-close">
+                                <svg class="icon" width="16" height="16" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+                              </span>
+                            </div>
+                            <div class="ask-card-body">
+                              <div class="ask-card-question">Why was this changed?</div>
+                              <p class="ask-card-note">
+                                Sends these lines, the file and its diff to Claude Code (Sonnet), on your account, only when
+                                you ask.
+                              </p>
+                              <div class="ask-card-actions">
+                                <span class="window-button is-primary">Ask Claude Code</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="ask-frame ask-frame-answer">
+                          <div class="ask-card">
+                            <div class="ask-card-header">
+                              <span class="ask-card-title">Ask why</span>
+                              <span class="ask-card-tag">Preview</span>
+                              <span class="ask-card-lines">lines 14–19 of B</span>
+                              <span class="ask-card-close">
+                                <svg class="icon" width="16" height="16" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+                              </span>
+                            </div>
+                            <div class="ask-card-body">
+                              <p class="ask-card-asked">Why was this changed?</p>
+                              <p>
+                                Before, a failed charge threw at once and ended the checkout. Now the request is retried up
+                                to 3 times, with exponential backoff (<code>backoff.ts</code>, new in this diff). Retrying a
+                                POST can charge twice: check that <code>client.post</code> sends an idempotency key.
+                              </p>
+                              <p class="ask-card-note">
+                                Claude Code (Sonnet) worked this out from the diff. It didn't write the change and doesn't
+                                remember it, so treat it as a likely reason, not a fact.
+                              </p>
+                              <div class="ask-card-actions">
+                                <span class="ask-card-copied">Copied: paste it into your agent.</span>
+                                <span class="window-button">Copy for agent</span>
+                                <span class="window-button">Ask again</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="ask-controls">
+                      <fieldset class="ask-steps">
+                        <legend class="sr-only">Step shown in the drawing</legend>
+                        <label
+                          ><input class="sr-only" type="radio" name="ask-step" id="ask-step-1" checked /><span
+                            class="ask-step-n"
+                            aria-hidden="true"
+                            >1</span
+                          >Select lines</label
+                        >
+                        <label
+                          ><input class="sr-only" type="radio" name="ask-step" id="ask-step-2" /><span
+                            class="ask-step-n"
+                            aria-hidden="true"
+                            >2</span
+                          >Ask why</label
+                        >
+                        <label
+                          ><input class="sr-only" type="radio" name="ask-step" id="ask-step-3" /><span
+                            class="ask-step-n"
+                            aria-hidden="true"
+                            >3</span
+                          >Read the answer</label
+                        >
+                        <label
+                          ><input class="sr-only" type="radio" name="ask-step" id="ask-step-4" /><span
+                            class="ask-step-n"
+                            aria-hidden="true"
+                            >4</span
+                          >Copy for agent: ask more in your own agent</label
+                        >
+                      </fieldset>
+                      <!-- Next: a label for the following step's radio, one per step, the one for the step shown
+                           visible. Hidden from screen readers: the radios above already do the same. -->
+                      <span class="ask-next-slot" aria-hidden="true">
+                        <label class="window-button ask-next ask-next-from-1" for="ask-step-2">Next</label>
+                        <label class="window-button ask-next ask-next-from-2" for="ask-step-3">Next</label>
+                        <label class="window-button ask-next ask-next-from-3" for="ask-step-4">Next</label>
+                        <label class="window-button ask-next ask-next-from-4" for="ask-step-1">Start again</label>
+                      </span>
+                    </div>
+                    <figcaption>An example: the code, the question and the answer are made up.</figcaption>
+                  </figure>
+                </div>
+              </div>
+            </div>
+            <div class="side-a spacer"></div>
+            <div class="side-b spacer"></div>
+          </div>
         </section>
 
         <section aria-labelledby="the-facts">

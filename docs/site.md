@@ -192,6 +192,9 @@ only the site uses start with `--site-`:
 | --- | --- | --- |
 | `--site-text-soft` | `#C9CEDA` | Body text under a heading in a diff row |
 | `--site-accent-hover` | `#A9C1FF` | A hovered link |
+| `--site-selection` | `#1F3459` | Selected lines in the Ask why drawing (step 1) |
+
+`--shadow-float` is the app's own token (its dark value), for the drawn Ask why card.
 
 ## Design: direction A, "The page is a diff"
 
@@ -210,13 +213,20 @@ runs between them down the page. Top to bottom:
    sides wrap to the same number of lines and the lead starts where A's title ends (at 60 px,
    "trust" took a third line at 1440 px; Elisa, 14 Dec 2026). The lead is 18 px.
 4. **Section bars** look like the app's "unchanged lines" bar: `@@ what changes @@`.
-5. **What changes:** four rows, each a removed line on the left and an added line on the
-   right. The fourth (line 15) is Ask why, with a "Preview" tag: it ships in 1.0 as a
-   preview (T292), with Claude Code (Sonnet) with no tools, or Codex with its tools off in a
-   macOS sandbox (CD-403); the page says the same as the app's card.
+5. **What changes:** three rows (lines 12–14), each a removed line on the left and an added
+   line on the right.
 6. **The comparison screen:** the app window, full width (drawn, see "The drawn app
    window").
-7. **The facts:** five added lines on the right side only, each with a key in monospace:
+7. **Ask why** (CD-402, 14 Dec 2026): its own section, because it is what sets ClueDiff
+   apart. Line 15: "The agent's reasons are gone" on A; on B a short paragraph and the
+   drawn card (see "The Ask why drawing"). The paragraph says what is sent and to whom,
+   never less than the app's card (guide section `what-ask-why-sends`), and "In preview in
+   1.0." in words: no "Preview" chip next to the heading (Elisa, 14 Dec 2026; the drawn
+   card keeps the app's own tag). Order (Elisa, 14 Dec 2026): comparison screen → with
+   your agent (CD-393) → ask why → works with (CD-394) → facts. Until CD-393 exists, Ask
+   why follows the comparison screen. Copy for agent shows here only: CD-393 doesn't show
+   it again.
+8. **The facts:** five added lines on the right side only, each with a key in monospace:
    offline (with the Ask why exception: the selected lines, the file's diff, the file
    itself or, for a large one, the part around them, and any commit message go through the
    user's own Claude Code to Anthropic, T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255, then the demand test
@@ -227,13 +237,13 @@ runs between them down the page. Top to bottom:
    setup, and attributes the missing prompt button to Codex's current plugin API
    (CD-396; evidence and verification limits in `docs/codex-opening.md`). It also
    mentions desktop project actions as an alternative.
-8. **Download:** "Merge and hope." on the left; "Read, then merge." and the same two buttons
+9. **Download:** "Merge and hope." on the left; "Read, then merge." and the same two buttons
    on the right.
-9. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
+10. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
    (Elisa's line).
-10. **Footer:** copyright, licence, source link.
+11. **Footer:** copyright, licence, source link.
 
-Line numbers jump between sections (1–3, 12–15, 21–25, 40–41), like the hunks of a real
+Line numbers jump between sections (1–3, 12–14, 15, 21–25, 40–41), like the hunks of a real
 diff.
 
 No "coming next" section (Elisa, 14 Dec 2026): it had to change with every feature that
@@ -268,9 +278,54 @@ as it was then, copying its sizes from `src/ui/ui.css` and `src/App.css`:
 - **Kind badges:** the app's symbols (T137), inline SVG with its 3-unit stroke:
   • modified, + added, − deleted.
 
+- **Taller** (CD-402, 14 Dec 2026): Elisa found the window too small on a laptop, and it
+  already fills the page's width. So the file shows more lines: 25 rows a side (imports,
+  the new `retry` import on B, the changed `charge` function and a `refund` function), and
+  the tree lists nine files in three folders and one at the top level. About 680 px tall at
+  1440 px, near a laptop screen's shape.
+
 At 1440 px the longest code line (B line 15) has 3 px to spare in Chrome and Safari's
-engine: a longer line, or a wider panel, gets cut. When the app's screen changes, update
-the drawing in the same way.
+engine: a longer line, or a wider panel, gets cut. Lines added for the taller window are
+all shorter. When the app's screen changes, update the drawing in the same way, and the
+Ask why drawing with it (same file, same lines).
+
+### The Ask why drawing
+
+The Ask why card, drawn in HTML and CSS like the window (CD-402), from the app's
+`src/AskCard.tsx`, `src/ask.ts` and `src/App.css`: its texts are the app's own ("Sends
+these lines, the file and its diff to Claude Code (Sonnet), on your account, only when you
+ask.", the "likely reason, not a fact" note, "Copy for agent", "Copied: paste it into your
+agent."). B is a worktree, so the note names no commit message. Lines 13–19 of
+`retry.ts`, the same as the window's B side; the asked lines carry the app's accent line.
+The answer is made up: the caption says so, and the card has no "Example" tag, because the
+app shows that tag only with the demo's own note (Elisa, 14 Dec 2026).
+
+- **Four steps the visitor moves through**, not a loop (Elisa, 14 Dec 2026: a loop that
+  plays on its own was too much). 1 the lines selected and the Ask why button, 2 the
+  question and what it sends, 3 the answer, 4 "Copied: paste it into your agent." The page
+  opens on step 1. The four step chips under the drawing pick a step; **Next** moves one
+  on, and reads **Start again** on step 4, back to step 1.
+- **CSS only** (the page runs no script): each chip is a `<label>` around a hidden radio
+  (`name="ask-step"`), and `.ask:has(#ask-step-N:checked)` rules show step N. Next is one
+  `<label for>` per step, pointing at the next radio; only the one for the step shown is
+  displayed. Steps share one place (`visibility`, not `display`), so the drawing keeps the
+  height of the tallest and nothing below it jumps. A 0.2 s fade between steps, only with
+  motion allowed.
+- **Keyboard and screen readers:** the radios are a `fieldset` with a hidden legend: Tab
+  reaches the shown step, the arrow keys move between steps, and the focused chip shows
+  the focus ring. The Next labels are hidden from screen readers (the radios do the same
+  job). The drawing is one image (`role="img"`) describing the four steps (what Copy for agent copies: where the lines are,
+  the question and the answer, as `src/agentPrompt.ts`); the caption is text.
+- **Without `:has()`** (Safari before 15.4, Chrome before 105, Firefox before 121) the
+  drawing stays on step 1, and the chips and Next are hidden (`@supports selector(:has(*))`),
+  so there are no controls that do nothing. Safari 15.4–15.6 has `:has()` but not `cqi`: there
+  the code can be cut on a phone (accepted: old iOS 15 devices, Codex review of PR #100).
+- **Narrow screens:** the code's size follows the drawing's width (`min(12.5px, 2.8cqi)`,
+  a container query unit), so line 15 is never cut; the card's text keeps its size and
+  wraps. Below 400 px of drawing, the file path in its header is hidden.
+- **Checked** on 14 Dec 2026 in Chromium and WebKit, at 1440 and 375 px: Next walks
+  1 → 2 → 3 → 4 → 1, a chip picks its step, the arrow keys move between steps, and each
+  step shows only its own frame.
 
 ### Narrow screens
 
@@ -286,7 +341,9 @@ the drawing in the same way.
   the page never scrolls sideways, and neither does the window. The window again on
   14 Dec 2026 (T283), in Chromium and WebKit, at 320, 359, 360, 375, 599, 600, 767, 768,
   963, 964, 1099, 1100, 1239, 1240 and 1440 px: it fits its frame, and no code line or
-  file row is cut. Not yet checked on a real phone.
+  file row is cut. Again on 14 Dec 2026 (CD-402), the taller window and the Ask why
+  drawing, at the same widths, in Chromium and WebKit, with reduced motion on and off: no
+  sideways scroll, nothing cut. Not yet checked on a real phone.
 
 ### Accessibility
 
