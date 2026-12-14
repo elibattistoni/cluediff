@@ -4,7 +4,7 @@
  * the problems that stop the build. The real docs/guide/ is built too.
  */
 // @ts-expect-error type error without @types/node package (as in vite.config.ts)
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 // @ts-expect-error type error without @types/node package
 import { tmpdir } from "node:os";
 // @ts-expect-error type error without @types/node package
@@ -151,6 +151,17 @@ describe("renderGuide", () => {
     expect(guide.sections).toContain('alt="The Ask why card, Esc &amp; more"');
   });
 
+  it("leaves entities as written for the browser, and escapes a bare &", () => {
+    const guide = build(readme([["about", "What it does"]]), {
+      "about.md":
+        '# What it does\n\n[a](https://example.com/?a=1&#38;b=2 "Caf&eacute;") [b](https://example.com/?a=1&b=2)\n\n' +
+        "![Tom & Jerry](images/a.png)\n",
+    });
+    expect(guide.sections).toContain('<a href="https://example.com/?a=1&#38;b=2" title="Caf&eacute;">a</a>');
+    expect(guide.sections).toContain('<a href="https://example.com/?a=1&amp;b=2">b</a>');
+    expect(guide.sections).toContain('alt="Tom &amp; Jerry"');
+  });
+
   it("finds pictures in the guide's folder with no options given", () => {
     const dir = mkdtempSync(join(tmpdir(), "guide-"));
     try {
@@ -162,6 +173,11 @@ describe("renderGuide", () => {
       expect(guide.sections).toContain('<img src="images/about-window.png" alt="The window"');
       writeFileSync(join(dir, "about.md"), "# What it does\n\n![The window](images/none.png)\n");
       expect(() => (loadGuide as (dir: string) => Guide)(dir)).toThrow("images/none.png doesn't exist");
+      // A link to a file outside the guide is not a picture of the guide.
+      writeFileSync(join(dir, "outside.png"), "");
+      symlinkSync(join(dir, "outside.png"), join(dir, "images", "linked.png"));
+      writeFileSync(join(dir, "about.md"), "# What it does\n\n![The window](images/linked.png)\n");
+      expect(() => (loadGuide as (dir: string) => Guide)(dir)).toThrow("images/linked.png doesn't exist");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -200,6 +216,8 @@ describe("renderGuide", () => {
     ["a picture outside images/", { "about.md": "# What it does\n\n![A](../a.png)\n" }, "isn't a .png in docs/guide/images/"],
     ["a picture that isn't a PNG", { "about.md": "# What it does\n\n![A](images/a.svg)\n" }, "isn't a .png in docs/guide/images/"],
     ["a heading too deep in a list", { "about.md": "# What it does\n\n- ###### Deep\n" }, '"Deep" is deeper than #####'],
+    ["HTML in a picture's alt text", { "about.md": "# What it does\n\n![The <b>window</b>](images/a.png)\n" }, "raw HTML (<b>) in a picture's alt text"],
+    ["an https link that isn't an address", { "about.md": "# What it does\n\n[x](https://)\n" }, "isn't a valid address"],
     ["a link in a title", { "codex.md": "# Use with [Codex](https://openai.com)\n" }, "its title has a link"],
   ])("stops on %s", (_name, changed, message) => {
     const base = { "about.md": "# What it does\n", "codex.md": "# Use with Codex\n" };

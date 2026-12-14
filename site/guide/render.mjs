@@ -14,7 +14,7 @@
  *   that doesn't exist, two equal addresses, raw HTML, a link outside the
  *   guide that isn't https, or a picture without alt text stop the build.
  */
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Marked, Renderer } from "marked";
 
@@ -42,18 +42,30 @@ export function slug(text) {
 }
 
 /**
- * Text with the entities Markdown keeps as written (`&amp;` in a link's
- * address, title or text) turned back into characters, so it is escaped
- * once, not twice.
+ * An attribute value as Markdown gives it (a link's address or title, a
+ * picture's alt text), escaped as marked escapes it: an entity already
+ * written (`&amp;`, `&#38;`, `&eacute;`) stays as it is, for the browser
+ * to read; any other `&` is escaped.
  */
-function decodeEntities(text) {
-  return text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[name]);
+function escapeAttribute(text) {
+  return text
+    .replace(/&(?!#?\w+;)/g, "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
-/** The text a reader sees of inline tokens: no Markdown, no tags. */
+/** Inline tokens' text without Markdown or tags, entities as written. */
+function rawText(tokens) {
+  return tokens.map((token) => (token.tokens ? rawText(token.tokens) : token.type === "html" ? "" : token.text)).join("");
+}
+
+/** The text a reader sees of inline tokens, for an address or a label. */
 function plainText(tokens) {
-  return decodeEntities(
-    tokens.map((token) => (token.tokens ? plainText(token.tokens) : token.type === "html" ? "" : token.text)).join(""),
+  return rawText(tokens).replace(
+    /&(amp|lt|gt|quot|#39);/g,
+    (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[name],
   );
 }
 
@@ -196,7 +208,10 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
 
   /** A link's target on the page, or null (and a problem). */
   const target = (href, file) => {
-    if (/^https:\/\//.test(href)) return href;
+    if (/^https:\/\//.test(href)) {
+      if (!URL.canParse(href)) problems.push(`${file} links to ${href}, which isn't a valid address`);
+      return href;
+    }
     const match = /^([a-z0-9-]+\.md)?(?:#(.*))?$/.exec(href);
     const to = match && byFile.get(match[1] ?? file);
     if (!to) {
@@ -224,19 +239,24 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
         return `<h${level} id="${headings.get(token)}">${inner}</h${level}>\n`;
       },
       link({ href, title, tokens: inner }) {
-        const to = target(decodeEntities(href), file);
-        const titleAttr = title ? ` title="${escapeHtml(decodeEntities(title))}"` : "";
-        return `<a href="${escapeHtml(to ?? "#")}"${titleAttr}>${this.parser.parseInline(inner)}</a>`;
+        const to = target(href, file);
+        const titleAttr = title ? ` title="${escapeAttribute(title)}"` : "";
+        return `<a href="${escapeAttribute(to ?? "#")}"${titleAttr}>${this.parser.parseInline(inner)}</a>`;
       },
       // Only PNG pictures (docs/guide/README.md, "Pictures"): the build
       // publishes them, and an SVG opened at its own address could run code.
       image({ href, text, tokens: label }) {
-        const alt = label ? plainText(label) : decodeEntities(text);
+        if (label) {
+          lexer.walkTokens(label, (t) => {
+            if (t.type === "html") problems.push(`${file} has raw HTML (${t.text.trim().slice(0, 40)}) in a picture's alt text`);
+          });
+        }
+        const alt = label ? rawText(label) : text;
         if (!/^images\/[\w-][\w.-]*\.png$/.test(href)) {
           problems.push(`${file}: the picture ${href} isn't a .png in docs/guide/images/`);
         } else if (!exists(href)) problems.push(`${file}: the picture ${href} doesn't exist`);
         if (!alt.trim()) problems.push(`${file}: the picture ${href} has no alt text`);
-        return `<img src="${escapeHtml(src(href))}" alt="${escapeHtml(alt)}" loading="lazy" />`;
+        return `<img src="${escapeHtml(src(href))}" alt="${escapeAttribute(alt)}" loading="lazy" />`;
       },
       html({ text }) {
         problems.push(`${file} has raw HTML (${text.trim().slice(0, 40)}): write \`<…>\` in backticks`);
@@ -270,7 +290,8 @@ export function loadGuide(dir, images) {
     if (name.endsWith(".md") && name !== "README.md") files[name] = readFileSync(join(dir, name), "utf8");
   }
   return renderGuide(readFileSync(join(dir, "README.md"), "utf8"), files, {
-    exists: (path) => existsSync(join(dir, path)) && statSync(join(dir, path)).isFile(),
+    // A plain file: not a folder, and not a link to a file elsewhere.
+    exists: (path) => existsSync(join(dir, path)) && lstatSync(join(dir, path)).isFile(),
     ...images,
   });
 }
