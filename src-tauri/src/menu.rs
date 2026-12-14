@@ -197,9 +197,12 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 /// its window shown; "ClueDiff Guide": the guide in the browser).
 pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     if event.id() == GUIDE {
-        // Nothing to show if the browser can't be started: the menu has no
-        // place for an error, and the guide is also on the website.
-        drop(crate::guide::open(None));
+        // Off the main thread, as the opener is waited for. Nothing to show
+        // if the browser can't be started: the menu has no place for an
+        // error, and the guide is also on the website.
+        drop(tauri::async_runtime::spawn_blocking(|| {
+            drop(crate::guide::open(None));
+        }));
         return;
     }
     #[cfg(target_os = "macos")]

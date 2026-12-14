@@ -524,7 +524,7 @@ async fn listen_opens(
 /// a section, never an address (see `guide.rs`).
 #[tauri::command]
 async fn open_guide(section: Option<guide::Section>) -> Result<(), String> {
-    guide::open(section)
+    blocking(move || guide::open(section)).await
 }
 
 /// Hears the menu items the page handles (see `menu.rs`).

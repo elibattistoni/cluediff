@@ -8,10 +8,22 @@
 //! link to it.
 
 use serde::Deserialize;
+use std::path::Path;
 use std::process::Command;
 
 /// The guide's address on the website.
 pub const ADDRESS: &str = "https://cluediff.com/guide/";
+
+/// The system's own opener, by its full path, never looked up in `PATH`.
+#[cfg(target_os = "macos")]
+const OPENER: &str = "/usr/bin/open";
+#[cfg(not(target_os = "macos"))]
+const OPENER: &str = "/usr/bin/xdg-open";
+
+/// The `PATH` of the opener and the helpers it starts (`xdg-open` is a script
+/// that runs others): the system's, as for git and the agents, so a folder
+/// someone else can write to is never searched.
+const PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// A section the app links to, as its anchor on the guide page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -52,19 +64,27 @@ pub fn address(section: Option<Section>) -> String {
 }
 
 /// Opens the guide, at `section` if any, in the user's default browser,
-/// with the system's own opener (`open` on macOS, `xdg-open` on Linux).
-/// Doesn't wait for the browser: the opener is reaped on a thread of its own.
+/// with the system's own opener (`open` on macOS, `xdg-open` on Linux), and
+/// says if it failed. Blocks until the opener exits (`open` hands the address
+/// to the system and exits at once): run it on a blocking thread, never on
+/// the main one.
 pub fn open(section: Option<Section>) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let opener = "/usr/bin/open";
-    #[cfg(not(target_os = "macos"))]
-    let opener = "xdg-open";
-    let mut child = Command::new(opener)
-        .arg(address(section))
-        .spawn()
-        .map_err(|e| format!("Couldn't open the guide in your browser: {e}"))?;
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    run(Path::new(OPENER), &address(section))
+}
+
+fn run(opener: &Path, address: &str) -> Result<(), String> {
+    let failed =
+        |why: String| format!("Couldn't open the guide in your browser ({why}). It's at {address}");
+    let status = Command::new(opener)
+        .arg(address)
+        .env("PATH", PATH)
+        .status()
+        .map_err(|e| failed(e.to_string()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(failed(status.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -88,6 +108,17 @@ mod tests {
             address(Some(Section::WhatAskWhySends)),
             "https://cluediff.com/guide/#what-ask-why-sends"
         );
+    }
+
+    #[test]
+    fn says_when_the_opener_fails() {
+        assert_eq!(run(Path::new("/usr/bin/true"), ADDRESS), Ok(()));
+        let failed = run(Path::new("/usr/bin/false"), ADDRESS).unwrap_err();
+        assert!(
+            failed.ends_with("It's at https://cluediff.com/guide/"),
+            "{failed}"
+        );
+        assert!(run(Path::new("/nonexistent/opener"), ADDRESS).is_err());
     }
 
     /// Installed apps link to these anchors: each one must stay in the

@@ -54,8 +54,10 @@ export function UseWithAgents({ backend, onClose }: Props) {
   const [turnedOn, setTurnedOn] = useState(false);
 
   /** "Learn more": the guide in the browser; the panel says if it can't be opened. */
-  const openGuide = (section: GuideSection) =>
+  const openGuide = (section: GuideSection) => {
+    setError(null);
     void backend.openGuide(section).catch((e: unknown) => setError(errorMessage(e)));
+  };
 
   // Reads overlap (on focus, after an action): only the latest one counts.
   const reads = useMemo(() => latestOnly<Facts>(), []);
