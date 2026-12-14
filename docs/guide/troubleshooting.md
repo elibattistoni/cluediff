@@ -56,7 +56,8 @@ again.
 - **No Open with box in the panel:** ClueDiff didn't find Codex CLI.
 - **The panel says it can't change Codex's settings:** it changes nothing then. The
   message says what to check in `~/.codex/config.toml`: a setting that's in the way, a
-  table written in another format, or the file's or folder's permissions.
+  table written in another format, a file it can't read as settings, or the file's or
+  folder's permissions.
 
 ## Refreshing
 

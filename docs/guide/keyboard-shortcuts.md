@@ -12,7 +12,7 @@ and ⌘R for itself.
 | Tab row | Left, Right | Move between tabs |
 | Tab row | Home, End | First tab, last tab |
 | Tab row | Delete or Backspace | Close the focused tab |
-| Window | ⌘W | Close the tab shown; with no tab left, close the window |
+| Window | ⌘W | Close the tab shown. After the last tab, ClueDiff shows the start screen; ⌘W there closes the window |
 | Window | ⌘⇧W | **Close Window** |
 | Comparison | ⌘R | **Refresh** |
 | **Files** | Up, Down | Move through the rows; a file opens when you reach it |
@@ -23,7 +23,7 @@ and ⌘R for itself.
 | **History** | Up, Down | Move through the commits, and show each one |
 | **History** | Page Up, Page Down | Move a page of commits |
 | **History** | Home, End | First commit, last commit loaded |
-| **History** | Enter, Space | Show the focused commit |
+| **History** | Enter, Space | Show the focused commit, when no commit is shown yet |
 | Files panel edge, line between A and B | Left, Right | Move it (with Shift, more) |
 | Line between History and the files | Up, Down | Move it (with Shift, more) |
 | Any of these three lines | Home, End | Move it as far as it goes |

@@ -14,44 +14,67 @@ the app, so it's updated with it.
 ## The plugins
 
 The plugins for Claude Code and Codex don't update with the app: each stays at the
-release it was installed from. To move one to the new release, remove it and its source,
-then install it again from the new ClueDiff.
+release it was installed from. To move one to the new release, check where it comes
+from, remove it and its source, then install it again from the new ClueDiff.
 
-These steps are for the plugins the panel installed, in each agent's default settings
-folder. If you use `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, run every command below, and the
-install commands from **What it installs**, in a terminal with that same setting.
+Run every command below in the same settings folder the plugin was installed in. The
+panel installs into each agent's default folder; if you installed it with
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` set, set it the same way in the terminal.
 
 ### Claude Code
 
-```sh
-claude plugin uninstall open-in-cluediff@cluediff --scope user
-claude plugin marketplace remove cluediff --scope user
-```
+1. Check where Claude Code's `cluediff` source points:
 
-Keep `--scope user`: that's where the panel installs it, and without it Claude Code
-removes the `cluediff` source everywhere you have it.
+   ```sh
+   claude plugin marketplace list --json
+   ```
 
-Then open **ClueDiff → Use with Claude Code / Codex…** in the new ClueDiff, press
-**Install plugin** in step **2 · Claude Code**, and start a new Claude Code session.
+   Go on only if `cluediff` points to ClueDiff's releases on GitHub
+   (`elibattistoni/cluediff`). If it points somewhere else (a folder of your own, say),
+   leave it: that isn't the one ClueDiff installed.
+
+2. Remove the plugin and its source:
+
+   ```sh
+   claude plugin uninstall open-in-cluediff@cluediff --scope user
+   claude plugin marketplace remove cluediff --scope user
+   ```
+
+   Keep `--scope user`: that's where the panel installs it, and without it Claude Code
+   removes the `cluediff` source everywhere you have it.
+
+3. Install it again from the new ClueDiff:
+   - **Default settings folder:** open **ClueDiff → Use with Claude Code / Codex…**
+     and press **Install plugin** in step **2 · Claude Code**.
+   - **Custom folder:** run the two commands from that step's **What it installs** in
+     the terminal, with your setting.
+
+4. Start a new Claude Code session.
 
 ### Codex
 
-First check where Codex's `cluediff` source points:
+1. Check where Codex's `cluediff` source points:
 
-```sh
-codex plugin marketplace list --json
-```
+   ```sh
+   codex plugin marketplace list --json
+   ```
 
-Go on only if `cluediff` points to `https://github.com/elibattistoni/cluediff.git`. If
-it points somewhere else (a folder of your own, say), leave it: that isn't the one
-ClueDiff installed.
+   Go on only if `cluediff` points to `https://github.com/elibattistoni/cluediff.git`.
+   If it points somewhere else, leave it.
 
-```sh
-codex plugin remove open-in-cluediff@cluediff
-codex plugin marketplace remove cluediff
-```
+2. Remove the plugin and its source:
 
-Then press **Install plugin** in step **3 · Codex**, and start a new Codex session.
+   ```sh
+   codex plugin remove open-in-cluediff@cluediff
+   codex plugin marketplace remove cluediff
+   ```
+
+3. Install it again from the new ClueDiff:
+   - **Default settings folder:** press **Install plugin** in step **3 · Codex**.
+   - **Custom folder:** run the two commands from that step's **What it installs** in
+     the terminal, with your setting.
+
+4. Start a new Codex session.
 
 ### Open with → ClueDiff
 
