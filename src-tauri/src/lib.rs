@@ -723,7 +723,8 @@ async fn install_plugin(app: tauri::AppHandle, agent: AgentKind) -> Result<(), S
 async fn enable_codex_handler(app: tauri::AppHandle) -> Result<(), String> {
     blocking(move || {
         let script = app_script(&app).1?;
-        let agent = ask::agent::Agent::find(AgentKind::Codex)?;
+        let agent = ask::agent::Agent::find(AgentKind::Codex)
+            .map_err(|missing| for_panel(missing.into()))?;
         codex_handler::enable(&agent.home, &script)
     })
     .await
