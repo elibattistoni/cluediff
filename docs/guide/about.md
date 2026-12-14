@@ -1,0 +1,35 @@
+# What ClueDiff does
+
+ClueDiff shows two versions of a git repository side by side, so you can review what a
+coding agent changed. One version is **A** (usually where you started, such as `main`),
+the other is **B** (usually the worktree or branch the agent works in).
+
+A and B can each be:
+
+- a worktree, with its uncommitted and new files;
+- a local or remote branch.
+
+To look at a single commit, click it in [History](history.md): B becomes that commit and
+A the commit before it.
+
+## It only reads
+
+ClueDiff never changes your repository. It doesn't edit, stage, commit, check out or merge
+anything. You can keep it open while an agent works: it [refreshes](refresh.md) on its
+own.
+
+## What needs a connection
+
+Comparing and History work offline: your code stays on your Mac.
+
+Two things use the network, and only when you start them:
+
+- [**Ask why**](ask-why.md) sends your question, the lines you selected, the file they're
+  in (or the part around them), its diff and, when B is a branch or a commit, B's commit
+  message to your own Claude Code (and so to Anthropic) or Codex (and so to OpenAI).
+  [What Ask why sends](what-ask-why-sends.md) lists every part.
+- Installing or updating the plugins for Claude Code and Codex downloads them.
+
+## What it costs
+
+The diff viewer is free.
