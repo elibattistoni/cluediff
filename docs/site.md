@@ -192,7 +192,7 @@ only the site uses start with `--site-`:
 | --- | --- | --- |
 | `--site-text-soft` | `#C9CEDA` | Body text under a heading in a diff row |
 | `--site-accent-hover` | `#A9C1FF` | A hovered link |
-| `--site-selection` | `#233A63` | Selected lines in the Ask why drawing (step 1) |
+| `--site-selection` | `#1F3459` | Selected lines in the Ask why drawing (step 1) |
 
 `--shadow-float` is the app's own token (its dark value), for the drawn Ask why card.
 
@@ -314,9 +314,12 @@ app shows that tag only with the demo's own note (Elisa, 14 Dec 2026).
 - **Keyboard and screen readers:** the radios are a `fieldset` with a hidden legend: Tab
   reaches the shown step, the arrow keys move between steps, and the focused chip shows
   the focus ring. The Next labels are hidden from screen readers (the radios do the same
-  job). The drawing is one image (`role="img"`) describing the four steps; the caption is
-  text.
-- **Without `:has()`** (Safari before 15.4, Chrome before 105) the drawing stays on step 1.
+  job). The drawing is one image (`role="img"`) describing the four steps (what Copy for agent copies: where the lines are,
+  the question and the answer, as `src/agentPrompt.ts`); the caption is text.
+- **Without `:has()`** (Safari before 15.4, Chrome before 105, Firefox before 121) the
+  drawing stays on step 1, and the chips and Next are hidden (`@supports selector(:has(*))`),
+  so there are no controls that do nothing. Safari 15.4–15.6 has `:has()` but not `cqi`: there
+  the code can be cut on a phone (accepted: old iOS 15 devices, Codex review of PR #100).
 - **Narrow screens:** the code's size follows the drawing's width (`min(12.5px, 2.8cqi)`,
   a container query unit), so line 15 is never cut; the card's text keeps its size and
   wraps. Below 400 px of drawing, the file path in its header is hidden.
