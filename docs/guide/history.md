@@ -6,7 +6,9 @@ commit by commit. Open it with its icon at the top of the left panel, next to **
 ## The branch shown
 
 The dropdown at the top picks the branch. It starts at the branch of the folder you
-opened (under **Worktrees**), and also lists every local and remote branch.
+opened (under **Worktrees**), and also lists every local and remote branch. If that
+folder has no branch checked out, it starts at its commit, shown as **detached at**
+and the commit's short id.
 
 Under it, a line says where the branch split off from its base branch, with the base in
 a dropdown and how many commits are only on this branch: **Branched from** `main`
@@ -19,8 +21,8 @@ with** instead.
 - A branch already merged into `main` or `master` gets a note instead: **Merged into
   main: all its commits are there.** (or **Squash-merged into main: all its changes are
   there.**).
-- A branch with no commits of its own gets **No commits of its own yet: at the tip of
-  main.**
+- A branch at the same commit as `main` or `master` gets **No commits of its own yet: at
+  the tip of main.**
 
 ## The commit list
 
@@ -28,7 +30,7 @@ Each row shows the commit's message, its short id, author and how long ago it wa
 with a git graph on the left: the
 lines show how branches split and join, and a merge is a ring. Commits only on this
 branch are marked, and so is the commit the branch split off from. Hold the pointer over
-a row to see its message's first line, the full date and, for a merge, how many parents
+a row to see its summary, the full date and, for a merge, how many parents
 it has.
 
 More commits load as you scroll.

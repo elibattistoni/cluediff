@@ -22,7 +22,8 @@ are the same in every tab.
 - **Close:** the tab's **×**, Delete on the focused tab, or ⌘W. When no tab is left, ⌘W
   closes the window. ⌘⇧W closes the window at once.
 - **Next time:** ClueDiff reopens your tabs at the next start, with the one you saw last.
-  Each starts fresh: A and B at their [usual start](compare.md), no file open.
+  Each starts fresh: A and B at their [usual start](compare.md), and the first changed
+  file open.
 
 A tab you aren't looking at doesn't refresh. It refreshes when you show it again.
 

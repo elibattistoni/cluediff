@@ -29,7 +29,8 @@ When the folder you opened has no commits yet, A is **Nothing (no commits yet)**
 every file in it shows as added (except the files git ignores).
 
 A stays so after the first commit, so the new files don't drop out of the comparison.
-To go back to the usual A, pick another A, or close the tab and open the folder again.
+You can pick another A by hand. To get the usual start back, close the tab and open the
+folder again.
 
 ## Opened from a terminal or an agent
 
@@ -41,6 +42,8 @@ between would look like the agent's changes.
 
 - If ClueDiff finds no base (for example, the branch is already merged into `main`), A
   is the branch's last commit: you see only the uncommitted changes.
+- A folder without commits still gets **Nothing (no commits yet)**, as
+  [above](compare.md#a-folder-without-commits).
 - A and B you had picked by hand in that tab are replaced.
 - A stays that commit, unless you pick another A, until the folder is opened that way
   again, also if the branch is rebased meanwhile. After ClueDiff restarts, the tab starts

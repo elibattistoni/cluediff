@@ -12,8 +12,8 @@ its [diff](diff.md).
 ## The folder tree
 
 Files are grouped by folder. The number next to a folder counts the changed files in it,
-also under **All**; a folder without changes has none. A chain of folders that each hold
-only one folder is shown on one row, for example `src-tauri/src`.
+also under **All**; a folder without changes has none. A chain of folders that each show
+only one folder in the list is shown on one row, for example `src-tauri/src`.
 
 Click a folder to close or open it.
 
@@ -49,7 +49,8 @@ Ignored files and folders are listed by name only: they aren't compared and don'
 
 A **Not compared** note above the list names what ClueDiff leaves out, on each side:
 
-- **folders holding a `.git`:** repositories inside the folder that git doesn't track;
+- **folders holding a `.git`:** folders git doesn't track that contain a `.git`, such as
+  a repository inside the folder;
 - **files with more than one name (hard links).**
 
 A **submodule** shows only which commit it points to, on each side, not the changes
