@@ -227,6 +227,31 @@
   margin: auto auto 0;
 }
 
+/* "Using Claude Code or Codex?" under the start screen's text (CD-418). */
+.start-agents {
+  margin-top: var(--space-16);
+}
+
+/* A button that reads as a link: it opens a panel, not a page. */
+.link-button {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+.link-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 .start > .git-line {
   flex-shrink: 0;
   max-width: 60ch;

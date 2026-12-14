@@ -1587,7 +1587,8 @@ function App() {
       stop.then((off) => off(), () => {});
     };
   }, [backend, inOrder, ready]);
-  // The menu items the page handles: only "Use with Claude Code / Codex…" so far.
+  // The menu items the page handles: only "Use with Claude Code / Codex…" so far
+  // (in the ClueDiff and Help menus).
   useEffect(() => {
     let live = true;
     const stop = backend.listenMenu((item) => {
@@ -1741,6 +1742,15 @@ function App() {
               By default, A is the <code>main</code> branch and B is the worktree you open, with
               its uncommitted and untracked files. Each repository opens in its own tab.
             </p>
+            {/* The panel's way in for users who never open the menus (CD-418); macOS only, like the panel. */}
+            {mac && (
+              <p className="start-agents">
+                Using Claude Code or Codex?{" "}
+                <button type="button" className="link-button" onClick={() => setUseWithAgents(true)}>
+                  Open ClueDiff from your agent
+                </button>
+              </p>
+            )}
           </div>
           <GitLine backend={backend} corner />
         </div>
