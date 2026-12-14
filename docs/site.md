@@ -206,7 +206,9 @@ runs between them down the page. Top to bottom:
 3. **Hero, a changed line.** Removed: "Agents write the code. You trust it." Added, the
    page's only `h1`: "…You read it." Only "trust" and "read" carry the stronger word tint.
    Under B: the lead paragraph, "Try the demo" (the main button) and the download button
-   (secondary). Under A: filler, as in a real diff.
+   (secondary). Under A: filler, as in a real diff. The title is at most 56 px, so both
+   sides wrap to the same number of lines and the lead starts where A's title ends (at 60 px,
+   "trust" took a third line at 1440 px; Elisa, 14 Dec 2026). The lead is 18 px.
 4. **Section bars** look like the app's "unchanged lines" bar: `@@ what changes @@`.
 5. **What changes:** four rows, each a removed line on the left and an added line on the
    right. The fourth (line 15) is Ask why, with a "Preview" tag: it ships in 1.0 as a
@@ -217,23 +219,26 @@ runs between them down the page. Top to bottom:
 7. **The facts:** five added lines on the right side only, each with a key in monospace:
    offline (with the Ask why exception: the selected lines, the file's diff, the file
    itself or, for a large one, the part around them, and any commit message go through the
-   user's own Claude Code to Anthropic, T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255). Left: filler. Every row of the page keeps the two sides
+   user's own Claude Code to Anthropic, T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255, then the demand test
+   for Pro: "Pro is coming: watch releases on GitHub.", linking to the repo's releases).
+   Left: filler. Every row of the page keeps the two sides
    (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
    Line 25 explains opening from Codex CLI with `!cluediff .`, links to the README's
    setup, and attributes the missing prompt button to Codex's current plugin API
    (CD-396; evidence and verification limits in `docs/codex-opening.md`). It also
    mentions desktop project actions as an alternative.
-8. **Coming next:** Pull requests, also on the right side only, "Free." (the PR tab is free,
-   decided on 7 Dec 2026, T292). Line 32 is the demand test for Pro: "Pro is coming. Watch
-   releases on GitHub to hear first.", linking to the repo's releases.
-9. **Download:** "Merge and hope." on the left; "Read, then merge." and the same two buttons
+8. **Download:** "Merge and hope." on the left; "Read, then merge." and the same two buttons
    on the right.
-10. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
-    (Elisa's line).
-11. **Footer:** copyright, licence, source link.
+9. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
+   (Elisa's line).
+10. **Footer:** copyright, licence, source link.
 
-Line numbers jump between sections (1–3, 12–15, 21–25, 31–32, 40–41), like the hunks of
-a real diff.
+Line numbers jump between sections (1–3, 12–15, 21–25, 40–41), like the hunks of a real
+diff.
+
+No "coming next" section (Elisa, 14 Dec 2026): it had to change with every feature that
+shipped. It listed Pull requests ("Free.", T292) and the Pro line, which moved into the
+price fact.
 
 **Wording rules** (from the copy review): Ask why says "ask your own Claude Code why they
 changed", never "the agent that changed it", because it asks a fresh agent. Use "Coming
@@ -246,33 +251,42 @@ needs no third-party request and no privacy note.
 
 The comparison screen is drawn in HTML and CSS, not a screenshot (Elisa's choice, 6 Dec
 2026, T281): it stays sharp at every width, uses the tested tokens, and a screenshot would
-go stale with every change to the app's screen. Updated on 6 Dec 2026 to the app as it was
-then, copying its sizes from `src/ui/ui.css` and `src/App.css`:
+go stale with every change to the app's screen. Updated on 14 Dec 2026 (T283) to the app
+as it was then, copying its sizes from `src/ui/ui.css` and `src/App.css`:
 
-- **Toolbar:** Open repository…, the repo name, the A and B pickers (branch icon; B a
-  worktree, shown as `branch · folder`), Wrap lines (on) and Refresh.
-- **Files panel:** "Files" with the count, the **Ignored** toggle (off) on a second row,
-  then the folder tree: 32 px rows, a 12 px chevron and the file count on a folder, files
-  indented 16 px per level.
+- **Tab row:** one tab per open repository (checkout-service shown, with the accent
+  underline and its close button; notes-app), then the **+** button. The window's three
+  dots sit at the row's start: the app's macOS title bar isn't drawn.
+- **Toolbar:** the A and B pickers (branch icon; B a worktree, shown as `branch · folder`),
+  Wrap lines (on) and Refresh.
+- **Icon column** at the left edge, 40 px: Files (selected), History, and Pull requests
+  faint, as in the app until it ships.
+- **Files panel**, 272 px like the app's default: "Files" with the count, then
+  **Changed | All** (Changed on) and the **Ignored** toggle (off) on a second row, then the
+  folder tree: 32 px rows, a 12 px chevron and the file count on a folder, files indented
+  16 px per level, each file with its added and removed lines at the end of its row (both numbers, a zero included, as in the app).
 - **Kind badges:** the app's symbols (T137), inline SVG with its 3-unit stroke:
   • modified, + added, − deleted.
 
-When the app's screen changes, update the drawing in the same way: for example, T180's
-**Changed | All** switch goes in the Ignored row once it ships.
+At 1440 px the longest code line (B line 15) has 3 px to spare in Chrome and Safari's
+engine: a longer line, or a wider panel, gets cut. When the app's screen changes, update
+the drawing in the same way.
 
 ### Narrow screens
 
 - **Below 1024 px the sides stack**, A above B, row by row, so each removed line sits
   directly above its added line. The last line shows once. A's filler disappears, and so
-  does the empty left side of "The facts" and "Coming next".
+  does the empty left side of "The facts".
 - **Below 600 px (phones)**, the line-number gutter, the side margins and the large titles
   get smaller, and each fact's key goes above its value.
 - **The app window** is drawn 1174 px wide (the page's width minus its border). Below that
   width its code lines would get cut, so it keeps that width and is scaled down whole
   (`zoom` steps from 0.88 to 0.24), like an image.
 - **Checked** in Chrome at 320, 360, 375, 414, 600, 768, 964, 1023, 1024, 1100, 1240 and 1440 px:
-  the page never scrolls sideways, and neither does the window. Not yet checked on a real
-  phone.
+  the page never scrolls sideways, and neither does the window. The window again on
+  14 Dec 2026 (T283), in Chromium and WebKit, at 320, 359, 360, 375, 599, 600, 767, 768,
+  963, 964, 1099, 1100, 1239, 1240 and 1440 px: it fits its frame, and no code line or
+  file row is cut. Not yet checked on a real phone.
 
 ### Accessibility
 
@@ -310,6 +324,7 @@ becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
   - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
 - **App window:** check that the drawing still matches the app (see "The drawn app window"),
   or replace it with the online demo.
-- **Features shipped after this page was written:** add the R0.4 and R0.5 features (refresh
-  while agents work, files tree, history, git graph).
+- **Features shipped after this page was written:** the drawn window shows them since T283
+  (repository tabs, the History icon, Changed | All, line counts); the page's text doesn't
+  yet (refresh while agents work, tabs, Open in ClueDiff: CD-393).
 - **Not designed yet:** a link-preview image (`og:image`), any motion.
