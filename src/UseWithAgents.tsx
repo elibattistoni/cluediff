@@ -368,7 +368,9 @@ export function AgentSection({ facts, agent, step, busy, copied, turnedOn, insta
                   onClick={install}
                 >
                   {busy === agent ? (
-                    "Installing…"
+                    <>
+                      Installing<span className="visually-hidden"> plugin for {name}</span>…
+                    </>
                   ) : (
                     <>
                       Install plugin<span className="visually-hidden"> for {name}</span>
@@ -431,7 +433,8 @@ function OpenWith({
       </p>
       {/* There before Turn on is pressed, so screen readers hear the change; the button it replaces is gone. */}
       <span className="visually-hidden" role="status">
-        {turnedOn && on ? "Open with → ClueDiff is on. Quit and reopen the ChatGPT app to see it." : ""}
+        {/* Said once the setting is saved, whether or not the re-read after it succeeds. */}
+        {turnedOn ? "Open with → ClueDiff is on. Quit and reopen the ChatGPT app to see it." : ""}
       </span>
       {on ? (
         <p className="muted">Not in the menu yet? Quit and reopen the ChatGPT app.</p>

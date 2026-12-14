@@ -20,13 +20,13 @@ function setup(claude: boolean, codex: boolean): UseWithAgents {
   };
 }
 
-function show(facts: UseWithAgents, agent: AgentKind, turnedOn = false) {
+function show(facts: UseWithAgents, agent: AgentKind, turnedOn = false, busy: AgentKind | null = null) {
   return renderToStaticMarkup(
     <AgentSection
       facts={facts}
       agent={agent}
       step={agent === "claude" ? 2 : 3}
-      busy={null}
+      busy={busy}
       copied={null}
       turnedOn={turnedOn}
       install={() => {}}
@@ -81,6 +81,12 @@ describe("setup panel", () => {
     expect(html).not.toContain("ask-card-problem");
   });
 
+  it("keeps the agent's name in the button while its plugin installs", () => {
+    const facts = setup(true, true);
+    expect(buttons(show(facts, "claude", false, "claude"))).toEqual(["Installing plugin for Claude Code… (disabled)"]);
+    expect(buttons(show(facts, "codex", false, "codex"))[0]).toBe("Installing plugin for Codex… (disabled)");
+  });
+
   it("lets a user enable Open with independently of the command or plugin", () => {
     const facts = setup(false, true);
     facts.command.state = { kind: "missing" };
@@ -108,6 +114,9 @@ describe("setup panel", () => {
     expect(buttons(enabled)).toEqual(["Copy"]);
     // Said to screen readers only right after Turn on, in a status line that was already there.
     expect(enabled).toContain('<span class="visually-hidden" role="status"></span>');
+    expect(show(facts, "codex", true)).toContain("Open with → ClueDiff is on.");
+    // Saved, but the re-read after it failed and still says off: said all the same.
+    facts.handler = { kind: "available", launcher: "/Applications/ClueDiff.app/Contents/Resources/cluediff" };
     expect(show(facts, "codex", true)).toContain("Open with → ClueDiff is on.");
   });
 
