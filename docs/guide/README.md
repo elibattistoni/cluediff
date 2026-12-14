@@ -133,6 +133,11 @@ The app's "Learn more" links and Help menu (CD-414) point here:
 | Use with Claude Code / Codex, step 3 (Codex) | `#codex` |
 | The Ask why card | `#what-ask-why-sends` |
 
+The app's copies of these links are in `src/guide.ts` and `src-tauri/src/guide.rs`; a test
+on each side fails if one of their anchors leaves this table or the sections above. Until
+the guide page exists (CD-413), `cluediff.com/guide/` shows a placeholder
+(`docs/site.md`, "The guide's address").
+
 ### Old anchors
 
 Anchors that moved, and the section that now holds them. None yet.

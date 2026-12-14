@@ -1,3 +1,5 @@
+import type { GuideSection } from "../guide";
+
 /**
  * The UI talks to git only through this interface. Two implementations:
  *
@@ -49,6 +51,11 @@ export interface Backend {
    * no menu.
    */
   listenMenu(onItem: (item: MenuItem) => void): Promise<() => void>;
+  /**
+   * Opens the user guide at `section` in the user's browser ("Learn more").
+   * The page names a section, never an address. The demo opens a new tab.
+   */
+  openGuide(section: GuideSection): Promise<void>;
   /** What the "Use with Claude Code / Codex" panel shows. Desktop app only. */
   useWithAgents(): Promise<UseWithAgents>;
   /**

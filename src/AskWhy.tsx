@@ -43,6 +43,8 @@ export interface Asker {
   examples?: readonly AskExample[];
   /** Where the file shown is, for "Copy for agent" (CD-390); without it, no such button. */
   place?: AskPlace;
+  /** Opens the guide's "What Ask why sends" (CD-414). */
+  openGuide: () => void;
 }
 
 /** An example found in the file shown: the lines its dot opens the card about. */
@@ -612,6 +614,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           }}
           onAgain={() => setCard({ ...card, phase: { kind: "compose" } })}
           onClose={close}
+          onLearnMore={asker.openGuide}
           focusKey={card.focus}
           agentPrompt={
             card.place && card.phase.kind === "answer"

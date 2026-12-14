@@ -32,19 +32,45 @@ function show(facts: UseWithAgents, agent: AgentKind, turnedOn = false, busy: Ag
       install={() => {}}
       enable={() => {}}
       copy={() => {}}
+      learnMore={() => {}}
     />,
   );
 }
 
-/** The section's buttons, by the name screen readers hear, with whether each is disabled. */
+/**
+ * The section's action buttons, by the name screen readers hear, with whether each is disabled.
+ * "Learn more" (a link to the guide, in each Details box) is left out: see its own test.
+ */
 function buttons(html: string): string[] {
-  return [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map(([, attributes, inner]) => {
+  const all = [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)];
+  return all.filter(([, attributes]) => !attributes.includes("learn-more")).map(([, attributes, inner]) => {
     const name = inner.replace(/<[^>]+>/g, "");
     return attributes.includes(" disabled") ? `${name} (disabled)` : name;
   });
 }
 
 describe("setup panel", () => {
+  it("links each agent's Details box to its section of the guide", () => {
+    const facts = setup(true, true);
+    const section = (agent: AgentKind) =>
+      renderToStaticMarkup(
+        <AgentSection
+          facts={facts}
+          agent={agent}
+          step={2}
+          busy={null}
+          copied={null}
+          turnedOn={false}
+          install={() => {}}
+          enable={() => {}}
+          copy={() => {}}
+          learnMore={() => {}}
+        />,
+      );
+    expect(section("claude")).toContain('aria-label="Learn more about using ClueDiff with Claude Code, in the guide"');
+    expect(section("codex")).toContain('aria-label="Learn more about using ClueDiff with Codex, in the guide"');
+  });
+
   it.each([[true, true], [true, false], [false, true], [false, false]])(
     "offers only installed agents (Claude Code %s, Codex %s)",
     (claude, codex) => {

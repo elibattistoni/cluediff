@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentKind, Backend, UseWithAgents as Facts } from "./backend";
 import { copyText } from "./clipboard";
 import { errorMessage } from "./compare";
+import type { GuideSection } from "./guide";
+import { LearnMore } from "./LearnMore";
 import { Button, CloseIcon, IconButton } from "./ui";
 import {
   commandActions,
@@ -50,6 +52,10 @@ export function UseWithAgents({ backend, onClose }: Props) {
   const [copied, setCopied] = useState<string | null>(null);
   /** Open with was turned on in this panel: said to screen readers once. */
   const [turnedOn, setTurnedOn] = useState(false);
+
+  /** "Learn more": the guide in the browser; the panel says if it can't be opened. */
+  const openGuide = (section: GuideSection) =>
+    void backend.openGuide(section).catch((e: unknown) => setError(errorMessage(e)));
 
   // Reads overlap (on focus, after an action): only the latest one counts.
   const reads = useMemo(() => latestOnly<Facts>(), []);
@@ -196,6 +202,9 @@ export function UseWithAgents({ backend, onClose }: Props) {
                       Where that folder needs your password, this panel shows a line to paste into
                       Terminal instead: ClueDiff never asks for your password.
                     </p>
+                    <p>
+                      <LearnMore topic="the cluediff command" onOpen={() => openGuide("terminal-command")} />
+                    </p>
                   </div>
                 </details>
                 {!(facts.command.problem !== null && commandActions(facts.command.state).install) &&
@@ -235,6 +244,7 @@ export function UseWithAgents({ backend, onClose }: Props) {
                 install={() => run(agent, () => backend.installPlugin(agent))}
                 enable={() => run("handler", backend.enableCodexHandler)}
                 copy={copy}
+                learnMore={() => openGuide(agent === "codex" ? "codex" : "claude-code")}
               />
             ))}
             {loadError !== null && <p className="ask-card-problem">{loadError}</p>}
@@ -274,10 +284,23 @@ interface AgentProps {
   install: () => void;
   enable: () => void;
   copy: (line: string) => void;
+  /** Opens the guide's section about this agent (CD-414). */
+  learnMore: () => void;
 }
 
 /** Missing agents get setup guidance, never an install button. */
-export function AgentSection({ facts, agent, step, busy, copied, turnedOn, install, enable, copy }: AgentProps) {
+export function AgentSection({
+  facts,
+  agent,
+  step,
+  busy,
+  copied,
+  turnedOn,
+  install,
+  enable,
+  copy,
+  learnMore,
+}: AgentProps) {
   const { status, commands } = facts[agent];
   const codex = agent === "codex";
   const name = codex ? "Codex" : "Claude Code";
@@ -352,6 +375,9 @@ export function AgentSection({ facts, agent, step, busy, copied, turnedOn, insta
                   <summary>Read the skill</summary>
                   <pre className="use-with-agents-code use-with-agents-skill">{facts.skill}</pre>
                 </details>
+                <p>
+                  <LearnMore topic={`using ClueDiff with ${name}`} onOpen={learnMore} />
+                </p>
               </div>
             </details>
             {status.kind === "missing" && (blocked === null || hint !== null) && (
