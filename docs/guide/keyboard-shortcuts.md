@@ -1,0 +1,36 @@
+# Keyboard shortcuts
+
+Keys as on a Mac. In the [online demo](https://cluediff.com/demo/), the browser keeps ⌘W
+and ⌘R for itself.
+
+| Where | Keys | What they do |
+| --- | --- | --- |
+| Tabs | ⌘1 to ⌘8 | Show the tab at that position |
+| Tabs | ⌘9 | Show the last tab |
+| Tabs | Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
+| Tabs | ⌘⇧], ⌘⇧[ | Next tab, previous tab |
+| Tab row | Left, Right | Move between tabs |
+| Tab row | Home, End | First tab, last tab |
+| Tab row | Delete or Backspace | Close the focused tab |
+| Window | ⌘W | Close the tab shown. After the last tab, ClueDiff shows the start screen; ⌘W there closes the window |
+| Window | ⌘⇧W | **Close Window** |
+| Comparison | ⌘R | **Refresh** |
+| **Files** | Up, Down | Move through the rows; a file opens when you reach it |
+| **Files** | Home, End | First row, last row |
+| **Files** | Right | Open a folder, or go to its first row |
+| **Files** | Left | Close a folder, or go to the folder the row is in |
+| **Files** | Enter, Space | Open a file, or open or close a folder |
+| **History** | Up, Down | Move through the commits, and show each one |
+| **History** | Page Up, Page Down | Move a page of commits |
+| **History** | Home, End | First commit, last commit loaded |
+| **History** | Enter, Space | Show the focused commit, when no commit is shown yet |
+| Files panel edge, line between A and B | Left, Right | Move it (with Shift, more) |
+| Line between History and the files | Up, Down | Move it (with Shift, more) |
+| Any of these three lines | Home, End | Move it as far as it goes |
+| Any of these three lines | Enter (or a double-click) | Put it back where it started |
+| Ask why card | Enter | Ask |
+| Ask why card | Shift+Enter | New line in the question |
+| Ask why card | Esc | Close the card |
+| Claude Code | Ctrl+X, Tab, Enter | Press the [**Open in ClueDiff**](claude-code.md#the-open-in-cluediff-button) button above the prompt |
+
+To move one of the three lines with the keyboard, focus it first with Tab.
