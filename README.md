@@ -113,7 +113,8 @@ also if the branch is rebased meanwhile.
 
 It needs `ClueDiff.app` in an Applications folder ("Build the macOS app"; `CLUEDIFF_APP`
 names another copy). **To install the command:** menu **ClueDiff → Use with Claude
-Code / Codex…**, then **Install command**, or the Terminal line the panel shows. The app ships
+Code / Codex…** (also in the Help menu, and linked from the start screen), then **Install
+command**, or the Terminal line the panel shows. The app ships
 the script (`Contents/Resources/cluediff`) and links it at `/usr/local/bin/cluediff`
 (`src-tauri/src/install.rs`):
 
@@ -163,8 +164,9 @@ A Claude Code plugin (`claude-code-plugin/`) adds two things:
   asked to "open this in ClueDiff", Claude finds the worktree or file and runs `cluediff`.
 
 **To install it from the app:** menu **ClueDiff → Use with Claude Code / Codex…**, then
-**Install Claude Code plugin** (after the command). The panel first shows what it installs: the two
-parts above, the skill's text and the commands it runs with the user's own Claude Code
+**Install plugin** in the Claude Code section (after the command). The panel's **What it
+installs** box shows the two parts above, the skill's text, the command that removes the
+plugin and the commands it runs with the user's own Claude Code
 (found as for Ask why), for their user (`src-tauri/src/plugin.rs`):
 
 ```sh
@@ -227,21 +229,22 @@ checks it (none of them run in CI, which has no Claude Code).
 
 ### Open from Codex
 
-Open **ClueDiff → Use with Claude Code / Codex…** on macOS. The panel looks for both
+Open **ClueDiff → Use with Claude Code / Codex…** (or **Help → Use with Claude Code /
+Codex…**) on macOS. The panel looks for both
 command-line tools using the same checks as Ask why. It shows setup instructions
 for missing tools. Use the Codex section for either or both of these options.
 
-**Open a changed file in ChatGPT desktop.** Choose **Enable Open with ClueDiff**,
-then restart ChatGPT. In Review, right-click a changed file and choose
+**Open a changed file in the ChatGPT app.** Choose **Turn on** in the Codex section's
+**Open with → ClueDiff** box, then quit and reopen the ChatGPT app. In Review, right-click a changed file and choose
 **Open with → ClueDiff**. This works across local projects. It uses the launcher
 inside the app in Applications, so it works without the plugin or a command on
 your shell's path. To undo, remove only the
 `[desktop.custom_file_handlers.cluediff]` table from `~/.codex/config.toml` and
-restart ChatGPT. See [desktop setup details](docs/codex-opening.md#open-with).
+reopen the ChatGPT app. See [desktop setup details](docs/codex-opening.md#open-with).
 
 **Ask Codex to open a worktree or file.** Install the shared `cluediff` command
 first ("Open from the terminal"). Read the skill and the two commands in the panel,
-then choose **Install Codex plugin**. This adds the skill to your default
+then choose **Install plugin** in the Codex section. This adds the skill to your default
 `~/.codex` profile. The button above the prompt belongs to Claude Code only.
 
 For a custom `CODEX_HOME`, run the commands in Terminal with that variable set.
@@ -307,7 +310,7 @@ There is no equivalent of the Claude Code plugin button in Codex CLI 0.177.3 (ch
 experimental custom status line can show text and web links, but cannot run `cluediff`
 on a click. This is a limit of Codex's current extension API.
 
-**Codex in the ChatGPT desktop app (macOS).** Add an **Open in ClueDiff** action
+**Codex in the ChatGPT app (macOS).** Add an **Open in ClueDiff** action
 for each project where you want it:
 
 1. Open a [Codex Worktree chat](https://learn.chatgpt.com/docs/environments/git-worktrees)
@@ -456,7 +459,7 @@ public repository (see `src-tauri/src/plugin.rs`). Both installs require the tag
    `git push origin v<version>`.
 3. Check both installs from the tag using the built app's setup panel. With a clean
    Codex profile, ask Codex to open the task worktree and a changed file's diff.
-   Enable Open with, restart ChatGPT and verify the icon and the selected file's
+   Turn on Open with, reopen the ChatGPT app and verify the icon and the selected file's
    diff in two local projects ([checklist](docs/codex-opening.md#open-with)). Once an earlier
    tag includes the Codex plugin, also check the update from that tag to the new one.
 
