@@ -1,14 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { commandActions, commandLine, latestOnly, pluginBlocked, terminalLines } from "./agentSetup";
+import {
+  commandActions,
+  commandNote,
+  commandPill,
+  latestOnly,
+  pluginBlocked,
+  pluginPill,
+  removePlugin,
+  terminalLines,
+} from "./agentSetup";
 
 const LINK = "/usr/local/bin/cluediff";
 
 describe("use with Claude Code: the command", () => {
-  it("says what is at the link", () => {
-    expect(commandLine({ kind: "installed" }, LINK)).toBe(`Installed at ${LINK}.`);
-    expect(commandLine({ kind: "missing" }, LINK)).toBe(`Not installed. ClueDiff links it at ${LINK}.`);
-    expect(commandLine({ kind: "otherApp", target: "/x/ClueDiff.app" }, LINK)).toContain("/x/ClueDiff.app");
-    expect(commandLine({ kind: "taken" }, LINK)).toContain("isn't ClueDiff's");
+  it("labels its state, and says more only where the label isn't enough", () => {
+    expect(commandPill({ kind: "installed" })).toEqual({ label: "Installed", on: true });
+    expect(commandPill({ kind: "missing" })).toEqual({ label: "Not installed", on: false });
+    expect(commandPill({ kind: "otherApp", target: "/x" }).on).toBe(false);
+    expect(commandPill({ kind: "taken" }).on).toBe(false);
+    expect(commandNote({ kind: "installed" }, LINK)).toBeNull();
+    expect(commandNote({ kind: "missing" }, LINK)).toBeNull();
+    expect(commandNote({ kind: "otherApp", target: "/x/ClueDiff.app" }, LINK)).toContain("/x/ClueDiff.app");
+    expect(commandNote({ kind: "taken" }, LINK)).toContain("isn't ClueDiff's");
   });
 
   it("offers Install and Remove only where they do something", () => {
@@ -31,15 +44,29 @@ describe("use with Claude Code: the command", () => {
 });
 
 describe("use with Claude Code: the plugin", () => {
-  it("needs the command first, and Claude Code", () => {
+  it("needs the command first (a hint, not an error), and Claude Code", () => {
+    const hint = { hint: "Needs the terminal command" };
     expect(pluginBlocked({ kind: "installed" }, { kind: "missing" })).toBeNull();
-    expect(pluginBlocked({ kind: "missing" }, { kind: "missing" })).toContain("command first");
-    expect(pluginBlocked({ kind: "taken" }, { kind: "missing" })).toContain("command first");
-    expect(pluginBlocked({ kind: "installed" }, { kind: "unknown", error: "Claude Code not found." })).toBe(
-      "Claude Code not found.",
-    );
+    expect(pluginBlocked({ kind: "missing" }, { kind: "missing" })).toEqual(hint);
+    expect(pluginBlocked({ kind: "taken" }, { kind: "missing" })).toEqual(hint);
+    expect(pluginBlocked({ kind: "installed" }, { kind: "unknown", error: "Claude Code not found." })).toEqual({
+      error: "Claude Code not found.",
+    });
     expect(pluginBlocked({ kind: "missing" }, { kind: "installed" })).toBeNull();
     expect(pluginBlocked({ kind: "missing" }, { kind: "turnedOff" })).toBeNull();
+  });
+
+  it("labels the plugin's state", () => {
+    expect(pluginPill({ kind: "installed" })).toEqual({ label: "Installed", on: true });
+    expect(pluginPill({ kind: "turnedOff" })).toEqual({ label: "Turned off", on: false });
+    expect(pluginPill({ kind: "missing" })).toEqual({ label: "Not installed", on: false });
+    expect(pluginPill({ kind: "unavailable", error: "x" }).on).toBe(false);
+  });
+
+  it("says how to remove each plugin, as each CLI spells it", () => {
+    const id = "open-in-cluediff@cluediff";
+    expect(removePlugin("claude", id)).toBe("claude plugin uninstall open-in-cluediff@cluediff --scope user");
+    expect(removePlugin("codex", id)).toBe("codex plugin remove open-in-cluediff@cluediff");
   });
 });
 

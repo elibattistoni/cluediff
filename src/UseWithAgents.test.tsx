@@ -22,7 +22,23 @@ function setup(claude: boolean, codex: boolean): UseWithAgents {
 
 function show(facts: UseWithAgents, agent: AgentKind) {
   return renderToStaticMarkup(
-    <AgentSection facts={facts} agent={agent} busy={null} install={() => {}} enable={() => {}} />,
+    <AgentSection
+      facts={facts}
+      agent={agent}
+      step={agent === "claude" ? 2 : 3}
+      busy={null}
+      copied={null}
+      install={() => {}}
+      enable={() => {}}
+      copy={() => {}}
+    />,
+  );
+}
+
+/** The section's buttons, with whether each is disabled. */
+function buttons(html: string): string[] {
+  return [...html.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)].map(([, attributes, label]) =>
+    attributes.includes(" disabled") ? `${label} (disabled)` : label,
   );
 }
 
@@ -32,32 +48,44 @@ describe("setup panel", () => {
     (claude, codex) => {
       const facts = setup(claude, codex);
       const html = show(facts, "claude") + show(facts, "codex");
-      expect(html.includes("Install Claude Code plugin")).toBe(claude);
-      expect(html.includes("Install Codex plugin")).toBe(codex);
-      expect(html.includes("Enable Open with ClueDiff")).toBe(codex);
+      expect(buttons(show(facts, "claude"))).toEqual(claude ? ["Install plugin"] : []);
+      expect(buttons(show(facts, "codex"))).toEqual(codex ? ["Install plugin", "Turn on", "Copy"] : []);
       expect(html.includes("Get claude")).toBe(!claude);
       expect(html.includes("Get codex")).toBe(!codex);
       expect(html.includes("button above the prompt")).toBe(claude);
+      expect(html.includes("Ctrl+X")).toBe(claude);
+      expect(html.includes("Detached worktree → Environment → Add action")).toBe(codex);
     },
   );
 
-  it("previews the skill and the agent's own commands", () => {
+  it("previews the skill, the agent's own commands and how to remove the plugin", () => {
     const html = show(setup(true, true), "codex");
     expect(html).toContain("The shared skill");
     expect(html).toContain("codex plugin marketplace add");
+    expect(html).toContain("codex plugin remove open-in-cluediff@cluediff");
     expect(html).not.toContain("claude plugin");
     expect(html).toContain("/Applications/ClueDiff.app/Contents/Resources/cluediff");
+    expect(html).toContain("cluediff &quot;$PWD&quot;");
+    expect(show(setup(true, true), "claude")).toContain("claude plugin uninstall open-in-cluediff@cluediff --scope user");
+  });
+
+  it("disables Install plugin with a hint, not an error, until the command is installed", () => {
+    const facts = setup(true, false);
+    facts.command.state = { kind: "missing" };
+    const html = show(facts, "claude");
+    expect(buttons(html)).toEqual(["Install plugin (disabled)"]);
+    expect(html).toContain("Needs the terminal command");
+    expect(html).not.toContain("ask-card-problem");
   });
 
   it("lets a user enable Open with independently of the command or plugin", () => {
     const facts = setup(false, true);
     facts.command.state = { kind: "missing" };
-    expect(show(facts, "codex")).toContain("Install the cluediff command first");
+    expect(buttons(show(facts, "codex"))).toEqual(["Install plugin (disabled)", "Turn on", "Copy"]);
     facts.codex.status = { kind: "unknown", error: "Could not list plugins" };
     const html = show(facts, "codex");
     expect(html).toContain("Could not list plugins");
-    expect(html).toContain("Enable Open with ClueDiff");
-    expect(html).not.toContain("Install Codex plugin");
+    expect(buttons(html)).toEqual(["Turn on", "Copy"]);
   });
 
   it("explains disabled plugins and existing settings without offering to replace them", () => {
@@ -67,13 +95,14 @@ describe("setup panel", () => {
     const html = show(facts, "codex");
     expect(html).toContain("turned off");
     expect(html).toContain("Existing handler");
-    expect(html).not.toContain("<button");
+    expect(buttons(html)).toEqual(["Copy"]);
     facts.handler = { kind: "enabled" };
     facts.codex.status = { kind: "installed" };
     const enabled = show(facts, "codex");
-    expect(enabled).toContain("Restart ChatGPT");
+    expect(enabled).toContain("Quit and reopen the ChatGPT app");
     expect(enabled).toContain("new Codex session");
-    expect(enabled).not.toContain("<button");
+    expect(enabled).toContain(">On<");
+    expect(buttons(enabled)).toEqual(["Copy"]);
   });
 
   it("keeps all setup actions desktop-only", async () => {
