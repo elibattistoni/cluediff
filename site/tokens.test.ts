@@ -94,6 +94,8 @@ describe("site tokens", () => {
     ["text", "raised"],
     ["side-a-text", "side-a-bg"],
     ["side-b-text", "side-b-bg"],
+    // The Ask why drawing's line numbers on its selected lines (step 1).
+    ["muted", "site-selection"],
   ])("--%s on --%s reaches 4.5 : 1", (fg, bg) => {
     expect(contrast(color(fg), color(bg))).toBeGreaterThanOrEqual(4.5);
   });

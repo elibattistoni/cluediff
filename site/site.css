@@ -1098,7 +1098,7 @@ figure {
 /* Under the drawing: the step chips (radios), then Next on its own line at the right, so
    the chips don't move when it reads "Start again". */
 .ask-controls {
-  display: flex;
+  display: none;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
@@ -1196,6 +1196,14 @@ figure {
 /* After step 1 the focus is in the card: the lines keep the app's accent line instead. */
 .ask:has(#ask-step-1:not(:checked)) .ask-asked {
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* The chips and Next only where :has() picks the step; elsewhere the drawing stays on
+   step 1 with no controls that would do nothing. */
+@supports selector(:has(*)) {
+  .ask-controls {
+    display: flex;
+  }
 }
 
 /* The chip of the step shown, and the Next for it. */

@@ -61,7 +61,7 @@
   --site-text-soft: #c9ceda;
   --site-accent-hover: #a9c1ff;
   /* Site only: selected lines in the Ask why drawing (its step 1). */
-  --site-selection: #233a63;
+  --site-selection: #1f3459;
 
   color-scheme: dark;
 }
