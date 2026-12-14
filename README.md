@@ -447,11 +447,13 @@ The full list is the release task in Notion (T290). One step is specific to Clue
 "Use with Claude Code / Codex" panel installs both plugins from that tag of the
 public repository (see `src-tauri/src/plugin.rs`). Both installs require the tag to exist.
 
-1. Bump `version` in `src-tauri/tauri.conf.json` and `package.json`, and in
-   `claude-code-plugin/.claude-plugin/plugin.json` when the Claude Code plugin changes
-   (Claude Code gives users a new copy only when that version changes). Bump
-   `claude-code-plugin/plugin.json` when the Codex plugin changes. A shared skill
-   change affects both plugins.
+1. Bump `version` in `src-tauri/tauri.conf.json` and `package.json`. The plugin has
+   one version of its own, shared by its two manifests:
+   `claude-code-plugin/.claude-plugin/plugin.json` (Claude Code) and
+   `claude-code-plugin/plugin.json` (Codex). When anything in `claude-code-plugin/`
+   changes, bump it in both to the same number: Claude Code and Codex give users a new
+   copy only when that version changes. `npm test` fails while the two differ
+   (`scripts/plugin-version.test.ts`).
 2. Tag the commit the release is built from: `git tag v<version>`, then
    `git push origin v<version>`.
 3. Check both installs from the tag using the built app's setup panel. With a clean
