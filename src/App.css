@@ -227,6 +227,30 @@
   margin: auto auto 0;
 }
 
+/* "Using Claude Code or Codex?" under the start screen's text (CD-418). */
+.start-agents {
+  margin-top: var(--space-16);
+}
+
+/* A button that reads as a link: it opens a panel, not a page. */
+.link-button {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: var(--accent);
+  /* Underlined at rest: its colour alone is too close to the text's in dark mode. */
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  cursor: pointer;
+}
+
+.link-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 .start > .git-line {
   flex-shrink: 0;
   max-width: 60ch;
@@ -361,27 +385,13 @@
   font-weight: 600;
 }
 
+/* Each step under a line, the intro above the first. */
 .use-with-agents-step {
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
-}
-
-.use-with-agents-step ~ .use-with-agents-step {
   padding-top: var(--space-12);
   border-top: 1px solid var(--border);
-}
-
-.use-with-agents-step h2 {
-  margin: 0;
-  font: inherit;
-  font-weight: 600;
-}
-
-.use-with-agents-step h3 {
-  margin: var(--space-6) 0 0;
-  font: inherit;
-  font-weight: 600;
 }
 
 .use-with-agents .ask-card-header {
@@ -430,6 +440,122 @@
 
 .use-with-agents summary {
   cursor: pointer;
+  color: var(--accent);
+}
+
+.use-with-agents kbd {
+  font: inherit;
+  font-weight: 500;
+}
+
+/* A heading and the label of its state (CD-418). */
+.use-with-agents-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.use-with-agents-heading > :is(h2, h3) {
+  flex: 1;
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
+}
+
+.use-with-agents-pill {
+  flex-shrink: 0;
+  padding: 1px var(--space-8);
+  border-radius: 999px;
+  font: var(--text-label);
+  color: var(--muted);
+  background: var(--panel);
+}
+
+.use-with-agents-pill-on {
+  color: var(--added-text);
+  background: var(--diff-added-line);
+}
+
+.use-with-agents-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin: 0;
+  padding-left: 18px;
+}
+
+/*
+ * A Details box at the left, the step's buttons at the right of its summary.
+ * The box spans the whole row, under the buttons, so an open one uses the
+ * panel's full width; its summary is as tall as a button, so its text starts
+ * below them.
+ */
+.use-with-agents-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-12);
+  align-items: start;
+}
+
+.use-with-agents-row > details {
+  grid-row: 1;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.use-with-agents-row > details > summary {
+  justify-self: start;
+  width: max-content;
+  padding: 6px 0;
+}
+
+.use-with-agents-row > :not(details) {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+.use-with-agents-more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin-top: var(--space-4);
+  padding: 10px var(--space-12);
+  font: var(--text-label);
+  background: var(--panel);
+  border-radius: var(--radius-small);
+}
+
+.use-with-agents-more .use-with-agents-code {
+  background: var(--raised);
+}
+
+/* Install plugin, disabled until the command is installed, with why before it. */
+.use-with-agents-action {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+/* Open with and the Environment action: Codex's parts in the ChatGPT app. */
+.use-with-agents-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin-top: var(--space-4);
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.use-with-agents-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.use-with-agents-copy > pre {
+  flex: 1;
+  min-width: 0;
 }
 
 /* The icon column (Files, History, PRs), then the panel and the diff. */

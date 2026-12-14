@@ -1,12 +1,53 @@
-import type { CommandState, PluginStatus, UseWithAgents } from "./backend";
+import type { AgentKind, CommandState, PluginStatus, UseWithAgents } from "./backend";
 
-/** What the panel says about the `cluediff` command, at `link`. */
-export function commandLine(state: CommandState, link: string): string {
+/**
+ * A section's state at a glance, next to its heading (CD-418): `on` when it's
+ * set up and working.
+ */
+export interface Pill {
+  label: string;
+  on: boolean;
+}
+
+/** The command's label. */
+export function commandPill(state: CommandState): Pill {
   switch (state.kind) {
     case "installed":
-      return `Installed at ${link}.`;
+      return { label: "Installed", on: true };
     case "missing":
-      return `Not installed. ClueDiff links it at ${link}.`;
+      return { label: "Not installed", on: false };
+    case "otherApp":
+      return { label: "Another copy", on: false };
+    case "taken":
+      return { label: "Name taken", on: false };
+  }
+}
+
+/** A plugin's label. */
+export function pluginPill(status: PluginStatus): Pill {
+  switch (status.kind) {
+    case "installed":
+      return { label: "Installed", on: true };
+    case "turnedOff":
+      return { label: "Turned off", on: false };
+    case "missing":
+      return { label: "Not installed", on: false };
+    case "unavailable":
+      return { label: "Not available", on: false };
+    case "unknown":
+      return { label: "Unknown", on: false };
+  }
+}
+
+/**
+ * What the panel says about the `cluediff` command at `link`, when the label
+ * isn't enough; `null` when it is (the link itself is in Details).
+ */
+export function commandNote(state: CommandState, link: string): string | null {
+  switch (state.kind) {
+    case "installed":
+    case "missing":
+      return null;
     case "otherApp":
       return `${link} opens another copy of ClueDiff (${state.target}). Installing points it to this one.`;
     case "taken":
@@ -49,15 +90,28 @@ export function terminalLines(
 }
 
 /**
- * Why the plugin can't be installed now, or `null` when it can. Both skills
- * need the shared command.
+ * What stands in the way of the Install plugin button: an error to show, a
+ * hint under the disabled button (a normal step still to do, not an error:
+ * both skills need the shared command), or `null` when it can be pressed.
  */
-export function pluginBlocked(command: CommandState, plugin: PluginStatus): string | null {
+export type PluginBlock = null | { error: string } | { hint: string };
+
+export function pluginBlocked(command: CommandState, plugin: PluginStatus): PluginBlock {
   if (plugin.kind === "installed" || plugin.kind === "turnedOff") return null;
-  if (plugin.kind === "unknown" || plugin.kind === "unavailable") return plugin.error;
-  if (command.kind !== "installed") return "Install the cluediff command first.";
+  if (plugin.kind === "unknown" || plugin.kind === "unavailable") return { error: plugin.error };
+  if (command.kind !== "installed") return { hint: "Needs the terminal command" };
   return null;
 }
+
+/** The command that removes the plugin, shown in its Details (checked with each CLI). */
+export function removePlugin(agent: AgentKind, pluginId: string): string {
+  return agent === "claude"
+    ? `claude plugin uninstall ${pluginId} --scope user`
+    : `codex plugin remove ${pluginId}`;
+}
+
+/** The command of the Environment action that opens a ChatGPT app chat's worktree. */
+export const ENVIRONMENT_ACTION = 'cluediff "$PWD"';
 
 /**
  * Applies only the answer to the latest request: an earlier one that comes

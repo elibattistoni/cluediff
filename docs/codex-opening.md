@@ -7,9 +7,15 @@ CD-396, checked 12 Dec 2026 against the installed Codex CLI 0.177.3 and
 
 Keep the existing `cluediff` command. Codex CLI has no supported equivalent of
 Claude Code's persistent button above the prompt. Use `!cluediff .`, an explicit
-worktree path, or ask Codex to open it. In the desktop app, a project action can
+worktree path, or ask Codex to open it. In the ChatGPT app, a project action can
 open a worktree attached to the chat. The menu path and launch were checked by
 hand for CD-397.
+
+**Names in the app and public copy** (decided 14 Dec 2026, CD-418): **Codex** is
+the agent, **Codex CLI** runs it in a terminal, and the desktop app where Codex
+chats run is **the ChatGPT app**. Not "ChatGPT desktop" or "the Codex app": OpenAI's
+separate Codex app for macOS (February 2026) is gone, and its chats moved into the
+ChatGPT app.
 
 CD-401 packages the public skill that picks the worktree. See
 [Open from Codex](../README.md#open-from-codex) for installation and updates.
@@ -109,7 +115,7 @@ absolute path. Merely running commands against another worktree does not change 
 ## Desktop action
 
 On 12 Dec 2026, a manual test ran **Open in ClueDiff (test)** in a detached Worktree chat
-with two uncommitted edits using ChatGPT desktop 26.1209.22210 on macOS. ClueDiff
+with two uncommitted edits using the ChatGPT app 26.1209.22210 on macOS. ClueDiff
 opened that chat’s worktree. The menu was **chat header sliders → Detached worktree
 → Environment**. The documented **⌘⇧D** default opened the microphone on the test Mac,
 so the README points users to the shortcut editor.
@@ -148,7 +154,7 @@ Codex CLI. Only the plugin needs the shared command.
   `codex plugin list --json` and checks the full plugin ID and enabled flag.
   Codex can print a line of private settings on a parse error, so the panel
   shows a short explanation and leaves detailed diagnostics in Terminal.
-- **Enable Open with ClueDiff** adds `[desktop.custom_file_handlers.cluediff]` in
+- **Turn on** (the panel's Open with → ClueDiff box) adds `[desktop.custom_file_handlers.cluediff]` in
   the default user profile. The label is ClueDiff. The absolute command points to
   the bundled launcher. Codex passes the selected path as its argument. The
   32 px app icon is embedded as a PNG data URL because an absolute icon path
@@ -173,7 +179,7 @@ Use the release tag matching the build for the plugin check.
 
 1. Install the shared command and Codex plugin. In a new Codex session, ask
    "open this in ClueDiff" and confirm the chat's worktree opens.
-2. Enable Open with and restart ChatGPT. In Review, right-click a changed file,
+2. Turn on Open with and reopen the ChatGPT app. In Review, right-click a changed file,
    confirm the ClueDiff icon in **Open with**, and select it. Verify the selected
    file's diff in ClueDiff. Repeat with a different file in a second local project.
 3. Reopen setup. Check that the entry is enabled once and other settings remain.

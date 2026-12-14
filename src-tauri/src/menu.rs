@@ -6,9 +6,10 @@
 //! tab keys. A menu item with ⌘W would take the key before the page sees it;
 //! with no tab left, the page closes the window itself.
 //!
-//! "Use with Claude Code / Codex…" (ClueDiff menu, CD-399) opens the page's panel
-//! that installs the `cluediff` command and agent integrations: the menu
-//! only tells the page ([`Requests`]); nothing is installed from here.
+//! "Use with Claude Code / Codex…" (ClueDiff menu, CD-399; also in the Help menu,
+//! where users look for it, CD-418) opens the page's panel that installs the
+//! `cluediff` command and agent integrations: the menu only tells the page
+//! ([`Requests`]); nothing is installed from here.
 
 use serde::Serialize;
 use std::sync::Mutex;
@@ -22,6 +23,9 @@ use tauri::{AppHandle, Manager, Runtime};
 const CLOSE_WINDOW: &str = "close-window";
 /// The id of the "Use with Claude Code / Codex…" item.
 const USE_WITH_AGENTS: &str = "use-with-agents";
+/// The id of the same item in the Help menu: each item has its own id.
+#[cfg(target_os = "macos")]
+const HELP_USE_WITH_AGENTS: &str = "help-use-with-agents";
 
 /// A menu item the page handles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -77,6 +81,9 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         authors: config.bundle.publisher.clone().map(|p| vec![p]),
         ..Default::default()
     };
+    #[cfg(target_os = "macos")]
+    let use_with_agents =
+        |id: &str| MenuItem::with_id(app, id, "Use with Claude Code / Codex…", true, None::<&str>);
     let close_window = || {
         MenuItem::with_id(
             app,
@@ -108,6 +115,9 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[
             #[cfg(not(target_os = "macos"))]
             &PredefinedMenuItem::about(app, None, Some(about_metadata.clone()))?,
+            // The panel is macOS-only for now, like the ClueDiff menu.
+            #[cfg(target_os = "macos")]
+            &use_with_agents(HELP_USE_WITH_AGENTS)?,
         ],
     )?;
 
@@ -122,13 +132,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 &[
                     &PredefinedMenuItem::about(app, None, Some(about_metadata))?,
                     &PredefinedMenuItem::separator(app)?,
-                    &MenuItem::with_id(
-                        app,
-                        USE_WITH_AGENTS,
-                        "Use with Claude Code / Codex…",
-                        true,
-                        None::<&str>,
-                    )?,
+                    &use_with_agents(USE_WITH_AGENTS)?,
                     &PredefinedMenuItem::separator(app)?,
                     &PredefinedMenuItem::services(app, None)?,
                     &PredefinedMenuItem::separator(app)?,
@@ -183,9 +187,14 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 /// Handles the menu's own items ("Close Window": the window in front;
-/// "Use with Claude Code / Codex…": told to the page, and its window shown).
+/// "Use with Claude Code / Codex…", from either menu: told to the page, and
+/// its window shown).
 pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
-    if event.id() == USE_WITH_AGENTS {
+    #[cfg(target_os = "macos")]
+    let use_with_agents = event.id() == USE_WITH_AGENTS || event.id() == HELP_USE_WITH_AGENTS;
+    #[cfg(not(target_os = "macos"))]
+    let use_with_agents = event.id() == USE_WITH_AGENTS;
+    if use_with_agents {
         app.state::<Requests>().tell(Item::UseWithAgents);
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.unminimize();
