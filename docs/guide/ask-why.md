@@ -25,18 +25,18 @@ A question can be about at most 400 lines, and can be up to 2,000 characters lon
 - **The note under the question** says, in one line, what will be sent and to which
   agent (when an agent was found). [What Ask why sends](what-ask-why-sends.md) lists it
   in full.
-- **Claude Code | Codex:** when both are installed, choose which one to ask. ClueDiff
+- **Claude Code | Codex:** when ClueDiff can use both, choose which one to ask. ClueDiff
   remembers your choice.
 - **Close** (or Esc) closes the card, and stops a question still running. A click
-  outside closes it too, but only while nothing would be lost: when the card shows the
-  question **Why was this changed?** unchanged, and no answer.
+  outside closes it too, but only while nothing would be lost: while the question box
+  shows **Why was this changed?** unchanged.
 
 ## Which agent and model
 
 ClueDiff asks your own Claude Code or Codex, with your own sign-in. You need at least one
 of them installed and signed in: run `claude` once in a terminal, or `codex login`. If
-the card can't use an agent you have (for example the npm version of Codex), it says
-why.
+the card can't use any agent you have (for example only the npm version of Codex), it
+says why. See [When something doesn't work](troubleshooting.md).
 
 - **Claude Code** is always asked to use **Sonnet**.
 - **Codex** is always asked to use **GPT-6.2-Sol**.
@@ -58,7 +58,8 @@ comment, say). A very long answer is cut short, and the card says so.
 doesn't remember it: it works the reason out from what ClueDiff sends, mainly the diff.
 Treat the answer as a likely reason, not a fact. The card says so under each answer.
 
-ClueDiff starts the agent with its tools turned off, so it works from what ClueDiff sends.
+ClueDiff starts the agent with its known tools turned off, so it works from what ClueDiff
+sends.
 See [What Ask why sends](what-ask-why-sends.md) for what that is and how far the limits
 go.
 

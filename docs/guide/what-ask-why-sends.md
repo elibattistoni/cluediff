@@ -14,11 +14,12 @@ For each question, ClueDiff sends:
 
 - **your question** (up to 2,000 characters);
 - **the file's path** in the repository, its old path if it was renamed, and what
-  happened to it (added, modified, deleted, renamed);
+  happened to it (for example added, deleted, renamed, or its type changed);
 - **the lines you selected**, with their side (A or B) and line numbers: at most 400
   lines and 32 KiB;
 - **the file's text diff**, with a few lines of context around each change: up to
-  48 KiB. In a longer diff, the changes nearest to your lines are kept;
+  48 KiB. In a longer diff, the changes nearest to your lines are kept. When only the
+  file's name or mode changed, the agent is told the text is the same;
 - **the file** on the side you selected: the whole file up to 32 KiB, else up to 150
   lines before and after your lines (fewer if needed to stay within 32 KiB), with their
   line numbers and the file's total number of lines;
@@ -46,12 +47,14 @@ the provider does with it follows your own plan's terms with them.
 
 ClueDiff starts the agent in an empty folder of its own, and limits what it can do:
 
-- **Claude Code** is started with no tools: no files, no commands, no web. Your own and
-  the repository's Claude Code settings, hooks and plugins aren't loaded. Settings your
-  organization manages for Claude Code may still apply.
+- **Claude Code** is started with its built-in tools turned off (files, commands, web),
+  and without your own or the repository's Claude Code settings, hooks and plugins. If
+  your organization manages your Claude Code, actions it sets, such as its hooks, can
+  still run during an ask.
 - **Codex** is started with its known tools turned off, inside a macOS sandbox that
-  hides your files from it: it can reach only its sign-in and what the system needs. If
-  Codex reports that it used a tool anyway, ClueDiff stops it and says so.
+  keeps it from reading your files' contents (it can still see that files exist, and
+  their size). It still connects to OpenAI to answer. If Codex reports that it used a
+  tool anyway, ClueDiff stops it and says so.
 
 These limits are how ClueDiff keeps the agent to the material above; they depend on what
 each agent's options do, and a new version of an agent can change that. This is part of
