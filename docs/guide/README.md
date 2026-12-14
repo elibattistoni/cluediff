@@ -63,6 +63,13 @@ how the guide is written. The sections themselves are written in CD-412.
   prepared Ask why examples: take those from the desktop app, on a throwaway repository,
   with nothing private on screen (names, paths, accounts). Each picture gets alt text
   that says what it shows. A few per section at most: the words must work without them.
+  - **The demo's pictures** (CD-422) were taken from the demo run locally from `main`
+    (`npm run dev:demo`), in Chrome with a 1280 × 713 px page at 2× in the dark
+    appearance, after **Open the agent's worktree**, with the demo's "demo data" label
+    hidden. The panel pictures (Files, History) are the left panel, 312 px wide, cut from
+    the same window. Take a new one the same way, so they keep matching.
+  - **Linked as plain Markdown images** (`![…](images/<name>.png)`): they show on
+    GitHub as they are, and the website's build copies `docs/guide/images/` with the page.
 - **No script** on the guide page (the same check as the product page,
   `site/check-pages.mjs`): the Markdown becomes HTML when the site is built, with the
   `marked` package (CD-413). A change to `docs/guide/` redeploys the page
