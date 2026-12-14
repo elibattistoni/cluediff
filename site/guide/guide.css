@@ -1,37 +1,331 @@
 /*
- * The placeholder at cluediff.com/guide/ (CD-414), on top of the product
- * page's site.css, until the guide page (CD-413) replaces it.
+ * The user guide at cluediff.com/guide/ (CD-413), on top of the product
+ * page's site.css: the list of sections on the left, staying in view, and
+ * the intro and the sections from docs/guide/ on the right. Below 900 px
+ * everything is one column: intro, list, sections. How it is built:
+ * docs/site.md, "The guide page".
  */
 
-.guide-soon {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  max-width: 640px;
-  min-height: calc(100vh - 200px);
-  padding: 96px 0 120px;
+.guide {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 720px);
+  grid-template-areas:
+    "contents intro"
+    "contents body";
+  column-gap: 64px;
+  padding: 56px 0 112px;
 }
 
-.guide-soon-path {
+/* Anchors land a little below the window's top edge. */
+.guide [id] {
+  scroll-margin-top: 24px;
+}
+
+/* The header's Guide link, on its own page. */
+.site-nav a[aria-current="page"] {
+  color: var(--text);
+}
+
+/* ---------- The intro ---------- */
+
+.guide-intro {
+  grid-area: intro;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 48px;
+}
+
+.guide-path {
   font-family: var(--mono);
   font-size: 13px;
   color: var(--syntax-comment);
 }
 
-.guide-soon-title {
+.guide-title {
   font-size: clamp(32px, 6vw, 48px);
   line-height: 1.1;
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+
+/* ---------- The list of sections ---------- */
+
+.guide-contents {
+  grid-area: contents;
+  position: sticky;
+  top: 24px;
+  align-self: start;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  /* Room for the focus ring of the first and last links. */
+  padding: 4px;
+  margin: -4px;
+}
+
+.guide-contents-title {
+  margin-bottom: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--syntax-comment);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.guide-contents ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: section;
+}
+
+.guide-contents li {
+  counter-increment: section;
+}
+
+/* Numbered like a diff's line numbers. */
+.guide-contents a {
+  display: flex;
+  gap: 12px;
+  padding: 5px 0;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.guide-contents a::before {
+  content: counter(section);
+  flex: none;
+  width: 2ch;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--syntax-comment);
+}
+
+.guide-contents a:hover {
+  color: var(--text);
+}
+
+.guide-contents code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+/* ---------- The sections ---------- */
+
+.guide-body {
+  grid-area: body;
+  min-width: 0;
+}
+
+.guide-section {
+  padding: 48px 0 8px;
+  border-top: 1px solid var(--border);
+  color: var(--site-text-soft);
+  line-height: 1.65;
+}
+
+.guide-section h2,
+.guide-section h3,
+.guide-section h4,
+.guide-section h5,
+.guide-section h6 {
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.3;
   text-wrap: balance;
 }
 
-.guide-soon .download {
-  margin-top: 12px;
+.guide-section h2 {
+  margin-bottom: 20px;
+  font-size: 30px;
+  letter-spacing: -0.015em;
+}
+
+.guide-section h3 {
+  margin: 40px 0 12px;
+  font-size: 21px;
+  letter-spacing: -0.01em;
+}
+
+.guide-section h4,
+.guide-section h5,
+.guide-section h6 {
+  margin: 28px 0 8px;
+  font-size: 17px;
+}
+
+.guide-section p,
+.guide-section ul,
+.guide-section ol,
+.guide-section pre,
+.guide-section blockquote,
+.guide-scroll {
+  margin: 0 0 16px;
+}
+
+.guide-section ul,
+.guide-section ol {
+  padding-left: 24px;
+}
+
+.guide-section li + li,
+.guide-section li > ul,
+.guide-section li > ol,
+.guide-section li > p + p {
+  margin-top: 6px;
+}
+
+.guide-section li > p,
+.guide-section li > ul,
+.guide-section li > ol {
+  margin-bottom: 0;
+}
+
+.guide-section li > pre {
+  margin: 8px 0 0;
+}
+
+.guide-section strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Bold text and code in a link keep the link's colour. */
+.guide-section a strong,
+.guide-section a code {
+  color: inherit;
+}
+
+.guide-section blockquote {
+  padding: 2px 0 2px 16px;
+  border-left: 2px solid var(--border);
+}
+
+.guide-section hr {
+  margin: 32px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.guide-section img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 8px 0 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* ---------- Code ---------- */
+
+.guide-section code {
+  padding: 1px 5px;
+  border-radius: var(--radius-mark);
+  background: var(--raised);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+
+.guide-section pre {
+  padding: 14px 16px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  line-height: 1.55;
+}
+
+.guide-section pre code {
+  padding: 0;
+  background: none;
+  font-size: 13.5px;
+  overflow-wrap: normal;
+}
+
+/* ---------- Tables ---------- */
+
+/* A wide table scrolls sideways in its own box, not the page. */
+.guide-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.guide-section table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+.guide-section th,
+.guide-section td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.guide-section tr:last-child td {
+  border-bottom: 0;
+}
+
+.guide-section th {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ---------- Narrow screens: one column ---------- */
+
+@media (max-width: 899px) {
+  .guide {
+    display: block;
+    padding: 32px 0 80px;
+  }
+
+  .guide-intro {
+    padding-bottom: 32px;
+  }
+
+  .guide-contents {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    margin: 0 0 40px;
+    padding: 20px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--panel);
+  }
+
+  .guide-contents ol {
+    columns: 2;
+    column-gap: 24px;
+  }
+
+  .guide-contents li {
+    break-inside: avoid;
+  }
 }
 
 @media (max-width: 599px) {
-  .guide-soon {
-    padding: 56px 0 80px;
+  .guide-contents ol {
+    columns: 1;
+  }
+
+  .guide-section h2 {
+    font-size: 25px;
+  }
+
+  .guide-section h3 {
+    font-size: 19px;
   }
 }

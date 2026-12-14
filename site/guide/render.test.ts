@@ -1,0 +1,200 @@
+/**
+ * The guide's page (site/guide/render.mjs, CD-413): GitHub's heading
+ * addresses, links between files turned into links within the page, and
+ * the problems that stop the build. The real docs/guide/ is built too.
+ */
+// @ts-expect-error type error without @types/node package (as in vite.config.ts)
+import { readFileSync } from "node:fs";
+// @ts-expect-error type error without @types/node package
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { GUIDE_SECTIONS } from "../../src/guide";
+// @ts-expect-error a JavaScript module without types
+import { loadGuide, readOutline, renderGuide, slug } from "./render.mjs";
+
+type Guide = { contents: string; sections: string; ids: string[] };
+const build = renderGuide as (readme: string, files: Record<string, string>, images?: unknown) => Guide;
+
+/** A README with the given sections (anchor and title) and old anchors. */
+function readme(sections: [string, string][], old: [string, string][] = []): string {
+  return [
+    "# Guide",
+    "",
+    "## The sections",
+    "",
+    "| # | Anchor | Title | What it covers | From |",
+    "| --- | --- | --- | --- | --- |",
+    ...sections.map(([anchor, title], i) => `| ${i + 1} | \`${anchor}\` | ${title} | Things \\| more | README |`),
+    "",
+    "### Old anchors",
+    "",
+    "| Old anchor | Now in |",
+    "| --- | --- |",
+    ...old.map(([from, to]) => `| \`${from}\` | \`${to}\` |`),
+    "",
+  ].join("\n");
+}
+
+const twoSections = readme([
+  ["about", "What it does"],
+  ["codex", "Use with Codex"],
+]);
+
+describe("slug", () => {
+  it.each([
+    ["Install", "install"],
+    ["Open with → ClueDiff, in the ChatGPT app", "open-with--cluediff-in-the-chatgpt-app"],
+    ["Changed | All", "changed--all"],
+    ['Why it says "Preview"', "why-it-says-preview"],
+    ["The cluediff command", "the-cluediff-command"],
+    ["git_dir and HEAD", "git_dir-and-head"],
+    ["Ask why", "ask-why"],
+  ])("%s → %s, as on GitHub", (text, expected) => {
+    expect(slug(text)).toBe(expected);
+  });
+});
+
+describe("readOutline", () => {
+  it("reads the sections and the old anchors from README's tables", () => {
+    const outline = readOutline(readme([["about", "What it does"]], [["old-about", "about"]]));
+    expect(outline).toEqual({
+      sections: [{ anchor: "about", title: "What it does" }],
+      oldAnchors: [{ old: "old-about", now: "about" }],
+    });
+  });
+});
+
+describe("renderGuide", () => {
+  const files = {
+    "about.md": "# What it does\n\nSee [Codex](codex.md), [its plugin](codex.md#ask-codex) and [below](#more).\n\n## More\n\nText.\n",
+    "codex.md":
+      "# Use with Codex\n\n## Ask Codex\n\nBack to [the start](about.md#what-it-does).\n\n## Open with → ClueDiff, in the app\n\n### Steps\n\n" +
+      "Run `cluediff <path>`:\n\n```sh\ncluediff \"$PWD\"\n```\n\n| Key | Does |\n| --- | --- |\n| ⌘R | Refresh |\n",
+  };
+
+  it("puts the sections in README's order, at their anchors, one heading level down", () => {
+    const guide = build(twoSections, files);
+    expect(guide.sections.indexOf('id="about"')).toBeLessThan(guide.sections.indexOf('id="codex"'));
+    expect(guide.sections).toContain('<section class="guide-section" id="about">\n<h2>What it does</h2>');
+    expect(guide.sections).toContain('<h3 id="about-more">More</h3>');
+    expect(guide.sections).toContain('<h4 id="codex-steps">Steps</h4>');
+    expect(guide.contents).toBe(
+      '<li><a href="#about"><span>What it does</span></a></li>\n<li><a href="#codex"><span>Use with Codex</span></a></li>',
+    );
+  });
+
+  it("gives each part its section's anchor and GitHub's address", () => {
+    expect(build(twoSections, files).ids).toEqual([
+      "about",
+      "about-more",
+      "codex",
+      "codex-ask-codex",
+      "codex-open-with--cluediff-in-the-app",
+      "codex-steps",
+    ]);
+  });
+
+  it("turns links between files into links within the page", () => {
+    const { sections } = build(twoSections, files);
+    expect(sections).toContain('<a href="#codex">Codex</a>');
+    expect(sections).toContain('<a href="#codex-ask-codex">its plugin</a>');
+    expect(sections).toContain('<a href="#about-more">below</a>');
+    // A link to a file's title is a link to its section.
+    expect(sections).toContain('<a href="#about">the start</a>');
+  });
+
+  it("keeps code as text, and lets wide tables and code scroll in a box the keyboard reaches", () => {
+    const { sections } = build(twoSections, files);
+    expect(sections).toContain("<code>cluediff &lt;path&gt;</code>");
+    expect(sections).toContain('<pre tabindex="0"><code class="language-sh">cluediff &quot;$PWD&quot;');
+    expect(sections).toContain('<div class="guide-scroll" role="region" tabindex="0" aria-label="Table: Use with Codex">');
+  });
+
+  it("numbers a second equal heading as GitHub does", () => {
+    const guide = build(readme([["about", "What it does"]]), {
+      "about.md": "# What it does\n\n## Steps\n\n## Steps\n\n[second](#steps-1)\n",
+    });
+    expect(guide.ids).toEqual(["about", "about-steps", "about-steps-1"]);
+    expect(guide.sections).toContain('<a href="#about-steps-1">second</a>');
+  });
+
+  it("keeps an old anchor working at the section that holds it now", () => {
+    const guide = build(readme([["about", "What it does"]], [["intro", "about"]]), { "about.md": "# What it does\n" });
+    expect(guide.ids).toContain("intro");
+    expect(guide.sections).toContain('<section class="guide-section" id="about">\n<span id="intro"></span>');
+  });
+
+  it("shows a picture from images/, with its alt text", () => {
+    const guide = build(
+      readme([["about", "What it does"]]),
+      { "about.md": "# What it does\n\n![The comparison window](images/about-window.png)\n" },
+      { src: (path: string) => `../../docs/guide/${path}`, exists: () => true },
+    );
+    expect(guide.sections).toContain(
+      '<img src="../../docs/guide/images/about-window.png" alt="The comparison window" loading="lazy" />',
+    );
+  });
+
+  it.each([
+    ["a link to a missing part", { "about.md": "# What it does\n\n[x](codex.md#nothing)\n" }, "codex.md has no part #nothing"],
+    ["a link to a missing file", { "about.md": "# What it does\n\n[x](other.md)\n" }, "links to other.md"],
+    ["a link outside the guide", { "about.md": "# What it does\n\n[x](../../README.md)\n" }, "links to ../../README.md"],
+    ["an http link", { "about.md": "# What it does\n\n[x](http://example.com)\n" }, "links to http://example.com"],
+    ["raw HTML", { "about.md": "# What it does\n\nA <b>bold</b> word.\n" }, "raw HTML (<b>)"],
+    ["a block of raw HTML", { "about.md": "# What it does\n\n<div>x</div>\n" }, "raw HTML (<div>x</div>)"],
+    ["a file README doesn't list", { "extra.md": "# Extra\n" }, "extra.md is not in README's table"],
+    ["no # heading first", { "about.md": "Text first.\n\n# What it does\n" }, "about.md doesn't start with a # heading"],
+    ["a second # heading", { "about.md": "# What it does\n\n# Again\n" }, 'second # heading: "Again"'],
+    ["a title unlike README's", { "about.md": "# What it is\n" }, 'its title "What it is" is "What it does"'],
+    ["a heading too deep", { "about.md": "# What it does\n\n###### Deep\n" }, '"Deep" is deeper than #####'],
+    ["a picture without alt text", { "about.md": "# What it does\n\n![](images/a.png)\n" }, "has no alt text"],
+    ["a picture outside images/", { "about.md": "# What it does\n\n![A](../a.png)\n" }, "isn't in docs/guide/images/"],
+  ])("stops on %s", (_name, changed, message) => {
+    const base = { "about.md": "# What it does\n", "codex.md": "# Use with Codex\n" };
+    expect(() => build(twoSections, { ...base, ...changed })).toThrow(message);
+  });
+
+  it("stops when a section listed in README has no file", () => {
+    expect(() => build(twoSections, { "about.md": "# What it does\n" })).toThrow("codex.md is missing");
+  });
+
+  it("stops when two parts would have the same address", () => {
+    const sections = readme([
+      ["ask", "Ask"],
+      ["ask-why", "Ask why"],
+    ]);
+    expect(() => build(sections, { "ask.md": "# Ask\n\n## Why\n", "ask-why.md": "# Ask why\n" })).toThrow(
+      "#ask-why is both a part of ask.md",
+    );
+  });
+
+  it("stops when a picture doesn't exist", () => {
+    expect(() =>
+      build(
+        readme([["about", "What it does"]]),
+        { "about.md": "# What it does\n\n![A](images/none.png)\n" },
+        { src: (path: string) => path, exists: () => false },
+      ),
+    ).toThrow("images/none.png doesn't exist");
+  });
+});
+
+describe("the guide in docs/guide/", () => {
+  const dir = fileURLToPath(new URL("../../docs/guide/", import.meta.url));
+  const guide = (loadGuide as (dir: string) => Guide)(dir);
+
+  it("builds, with every section of README's table", () => {
+    const { sections } = readOutline(readFileSync(`${dir}README.md`, "utf8"));
+    expect(sections).toHaveLength(20);
+    for (const { anchor } of sections) expect(guide.ids).toContain(anchor);
+  });
+
+  it("has every section the app links to", () => {
+    for (const section of GUIDE_SECTIONS) expect(guide.ids).toContain(section);
+  });
+
+  it("links within the page only to its own addresses", () => {
+    const ids = new Set(guide.ids);
+    for (const [, id] of guide.sections.matchAll(/href="#([^"]*)"/g)) expect(ids).toContain(id);
+  });
+});
