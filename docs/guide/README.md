@@ -1,0 +1,128 @@
+# The ClueDiff user guide
+
+How to use ClueDiff, for the people who use it: what each feature does and how to use it,
+in plain words. This folder is the guide's source. The website's guide page,
+cluediff.com/guide/ (CD-413), is built from it, and the app links to its sections
+(CD-414).
+
+The repo's README and `docs/` stay the developer docs: setup, architecture, edge cases.
+When a fact is in both, the guide says what the user sees and does, and the README says
+how it works.
+
+This file is the outline (CD-411, 14 Dec 2026): the sections, their fixed anchors, and
+how the guide is written. The sections themselves are written in CD-412.
+
+## Writing the guide
+
+### Who it's for, and the tone
+
+- **Readers:** people who review what coding agents change. They know git branches and
+  worktrees, and use Claude Code or Codex. They don't know how ClueDiff works inside.
+- **Plain words:** short sentences; say what the user sees, presses and gets. No
+  internals: no file names from the source, Rust, flags or settings keys, unless the user
+  types them (e.g. `cluediff .`, a Terminal command).
+- **The app's own labels**, exactly as shown, in bold: **Open repository…**,
+  **Wrap lines**, **Copy for agent**. Menus with arrows: **ClueDiff → Use with Claude
+  Code / Codex…**. Keys as on a Mac: ⌘R, Ctrl+X, Esc.
+- **Names:** **Codex** is the agent, **Codex CLI** runs it in a terminal, and the
+  desktop app where Codex chats run is **the ChatGPT app**. Never "Codex desktop" or
+  "Codex app". **Claude Code** is the agent; its desktop app is "the Claude desktop app".
+- **The `cluediff` command, said the same way everywhere:** a terminal command that opens
+  ClueDiff on a folder or a file (`cluediff .`, `cluediff src/login.ts`). Claude Code and
+  Codex run it for you, which is why their plugins need it first.
+- **Facts only:** a feature that doesn't exist for an agent is said as a fact ("Codex has
+  no button above the prompt"), with what to use instead.
+
+### Files
+
+- **One Markdown file per section**, named after its anchor: the section `#ask-why` is
+  `ask-why.md`. Separate files let each section ship in its own pull request without
+  conflicts.
+- **Each file starts with one `#` heading**, the section's title, then `##` and lower for
+  its parts. On the website the sections are one page, in the order of the table below;
+  the build moves every heading one level down.
+- **Links between sections** point to the file: `[Ask why](ask-why.md)`, or a part of it:
+  `[the card](ask-why.md#the-card)`. They work on GitHub as they are; the build turns
+  them into links within the page.
+- **Pictures** go in `docs/guide/images/`, named `<anchor>-<what>.png` (e.g.
+  `ask-why-card.png`). Take them from the online demo (fake data, nothing private), in
+  the dark appearance (the website is dark), at 2×. Each one gets alt text that says what
+  it shows. A few per section at most: the words must work without them.
+- **No script** on the guide page (the same check as the product page,
+  `site/check-pages.mjs`): the Markdown becomes HTML when the site is built. A Markdown
+  package added for that gets the supply-chain check first (CD-413). The site's
+  workflow (`.github/workflows/site.yml`) doesn't watch `docs/` today: CD-413 adds
+  `docs/guide/**` to its paths, so a change to the guide redeploys the page.
+
+### Anchors never change
+
+Installed apps link to the sections, so a section's anchor stays the same for good.
+
+- **Never rename or remove an anchor** in the table below. If a section is renamed,
+  split or merged, keep its anchor on the part that took its place, or add the old one
+  to "Old anchors" below, so the build keeps it working.
+- **Only section anchors are fixed.** Anchors of the parts inside a section (`##` and
+  lower) can change; the app never links to them.
+- **A new section** gets a new anchor: lowercase words joined by `-`, saying what it's
+  about, not where it sits.
+
+### Features that aren't released yet
+
+The site is deployed from `main` on every merge, so the guide can describe a feature that
+the downloadable app doesn't have yet.
+
+- **Mark it:** put `**Coming next:**` at the start of the paragraph, list item or table
+  cell about it, or right under the heading when the whole section is new. The website
+  shows the marker as text, like the product page's "Coming next". Never a version
+  number.
+- **At each release**, search for the markers (`grep -rn "Coming next" docs/guide`) and
+  remove the ones for the features the release ships.
+- **Until R1.0** nothing is marked: there is no release yet, the whole site is a preview,
+  and the guide describes R1.0.
+
+## The sections
+
+In the order the website shows them. The anchor makes the address:
+`cluediff.com/guide/#<anchor>`. "From" says where the facts are today.
+
+| # | Anchor | Title | What it covers | From |
+| --- | --- | --- | --- | --- |
+| 1 | `about` | What ClueDiff does | Compare two versions of a repository (A and B) side by side, to review what an agent changed. It only reads: it never edits, stages, commits or checks out. Works offline, except Ask why. The diff viewer is free. | README intro, product page |
+| 2 | `install` | Install and first launch | Download (macOS, Apple Silicon). **Move the app to Applications first**: until then the `cluediff` command can't be installed. Opening it the first time. What it needs: git 2.45 or newer (see `git`). | README "Build the macOS app", `docs/site.md` "Download button" |
+| 3 | `open-a-repository` | Open a repository | **Open repository…** on the start screen, or **+** after the last tab; any worktree folder of the repository. One tab per folder, each with its own A and B, file and scroll. Switching and closing tabs. Tabs come back at the next start. | README "Run" |
+| 4 | `compare` | Choose A and B | A starts at `main` (or `master`), B at the folder opened, with its uncommitted and new files. The lists: worktrees, local and remote branches. A repository without commits yet (A is "Nothing"). Opened with the `cluediff` command, A is where the branch split off. | README "Run", "Open from the terminal" |
+| 5 | `files` | The files | The Files view: **Changed \| All**, the folder tree with file counts, the symbols for modified, added, deleted and renamed files, the line counts, the **Ignored** switch. Moving with the arrow keys. Widening the panel. | README "Run", the app |
+| 6 | `diff` | Read a diff | A and B side by side, folded unchanged lines, syntax colours. **Wrap lines**. Dragging the line between A and B. Added and deleted files, binary files, very large files. An unchanged file under **All** opens read-only. | README "Run", the app |
+| 7 | `refresh` | Refreshing | **Refresh** (⌘R). Refreshing on its own while agents work: when, what updates, what stays. "This file changed since it was shown" and **Reload**. When the folders can't be watched. | README "Run" |
+| 8 | `history` | History | The History view: the branch shown, where it split off from its base branch (**Automatic** or one chosen), the commit list with its git graph, comparing a commit, merged branches. | README "History", the app |
+| 9 | `ask-why` | Ask why | Select lines in a diff, press **Ask why**, ask a question. **Claude Code \| Codex** when both are installed. What the answer is: a reconstruction from the diff, not the memory of the agent that made the change. **Ask again**, **Stop**, **Copy for agent**. Why it says "Preview". The examples in the online demo. | README "Ask why", the card |
+| 10 | `what-ask-why-sends` | What Ask why sends, and to whom | Nothing leaves before you press **Ask Claude Code** or **Ask Codex**. Then: the selected lines, the file's diff, the file (or the part around them) and B's commit message, through your own Claude Code (to Anthropic) or Codex (to OpenAI), with your own sign-in. The agent gets no tools and can't open your files. Limits per ask. Same wording as the card and the product page (T292). | README "Ask why", product page |
+| 11 | `terminal-command` | The `cluediff` command | What it is (see the wording above). Installing it: **Use with Claude Code / Codex…** (ClueDiff menu, Help menu, or the start screen's link), step 1, **Install command**, or the Terminal line the panel shows. `cluediff .` and `cluediff <file>`. Removing it. | README "Open from the terminal", the panel (CD-418) |
+| 12 | `claude-code` | Use with Claude Code | The plugin (panel step 2): what it installs and how. The **Open in ClueDiff** button above the prompt: Ctrl+X, Tab, Enter; a click only in `/tui fullscreen`; one button per session and which worktree it follows. The skill: "open this in ClueDiff". In the Claude desktop app and VS Code: not checked yet (CD-395). | README "Open from Claude Code", the panel |
+| 13 | `codex` | Use with Codex | The plugin's skill (panel step 3): "open this in ClueDiff". Codex CLI: `!cluediff .`. The ChatGPT app: **Open with → ClueDiff** on a changed file, and the **Open in ClueDiff** Environment action for the whole worktree. No button above the prompt: Codex doesn't offer one. | README "Open from Codex", `docs/codex-opening.md`, the panel |
+| 14 | `works-with` | Works with Claude Code and Codex | One table: each feature (Ask why, refreshing, the command, the button, the skill, Open with, the Environment action, setup from the menu, Copy for agent) for Claude Code and for Codex, and where it works (terminal, desktop app, IDE). From now on, the source of truth for these facts: the product page shows a short version and links here (CD-410). | Notion "ClueDiff · What works with Claude Code and Codex" |
+| 15 | `keyboard-shortcuts` | Keyboard shortcuts | One table of every shortcut: tabs (⌘1 to ⌘9, Ctrl+Tab, ⌘⇧] and ⌘⇧[, ⌘W, ⌘⇧W), ⌘R, the files tree, the line between A and B, the Ask why card (Enter, Shift+Enter, Esc), Claude Code's button. | README "Run", the app |
+| 16 | `git` | Which git ClueDiff uses | Shown small on the start screen. Why the app can use another git than your terminal. **Change git…** and **Use automatic**. | README "Which git the app uses" |
+| 17 | `updating` | Updating | Updating the app. The plugins don't update with the app: how to update each, until the app does it (CD-408). | README "Open from Claude Code", "Open from Codex" |
+| 18 | `uninstalling` | Uninstalling | Removing the command (**Remove command**), each plugin (the commands the panel shows), the Open with entry, the app, and its settings folder. | the panel (CD-418), README |
+| 19 | `troubleshooting` | When something doesn't work | From the app's own messages: git not found or too old, a repository that can't be read, an agent not found or not signed in (`codex login`), the command or a plugin that won't install, Open with not in the ChatGPT app's menu yet, folders that can't be watched. | the panel, the card, the start screen |
+| 20 | `limits` | Limits | macOS only (Linux is next). Ask why is a preview. Pull requests are coming later. Very large repositories and long histories are slower. | README "Platforms", "Known limits" |
+
+### Links from the app
+
+The app's "Learn more" links and Help menu (CD-414) point here:
+
+| Where in the app | Link |
+| --- | --- |
+| Help → ClueDiff Guide | `cluediff.com/guide/` |
+| Use with Claude Code / Codex, step 1 (Terminal command) | `#terminal-command` |
+| Use with Claude Code / Codex, step 2 (Claude Code) | `#claude-code` |
+| Use with Claude Code / Codex, step 3 (Codex) | `#codex` |
+| The Ask why card | `#what-ask-why-sends` |
+
+### Old anchors
+
+Anchors that moved, and the section that now holds them. None yet.
+
+| Old anchor | Now in |
+| --- | --- |
