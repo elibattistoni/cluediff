@@ -160,7 +160,6 @@ if (guide !== undefined) {
   for (const [, id] of guide.matchAll(/\shref="#([^"]*)"/g)) {
     if (!counts.has(id)) problems.push(`guide/index.html links to #${id}, which isn't on the page`);
   }
-  if (/\shref="[^"]*\.md(#[^"]*)?"/.test(guide)) problems.push("guide/index.html still links to a .md file");
   if (expected.length < 20) problems.push(`guide/index.html has ${expected.length} addresses: the sections are missing`);
 }
 

@@ -4,7 +4,11 @@
  * the problems that stop the build. The real docs/guide/ is built too.
  */
 // @ts-expect-error type error without @types/node package (as in vite.config.ts)
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// @ts-expect-error type error without @types/node package
+import { tmpdir } from "node:os";
+// @ts-expect-error type error without @types/node package
+import { join } from "node:path";
 // @ts-expect-error type error without @types/node package
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -118,6 +122,51 @@ describe("renderGuide", () => {
     expect(guide.sections).toContain('<a href="#about-steps-1">second</a>');
   });
 
+  it("skips an address a heading already took, as GitHub does", () => {
+    const guide = build(readme([["about", "What it does"]]), {
+      "about.md": "# What it does\n\n## Steps\n\n## Steps-1\n\n## Steps\n\n[third](#steps-2)\n",
+    });
+    expect(guide.ids).toEqual(["about", "about-steps", "about-steps-1", "about-steps-2"]);
+    expect(guide.sections).toContain('<a href="#about-steps-2">third</a>');
+  });
+
+  it("gives a heading inside a quote or a list its address", () => {
+    const guide = build(readme([["about", "What it does"]]), {
+      "about.md": "# What it does\n\n> ## Quoted\n\n- ### Listed\n\n[q](#quoted) [l](#listed)\n",
+    });
+    expect(guide.ids).toEqual(["about", "about-quoted", "about-listed"]);
+    expect(guide.sections).toContain('<h3 id="about-quoted">Quoted</h3>');
+    expect(guide.sections).toContain('<h4 id="about-listed">Listed</h4>');
+    expect(guide.sections).not.toContain("undefined");
+  });
+
+  it("escapes a link's address, title and a picture's alt text once", () => {
+    const guide = build(readme([["about", "What it does"]]), {
+      "about.md":
+        '# What it does\n\n[q](https://example.com/?a=1&amp;b=2 "A &amp; B") and [README](https://github.com/o/r/blob/main/README.md)\n\n' +
+        "![The *Ask why* card, `Esc` &amp; more](images/ask.png)\n",
+    });
+    expect(guide.sections).toContain('<a href="https://example.com/?a=1&amp;b=2" title="A &amp; B">q</a>');
+    expect(guide.sections).toContain('<a href="https://github.com/o/r/blob/main/README.md">README</a>');
+    expect(guide.sections).toContain('alt="The Ask why card, Esc &amp; more"');
+  });
+
+  it("finds pictures in the guide's folder with no options given", () => {
+    const dir = mkdtempSync(join(tmpdir(), "guide-"));
+    try {
+      mkdirSync(join(dir, "images"));
+      writeFileSync(join(dir, "images", "about-window.png"), "");
+      writeFileSync(join(dir, "README.md"), readme([["about", "What it does"]]));
+      writeFileSync(join(dir, "about.md"), "# What it does\n\n![The window](images/about-window.png)\n");
+      const guide = (loadGuide as (dir: string) => Guide)(dir);
+      expect(guide.sections).toContain('<img src="images/about-window.png" alt="The window"');
+      writeFileSync(join(dir, "about.md"), "# What it does\n\n![The window](images/none.png)\n");
+      expect(() => (loadGuide as (dir: string) => Guide)(dir)).toThrow("images/none.png doesn't exist");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps an old anchor working at the section that holds it now", () => {
     const guide = build(readme([["about", "What it does"]], [["intro", "about"]]), { "about.md": "# What it does\n" });
     expect(guide.ids).toContain("intro");
@@ -148,7 +197,10 @@ describe("renderGuide", () => {
     ["a title unlike README's", { "about.md": "# What it is\n" }, 'its title "What it is" is "What it does"'],
     ["a heading too deep", { "about.md": "# What it does\n\n###### Deep\n" }, '"Deep" is deeper than #####'],
     ["a picture without alt text", { "about.md": "# What it does\n\n![](images/a.png)\n" }, "has no alt text"],
-    ["a picture outside images/", { "about.md": "# What it does\n\n![A](../a.png)\n" }, "isn't in docs/guide/images/"],
+    ["a picture outside images/", { "about.md": "# What it does\n\n![A](../a.png)\n" }, "isn't a .png in docs/guide/images/"],
+    ["a picture that isn't a PNG", { "about.md": "# What it does\n\n![A](images/a.svg)\n" }, "isn't a .png in docs/guide/images/"],
+    ["a heading too deep in a list", { "about.md": "# What it does\n\n- ###### Deep\n" }, '"Deep" is deeper than #####'],
+    ["a link in a title", { "codex.md": "# Use with [Codex](https://openai.com)\n" }, "its title has a link"],
   ])("stops on %s", (_name, changed, message) => {
     const base = { "about.md": "# What it does\n", "codex.md": "# Use with Codex\n" };
     expect(() => build(twoSections, { ...base, ...changed })).toThrow(message);

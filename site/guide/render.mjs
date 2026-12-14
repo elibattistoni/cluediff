@@ -14,7 +14,7 @@
  *   that doesn't exist, two equal addresses, raw HTML, a link outside the
  *   guide that isn't https, or a picture without alt text stop the build.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Marked, Renderer } from "marked";
 
@@ -41,12 +41,20 @@ export function slug(text) {
     .replaceAll(" ", "-");
 }
 
+/**
+ * Text with the entities Markdown keeps as written (`&amp;` in a link's
+ * address, title or text) turned back into characters, so it is escaped
+ * once, not twice.
+ */
+function decodeEntities(text) {
+  return text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[name]);
+}
+
 /** The text a reader sees of inline tokens: no Markdown, no tags. */
 function plainText(tokens) {
-  return tokens
-    .map((token) => (token.tokens ? plainText(token.tokens) : token.type === "html" ? "" : token.text))
-    .join("")
-    .replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[name]);
+  return decodeEntities(
+    tokens.map((token) => (token.tokens ? plainText(token.tokens) : token.type === "html" ? "" : token.text)).join(""),
+  );
 }
 
 /** A table's rows under `heading` in README: each row's cells, trimmed. */
@@ -108,7 +116,7 @@ export function readOutline(readme) {
  * their HTML (`sections`) and every address on the page (`ids`). Throws
  * with every problem found, not only the first.
  */
-export function renderGuide(readme, files, images = { src: (path) => path, exists: () => true }) {
+export function renderGuide(readme, files, { src = (path) => path, exists = () => true } = {}) {
   const { sections, oldAnchors } = readOutline(readme);
   const problems = [];
   const ids = new Map(); // address → where it comes from
@@ -139,22 +147,37 @@ export function renderGuide(readme, files, images = { src: (path) => path, exist
       continue;
     }
     if (first.text !== title) problems.push(`${file}: its title "${first.text}" is "${title}" in README's table`);
+    // The list of sections links to the title: a link in it would be a
+    // link inside a link.
+    lexer.walkTokens(first.tokens, (t) => {
+      if (t.type === "link") problems.push(`${file}: its title has a link (${t.href})`);
+    });
     claim(anchor, `the section ${file}`);
 
-    // GitHub's addresses within the file: the title's counts too, and a
-    // second equal heading gets -1, a third -2.
-    const seen = new Map();
+    // GitHub's addresses within the file, as github-slugger gives them: the
+    // title's counts too, a second equal heading gets -1, a third -2, and
+    // an address already given (by a heading "Steps-1") is skipped.
+    const given = new Map(); // address → how many times its base was numbered
     const githubSlug = (text) => {
       const base = slug(text);
-      const count = seen.get(base) ?? 0;
-      seen.set(base, count + 1);
-      return count === 0 ? base : `${base}-${count}`;
+      let result = base;
+      while (given.has(result)) {
+        given.set(base, given.get(base) + 1);
+        result = `${base}-${given.get(base)}`;
+      }
+      given.set(result, 0);
+      return result;
     };
     const titleSlug = githubSlug(plainText(first.tokens));
     const parts = new Map(); // GitHub address → page address
     const headings = new Map(); // heading token → page address
-    for (const token of tokens) {
-      if (token.type !== "heading" || token === first) continue;
+    // Every heading in the file's order, also one inside a list or a quote.
+    const all = [];
+    lexer.walkTokens(tokens, (t) => {
+      if (t.type === "heading") all.push(t);
+    });
+    for (const token of all) {
+      if (token === first) continue;
       if (token.depth === 1) problems.push(`${file} has a second # heading: "${token.text}"`);
       if (token.depth > 5) problems.push(`${file}: "${token.text}" is deeper than #####`);
       const part = githubSlug(plainText(token.tokens));
@@ -201,15 +224,19 @@ export function renderGuide(readme, files, images = { src: (path) => path, exist
         return `<h${level} id="${headings.get(token)}">${inner}</h${level}>\n`;
       },
       link({ href, title, tokens: inner }) {
-        const to = target(href, file);
-        const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+        const to = target(decodeEntities(href), file);
+        const titleAttr = title ? ` title="${escapeHtml(decodeEntities(title))}"` : "";
         return `<a href="${escapeHtml(to ?? "#")}"${titleAttr}>${this.parser.parseInline(inner)}</a>`;
       },
-      image({ href, text }) {
-        if (!/^images\/[\w.-]+$/.test(href)) problems.push(`${file}: the picture ${href} isn't in docs/guide/images/`);
-        else if (!images.exists(href)) problems.push(`${file}: the picture ${href} doesn't exist`);
-        if (!text.trim()) problems.push(`${file}: the picture ${href} has no alt text`);
-        return `<img src="${escapeHtml(images.src(href))}" alt="${escapeHtml(text)}" loading="lazy" />`;
+      // Only PNG pictures (docs/guide/README.md, "Pictures"): the build
+      // publishes them, and an SVG opened at its own address could run code.
+      image({ href, text, tokens: label }) {
+        const alt = label ? plainText(label) : decodeEntities(text);
+        if (!/^images\/[\w-][\w.-]*\.png$/.test(href)) {
+          problems.push(`${file}: the picture ${href} isn't a .png in docs/guide/images/`);
+        } else if (!exists(href)) problems.push(`${file}: the picture ${href} doesn't exist`);
+        if (!alt.trim()) problems.push(`${file}: the picture ${href} has no alt text`);
+        return `<img src="${escapeHtml(src(href))}" alt="${escapeHtml(alt)}" loading="lazy" />`;
       },
       html({ text }) {
         problems.push(`${file} has raw HTML (${text.trim().slice(0, 40)}): write \`<…>\` in backticks`);
@@ -243,7 +270,7 @@ export function loadGuide(dir, images) {
     if (name.endsWith(".md") && name !== "README.md") files[name] = readFileSync(join(dir, name), "utf8");
   }
   return renderGuide(readFileSync(join(dir, "README.md"), "utf8"), files, {
-    exists: (path) => existsSync(join(dir, path)),
+    exists: (path) => existsSync(join(dir, path)) && statSync(join(dir, path)).isFile(),
     ...images,
   });
 }
