@@ -421,8 +421,8 @@
                     then the lines, the file, its diff and the commit message, if there is one, go to Anthropic or
                     OpenAI. The agent gets no tools and can't open your files. In preview in 1.0.
                   </p>
-                  <!-- The Ask why card, drawn to match the app (docs/site.md, "The Ask why drawing"): four steps on a
-                       loop, CSS only; with reduced motion, the last step alone. -->
+                  <!-- The Ask why card, drawn to match the app (docs/site.md, "The Ask why drawing"): four steps the
+                       visitor moves through, CSS only (the step radios below pick what shows). -->
                   <figure class="ask">
                     <div
                       class="ask-scene"
@@ -499,12 +499,47 @@
                         </div>
                       </div>
                     </div>
-                    <ol class="ask-steps">
-                      <li><span class="ask-step-n" aria-hidden="true">1</span>Select lines</li>
-                      <li><span class="ask-step-n" aria-hidden="true">2</span>Ask why</li>
-                      <li><span class="ask-step-n" aria-hidden="true">3</span>Read the answer</li>
-                      <li><span class="ask-step-n" aria-hidden="true">4</span>Copy for agent: ask more in your own agent</li>
-                    </ol>
+                    <div class="ask-controls">
+                      <fieldset class="ask-steps">
+                        <legend class="sr-only">Step shown in the drawing</legend>
+                        <label
+                          ><input class="sr-only" type="radio" name="ask-step" id="ask-step-1" checked /><span
+                            class="ask-step-n"
+                            aria-hidden="true"
+                            >1</span
+                          >Select lines</label
+                        >
+                        <label
+                          ><input class="sr-only" type="radio" name="ask-step" id="ask-step-2" /><span
+                            class="ask-step-n"
+                            aria-hidden="true"
+                            >2</span
+                          >Ask why</label
+                        >
+                        <label
+                          ><input class="sr-only" type="radio" name="ask-step" id="ask-step-3" /><span
+                            class="ask-step-n"
+                            aria-hidden="true"
+                            >3</span
+                          >Read the answer</label
+                        >
+                        <label
+                          ><input class="sr-only" type="radio" name="ask-step" id="ask-step-4" /><span
+                            class="ask-step-n"
+                            aria-hidden="true"
+                            >4</span
+                          >Copy for agent: ask more in your own agent</label
+                        >
+                      </fieldset>
+                      <!-- Next: a label for the following step's radio, one per step, the one for the step shown
+                           visible. Hidden from screen readers: the radios above already do the same. -->
+                      <span class="ask-next-slot" aria-hidden="true">
+                        <label class="window-button ask-next ask-next-from-1" for="ask-step-2">Next</label>
+                        <label class="window-button ask-next ask-next-from-2" for="ask-step-3">Next</label>
+                        <label class="window-button ask-next ask-next-from-3" for="ask-step-4">Next</label>
+                        <label class="window-button ask-next ask-next-from-4" for="ask-step-1">Start again</label>
+                      </span>
+                    </div>
                     <figcaption>An example: the code, the question and the answer are made up.</figcaption>
                   </figure>
                 </div>

@@ -918,7 +918,7 @@ figure {
   color: var(--muted);
 }
 
-/* ---------- Ask why: the card, drawn, on a loop ---------- */
+/* ---------- Ask why: the card, drawn, in four steps ---------- */
 
 /* A piece of side B with the asked lines, then the button or the card under them, as in
    the app (src/App.css, "Ask why"). One image for screen readers. Design: docs/site.md,
@@ -965,10 +965,10 @@ figure {
   }
 }
 
-/* The asked lines: the app's accent line at their start, over the diff's tint. In step 1
-   they are still selected (see the loop). */
+/* Step 1: the asked lines selected, as the editor shows a selection (the other steps: see
+   "Which step shows"). */
 .ask-asked {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 0 0 0 100vmax var(--site-selection);
 }
 
 /* The four steps share one place: the drawing keeps the height of the tallest. */
@@ -985,9 +985,11 @@ figure {
   align-self: start;
 }
 
-/* Without the loop: the last step, the answer after Copy for agent. */
-.ask-frame-button,
-.ask-frame-question {
+/* Step 1 by default: the button. The cards wait hidden (see "Which step shows"). */
+.ask-frame-question,
+.ask-frame-answer,
+.ask-card-copied {
+  visibility: hidden;
   opacity: 0;
 }
 
@@ -1093,20 +1095,31 @@ figure {
   font-weight: 600;
 }
 
-/* The steps under the drawing: the one playing is lit (see the loop). */
-.ask-steps {
+/* Under the drawing: the step chips (radios), then Next on its own line at the right, so
+   the chips don't move when it reads "Start again". */
+.ask-controls {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 8px;
-  margin: 16px 0 0;
+  margin-top: 16px;
+}
+
+.ask-steps {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
   padding: 0;
-  list-style: none;
+  border: 0;
   font-size: 14px;
   line-height: 20px;
   color: var(--site-text-soft);
 }
 
-.ask-steps li {
+.ask-steps label {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1114,6 +1127,32 @@ figure {
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg);
+  cursor: pointer;
+}
+
+.ask-steps label:hover {
+  border-color: var(--muted);
+}
+
+/* The radio itself is hidden: its chip shows the keyboard focus. */
+.ask-steps label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ask-next-slot {
+  margin-left: auto;
+}
+
+.ask-next {
+  display: none;
+  height: 30px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.ask-next:hover {
+  border-color: var(--muted);
 }
 
 .ask-step-n {
@@ -1136,172 +1175,54 @@ figure {
 }
 
 /*
- * The loop, 12 s: 1 select (0–20 %), 2 the question (20–42 %), 3 the answer
- * (42–70 %), 4 Copy for agent (70–100 %). Only with motion allowed; otherwise
- * the drawing stays on step 4, the rules above.
+ * Which step shows: the visitor picks it with the step chips or Next (radios,
+ * CSS only: the page runs no script). Step 1 is the base rules above; each
+ * rule here is one step's change. Hidden frames keep their place (visibility),
+ * so the drawing keeps the height of the tallest.
  */
+.ask:has(#ask-step-2:checked) .ask-frame-question,
+.ask:has(#ask-step-3:checked) .ask-frame-answer,
+.ask:has(#ask-step-4:checked) .ask-frame-answer,
+.ask:has(#ask-step-4:checked) .ask-card-copied {
+  visibility: visible;
+  opacity: 1;
+}
+
+.ask:has(#ask-step-1:not(:checked)) .ask-frame-button {
+  visibility: hidden;
+  opacity: 0;
+}
+
+/* After step 1 the focus is in the card: the lines keep the app's accent line instead. */
+.ask:has(#ask-step-1:not(:checked)) .ask-asked {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* The chip of the step shown, and the Next for it. */
+.ask-steps label:has(input:checked) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.ask-steps label:has(input:checked) .ask-step-n {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.ask:has(#ask-step-1:checked) .ask-next-from-1,
+.ask:has(#ask-step-2:checked) .ask-next-from-2,
+.ask:has(#ask-step-3:checked) .ask-next-from-3,
+.ask:has(#ask-step-4:checked) .ask-next-from-4 {
+  display: inline-flex;
+}
+
+/* A short fade between steps, only with motion allowed. */
 @media (prefers-reduced-motion: no-preference) {
-  .ask-asked {
-    animation: ask-select 12s infinite;
-  }
-
-  .ask-frame-button {
-    animation: ask-step-1 12s infinite;
-  }
-
-  .ask-frame-question {
-    animation: ask-step-2 12s infinite;
-  }
-
-  .ask-frame-answer {
-    animation: ask-steps-3-4 12s infinite;
-  }
-
+  .ask-frame,
   .ask-card-copied {
-    animation: ask-step-4 12s infinite;
-  }
-
-  /* The whole shorthand each time: the build turns one without a name into "none". */
-  .ask-steps li:nth-child(1) {
-    animation: ask-lit-1 12s infinite;
-  }
-
-  .ask-steps li:nth-child(2) {
-    animation: ask-lit-2 12s infinite;
-  }
-
-  .ask-steps li:nth-child(3) {
-    animation: ask-lit-3 12s infinite;
-  }
-
-  .ask-steps li:nth-child(4) {
-    animation: ask-lit-4 12s infinite;
-  }
-}
-
-/* Step 1: the lines selected, as the editor shows a selection. */
-@keyframes ask-select {
-  0%,
-  19% {
-    box-shadow: inset 0 0 0 100vmax var(--site-selection);
-  }
-  20%,
-  100% {
-    box-shadow: inset 3px 0 0 var(--accent);
-  }
-}
-
-@keyframes ask-step-1 {
-  0%,
-  18.5% {
-    opacity: 1;
-  }
-  20%,
-  98.5% {
-    opacity: 0;
-  }
-  100% {
-    opacity: 1;
-  }
-}
-
-@keyframes ask-step-2 {
-  0%,
-  18.5% {
-    opacity: 0;
-  }
-  20%,
-  40.5% {
-    opacity: 1;
-  }
-  42%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes ask-steps-3-4 {
-  0%,
-  40.5% {
-    opacity: 0;
-  }
-  42%,
-  98.5% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes ask-step-4 {
-  0%,
-  68.5% {
-    opacity: 0;
-  }
-  70%,
-  98.5% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
-/* A step's chip: lit while its step plays. */
-@keyframes ask-lit-1 {
-  0%,
-  19% {
-    border-color: var(--accent);
-    color: var(--text);
-  }
-  20%,
-  100% {
-    border-color: var(--border);
-  }
-}
-
-@keyframes ask-lit-2 {
-  0%,
-  19% {
-    border-color: var(--border);
-  }
-  20%,
-  41% {
-    border-color: var(--accent);
-    color: var(--text);
-  }
-  42%,
-  100% {
-    border-color: var(--border);
-  }
-}
-
-@keyframes ask-lit-3 {
-  0%,
-  41% {
-    border-color: var(--border);
-  }
-  42%,
-  69% {
-    border-color: var(--accent);
-    color: var(--text);
-  }
-  70%,
-  100% {
-    border-color: var(--border);
-  }
-}
-
-@keyframes ask-lit-4 {
-  0%,
-  69% {
-    border-color: var(--border);
-  }
-  70%,
-  100% {
-    border-color: var(--accent);
-    color: var(--text);
+    transition:
+      opacity 0.2s ease,
+      visibility 0.2s;
   }
 }
 
