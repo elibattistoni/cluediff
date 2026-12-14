@@ -238,12 +238,11 @@
   border: 0;
   font: inherit;
   color: var(--accent);
+  /* Underlined at rest: its colour alone is too close to the text's in dark mode. */
+  text-decoration: underline;
+  text-underline-offset: 2px;
   background: none;
   cursor: pointer;
-}
-
-.link-button:hover {
-  text-decoration: underline;
 }
 
 .link-button:focus-visible {
