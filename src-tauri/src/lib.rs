@@ -9,6 +9,7 @@ mod ask;
 mod codex_handler;
 mod comparisons;
 mod git;
+mod guide;
 #[cfg(unix)]
 mod install;
 mod menu;
@@ -519,6 +520,13 @@ async fn listen_opens(
     Ok(())
 }
 
+/// Opens the user guide in the browser, at `section` if any: the page names
+/// a section, never an address (see `guide.rs`).
+#[tauri::command]
+async fn open_guide(section: Option<guide::Section>) -> Result<(), String> {
+    blocking(move || guide::open(section)).await
+}
+
 /// Hears the menu items the page handles (see `menu.rs`).
 #[tauri::command]
 async fn listen_menu(
@@ -831,6 +839,7 @@ pub fn run() {
             listen_opens,
             watch_sides,
             listen_menu,
+            open_guide,
             use_with_agents,
             install_command,
             remove_command,
@@ -929,6 +938,7 @@ mod tests {
                 "allow-listen-opens",
                 "allow-watch-sides",
                 "allow-listen-menu",
+                "allow-open-guide",
                 "allow-use-with-agents",
                 "allow-install-command",
                 "allow-remove-command",

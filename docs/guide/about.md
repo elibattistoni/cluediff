@@ -33,3 +33,10 @@ Two things use the network, and only when you start them:
 ## What it costs
 
 The diff viewer is free.
+
+## This guide, from the app
+
+**Help → ClueDiff Guide** opens this guide in your browser. In the app, **Learn more** opens
+the part about what you're looking at, for example in the **Use with Claude Code / Codex**
+panel, or next to what the Ask why card sends. The guide is a web page, so it needs a
+connection.

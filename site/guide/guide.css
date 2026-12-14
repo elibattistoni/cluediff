@@ -1,0 +1,37 @@
+/*
+ * The placeholder at cluediff.com/guide/ (CD-414), on top of the product
+ * page's site.css, until the guide page (CD-413) replaces it.
+ */
+
+.guide-soon {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 640px;
+  min-height: calc(100vh - 200px);
+  padding: 96px 0 120px;
+}
+
+.guide-soon-path {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--syntax-comment);
+}
+
+.guide-soon-title {
+  font-size: clamp(32px, 6vw, 48px);
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.guide-soon .download {
+  margin-top: 12px;
+}
+
+@media (max-width: 599px) {
+  .guide-soon {
+    padding: 56px 0 80px;
+  }
+}

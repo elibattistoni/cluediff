@@ -20,6 +20,7 @@ import type {
   Worktree,
 } from "./types";
 import { type AskExample, agentName } from "../ask";
+import { guideAddress } from "../guide";
 import { countChangedLines } from "../lineCounts";
 import { MAX_COMMIT_SKIP } from "./types";
 
@@ -788,6 +789,10 @@ export function createDemoBackend(): Backend {
     listenOpens: async () => () => {},
     // No app menu, nothing to install: the page never opens the panel.
     listenMenu: async () => () => {},
+    // A page in a browser opens the guide in a tab of its own.
+    openGuide: async (section) => {
+      window.open(guideAddress(section), "_blank", "noopener,noreferrer");
+    },
     useWithAgents: async () => {
       throw new Error(DESKTOP_ONLY);
     },

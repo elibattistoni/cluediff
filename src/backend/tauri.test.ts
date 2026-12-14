@@ -129,6 +129,7 @@ describe("tauri backend: use with Claude Code", () => {
     await backend.installPlugin("claude");
     await backend.installPlugin("codex");
     await backend.enableCodexHandler();
+    await backend.openGuide("claude-code");
     expect(invoke.mock.calls).toEqual([
       ["use_with_agents"],
       ["install_command"],
@@ -136,6 +137,7 @@ describe("tauri backend: use with Claude Code", () => {
       ["install_plugin", { agent: "claude" }],
       ["install_plugin", { agent: "codex" }],
       ["enable_codex_handler"],
+      ["open_guide", { section: "claude-code" }],
     ]);
   });
 });

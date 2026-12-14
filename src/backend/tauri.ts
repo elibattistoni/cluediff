@@ -56,6 +56,7 @@ export function createTauriBackend(): Backend {
         listening = false;
       };
     },
+    openGuide: (section) => invoke<void>("open_guide", { section }),
     useWithAgents: () => invoke<UseWithAgents>("use_with_agents"),
     installCommand: () => invoke<void>("install_command"),
     removeCommand: () => invoke<void>("remove_command"),

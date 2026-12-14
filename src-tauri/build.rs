@@ -28,6 +28,7 @@ fn main() {
             "listen_opens",
             "watch_sides",
             "listen_menu",
+            "open_guide",
             "use_with_agents",
             "install_command",
             "remove_command",

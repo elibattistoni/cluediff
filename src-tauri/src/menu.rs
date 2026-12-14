@@ -10,6 +10,9 @@
 //! where users look for it, CD-418) opens the page's panel that installs the
 //! `cluediff` command and agent integrations: the menu only tells the page
 //! ([`Requests`]); nothing is installed from here.
+//!
+//! "ClueDiff Guide" (Help menu, CD-414) opens the user guide in the browser
+//! (see `guide.rs`), without the page.
 
 use serde::Serialize;
 use std::sync::Mutex;
@@ -26,6 +29,8 @@ const USE_WITH_AGENTS: &str = "use-with-agents";
 /// The id of the same item in the Help menu: each item has its own id.
 #[cfg(target_os = "macos")]
 const HELP_USE_WITH_AGENTS: &str = "help-use-with-agents";
+/// The id of the "ClueDiff Guide" item.
+const GUIDE: &str = "guide";
 
 /// A menu item the page handles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -115,6 +120,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[
             #[cfg(not(target_os = "macos"))]
             &PredefinedMenuItem::about(app, None, Some(about_metadata.clone()))?,
+            &MenuItem::with_id(app, GUIDE, "ClueDiff Guide", true, None::<&str>)?,
             // The panel is macOS-only for now, like the ClueDiff menu.
             #[cfg(target_os = "macos")]
             &use_with_agents(HELP_USE_WITH_AGENTS)?,
@@ -188,8 +194,17 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
 /// Handles the menu's own items ("Close Window": the window in front;
 /// "Use with Claude Code / Codex…", from either menu: told to the page, and
-/// its window shown).
+/// its window shown; "ClueDiff Guide": the guide in the browser).
 pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+    if event.id() == GUIDE {
+        // Off the main thread, as the opener is waited for. Nothing to show
+        // if the browser can't be started: the menu has no place for an
+        // error, and the guide is also on the website.
+        drop(tauri::async_runtime::spawn_blocking(|| {
+            drop(crate::guide::open(None));
+        }));
+        return;
+    }
     #[cfg(target_os = "macos")]
     let use_with_agents = event.id() == USE_WITH_AGENTS || event.id() == HELP_USE_WITH_AGENTS;
     #[cfg(not(target_os = "macos"))]

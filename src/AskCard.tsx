@@ -21,6 +21,7 @@ import {
   sentNote,
 } from "./ask";
 import { answerBlocks, type Inline } from "./askAnswer";
+import { LearnMore } from "./LearnMore";
 import type { AgentKind, AskAgents, AskLines } from "./backend";
 import { copyText } from "./clipboard";
 import { errorMessage } from "./compare";
@@ -48,6 +49,8 @@ interface Props {
   /** Back to the question, to change it or ask again. */
   onAgain: () => void;
   onClose: () => void;
+  /** Opens the guide's "What Ask why sends" (CD-414); without it, no "Learn more". */
+  onLearnMore?: () => void;
   /** Changes each time the card must take the focus (an example's dot was clicked). */
   focusKey?: number;
   /**
@@ -82,6 +85,7 @@ export function AskCard({
   onStop,
   onAgain,
   onClose,
+  onLearnMore,
   focusKey,
   agentPrompt,
 }: Props) {
@@ -179,6 +183,12 @@ export function AskCard({
           {agent && (
             <p className="ask-card-note muted">
               {sentNote(commitMessage, agent)}
+              {onLearnMore && (
+                <>
+                  {" "}
+                  <LearnMore topic="what Ask why sends" onOpen={onLearnMore} />
+                </>
+              )}
             </p>
           )}
           {agents && !agent && (

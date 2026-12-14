@@ -580,6 +580,8 @@ function RepoView({
               backend.askWhy(shownFrom, shownFile, lines, question, ticket, agent),
             agents: () => backend.askAgents(),
             chooseAgent: (agent) => backend.chooseAskAgent(agent),
+            // Nothing to show if the browser can't be started: the guide is also on the website.
+            openGuide: () => void backend.openGuide("what-ask-why-sends").catch(() => {}),
             // Nothing to do if it fails: the ask ends at its time limit.
             stop: (ticket) => void backend.stopAsk(ticket).catch(() => {}),
             commitMessage: bIsCommit,

@@ -48,6 +48,27 @@ function buttons(markup: string): string[] {
 }
 
 describe("AskCard", () => {
+  it("links what it sends to the guide, when it can open the guide", () => {
+    const withLink = renderToStaticMarkup(
+      <AskCard
+        lines={lines}
+        question="Why?"
+        phase={{ kind: "compose" }}
+        commitMessage
+        agents={CLAUDE_ONLY}
+        onAgent={nothing}
+        onQuestion={nothing}
+        onAsk={nothing}
+        onStop={nothing}
+        onAgain={nothing}
+        onClose={nothing}
+        onLearnMore={nothing}
+      />,
+    );
+    expect(withLink).toContain('aria-label="Learn more about what Ask why sends, in the guide"');
+    expect(card({ kind: "compose" })).not.toContain("Learn more");
+  });
+
   it("is a dialog named after the lines, with a named close button", () => {
     const markup = card({ kind: "compose" });
     expect(markup).toContain('role="dialog"');
