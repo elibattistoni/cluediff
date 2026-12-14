@@ -26,8 +26,9 @@ ClueDiff must be in your Applications folder first (see [Install](install.md)).
    **Check again**).
 
 The label next to the step says **Installed** when it's done. **Another copy** means the
-command points to another ClueDiff app: remove that one first (the panel shows how),
-then install it here. **Name taken** means something else already uses the name
+command points to another ClueDiff app. **Install command** then points it to this one;
+with the Terminal route, paste first the line that removes the link to the other copy,
+then the one that installs it here. **Name taken** means something else already uses the name
 `cluediff`: the panel says so, and never replaces anything that isn't a ClueDiff link.
 
 The command points into the app, so updating ClueDiff updates the command too.

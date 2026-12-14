@@ -25,8 +25,9 @@ When it isn't clear which worktree or file you mean, Codex asks. A deleted file 
 opened by its path: Codex opens its worktree. A branch opens only through its worktree.
 
 **What it installs** shows the commands ClueDiff runs with your Codex and the command
-that removes the plugin; **Read the skill**, inside it, shows the skill's text. The
-plugin comes from the ClueDiff release you have: updating ClueDiff doesn't update it.
+that removes the plugin; **Read the skill**, inside it, shows the skill's text. When
+ClueDiff installs the plugin, it picks its own release; an installed plugin stays as it
+is when you update ClueDiff (see [Updating](updating.md)).
 Using `CODEX_HOME`? Run the commands in a terminal yourself, with it set.
 
 ## Run the command yourself in Codex CLI
@@ -46,8 +47,9 @@ folder `.` is.
 ## Open with → ClueDiff, in the ChatGPT app
 
 Opens one changed file's diff from the ChatGPT app. It doesn't need the `cluediff`
-command or the plugin. It needs ClueDiff in your Applications folder, and Codex CLI on
-your Mac: the panel shows this box only when it finds Codex CLI.
+command or the plugin. It needs ClueDiff in your Applications folder. To turn it on,
+ClueDiff also needs to find Codex CLI on your Mac: the panel shows this box only then.
+Once it's on, the ChatGPT app opens ClueDiff by itself.
 
 1. In the panel's Codex step, in the box **Open with → ClueDiff, in the ChatGPT app**,
    press **Turn on**. This adds one entry to Codex's settings file in your default

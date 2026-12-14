@@ -7,16 +7,16 @@ neither: it only needs Claude Code installed and signed in.
 ## Install
 
 1. Install the [`cluediff` command](terminal-command.md) first: the plugin uses it.
-   Until then, **Install plugin** is greyed out, with **Needs the terminal command**.
 2. In **Use with Claude Code / Codex…** (**ClueDiff** menu), step **2 · Claude Code**,
-   press **Install plugin**. The step shows this button only when ClueDiff finds Claude
-   Code on your Mac.
+   press **Install plugin**. The step shows this button when ClueDiff finds Claude Code
+   on your Mac and the plugin isn't installed yet. Before the command is installed, the
+   button is greyed out, with **Needs the terminal command**.
 3. Start a new Claude Code session, or run `/reload-plugins` in an open one.
 
 **What it installs** shows the commands ClueDiff runs with your Claude Code and the
 command that removes the plugin; **Read the skill**, inside it, shows the skill's text.
-The plugin comes from the ClueDiff release you have. Updating ClueDiff doesn't update an
-installed plugin.
+When ClueDiff installs the plugin, it picks its own release; an installed plugin stays as
+it is when you update ClueDiff (see [Updating](updating.md)).
 
 Using `CLAUDE_CONFIG_DIR`? Run the commands from **What it installs** in a terminal
 yourself, with it set.
@@ -38,8 +38,9 @@ When there are changes, a button shows above the prompt, for example
 
 - **At first,** the session's own folder, so the button can show as soon as a session
   starts in a folder with changes.
-- **Then,** the worktree of the last file Claude Code edited, or a new worktree a command
-  of Claude Code just made (for example with `git worktree add`). A command that only
+- **Then,** the worktree of the last file Claude Code edited, or a new worktree in the
+  session's repository that a command of Claude Code just made and names (for example
+  `git worktree add ../app-fix origin/main`). A command that only
   changes files in another worktree doesn't move it: it only updates the number.
 - **If that worktree is removed,** it goes back to the session's folder.
 - **A resumed session** keeps the worktree it was showing.
@@ -51,8 +52,8 @@ open the others, ask Claude Code (below) or run `cluediff <path>`.
 of the session has some.
 
 **The number of files** counts those changed since the branch split off from `main` or
-`master` (yours or `origin`'s), with uncommitted and new files; on `main` itself, or
-when no split is found, those changed since the last commit. ClueDiff may compare
+`master` (yours or `origin`'s), with uncommitted and new files; on `main` or `master`
+itself, or when no split is found, those changed since the last commit. ClueDiff may compare
 against another branch, so its count can differ.
 
 ## Ask Claude Code
