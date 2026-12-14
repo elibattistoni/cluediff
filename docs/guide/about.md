@@ -37,6 +37,6 @@ The diff viewer is free.
 ## This guide, from the app
 
 **Help → ClueDiff Guide** opens this guide in your browser. In the app, **Learn more** opens
-the part about what you're looking at: the **Use with Claude Code / Codex** panel has one in
-each step, and the Ask why card has one next to what it sends. The guide is a web page, so
-it needs a connection.
+the part about what you're looking at, for example in the **Use with Claude Code / Codex**
+panel, or next to what the Ask why card sends. The guide is a web page, so it needs a
+connection.
