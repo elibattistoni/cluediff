@@ -1,12 +1,13 @@
 /*
  * The product page (cluediff.com): a static page built with Vite from
  * site/index.html, so it can use the app's fonts and icon from one source;
- * and site/guide/index.html, the placeholder at cluediff.com/guide/ until the
- * guide page (CD-413) replaces it.
+ * and the user guide, site/guide/index.html at cluediff.com/guide/, with
+ * its sections from docs/guide/ (CD-413).
  * Run with `npm run site:dev`; how it is built and deployed: docs/site.md.
  */
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { loadGuide } from "./guide/render.mjs";
 
 // Only the page's own files: no scripts, no third-party requests. Added at
 // build time only, because the dev server injects its own script.
@@ -27,6 +28,42 @@ const contentSecurityPolicy: Plugin = {
   ],
 };
 
+const guideDir = fileURLToPath(new URL("../docs/guide/", import.meta.url));
+
+/** Puts one piece of HTML where the page's `<!-- guide:name -->` marker is. */
+function fill(html: string, name: string, content: string): string {
+  const marker = `<!-- guide:${name} -->`;
+  if (html.split(marker).length !== 2) throw new Error(`site/guide/index.html must hold ${marker} once`);
+  return html.replace(marker, () => content);
+}
+
+// The guide's sections, from docs/guide/*.md (site/guide/render.mjs), into
+// site/guide/index.html. Before Vite's own HTML step, so the pictures they
+// show become files of the build. In dev, a change to the guide reloads
+// the page.
+const guidePage: Plugin = {
+  name: "cluediff-guide",
+  transformIndexHtml: {
+    order: "pre",
+    handler(html, ctx) {
+      if (ctx.path !== "/guide/index.html") return html;
+      const guide = loadGuide(guideDir, {
+        // From site/guide/ in the build; in dev, the file itself (Vite
+        // serves files outside site/ under /@fs/, but rewrites only the
+        // build's relative paths).
+        src: (path: string) => (ctx.server ? `/@fs${guideDir}${path}` : `../../docs/guide/${path}`),
+      });
+      return fill(fill(html, "contents", guide.contents), "sections", guide.sections);
+    },
+  },
+  configureServer(server) {
+    server.watcher.add(guideDir);
+    server.watcher.on("all", (_event, file) => {
+      if (file.startsWith(guideDir)) server.ws.send({ type: "full-reload" });
+    });
+  },
+};
+
 export default defineConfig({
   // Relative URLs: the page works at the root of cluediff.com and under a
   // sub-path too (site:preview, or elibattistoni.github.io/cluediff/ before).
@@ -35,7 +72,7 @@ export default defineConfig({
   // uses node_modules/.vite: sharing it, the server started second
   // overwrote the other's files, and the app loaded as a blank page.
   cacheDir: "../node_modules/.vite-site",
-  plugins: [contentSecurityPolicy],
+  plugins: [contentSecurityPolicy, guidePage],
   build: {
     outDir: "dist",
     emptyOutDir: true,

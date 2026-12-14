@@ -49,7 +49,13 @@ how the guide is written. The sections themselves are written in CD-412.
   (`## Install` in `claude-code.md` becomes `#claude-code-install`), so a part never takes
   a section's address, nor another section's part's. The build turns
   `claude-code.md#install` into `#claude-code-install`, and fails on two equal addresses
-  or a link to a missing one (CD-413).
+  or a link to a missing one (CD-413). A part's address after its section's anchor is
+  GitHub's for the heading, so a link that works on GitHub works on the page.
+- **Links outside the guide** are full `https://` addresses (the README, the demo). A
+  relative link to another file of the repo would work on GitHub but not on the
+  website: the build stops on it.
+- **No HTML** in the files: the build stops on it. Write a tag or a placeholder in
+  backticks: `` `<path>` ``.
 - **Pictures** go in `docs/guide/images/`, named `<anchor>-<what>.png` (e.g.
   `ask-why-card.png`), in the dark appearance (the website is dark), at 2×. Take them
   from the online demo (fake data, nothing private) where it has the screen. The demo
@@ -58,10 +64,12 @@ how the guide is written. The sections themselves are written in CD-412.
   with nothing private on screen (names, paths, accounts). Each picture gets alt text
   that says what it shows. A few per section at most: the words must work without them.
 - **No script** on the guide page (the same check as the product page,
-  `site/check-pages.mjs`): the Markdown becomes HTML when the site is built. A Markdown
-  package added for that gets the supply-chain check first (CD-413). The site's
-  workflow (`.github/workflows/site.yml`) doesn't watch `docs/` today: CD-413 adds
-  `docs/guide/**` to its paths, so a change to the guide redeploys the page.
+  `site/check-pages.mjs`): the Markdown becomes HTML when the site is built, with the
+  `marked` package (CD-413). A change to `docs/guide/` redeploys the page
+  (`.github/workflows/site.yml`).
+- **See it as on the website:** `npm run site:dev`, then http://localhost:1430/guide/; it
+  reloads on every change to a file here. `npx vitest run site` builds the guide and
+  stops on the problems above. How the page is built: `docs/site.md`, "The guide page".
 
 ### Anchors never change
 
@@ -134,9 +142,8 @@ The app's "Learn more" links and Help menu (CD-414) point here:
 | The Ask why card | `#what-ask-why-sends` |
 
 The app's copies of these links are in `src/guide.ts` and `src-tauri/src/guide.rs`; a test
-on each side fails if one of their anchors leaves this table or the sections above. Until
-the guide page exists (CD-413), `cluediff.com/guide/` shows a placeholder
-(`docs/site.md`, "The guide's address").
+on each side fails if one of their anchors leaves this table or the sections above, and
+the site's build fails if one of them isn't on the page (`site/check-pages.mjs`).
 
 ### Old anchors
 

@@ -1,7 +1,7 @@
 /*
  * Checks what GitHub Pages publishes (site/dist), after `npm run site:build`
- * and `npm run demo:build`: the product page at the root and the online
- * demo under /demo/. Run by `npm run pages:build`; the deploy stops if it
+ * and `npm run demo:build`: the product page at the root, the user guide
+ * under /guide/ and the online demo under /demo/. Run by `npm run pages:build`; the deploy stops if it
  * fails. How it is built: docs/site.md, "The online demo".
  *
  * It reads Vite's output with patterns, not an HTML parser: the build
@@ -11,6 +11,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadGuide } from "./guide/render.mjs";
 
 const dist = fileURLToPath(new URL("dist", import.meta.url));
 const SITE = "https://cluediff.com";
@@ -30,7 +31,7 @@ const POLICIES = {
     "base-uri": ["'none'"],
     "form-action": ["'none'"],
   },
-  // The placeholder until the guide page (CD-413): the product page's policy.
+  // The user guide (CD-413): the product page's policy.
   "guide/index.html": {
     "default-src": ["'none'"],
     "style-src": ["'self'"],
@@ -128,13 +129,38 @@ function filesUnder(dir) {
     .filter((path) => statSync(join(dist, path)).isFile());
 }
 
-// The product page and the guide's address (the app links there): their
-// policy, and no scripts at all.
+// The product page and the user guide: their policy, and no scripts at all.
+const pages = {};
 for (const path of ["index.html", "guide/index.html"]) {
   const html = page(path);
   if (html === null) continue;
+  pages[path] = html;
   checkPolicy(path, html);
   if (/<script[\s>]/i.test(html)) problems.push(`${path} has a <script> tag: the page has no scripts`);
+}
+
+// The guide: every address its files make, the section anchors the app
+// links to (src/guide.ts) among them, is on the page once; no address is
+// there twice; and every link within the page leads to one of them.
+const guide = pages["guide/index.html"];
+if (guide !== undefined) {
+  const onPage = [...guide.matchAll(/\sid="([^"]*)"/g)].map(([, id]) => id);
+  const counts = new Map();
+  for (const id of onPage) counts.set(id, (counts.get(id) ?? 0) + 1);
+  for (const [id, count] of counts) if (count > 1) problems.push(`guide/index.html has #${id} ${count} times`);
+
+  const expected = loadGuide(fileURLToPath(new URL("../docs/guide/", import.meta.url))).ids;
+  const appLinks = readFileSync(new URL("../src/guide.ts", import.meta.url), "utf8");
+  const listed = /GUIDE_SECTIONS[^=]*=\s*\[([^\]]*)\]/.exec(appLinks);
+  const fromApp = listed ? [...listed[1].matchAll(/"([^"]+)"/g)].map(([, id]) => id) : [];
+  if (fromApp.length === 0) problems.push("src/guide.ts: GUIDE_SECTIONS not found");
+  for (const id of [...expected, ...fromApp]) {
+    if (!counts.has(id)) problems.push(`guide/index.html has no #${id}`);
+  }
+  for (const [, id] of guide.matchAll(/\shref="#([^"]*)"/g)) {
+    if (!counts.has(id)) problems.push(`guide/index.html links to #${id}, which isn't on the page`);
+  }
+  if (expected.length < 20) problems.push(`guide/index.html has ${expected.length} addresses: the sections are missing`);
 }
 
 const demoBase = `${SITE}/demo/`;
@@ -188,5 +214,5 @@ if (problems.length > 0) {
   process.exit(1);
 }
 console.log(
-  `site/dist: the product page, the guide's placeholder and the demo (${scripts.length} scripts) are ready to publish.`,
+  `site/dist: the product page, the guide and the demo (${scripts.length} scripts) are ready to publish.`,
 );

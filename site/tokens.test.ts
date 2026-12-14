@@ -22,6 +22,7 @@ const darkStart = app.indexOf("@media (prefers-color-scheme: dark)");
 const appDark = { ...parse(app.slice(0, darkStart)), ...parse(app.slice(darkStart)) };
 const site = parse(read("./tokens.css"));
 const siteCss = read("./site.css");
+const guideCss = read("./guide/guide.css");
 
 /** A token's colour as RGB 0–1, following `var(--other)` references. */
 function color(name: string): number[] {
@@ -49,9 +50,12 @@ describe("site tokens", () => {
   });
 
   // Otherwise deleting a token from tokens.css would also delete its check.
-  it("every token site.css uses is defined", () => {
-    const defined = new Set([...Object.keys(site), ...Object.keys(parse(siteCss))]);
-    const used = new Set([...siteCss.matchAll(/var\(--([\w-]+)/g)].map(([, name]) => name));
+  it.each([
+    ["site.css", siteCss],
+    ["guide/guide.css", guideCss],
+  ])("every token %s uses is defined", (_name, css) => {
+    const defined = new Set([...Object.keys(site), ...Object.keys(parse(siteCss)), ...Object.keys(parse(css))]);
+    const used = new Set([...css.matchAll(/var\(--([\w-]+)/g)].map(([, name]) => name));
     expect([...used].filter((name) => !defined.has(name))).toEqual([]);
   });
 
@@ -96,6 +100,8 @@ describe("site tokens", () => {
     ["side-b-text", "side-b-bg"],
     // The Ask why drawing's line numbers on its selected lines (step 1).
     ["muted", "site-selection"],
+    // The guide: inline code in a link (plain inline code is text on raised).
+    ["accent", "raised"],
   ])("--%s on --%s reaches 4.5 : 1", (fg, bg) => {
     expect(contrast(color(fg), color(bg))).toBeGreaterThanOrEqual(4.5);
   });

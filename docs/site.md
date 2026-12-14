@@ -1,7 +1,8 @@
 # The product page and the online demo (cluediff.com)
 
 A one-page site that explains ClueDiff and offers the download. Its code is in `site/`.
-Next to it, at cluediff.com/demo/, the online demo: the app itself, built for a browser with
+Next to it, the user guide at cluediff.com/guide/ (see "The guide page"), and at
+cluediff.com/demo/ the online demo: the app itself, built for a browser with
 fake data (see "The online demo", T220).
 It is published on GitHub Pages at https://cluediff.com since 5 Dec 2026 (T282), still as a
 preview: it says the app isn't released yet and asks search engines not to index it until
@@ -26,8 +27,8 @@ blank page.
 
 **Deploy:** `.github/workflows/site.yml` runs every TypeScript test and builds the page and
 the demo (`npm run pages:build`) on every pull request that touches what they are built from
-(`site/`, all of `src/`, the app's `index.html`, `vite.demo.config.ts`, `tsconfig.json`, the
-icon, the npm files, the workflow). On `main` it also deploys both to GitHub Pages, at
+(`site/`, `docs/guide/`, all of `src/`, the app's `index.html`, `vite.demo.config.ts`,
+`tsconfig.json`, the icon, the npm files, the workflow). On `main` it also deploys both to GitHub Pages, at
 https://cluediff.com (see "Domain"), as one artifact: every deploy holds the page and the
 demo. The deploy job alone has the Pages rights.
 `ci.yml` (the app's tests) skips changes that touch only `site/`. That is safe while `main`
@@ -115,19 +116,65 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   console errors, no policy violations, no request outside the site. Not yet on a real phone.
   The Ask why examples and the page's buttons were checked the same way, in both engines.
 
-## The guide's address (cluediff.com/guide/)
+## The guide page (cluediff.com/guide/)
 
-The app opens the user guide at `https://cluediff.com/guide/`: Help → ClueDiff Guide, and
-"Learn more" links to its sections (`#claude-code` and so on; the list is "Links from the
-app" in `docs/guide/README.md`), CD-414.
+The user guide, built from `docs/guide/` (CD-413). The app opens it from Help → ClueDiff
+Guide, and its "Learn more" links point at sections (`#claude-code` and so on; the list is
+"Links from the app" in `docs/guide/README.md`), CD-414. How the guide is written:
+`docs/guide/README.md`.
 
-Until the guide page exists (CD-413), `site/guide/index.html` holds a placeholder there,
-so those links never land on a "page not found": it says the guide is coming and points to
-the demo and the README. It is a second input of the site build (`site/vite.config.ts`),
-with the product page's styles plus `site/guide/guide.css`, and `check-pages.mjs` gives it
-the product page's checks (the same CSP, no scripts). CD-413 replaces it at the same
-address: installed apps keep linking there, so the address and the section anchors never
-change.
+- **One page:** the sections in the order of README's table "The sections", with a
+  numbered list of them on the left that stays in view (above the sections below
+  900 px). Plain HTML and CSS like the product page, same header and footer, the
+  product page's styles plus `site/guide/guide.css`. The product page links to it from
+  its header (**Guide**) and footer (**User guide**).
+- **Built, not written:** `site/guide/index.html` is the frame. Its markers
+  `<!-- guide:contents -->` and `<!-- guide:sections -->` are filled when the site is
+  built, and on every load in `npm run site:dev`, by a plugin in `site/vite.config.ts`
+  that calls `site/guide/render.mjs`. The dev server reloads the page when a guide file
+  changes.
+- **Markdown to HTML:** the `marked` package (a dev dependency, pinned; no dependencies of
+  its own; checked on 14 Dec 2026: since 2011, about 150 million downloads a week, MIT,
+  no install scripts; 18.4.0 rather than the 6-day-old 18.4.1). GitHub-flavoured
+  Markdown, so tables work.
+- **Addresses:** a section's is its anchor; a part's is the section's anchor, a dash, and
+  GitHub's address for the heading (`slug()` in `render.mjs`, the rules of
+  github-slugger: `-1` for a second equal heading, and an address a heading already
+  took is skipped). Headings inside a list or a quote get one too. Links between files
+  (`codex.md#ask-codex`, `#ask-codex` within a file, `codex.md`) become links within the
+  page; a link to a file's title goes to its section. Old anchors (README's table)
+  become empty `<span id>`s at the start of the section that holds them now.
+- **The build stops** (`render.mjs` throws, with every problem it found) on: a file
+  missing from README's table or a row without its file, a title unlike the table's,
+  a file not starting with one `#` heading, a link in a title (the list of sections
+  links to it), a heading deeper than `#####`, two equal addresses, a link to a missing
+  file or part, a link that is neither a valid `https://` address nor within the guide,
+  raw HTML (also in a picture's alt text), a picture that isn't a plain `.png` file in
+  `docs/guide/images/` (an SVG published on the site could run code when opened at its
+  own address; a symbolic link could publish a file from elsewhere), or one without alt
+  text. Attributes are escaped as marked escapes them: an entity already written
+  (`&amp;`, `&#38;`) stays for the browser to read. Codex
+  review of PR #104 found the gaps in the first version.
+- **Pictures** (none yet; CD-422): `![alt](images/x.png)` becomes an `<img>` with the
+  path from `site/guide/`, so Vite copies the file into the build with a hashed name.
+  The plugin runs before Vite's own HTML step for that. In dev the picture is served
+  from `/@fs/`, since Vite rewrites only the build's relative paths.
+- **Wide tables and code blocks** scroll sideways in their own box, not the page. The box
+  takes the keyboard focus (`tabindex="0"`), and a table's box is a region named after
+  its section, for screen readers.
+- **Checks:** `site/guide/render.test.ts` (addresses as on GitHub, links, each problem
+  that stops the build, the real `docs/guide/`); `check-pages.mjs` gives the page the
+  product page's checks (the same CSP, no scripts) and checks that every address the
+  guide makes, and every section `src/guide.ts` links to, is on the built page once,
+  and that every `#` link on it leads somewhere. `site/tokens.test.ts` checks the
+  tokens `guide.css` uses.
+- **Checked** on 14 Dec 2026 in Chromium and WebKit (Playwright), at 320, 360, 375, 414,
+  599, 600, 768, 899, 900, 1024, 1240 and 1440 px: no sideways scroll, no console
+  errors, no request outside the site. The app's four anchors and two part anchors
+  land at the top of the window; the list's links work and it stays in view. Playwright's
+  screenshots make WebKit log a refused stylesheet (its own injected style, on the
+  product page too); without a screenshot, nothing is logged.
+- **The address and the section anchors never change:** installed apps link to them.
 
 ## Domain
 
@@ -153,7 +200,7 @@ cluediff.com is registered at Namecheap and points to GitHub Pages since 5 Dec 2
 ## Stack
 
 - **Plain HTML and CSS, no JavaScript.** One `site/index.html`, one `site/site.css`
-  (plus the guide's placeholder, see "The guide's address").
+  (plus the guide page, see "The guide page").
 - **Vite** builds it, because the repo already has it (no new packages). It lets the page
   use the app's files from one source: `src/styles/fonts.css` with the bundled Geist and
   Geist Mono, and `src-tauri/icons/app-icon-32.svg` for the logo. The build gives these
