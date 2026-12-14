@@ -11,6 +11,19 @@ cluediff.com/demo/ is rebuilt and redeployed from `main` with every merge that c
 - Before a PR that changes the app is merged, tell Elisa that the merge redeploys the public
   demo.
 
+## The user guide
+
+The user guide is written in `docs/guide/`, and cluediff.com/guide/ is built from it. Its
+README lists the sections, their anchors and how to write them.
+
+- A pull request that changes what users see or do (a feature, or a button, menu item or
+  message added, renamed or removed) updates the guide's sections about it in the same PR,
+  and the pictures the change makes out of date. If a section isn't written yet, say so
+  instead. Before opening the PR, tell Elisa which sections it changes, or why none.
+- A feature that isn't in a released version yet is marked "Coming next" (see
+  `docs/guide/README.md`).
+- Never rename or remove a section's anchor: installed apps link to it.
+
 ## The installed app
 
 After a PR that changes the app is merged, ask Elisa whether to update the installed ClueDiff. After a yes, run `scripts/update-app`.
