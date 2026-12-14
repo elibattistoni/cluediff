@@ -300,19 +300,29 @@ agent."). B is a worktree, so the note names no commit message. Lines 13–19 of
 The answer is made up: the caption says so, and the card has no "Example" tag, because the
 app shows that tag only with the demo's own note (Elisa, 14 Dec 2026).
 
-- **A loop, CSS only** (the page runs no script): 12 s, four steps sharing one place, so
-  the drawing keeps the height of the tallest. 1 the lines selected and the Ask why button
-  (0–20 %), 2 the question and what it sends (20–42 %), 3 the answer (42–70 %), 4
-  "Copied: paste it into your agent." (70–100 %). The step chips under it light in step.
-- **Reduced motion:** no animation at all. The base rules show step 4, and the chips list
-  the four steps. The loop's rules sit in `@media (prefers-reduced-motion: no-preference)`.
-- **Screen readers:** the drawing is one image (`role="img"`) with a description of the
-  four steps; the chips are a real list; the caption is text.
+- **Four steps the visitor moves through**, not a loop (Elisa, 14 Dec 2026: a loop that
+  plays on its own was too much). 1 the lines selected and the Ask why button, 2 the
+  question and what it sends, 3 the answer, 4 "Copied: paste it into your agent." The page
+  opens on step 1. The four step chips under the drawing pick a step; **Next** moves one
+  on, and reads **Start again** on step 4, back to step 1.
+- **CSS only** (the page runs no script): each chip is a `<label>` around a hidden radio
+  (`name="ask-step"`), and `.ask:has(#ask-step-N:checked)` rules show step N. Next is one
+  `<label for>` per step, pointing at the next radio; only the one for the step shown is
+  displayed. Steps share one place (`visibility`, not `display`), so the drawing keeps the
+  height of the tallest and nothing below it jumps. A 0.2 s fade between steps, only with
+  motion allowed.
+- **Keyboard and screen readers:** the radios are a `fieldset` with a hidden legend: Tab
+  reaches the shown step, the arrow keys move between steps, and the focused chip shows
+  the focus ring. The Next labels are hidden from screen readers (the radios do the same
+  job). The drawing is one image (`role="img"`) describing the four steps; the caption is
+  text.
+- **Without `:has()`** (Safari before 15.4, Chrome before 105) the drawing stays on step 1.
 - **Narrow screens:** the code's size follows the drawing's width (`min(12.5px, 2.8cqi)`,
   a container query unit), so line 15 is never cut; the card's text keeps its size and
   wraps. Below 400 px of drawing, the file path in its header is hidden.
-- **Build gotcha:** the CSS minifier turns an `animation` shorthand without a name into
-  `animation: none`, dropping its duration: write the whole shorthand in each rule.
+- **Checked** on 14 Dec 2026 in Chromium and WebKit, at 1440 and 375 px: Next walks
+  1 → 2 → 3 → 4 → 1, a chip picks its step, the arrow keys move between steps, and each
+  step shows only its own frame.
 
 ### Narrow screens
 
