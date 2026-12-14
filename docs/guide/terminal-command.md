@@ -8,34 +8,33 @@
 Claude Code and Codex run it for you when you ask them to open something in ClueDiff,
 which is why their plugins need it first.
 
-It starts ClueDiff if it isn't running, and opens the folder's worktree in its tab, or a
-new one. A is then where the branch split off, not your local `main`: see
-[Choose A and B](compare.md#opened-from-a-terminal-or-an-agent). If the file has no
-changes, ClueDiff says so.
+It starts ClueDiff if it isn't running, and opens the worktree that holds the folder or
+file, in its tab or a new one. A is chosen differently than when you open a folder in
+the app: see [Choose A and B](compare.md#opened-from-a-terminal-or-an-agent). The file
+must exist; if it has no changes, ClueDiff says so.
 
 ## Install it
 
 ClueDiff must be in your Applications folder first (see [Install](install.md)).
 
 1. Open **Use with Claude Code / Codex…**: from the **ClueDiff** menu, the **Help**
-   menu, or the link on the start screen.
-2. In step **1 · Terminal command**, press **Install command**.
-
-On some Macs, the folder the command goes in needs an administrator password. ClueDiff
-never asks for it: the panel shows a line to paste into Terminal instead, with a **Copy**
-button. Terminal asks for your password, and the panel checks again when you come back
-(or press **Check again**).
+   menu, or the start screen's link **Open ClueDiff from your agent**.
+2. In step **1 · Terminal command**, press **Install command**. Or, if the folder
+   the command goes in needs an administrator password, the panel shows a
+   line to paste into Terminal instead, with a **Copy** button: ClueDiff never asks for
+   your password, Terminal does. The panel checks again when you come back (or press
+   **Check again**).
 
 The label next to the step says **Installed** when it's done. **Another copy** means the
-command points to another ClueDiff app, and **Name taken** that something else already
-uses the name `cluediff`: the panel says what to do, and never replaces anything that
-isn't a ClueDiff link.
+command points to another ClueDiff app: remove that one first (the panel shows how),
+then install it here. **Name taken** means something else already uses the name
+`cluediff`: the panel says so, and never replaces anything that isn't a ClueDiff link.
 
 The command points into the app, so updating ClueDiff updates the command too.
 
 ## Use it
 
-In any terminal, in a folder of a git repository:
+In a terminal on your Mac, in a folder of a git repository:
 
 ```sh
 cluediff .

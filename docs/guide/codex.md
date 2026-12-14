@@ -13,19 +13,26 @@ the diff of `src/login.ts` in ClueDiff", in Codex CLI or in the ChatGPT app.
 
 1. Install the [`cluediff` command](terminal-command.md) first: the plugin uses it.
 2. In **Use with Claude Code / Codex…** (**ClueDiff** menu), step **3 · Codex**, press
-   **Install plugin**.
+   **Install plugin**. The step shows this button only when ClueDiff finds Codex CLI on
+   your Mac.
 3. Start a new Codex session or chat.
 
-Codex may ask to run the command outside its sandbox: allow it. If the plugin is
-**Turned off**, turn on Open in ClueDiff in Codex's plugin settings.
+Codex may ask to run the `cluediff` command outside its sandbox: allow that one command,
+for the worktree or file you asked to open. If the plugin is **Turned off**, turn on
+Open in ClueDiff in Codex's plugin settings.
 
-**What it installs** shows the commands ClueDiff runs with your Codex, the skill's text,
-and the command that removes the plugin. Using `CODEX_HOME`? Run the commands in a
-terminal yourself, with it set.
+When it isn't clear which worktree or file you mean, Codex asks. A deleted file can't be
+opened by its path: Codex opens its worktree. A branch opens only through its worktree.
+
+**What it installs** shows the commands ClueDiff runs with your Codex and the command
+that removes the plugin; **Read the skill**, inside it, shows the skill's text. The
+plugin comes from the ClueDiff release you have: updating ClueDiff doesn't update it.
+Using `CODEX_HOME`? Run the commands in a terminal yourself, with it set.
 
 ## Run the command yourself in Codex CLI
 
-Type this in Codex CLI's prompt and press Enter:
+In a Codex CLI session on your Mac, with the [`cluediff` command](terminal-command.md)
+installed, type this in the prompt and press Enter:
 
 ```text
 !cluediff .
@@ -39,21 +46,25 @@ folder `.` is.
 ## Open with → ClueDiff, in the ChatGPT app
 
 Opens one changed file's diff from the ChatGPT app. It doesn't need the `cluediff`
-command or the plugin.
+command or the plugin. It needs ClueDiff in your Applications folder, and Codex CLI on
+your Mac: the panel shows this box only when it finds Codex CLI.
 
 1. In the panel's Codex step, in the box **Open with → ClueDiff, in the ChatGPT app**,
-   press **Turn on**.
+   press **Turn on**. This adds one entry to Codex's settings file in your default
+   Codex folder.
 2. Quit and reopen the ChatGPT app.
-3. In Review, right-click a changed file and choose **Open with → ClueDiff**.
+3. In **Review**, right-click a changed file and choose **Open with → ClueDiff**.
 
-It works in every local project. Not in the menu yet? Quit and reopen the ChatGPT app.
+It works in every local project, for files that exist: a deleted file can't be opened
+this way. Not in the menu yet? Quit and reopen the ChatGPT app.
 
-To turn it off, see the box's **Details**: it names the one entry ClueDiff added to
-Codex's settings file. Delete it and reopen the ChatGPT app.
+To turn it off, see the box's **Details**: it names the entry ClueDiff added. Delete it
+and reopen the ChatGPT app.
 
 ## Open the whole worktree from a chat, in the ChatGPT app
 
-Add an action once per project. It needs the `cluediff` command.
+Add an action once per project. It needs only the `cluediff` command, not the plugin or
+Codex CLI.
 
 1. In a Worktree chat, open the sliders menu in the chat header, then
    **Detached worktree → Environment → Add action**.
@@ -67,8 +78,8 @@ Add an action once per project. It needs the `cluediff` command.
 3. Run it from the same **Environment** menu.
 
 The action opens the chat's own folder: for a Worktree chat its worktree, for a Local
-chat the project's folder. To check which folder that is, press ⌘⇧C in the chat to copy
-it.
+chat the project's folder. To check which folder that is, click in the chat, then press ⌘⇧C
+to copy it.
 
 For a keyboard shortcut, assign one to **Run environment action 1** in **Settings →
 Keyboard Shortcuts**.
