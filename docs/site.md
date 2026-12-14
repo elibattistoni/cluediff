@@ -139,16 +139,19 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   Markdown, so tables work.
 - **Addresses:** a section's is its anchor; a part's is the section's anchor, a dash, and
   GitHub's address for the heading (`slug()` in `render.mjs`, the rules of
-  github-slugger, including `-1` for a second equal heading). Links between files
+  github-slugger: `-1` for a second equal heading, and an address a heading already
+  took is skipped). Headings inside a list or a quote get one too. Links between files
   (`codex.md#ask-codex`, `#ask-codex` within a file, `codex.md`) become links within the
   page; a link to a file's title goes to its section. Old anchors (README's table)
   become empty `<span id>`s at the start of the section that holds them now.
 - **The build stops** (`render.mjs` throws, with every problem it found) on: a file
   missing from README's table or a row without its file, a title unlike the table's,
-  a file not starting with one `#` heading, a heading deeper than `#####`, two equal
-  addresses, a link to a missing file or part, a link that is neither `https://` nor
-  within the guide, raw HTML, a picture outside `docs/guide/images/`, missing or without
-  alt text.
+  a file not starting with one `#` heading, a link in a title (the list of sections
+  links to it), a heading deeper than `#####`, two equal addresses, a link to a missing
+  file or part, a link that is neither `https://` nor within the guide, raw HTML, a
+  picture that isn't a `.png` file in `docs/guide/images/` (an SVG published on the site
+  could run code when opened at its own address), or one without alt text. Codex
+  review of PR #104 found the gaps in the first version.
 - **Pictures** (none yet; CD-422): `![alt](images/x.png)` becomes an `<img>` with the
   path from `site/guide/`, so Vite copies the file into the build with a hashed name.
   The plugin runs before Vite's own HTML step for that. In dev the picture is served
