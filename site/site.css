@@ -915,6 +915,10 @@ figure {
   color: var(--syntax-type);
 }
 
+.c {
+  color: var(--syntax-comment);
+}
+
 .screen figcaption {
   margin-top: 20px;
   text-align: center;
