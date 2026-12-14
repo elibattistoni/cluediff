@@ -1,6 +1,7 @@
-# The product page (site/) and the online demo (the app with fake data, at
-# /demo/), see docs/site.md: built and tested on every pull request that
-# touches either, deployed together to GitHub Pages from main.
+# The product page (site/), the user guide (from docs/guide/, at /guide/)
+# and the online demo (the app with fake data, at /demo/), see docs/site.md:
+# built and tested on every pull request that touches any of them, deployed
+# together to GitHub Pages from main.
 # Security: read-only token for the build, Pages rights only in the deploy
 # job, no pull_request_target, actions pinned to commit SHAs, checkout
 # without stored credentials, npm install scripts off.
@@ -12,6 +13,7 @@ on:
     # What the page and the demo are built from: keep both lists the same.
     paths:
       - site/**
+      - docs/guide/**
       - src/**
       - index.html
       - vite.demo.config.ts
@@ -25,6 +27,7 @@ on:
     branches: [main]
     paths:
       - site/**
+      - docs/guide/**
       - src/**
       - index.html
       - vite.demo.config.ts
