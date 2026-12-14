@@ -13,8 +13,15 @@ the same way in the terminal.
    ```
 
    This leaves each agent's `cluediff` source in place, pinned to the release it was
-   installed from, which can get in the way of installing a later one. To remove the
-   sources too, follow the checked steps in [Updating](updating.md#the-plugins).
+   installed from, and the agents refuse to add a later release while it's there. To
+   remove the sources too, first check where each one points, as step 1 of
+   [Updating](updating.md#the-plugins) says. Then remove only the ones that point to
+   ClueDiff's releases:
+
+   ```sh
+   claude plugin marketplace remove cluediff --scope user
+   codex plugin marketplace remove cluediff
+   ```
 
 2. **Open with → ClueDiff** in the ChatGPT app: in `~/.codex/config.toml`, remove the
    whole `[desktop.custom_file_handlers.cluediff]` table, the line with that name and
