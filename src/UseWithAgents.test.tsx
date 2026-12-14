@@ -20,7 +20,7 @@ function setup(claude: boolean, codex: boolean): UseWithAgents {
   };
 }
 
-function show(facts: UseWithAgents, agent: AgentKind) {
+function show(facts: UseWithAgents, agent: AgentKind, turnedOn = false) {
   return renderToStaticMarkup(
     <AgentSection
       facts={facts}
@@ -28,6 +28,7 @@ function show(facts: UseWithAgents, agent: AgentKind) {
       step={agent === "claude" ? 2 : 3}
       busy={null}
       copied={null}
+      turnedOn={turnedOn}
       install={() => {}}
       enable={() => {}}
       copy={() => {}}
@@ -35,11 +36,12 @@ function show(facts: UseWithAgents, agent: AgentKind) {
   );
 }
 
-/** The section's buttons, with whether each is disabled. */
+/** The section's buttons, by the name screen readers hear, with whether each is disabled. */
 function buttons(html: string): string[] {
-  return [...html.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)].map(([, attributes, label]) =>
-    attributes.includes(" disabled") ? `${label} (disabled)` : label,
-  );
+  return [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map(([, attributes, inner]) => {
+    const name = inner.replace(/<[^>]+>/g, "");
+    return attributes.includes(" disabled") ? `${name} (disabled)` : name;
+  });
 }
 
 describe("setup panel", () => {
@@ -48,13 +50,14 @@ describe("setup panel", () => {
     (claude, codex) => {
       const facts = setup(claude, codex);
       const html = show(facts, "claude") + show(facts, "codex");
-      expect(buttons(show(facts, "claude"))).toEqual(claude ? ["Install plugin"] : []);
-      expect(buttons(show(facts, "codex"))).toEqual(codex ? ["Install plugin", "Turn on", "Copy"] : []);
+      expect(buttons(show(facts, "claude"))).toEqual(claude ? ["Install plugin for Claude Code"] : []);
+      // The Environment action needs only the ChatGPT app and the command, not a Codex CLI.
+      expect(buttons(show(facts, "codex"))).toEqual(codex ? ["Install plugin for Codex", "Turn on", "Copy"] : ["Copy"]);
       expect(html.includes("Get claude")).toBe(!claude);
       expect(html.includes("Get codex")).toBe(!codex);
       expect(html.includes("button above the prompt")).toBe(claude);
       expect(html.includes("Ctrl+X")).toBe(claude);
-      expect(html.includes("Detached worktree → Environment → Add action")).toBe(codex);
+      expect(show(facts, "codex")).toContain("Detached worktree → Environment → Add action");
     },
   );
 
@@ -73,7 +76,7 @@ describe("setup panel", () => {
     const facts = setup(true, false);
     facts.command.state = { kind: "missing" };
     const html = show(facts, "claude");
-    expect(buttons(html)).toEqual(["Install plugin (disabled)"]);
+    expect(buttons(html)).toEqual(["Install plugin for Claude Code (disabled)"]);
     expect(html).toContain("Needs the terminal command");
     expect(html).not.toContain("ask-card-problem");
   });
@@ -81,7 +84,7 @@ describe("setup panel", () => {
   it("lets a user enable Open with independently of the command or plugin", () => {
     const facts = setup(false, true);
     facts.command.state = { kind: "missing" };
-    expect(buttons(show(facts, "codex"))).toEqual(["Install plugin (disabled)", "Turn on", "Copy"]);
+    expect(buttons(show(facts, "codex"))).toEqual(["Install plugin for Codex (disabled)", "Turn on", "Copy"]);
     facts.codex.status = { kind: "unknown", error: "Could not list plugins" };
     const html = show(facts, "codex");
     expect(html).toContain("Could not list plugins");
@@ -103,6 +106,9 @@ describe("setup panel", () => {
     expect(enabled).toContain("new Codex session");
     expect(enabled).toContain(">On<");
     expect(buttons(enabled)).toEqual(["Copy"]);
+    // Said to screen readers only right after Turn on, in a status line that was already there.
+    expect(enabled).toContain('<span class="visually-hidden" role="status"></span>');
+    expect(show(facts, "codex", true)).toContain("Open with → ClueDiff is on.");
   });
 
   it("keeps all setup actions desktop-only", async () => {

@@ -48,6 +48,8 @@ export function UseWithAgents({ backend, onClose }: Props) {
   const [busy, setBusy] = useState<Busy>(null);
   /** The Terminal line copied last, while its button reads "Copied". */
   const [copied, setCopied] = useState<string | null>(null);
+  /** Open with was turned on in this panel: said to screen readers once. */
+  const [turnedOn, setTurnedOn] = useState(false);
 
   // Reads overlap (on focus, after an action): only the latest one counts.
   const reads = useMemo(() => latestOnly<Facts>(), []);
@@ -86,6 +88,9 @@ export function UseWithAgents({ backend, onClose }: Props) {
     // What was read before it is out of date once it starts.
     reads.invalidate();
     action()
+      .then(() => {
+        if (what === "handler") setTurnedOn(true);
+      })
       .catch((e: unknown) => setError(errorMessage(e)))
       .then(load)
       .finally(() => setBusy(null));
@@ -226,6 +231,7 @@ export function UseWithAgents({ backend, onClose }: Props) {
                 facts={facts}
                 busy={busy}
                 copied={copied}
+                turnedOn={turnedOn}
                 install={() => run(agent, () => backend.installPlugin(agent))}
                 enable={() => run("handler", backend.enableCodexHandler)}
                 copy={copy}
@@ -263,13 +269,15 @@ interface AgentProps {
   busy: Busy;
   /** The line copied last, while it reads "Copied". */
   copied: string | null;
+  /** Open with was just turned on from this panel. */
+  turnedOn: boolean;
   install: () => void;
   enable: () => void;
   copy: (line: string) => void;
 }
 
 /** Missing agents get setup guidance, never an install button. */
-export function AgentSection({ facts, agent, step, busy, copied, install, enable, copy }: AgentProps) {
+export function AgentSection({ facts, agent, step, busy, copied, turnedOn, install, enable, copy }: AgentProps) {
   const { status, commands } = facts[agent];
   const codex = agent === "codex";
   const name = codex ? "Codex" : "Claude Code";
@@ -359,21 +367,29 @@ export function AgentSection({ facts, agent, step, busy, copied, install, enable
                   aria-describedby={hint !== null ? `${id}-hint` : undefined}
                   onClick={install}
                 >
-                  {busy === agent ? "Installing…" : "Install plugin"}
+                  {busy === agent ? (
+                    "Installing…"
+                  ) : (
+                    <>
+                      Install plugin<span className="visually-hidden"> for {name}</span>
+                    </>
+                  )}
                 </Button>
               </div>
             )}
           </div>
         </>
       )}
-      {handler && <OpenWith handler={handler} busy={busy} enable={enable} />}
-      {codex && status.kind !== "unavailable" && (
+      {handler && <OpenWith handler={handler} busy={busy} turnedOn={turnedOn} enable={enable} />}
+      {/* Only the ChatGPT app and the command: shown even when no Codex CLI is found. */}
+      {codex && (
         <div className="use-with-agents-box" role="group" aria-labelledby="use-with-agents-environment">
           <Heading id="use-with-agents-environment" level={3} title="Open the whole worktree from a chat, in the ChatGPT app" />
           <p>
-            Add an action once per project: in a chat, open the sliders menu, then{" "}
-            <strong>Detached worktree → Environment → Add action</strong>. Name it Open in ClueDiff,
-            with this command (it needs the terminal command):
+            Add an action once per project: in a Worktree chat, open the sliders menu in the chat
+            header, then <strong>Detached worktree → Environment → Add action</strong>. Name it Open
+            in ClueDiff, with this command (it needs the terminal command), then run it from the
+            same <strong>Environment</strong> menu:
           </p>
           <div className="use-with-agents-copy">
             <pre className="use-with-agents-code use-with-agents-line">{ENVIRONMENT_ACTION}</pre>
@@ -392,10 +408,12 @@ export function AgentSection({ facts, agent, step, busy, copied, install, enable
 function OpenWith({
   handler,
   busy,
+  turnedOn,
   enable,
 }: {
   handler: NonNullable<Facts["handler"]>;
   busy: Busy;
+  turnedOn: boolean;
   enable: () => void;
 }) {
   const on = handler.kind === "enabled";
@@ -411,6 +429,10 @@ function OpenWith({
         Right-click a changed file in Review and choose <strong>Open with → ClueDiff</strong> to see
         its diff. Works in every local project, and doesn't need the terminal command.
       </p>
+      {/* There before Turn on is pressed, so screen readers hear the change; the button it replaces is gone. */}
+      <span className="visually-hidden" role="status">
+        {turnedOn && on ? "Open with → ClueDiff is on. Quit and reopen the ChatGPT app to see it." : ""}
+      </span>
       {on ? (
         <p className="muted">Not in the menu yet? Quit and reopen the ChatGPT app.</p>
       ) : handler.kind === "blocked" ? (
