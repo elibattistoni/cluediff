@@ -206,7 +206,9 @@ runs between them down the page. Top to bottom:
 3. **Hero, a changed line.** Removed: "Agents write the code. You trust it." Added, the
    page's only `h1`: "…You read it." Only "trust" and "read" carry the stronger word tint.
    Under B: the lead paragraph, "Try the demo" (the main button) and the download button
-   (secondary). Under A: filler, as in a real diff.
+   (secondary). Under A: filler, as in a real diff. The title is at most 56 px, so both
+   sides wrap to the same number of lines and the lead starts where A's title ends (at 60 px,
+   "trust" took a third line at 1440 px; Elisa, 14 Dec 2026). The lead is 18 px.
 4. **Section bars** look like the app's "unchanged lines" bar: `@@ what changes @@`.
 5. **What changes:** four rows, each a removed line on the left and an added line on the
    right. The fourth (line 15) is Ask why, with a "Preview" tag: it ships in 1.0 as a
