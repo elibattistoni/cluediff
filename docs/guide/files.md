@@ -3,6 +3,8 @@
 The **Files** view on the left lists what changed between A and B. Click a file to see
 its [diff](diff.md).
 
+![The Files view: Changed is selected, next to All and Ignored. The changed files are grouped by folder, each with a symbol for the kind of change and its added and removed line counts, for example login.ts +4 −2.](images/files-view.png)
+
 ## **Changed** | **All**
 
 - **Changed** shows only the files that differ.

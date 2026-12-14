@@ -3,6 +3,8 @@
 The bar above the diff has two dropdowns: **A** on the left, **B** on the right. The
 diff shows what changed from A to B.
 
+![The ClueDiff window comparing two versions of a sample app: A is the main branch, B the agent/fix-login worktree. The Files list is on the left, and src/login.ts is shown side by side, with A's removed lines in red and B's added lines in green.](images/compare-window.png)
+
 ## What they start with
 
 - **A** starts at your local `main` branch. Without one: `master`, then the branch of the
