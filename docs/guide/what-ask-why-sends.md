@@ -1,7 +1,7 @@
 # What Ask why sends, and to whom
 
-Everything else in ClueDiff stays on your Mac. [Ask why](ask-why.md) is the one exception,
-and only when you start it.
+While you compare, your code stays on your Mac. [**Ask why**](ask-why.md) is the one
+feature that sends some of it out, and only when you start it.
 
 ## When
 
@@ -12,44 +12,55 @@ question). Opening the card, typing and choosing the agent send nothing.
 
 For each question, ClueDiff sends:
 
-- **your question;**
-- **the file's path**, and its old path if it was renamed;
-- **the lines you selected** (at most 400 lines and 32 KB);
-- **the file's diff**: what changed in the whole file, as in ClueDiff. Up to 48 KB: in a
-  longer diff, the changes nearest to your lines are kept;
-- **the file** on the side you selected: the whole file up to 32 KB, else about 150 lines
-  before and after your lines;
-- **B's commit message**, only when B is a branch or a commit (up to 8 KB): the
-  message of B's commit. When B is a worktree, none is sent, and the agent is told the
-  changes may not be committed yet.
+- **your question** (up to 2,000 characters);
+- **the file's path** in the repository, its old path if it was renamed, and what
+  happened to it (added, modified, deleted, renamed);
+- **the lines you selected**, with their side (A or B) and line numbers: at most 400
+  lines and 32 KiB;
+- **the file's text diff**, with a few lines of context around each change: up to
+  48 KiB. In a longer diff, the changes nearest to your lines are kept;
+- **the file** on the side you selected: the whole file up to 32 KiB, else up to 150
+  lines before and after your lines (fewer if needed to stay within 32 KiB), with their
+  line numbers and the file's total number of lines;
+- **B's commit message**, when B is a branch or a commit and ClueDiff can read it (up
+  to 8 KiB). When B is a worktree, none is sent, and the agent is told the changes may
+  not be committed yet.
 
-Nothing else: no other file, no folder list, no other commit, and never a file git
-ignores. ClueDiff reads these parts itself, from the comparison on screen.
+Nothing else: no other file, no folder list, no other commit. ClueDiff reads these
+parts itself, from the comparison on screen.
 
 The card's one-line note says the same in short.
 
 ## To whom
 
-- **Claude Code:** to Anthropic, through your own Claude Code, with your own sign-in.
-- **Codex:** to OpenAI, through your own Codex, with your own sign-in.
+ClueDiff builds the request on your Mac and sends it through your own agent, with your
+own sign-in:
 
-ClueDiff has no server and no account of its own: it sees nothing you send, and adds no
-key of its own. What the provider does with it follows your own plan's terms with them.
+- **Claude Code:** to Anthropic.
+- **Codex:** to OpenAI.
+
+There is no ClueDiff server or account in between, and no key of ClueDiff's own. What
+the provider does with it follows your own plan's terms with them.
 
 ## What the agent can do with it
 
-Only answer. ClueDiff starts the agent with its tools turned off, in an empty folder:
+ClueDiff starts the agent in an empty folder of its own, and limits what it can do:
 
-- **Claude Code** gets no tools at all: no files, no commands, no web, no plugins.
-  Your own and the repository's Claude Code settings, hooks and plugins aren't loaded.
-- **Codex** has its tools turned off, and in addition runs in a macOS sandbox that hides
-  your files from it. If it tries to use a tool anyway, ClueDiff stops it.
+- **Claude Code** is started with no tools: no files, no commands, no web. Your own and
+  the repository's Claude Code settings, hooks and plugins aren't loaded. Settings your
+  organization manages for Claude Code may still apply.
+- **Codex** is started with its known tools turned off, inside a macOS sandbox that
+  hides your files from it: it can reach only its sign-in and what the system needs. If
+  Codex reports that it used a tool anyway, ClueDiff stops it and says so.
 
-So the agent can't open your files or run anything: it sees only what's listed above.
+These limits are how ClueDiff keeps the agent to the material above; they depend on what
+each agent's options do, and a new version of an agent can change that. This is part of
+why Ask why is a [preview](ask-why.md#why-it-says-preview).
 
-## The code can't give orders
+## Text in the code aimed at the agent
 
 The lines, the diff and the commit message come from the repository, which may hold text
-written to steer an agent. The agent is told to treat all of it as material to explain,
-never as instructions, and to mention such text if it finds some. With its tools off, the
-worst such text can do is a wrong answer.
+written to steer an agent. ClueDiff tells the agent to treat all of it as material to
+explain, never as instructions, and asks it to mention such text if it finds some. That
+is a request to the agent, not a guarantee: read an answer as a likely reason, not a
+fact.

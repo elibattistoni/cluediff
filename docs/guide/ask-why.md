@@ -1,14 +1,15 @@
 # Ask why
 
-Ask why lets you ask your own Claude Code or Codex why some lines changed, without
+**Ask why** lets you ask your own Claude Code or Codex why some lines changed, without
 leaving the diff.
 
 ## Ask about some lines
 
 1. In a [diff](diff.md), select the lines you want to ask about, on A's side or B's.
-2. An **Ask why** button appears under the selection. Press it.
-3. A card opens under the lines, with the question **Why was this changed?** Keep it, or
-   type your own.
+2. An **Ask why** button appears under the selection (above it, near the end of a file).
+   Press it.
+3. A card opens next to the lines, with the question **Why was this changed?** Keep it,
+   or type your own.
 4. Press **Ask Claude Code** or **Ask Codex**, or Enter in the question. Shift+Enter
    starts a new line.
 
@@ -22,16 +23,20 @@ A question can be about at most 400 lines, and can be up to 2,000 characters lon
 - **The header** says which lines the card is about, for example "lines 12–18 of B", and
   has a **Preview** tag (see [below](ask-why.md#why-it-says-preview)).
 - **The note under the question** says, in one line, what will be sent and to which
-  agent. [What Ask why sends](what-ask-why-sends.md) lists it in full.
+  agent (when an agent was found). [What Ask why sends](what-ask-why-sends.md) lists it
+  in full.
 - **Claude Code | Codex:** when both are installed, choose which one to ask. ClueDiff
   remembers your choice.
-- **Close** (or Esc) closes the card. A click outside closes it too, but only while
-  nothing would be lost: before you typed a question of your own or asked.
+- **Close** (or Esc) closes the card, and stops a question still running. A click
+  outside closes it too, but only while nothing would be lost: when the card shows the
+  question **Why was this changed?** unchanged, and no answer.
 
 ## Which agent and model
 
 ClueDiff asks your own Claude Code or Codex, with your own sign-in. You need at least one
-of them installed and signed in: run `claude` once in a terminal, or `codex login`.
+of them installed and signed in: run `claude` once in a terminal, or `codex login`. If
+the card can't use an agent you have (for example the npm version of Codex), it says
+why.
 
 - **Claude Code** is always asked to use **Sonnet**.
 - **Codex** is always asked to use **GPT-6.2-Sol**.
@@ -41,19 +46,21 @@ your account's usage, as any other question to that agent would.
 
 ## The answer
 
-While the agent works, the card says "Asking Claude Code…" (or Codex). **Stop** cancels.
+While the agent works, the card says **Asking Claude Code…** or **Asking Codex…**.
+**Stop** cancels and takes you back to the question.
 
-The answer is short, 80 words at most: the most likely reason for the change, first. When
-the diff doesn't show the reason, the agent is asked to say so rather than guess. If the
-code holds text aimed at the agent (instructions hidden in a comment, say), the answer
-mentions it.
+ClueDiff asks for a short answer, 80 words at most, with the most likely reason for the
+change first. When the diff doesn't show the reason, the agent is asked to say so rather
+than guess, and to mention any text in the code aimed at it (instructions hidden in a
+comment, say). A very long answer is cut short, and the card says so.
 
 **It's a reconstruction, not a memory.** The agent you ask didn't write the change and
 doesn't remember it: it works the reason out from what ClueDiff sends, mainly the diff.
 Treat the answer as a likely reason, not a fact. The card says so under each answer.
 
-The agent you ask has its tools turned off: it can't open your files, run commands or
-search the web. See [What Ask why sends](what-ask-why-sends.md).
+ClueDiff starts the agent with its tools turned off, so it works from what ClueDiff sends.
+See [What Ask why sends](what-ask-why-sends.md) for what that is and how far the limits
+go.
 
 ## Ask again
 
@@ -62,10 +69,11 @@ agent.
 
 ## Copy for agent
 
-**Copy for agent** copies a short text to paste into any coding agent you use, to go on
-from there. It says where the lines are (the folder, the file, A and B, the line numbers),
-your question and the answer, labelled as a likely reason. Nothing is sent: you see the
-text when you paste it.
+Under an answer, **Copy for agent** copies a short text to paste into any coding agent
+you use, to go on from there. It says where the lines are (the folder's path on your Mac,
+the file, A and B, the line numbers), your question and the answer, labelled as a likely
+reason. Copying sends nothing: the text goes to the clipboard, and the agent you paste it
+into reads it only when you send it there.
 
 The agent you paste it into can read your files itself, so the text points to the lines
 instead of copying them.
@@ -78,4 +86,5 @@ Ask why is a preview: how it works may change in later versions.
 
 The [online demo](https://cluediff.com/demo/) has no agent behind it. Some changed lines
 there have a dot next to them: click it to see a prepared question and an answer written
-for the demo, marked **Example**. To ask your own questions, use the app.
+for the demo, marked **Example**. You can also select lines and ask: the demo replies
+with a fixed text saying what the app would send. For a real answer, use the app.
