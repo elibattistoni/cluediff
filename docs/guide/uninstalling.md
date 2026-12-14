@@ -1,7 +1,8 @@
 # Uninstalling
 
-Remove the parts you set up, then the app. The panel **Use with Claude Code / Codex…**
-(**ClueDiff** menu) shows each command.
+Remove the parts you set up, then the app. The panel **ClueDiff → Use with Claude Code /
+Codex…** shows each command. If you use `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, run the
+commands in a terminal with that setting.
 
 1. **The plugins**, in a terminal:
 
@@ -10,12 +11,15 @@ Remove the parts you set up, then the app. The panel **Use with Claude Code / Co
    codex plugin remove open-in-cluediff@cluediff
    ```
 
-2. **Open with → ClueDiff** in the ChatGPT app: open the box's **Details** in the panel,
-   delete the entry it names from Codex's settings file, and reopen the ChatGPT app.
-3. **The `cluediff` command:** **Remove command** in step **1 · Terminal command**, or
+2. **Open with → ClueDiff** in the ChatGPT app: in `~/.codex/config.toml`, remove the
+   whole `[desktop.custom_file_handlers.cluediff]` table, the line with that name and
+   the values under it. Then quit and reopen the ChatGPT app.
+3. **The Open in ClueDiff action**, if you added one in the ChatGPT app: remove it from
+   each project's **Environment** settings.
+4. **The `cluediff` command:** **Remove command** in step **1 · Terminal command**, or
    the Terminal line the panel shows.
-4. **The app:** quit ClueDiff and move it from **Applications** to the Trash.
-5. **Its settings** (open tabs, the git chosen, the agent chosen for Ask why): delete
+5. **The app:** quit ClueDiff and move it from **Applications** to the Trash.
+6. **Its settings** (open tabs, the git chosen, the agent chosen for Ask why): delete
    the folder `~/Library/Application Support/dev.cluediff.desktop`. In the Finder, Go →
    Go to Folder… (⌘⇧G) opens it.
 

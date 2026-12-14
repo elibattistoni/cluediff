@@ -22,10 +22,11 @@ again.
 - **"Claude Code isn't signed in."** Run `claude` once in a terminal and sign in, then
   ask again.
 - **"Codex isn't signed in."** Run `codex login` in a terminal, then ask again.
-- **The npm version of Codex**: ClueDiff can't start it, and the card says so. Install
-  Codex another way (for example with Homebrew).
-- **"This version of Codex doesn't know an option…"**: update Codex (`codex update`),
-  then ask again.
+- **The npm version of Codex**: ClueDiff can't start it. The panel **ClueDiff → Use with
+  Claude Code / Codex…** says so in the Codex step, with another way to install it
+  (`brew install --cask codex`); the card says so only when no other agent can be used.
+- **"This version of Codex doesn't know an option…"**: update Codex (`codex update`, or
+  the way you installed it), then ask again.
 - **"Codex no longer offers the model ClueDiff asks"**: update ClueDiff.
 - **"this comparison is out of date; press Refresh"**: the diff on screen is from an
   older comparison. Press **Refresh** and ask again.
@@ -40,8 +41,11 @@ again.
   [The `cluediff` command](terminal-command.md#install-it).
 - **Install plugin is greyed out:** **Needs the terminal command**: install the command
   first.
-- **A plugin won't install:** the panel shows the agent's own message. Check your
-  connection, and that the agent works in a terminal.
+- **A plugin won't install:** for Claude Code, the panel shows Claude Code's own
+  message. For Codex, it shows a short reason (for example a different `cluediff` source
+  already set up in Codex, or a problem in Codex's settings file) and a command to run in
+  Terminal for the details. Check your connection, and that the agent works in a
+  terminal.
 - **The plugin is installed but nothing happens:** start a new session (Claude Code:
   or `/reload-plugins`). If the step says **Turned off**, turn it on.
 - **Codex asks to run `cluediff` outside its sandbox:** allow that one command.
@@ -50,8 +54,9 @@ again.
 
 - **Not in the menu yet:** quit and reopen the ChatGPT app.
 - **No Open with box in the panel:** ClueDiff didn't find Codex CLI.
-- **The panel says it can't change Codex's settings:** it changes nothing then, and the
-  message names the setting to check in Codex's settings file.
+- **The panel says it can't change Codex's settings:** it changes nothing then. The
+  message says what to check in `~/.codex/config.toml`: a setting that's in the way, a
+  table written in another format, or the file's or folder's permissions.
 
 ## Refreshing
 

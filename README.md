@@ -18,8 +18,8 @@ build (see "Build the macOS app"). Linux is next; Windows is paused (see "Platfo
 
 Licence: [FSL-1.1-ALv2](LICENSE.md), source-available (see "Licence").
 
-How to use ClueDiff, for its users: the [user guide](docs/guide/README.md) in
-`docs/guide/`. This README is for developers: setup, architecture and edge cases.
+How to use ClueDiff, for its users: the [user guide](docs/guide/), one file per
+section. This README is for developers: setup, architecture and edge cases.
 
 ## Setup (macOS)
 

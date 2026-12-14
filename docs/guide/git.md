@@ -3,15 +3,19 @@
 ClueDiff reads your repositories with git, and needs **git 2.45 or newer**. The start
 screen shows the git it uses, with its version, small in the bottom-right corner.
 
-## Why it can differ from your terminal's
+## How it finds one
 
-An app opened from the Finder or the Dock doesn't see the settings your terminal loads,
-so it may not find the same git. ClueDiff looks in the usual places itself: the system's
-git (from the Xcode Command Line Tools), then Homebrew's and MacPorts' folders. It takes
-the first one that is new enough.
+If you chose a git (below), ClueDiff uses that one. Otherwise it takes the first usable
+git, 2.45 or newer, in this order:
 
-Opened from a terminal, for example with the [`cluediff` command](terminal-command.md),
-it uses the git your terminal uses.
+1. the folders ClueDiff was started with. Opened from the Finder or the Dock, that's the
+   system's folders, so the system's git (from the Xcode Command Line Tools). Opened from
+   a terminal, for example with the [`cluediff` command](terminal-command.md), it's your
+   terminal's folders;
+2. then Homebrew's and MacPorts' usual folders.
+
+An older git is passed over, and so is one that another user of the Mac could replace.
+That's why ClueDiff's git can differ from your terminal's.
 
 ## Choose another git
 
@@ -21,8 +25,9 @@ Press **Change git…** on the start screen and pick a git program. In the file 
 **Change git…** also shows under **Couldn't read the repository**, and the repository
 is read again with the git you pick.
 
-For a Homebrew git, ClueDiff remembers the link Homebrew keeps up to date, so your choice
-survives `brew upgrade`.
+When you pick the git that Homebrew's usual link (`/opt/homebrew/bin/git`) leads to,
+ClueDiff remembers the link, so your choice survives `brew upgrade`. Another git is kept
+as you picked it: an older Homebrew version can disappear when Homebrew upgrades.
 
 **Use automatic** goes back to letting ClueDiff find git.
 
