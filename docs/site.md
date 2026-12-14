@@ -219,23 +219,26 @@ runs between them down the page. Top to bottom:
 7. **The facts:** five added lines on the right side only, each with a key in monospace:
    offline (with the Ask why exception: the selected lines, the file's diff, the file
    itself or, for a large one, the part around them, and any commit message go through the
-   user's own Claude Code to Anthropic, T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255). Left: filler. Every row of the page keeps the two sides
+   user's own Claude Code to Anthropic, T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255, then the demand test
+   for Pro: "Pro is coming: watch releases on GitHub.", linking to the repo's releases).
+   Left: filler. Every row of the page keeps the two sides
    (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
    Line 25 explains opening from Codex CLI with `!cluediff .`, links to the README's
    setup, and attributes the missing prompt button to Codex's current plugin API
    (CD-396; evidence and verification limits in `docs/codex-opening.md`). It also
    mentions desktop project actions as an alternative.
-8. **Coming next:** Pull requests, also on the right side only, "Free." (the PR tab is free,
-   decided on 7 Dec 2026, T292). Line 32 is the demand test for Pro: "Pro is coming. Watch
-   releases on GitHub to hear first.", linking to the repo's releases.
-9. **Download:** "Merge and hope." on the left; "Read, then merge." and the same two buttons
+8. **Download:** "Merge and hope." on the left; "Read, then merge." and the same two buttons
    on the right.
-10. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
-    (Elisa's line).
-11. **Footer:** copyright, licence, source link.
+9. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
+   (Elisa's line).
+10. **Footer:** copyright, licence, source link.
 
-Line numbers jump between sections (1–3, 12–15, 21–25, 31–32, 40–41), like the hunks of
-a real diff.
+Line numbers jump between sections (1–3, 12–15, 21–25, 40–41), like the hunks of a real
+diff.
+
+No "coming next" section (Elisa, 14 Dec 2026): it had to change with every feature that
+shipped. It listed Pull requests ("Free.", T292) and the Pro line, which moved into the
+price fact.
 
 **Wording rules** (from the copy review): Ask why says "ask your own Claude Code why they
 changed", never "the agent that changed it", because it asks a fresh agent. Use "Coming
@@ -273,7 +276,7 @@ the drawing in the same way.
 
 - **Below 1024 px the sides stack**, A above B, row by row, so each removed line sits
   directly above its added line. The last line shows once. A's filler disappears, and so
-  does the empty left side of "The facts" and "Coming next".
+  does the empty left side of "The facts".
 - **Below 600 px (phones)**, the line-number gutter, the side margins and the large titles
   get smaller, and each fact's key goes above its value.
 - **The app window** is drawn 1174 px wide (the page's width minus its border). Below that
