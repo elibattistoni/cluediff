@@ -121,23 +121,41 @@ mod tests {
         assert!(run(Path::new("/nonexistent/opener"), ADDRESS).is_err());
     }
 
-    /// Installed apps link to these anchors: each one must stay in the
-    /// guide's table of sections and in its "Links from the app".
+    /// The table's rows under `heading`, up to the next heading: each row's cells.
+    fn table<'a>(outline: &'a str, heading: &str) -> Vec<Vec<&'a str>> {
+        outline
+            .lines()
+            .skip_while(|line| *line != heading)
+            .skip(1)
+            .take_while(|line| !line.starts_with('#'))
+            .filter(|line| line.starts_with('|') && !line.starts_with("| ---"))
+            .skip(1) // the header row
+            .map(|line| line.trim_matches('|').split('|').map(str::trim).collect())
+            .collect()
+    }
+
+    /// Installed apps link to these anchors: "Links from the app" in the
+    /// guide's outline lists exactly the app's sections, and each one is a
+    /// section of the guide.
     #[test]
     fn every_anchor_is_one_of_the_guide_sections() {
         let outline = include_str!("../../docs/guide/README.md");
-        let (sections, links) = outline
-            .split_once("### Links from the app")
-            .expect("the guide outline has \"Links from the app\"");
-        for section in Section::ALL {
-            let anchor = section.anchor();
+        let sections: Vec<&str> = table(outline, "## The sections")
+            .iter()
+            .map(|row| row[1].trim_matches('`'))
+            .collect();
+        let mut linked: Vec<&str> = table(outline, "### Links from the app")
+            .iter()
+            .filter_map(|row| row[1].strip_prefix("`#")?.strip_suffix('`'))
+            .collect();
+        let mut ours: Vec<&str> = Section::ALL.iter().map(|s| s.anchor()).collect();
+        linked.sort_unstable();
+        ours.sort_unstable();
+        assert_eq!(linked, ours, "\"Links from the app\" and guide.rs differ");
+        for anchor in ours {
             assert!(
-                sections.contains(&format!("| `{anchor}` |")),
-                "#{anchor} is not a section of docs/guide/README.md"
-            );
-            assert!(
-                links.contains(&format!("`#{anchor}`")),
-                "#{anchor} is not in \"Links from the app\""
+                sections.contains(&anchor),
+                "#{anchor} is not a section of the guide"
             );
         }
     }
