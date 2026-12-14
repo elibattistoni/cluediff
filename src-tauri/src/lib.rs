@@ -585,6 +585,16 @@ fn app_script(app: &tauri::AppHandle) -> (std::path::PathBuf, Result<std::path::
     (resources.join("cluediff"), script)
 }
 
+/// Ask why's advice on a missing agent ends "then ask again"; in the
+/// "Use with" panel there is nothing to ask (CD-407).
+#[cfg(unix)]
+fn for_panel(message: String) -> String {
+    match message.strip_suffix("then ask again.") {
+        Some(start) => format!("{start}then come back to this panel."),
+        None => message,
+    }
+}
+
 #[derive(Serialize)]
 struct PluginSetup {
     status: PluginStatus,
@@ -600,17 +610,18 @@ fn setup(
     let status = match agent {
         Err(ask::agent::Missing::NotFound(_)) => PluginStatus::Unavailable {
             error: format!(
-                "{} not found. To install it with Homebrew, run brew install --cask {}.",
-                kind.name(),
+                "{name} not found. Install it (with Homebrew: brew install --cask {}) and sign \
+                 in, then come back to this panel.",
                 if kind == AgentKind::Claude {
                     "claude-code"
                 } else {
                     "codex"
-                }
+                },
+                name = kind.name(),
             ),
         },
         Err(ask::agent::Missing::Refused(error)) => PluginStatus::Unavailable {
-            error: error.clone(),
+            error: for_panel(error.clone()),
         },
         Ok(agent) => match plugin::installed(agent) {
             Ok(plugin::Listed::On) => PluginStatus::Installed,
@@ -699,7 +710,7 @@ async fn install_plugin(app: tauri::AppHandle, agent: AgentKind) -> Result<(), S
         {
             return Err("Install the cluediff command first.".to_owned());
         }
-        let agent = ask::agent::Agent::find(agent)?;
+        let agent = ask::agent::Agent::find(agent).map_err(|missing| for_panel(missing.into()))?;
         plugin::install(&agent, &version)
     })
     .await
@@ -857,6 +868,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The panel words Ask why's advice for itself; other messages pass as
+    /// they are (CD-407).
+    #[cfg(unix)]
+    #[test]
+    fn the_panel_says_to_come_back_not_to_ask_again() {
+        assert_eq!(
+            for_panel(
+                "Install Codex with Homebrew (`brew install --cask codex`), then ask again."
+                    .to_owned()
+            ),
+            "Install Codex with Homebrew (`brew install --cask codex`), then come back to this panel."
+        );
+        let other = "ClueDiff doesn't start the Codex at /x: someone else could replace it.";
+        assert_eq!(for_panel(other.to_owned()), other);
+    }
 
     /// Ignored names are collected only when the page turns the option
     /// on: off when left out.
