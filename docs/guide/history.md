@@ -3,6 +3,8 @@
 The **History** view lists the commits of one branch, so you can look at an agent's work
 commit by commit. Open it with its icon at the top of the left panel, next to **Files**.
 
+![The History view for the branch agent/fix-login, branched from main with 1 commit only here. The commit list shows each commit's title, short id, author and age, on a line of dots. A short bar marks the commit that is only on this branch, and a dashed line separates it from the commits of main below.](images/history-list.png)
+
 ## The branch shown
 
 The dropdown at the top picks the branch. It starts at the branch of the folder you
