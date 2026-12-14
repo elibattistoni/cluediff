@@ -502,6 +502,53 @@ figure {
   }
 }
 
+/* The repository tabs (one per open repository), above the toolbar. The window's dots
+   sit at the row's start: the app's title bar isn't drawn. */
+.window-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.window-tabs .window-dots,
+.window-tabs .window-icon-button {
+  align-self: center;
+}
+
+.window-tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 12px;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+
+.window-tab.is-shown {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+/* Only the shown tab shows its close button, as in the app without a hover. */
+.window-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--muted);
+}
+
+.window-tab:not(.is-shown) .window-tab-close {
+  visibility: hidden;
+}
+
 .window-toolbar {
   display: flex;
   align-items: center;
@@ -524,11 +571,6 @@ figure {
   height: 12px;
   border-radius: 50%;
   background: var(--border);
-}
-
-.window-repo {
-  font-weight: 600;
-  margin-right: 6px;
 }
 
 .picker {
@@ -555,7 +597,7 @@ figure {
   flex: 1;
 }
 
-/* The app's buttons (Open repository…, Wrap lines, Ignored), drawn. */
+/* The app's buttons (Wrap lines, Refresh, Ignored, the tab row's +), drawn. */
 .window-button {
   display: inline-flex;
   align-items: center;
@@ -586,6 +628,43 @@ figure {
   display: flex;
 }
 
+/* The column of views at the left edge: Files (shown), History, and Pull requests,
+   faint because it isn't there yet. */
+.window-views {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 40px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+.window-view {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  color: var(--muted);
+}
+
+.window-view.is-selected {
+  color: var(--accent);
+  background: var(--selected);
+}
+
+.window-view.is-selected::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--accent);
+}
+
+.window-view.is-disabled {
+  opacity: 0.5;
+}
+
 .window-sidebar {
   flex: none;
   width: 272px;
@@ -614,10 +693,38 @@ figure {
   line-height: 18px;
 }
 
-/* The Files panel's second header row: the "Ignored" toggle. */
+/* The Files panel's second header row: Changed | All, then the "Ignored" toggle. */
 .sidebar-controls {
   display: flex;
+  gap: 8px;
   padding: 0 16px 8px;
+}
+
+/* Changed | All: the option that is on looks like a pressed toggle. */
+.window-segmented {
+  display: inline-flex;
+  height: 30px;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.window-segmented span {
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  color: var(--muted);
+}
+
+.window-segmented span + span {
+  border-left: 1px solid var(--border);
+}
+
+.window-segmented .is-on {
+  color: var(--accent);
+  background: var(--selected);
 }
 
 .sidebar-list {
@@ -650,6 +757,21 @@ figure {
 
 .in-folder {
   padding-left: 24px;
+}
+
+/* A file's added and removed lines, at the end of its row. */
+.line-counts {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 12px;
+}
+
+.line-added {
+  color: var(--added);
+}
+
+.line-removed {
+  color: var(--deleted);
 }
 
 .folder-count {
