@@ -719,9 +719,15 @@ mod tests {
         assert!(state.current(&places, &counting, later()).is_err());
     }
 
-    /// A folder (mode 755) at `path`, with the folders above it.
+    /// A folder at `path`, with the missing folders above it, each with mode
+    /// 755 whatever the umask: Ubuntu's default (002) would let the group
+    /// write to them, and a git in such a folder is refused.
     fn private_tree(path: &Path) {
-        fs::create_dir_all(path).unwrap();
+        if path.is_dir() {
+            return;
+        }
+        private_tree(path.parent().unwrap());
+        fs::create_dir(path).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
