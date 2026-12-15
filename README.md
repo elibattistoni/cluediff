@@ -1531,7 +1531,9 @@ Decisions:
     are fine while nothing is set up for them; with network accounts in use, or anything
     that can't be read, the group isn't trusted: most such sources can't list all their
     users. A folder with an access control list isn't trusted either: the group's
-    permission bits then also stand for the other users the list names.
+    permission bits then also stand for the other users the list names. Nor is one on a
+    network disk, where the server decides who is in the group: only the usual local file
+    systems count (`LOCAL_DISKS` in `program.rs`).
   - **Limits per ask:** 120 s, then the process group is killed (also when the agent
     itself has exited and only a child of it still holds its output open; Stop does
     the same, and a Stop that comes before the agent starts means it never starts).
@@ -1842,8 +1844,11 @@ Ask why (a preview in 1.0):
 - On Linux, a `claude` or `git` in a folder writable by the user's own group (the default on
   systems with a umask of 002) is refused when ClueDiff can't tell that the group is
   theirs alone: network accounts (LDAP, Active Directory) are set up, say, or the folder
-  has an access control list. The message gives the `chmod` that fixes it. A password set
-  on the group (`gpasswd`), which lets others join it, isn't seen: only root can read it.
+  has an access control list or is on a network disk. The message gives the `chmod` that
+  fixes it. ClueDiff reads who is in the group from the account files, so it doesn't see
+  someone who has the group in another way an administrator set up: with the group's
+  password (`gpasswd`, only root can read it), from a login rule (`pam_group`), or in a
+  program still running after they were taken out of the group.
 - An ask still running when ClueDiff quits isn't stopped: with no tools it only ends
   its answer, which nobody reads. The card closes when another file is opened or the
   diff is rebuilt by a Refresh that changed the file; the ask is then stopped.
