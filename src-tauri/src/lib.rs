@@ -993,14 +993,22 @@ mod tests {
     /// What Tauri granted the windows in this very build, as its build
     /// script resolved it (`build.rs`): the unfinished features' commands
     /// only with the switch on (T291). CI runs this with it on and off.
+    /// What to expect comes from the environment, as for the build script,
+    /// never from the build itself: a switch stuck on or off fails here.
     #[test]
     fn unfinished_commands_are_granted_only_in_builds_that_have_them() {
+        let on = match std::env::var("CLUEDIFF_UNFINISHED").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => cfg!(debug_assertions),
+        };
+        assert_eq!(cfg!(unfinished), on, "the switch isn't as asked");
         let granted: serde_json::Value =
             serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/capabilities.json")))
                 .unwrap();
         let mut names: Vec<&String> = granted.as_object().unwrap().keys().collect();
         names.sort();
-        if cfg!(unfinished) {
+        if on {
             assert_eq!(names, ["default", "unfinished"]);
             assert_eq!(
                 granted["unfinished"]["permissions"],

@@ -217,6 +217,20 @@ jobs:
             exit 1
           fi
 
+      # The default of a release build, without the variable: what its build
+      # script sets. One OS is enough: the rule doesn't depend on it.
+      - name: Unfinished features are off by default in a release build
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          cfgs=$(cargo check --release --manifest-path src-tauri/Cargo.toml --message-format=json \
+            | jq -c 'select(.reason == "build-script-executed" and (.package_id | test("cluediff"))) | .cfgs')
+          echo "cfgs: $cfgs"
+          if [[ $cfgs != \[*\] || $cfgs == *unfinished* ]]; then
+            echo "::error::a release build has the unfinished features on, or its settings weren't found"
+            exit 1
+          fi
+
       # The temporary folder's owner check needs a second user account. In a
       # fresh shared folder, open to all users like /tmp (1777), it creates
       # the runner user's private folder (cluediff-<uid>) first, closed
