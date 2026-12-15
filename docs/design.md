@@ -921,6 +921,62 @@ First slice; the look is deliberately plain until the later slices (drag, resize
 - **The demo** keeps one tab (Elisa's choice): its one fake repository opens again in the
   same tab.
 
+## The PR tab's design (CD-436)
+
+Elisa's choices of 15 Dec 2026, made on a clickable mockup ("ClueDiff · PR tab mockup", a
+private Claude artifact, shared on request). What the second part of T320 builds; what is
+already in code has its own "In code" section.
+
+- **One at a time:** the left panel holds the list, or the pull request opened from it, never
+  both. Compared with the Project brief's split (list on top, files below), which left about
+  half the rows for files: 7 against 14 in a window 832 px tall.
+- **The list:** a switch **Open | Closed** (`Segmented`) under the header. Open is the default
+  and includes drafts (tag "draft"). Closed holds the merged ones and those closed without
+  merging (tags "merged" and "closed"), the newest 30, with a line saying that the others are
+  on GitHub; GitHub is asked for them only when Closed is chosen. No open ones: "No open pull
+  requests.", and that the others are under Closed. A closed one opens like an open one.
+- **Opening one:** a click, or Enter or Right on its row. Up and Down only move through the
+  list, with each one's overview on the right. Opened, the panel has, from the top: "Pull
+  requests" (Lucide "undo-2", back to the list) and "Open in GitHub"; the title, at most two
+  lines, and the number; an **Overview** row; the commits; the Files header and the tree.
+  "Open in GitHub" is only here, not in the overview too.
+- **The right side follows the left.** Overview selected: the description. A file selected: its
+  diff. Going back to the list (the button, or Esc in the panel) shows the overview of the pull
+  request picked there, and the whole of it in the bar: never a file or a commit that is no
+  longer selected anywhere (Elisa, 15 Dec 2026).
+- **Commits:** a `Dropdown` above the files, "All 4 commits" first and chosen at the start, then
+  each commit, oldest first (the order they are read in), with its short id and date. Next to
+  it, two 26 px buttons for the previous and the next commit; before the first one comes "All
+  commits". Choosing one shows its files and the first file's diff, or the same file's when the
+  commit changes it too. Under the menu, only for a single commit: "2 of 4 · 5b8005c · 1 day
+  ago" and **All commits**, the one click back to the whole pull request. With a single commit
+  in the pull request: no menu, only "1 commit", its id and date.
+- **A commit that merges the base in** is compared with its first parent, as in History, with a
+  line saying that its changes come from the base ("Brings main into the branch: these changes
+  come from main.").
+- **The bar:** the tab has an A and B of its own, shown as labels, not menus: badge, icon, name
+  and short id, without a control's background and border. Whole pull request: A is the base
+  branch at the commit where it split off, B its branch at the newest commit. One commit: A is
+  the commit before it, B the commit. Files and History keep their A and B, untouched, so no
+  "Back to …" button is needed. The brief had the click change the shared A and B; but the
+  pull request's commits are in ClueDiff's private copy, not in the repository, so the menus
+  couldn't offer them. Nothing picked: "Pick a pull request to see what it changes."
+- **No "Changed | All" and no "Ignored"** here: neither side is a worktree, so Ignored never
+  applies; All can come later. Until then a pull request's unchanged files can't be opened.
+- **The overview in a wide window:** from 860 px, two columns: the description (at most 80
+  characters a line) and, beside it, the list of commits, a click on one opening it. Narrower:
+  one column, the commits below the description.
+- **Ask why** works on both kinds of diff. On one commit it sends that commit's message, as
+  today. On the whole pull request it sends its title and description instead: the newest
+  commit's message would explain only a part. The card says so: "Sends these lines, the file,
+  its diff and the pull request's title and description to …". It is a stranger's text, like
+  the diff.
+- **While the commits download:** the overview can be read at once; in the panel, under the
+  Overview row, "Downloading the commits…" with the small spinner. Failed: the reason and "Try
+  again" in the same place.
+- **New commits** found by a Refresh never change the diff being read: a line above it says
+  "This pull request has 1 new commit." with "Show it", like the "Reload" line.
+
 ## Not decided here
 
 - Navigation beyond the comparison screen: R0.4.
