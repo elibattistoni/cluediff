@@ -494,6 +494,24 @@ public repository (see `src-tauri/src/plugin.rs`). Both installs require the tag
 Never move or delete a pushed tag: users who installed from it must keep getting the
 same code.
 
+### Unfinished features
+
+A feature too big for one pull request is merged in parts, behind one switch (T291): **on**
+in development (`npm run tauri dev`, `npm run dev:demo`) and in the tests, **off** in a
+release build (`npm run tauri build`, `scripts/update-app`) and always in the online demo.
+`CLUEDIFF_UNFINISHED=1` or `=0` before a command sets it for that build, e.g.
+`CLUEDIFF_UNFINISHED=1 npm run tauri build` to try a feature in a built app.
+
+Off means not there, not only hidden: the page's code for it is left out (`UNFINISHED` in
+`src/unfinished.ts`, set by `vite.config.ts`), the Rust code isn't compiled
+(`#[cfg(unfinished)]`, set by `src-tauri/build.rs`), and its commands are neither registered
+nor granted to the window (`src-tauri/capabilities/unfinished.json` is left out). Only the
+commands' names stay, in the list of permissions Tauri generates, which grants nothing by
+itself. CI checks a build with the switch off. A finished feature drops its `UNFINISHED` and `cfg`, and its
+permissions move to `capabilities/default.json`.
+
+Behind the switch now: the PR tab (T320).
+
 ## Test
 
 | Command | What it runs |
@@ -503,11 +521,13 @@ same code.
 | `npm run build` | Type check and frontend build. |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_agent` | One real "ask why", by hand: the Claude Code installed and signed in on this computer answers about a made-up change (which goes to Anthropic). Not part of `npm run test:rust` or CI. |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_codex` | The same with the Codex installed and signed in (the sample goes to OpenAI). Its commit message also asks for a command: the ask must answer, not stop or obey. |
+| `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_github` | Lists this repository's open pull requests on GitHub, by hand, with the GitHub CLI installed and signed in on this computer. `CLUEDIFF_PULLS_OF=<folder>` before it: those of the repository in that folder. |
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
 
 CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the
-Rust tests (not the advisory scans) on macOS and Linux with each runner's own
+Rust tests (not the advisory scans), then checks that a build with the unfinished features
+off has none of them (see "Unfinished features"), on macOS and Linux with each runner's own
 git, plus once on Ubuntu 24.04 with git 2.45.4, the latest patch of 2.45, the oldest
 series ClueDiff supports, built from kernel.org's source (checked by sha256, then cached). When
 `MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs` changes, change that run's version and
@@ -653,6 +673,10 @@ src/                  React + TypeScript UI (Vite)
   fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
   HistoryPanel.tsx    History tab: its branch picker, where the branch split off, the commit list with its git graph, 200 commits a page
   graph/              Git graph of the History tab: the lane layout (no React; tested) and one row's SVG, see docs/git-graph.md
+  PullsPanel.tsx      PR tab (unfinished): the open pull requests, and the description of the one picked (tested as HTML)
+  pulls.ts            PR tab: a description made ready to show (no React; tested)
+  FormattedText.tsx   Other people's text with code, bold and italic, never HTML: an agent's answer, a description
+  unfinished.ts       Whether this build has the unfinished features (see "Unfinished features")
   history.ts          History tab: what a commit compares, picker options, pages, dates, merged notes (no React; tested)
   syntax.ts           Syntax colours: languages by file extension, loaded when needed
   ui/                 Base components (Button, Dropdown, VirtualList…), see docs/design.md
@@ -679,6 +703,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/ask.rs          "Ask why": the prompt, its data blocks, one ask at a time
   src/ask/agent.rs    Finds and starts Claude Code or Codex, outside the repository (the only place that starts them)
   src/ask/codex.rs    Codex's fixed options (tools off), its sandbox rules, the check of its events, its answer
+  src/pulls.rs        PR tab (unfinished): finds the GitHub repository, asks the user's GitHub CLI for its open pull requests
   src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
   src/private_group.rs  Linux: whether a group is the user's own private one, for program.rs
@@ -708,6 +733,16 @@ Decisions:
 - **Inspected repositories are untrusted.** An agent or a stranger may have prepared the
   repository's config, hooks, metadata and file names. The code is written and tested
   against that.
+- **GitHub through the user's own `gh`** (the PR tab, T320; unfinished, see "Unfinished
+  features"). ClueDiff has no sign-in of its own: the GitHub CLI makes the request with the
+  token it keeps, which ClueDiff never reads. Asked only when the user opens the tab or
+  refreshes it there, never by an automatic refresh. From the repository's config comes only
+  an owner and a name on github.com (the remote `upstream`, else `origin`, else the first
+  one there), both checked; `gh` then runs in an empty private folder with a fixed
+  environment, 30 s at most, only from a place nobody else on the computer can write to
+  (`program.rs`, as for the agents). The page names a tab and a number: `pulls.rs` builds the
+  address "Open in GitHub" opens. A title or a description is a stranger's text, shown as
+  text: no HTML, links or pictures, so reading one contacts nobody.
 - **One hardened git runner.** Every git call goes through `Git` in `git/runner.rs`;
   never call `Command::new("git")` anywhere else. Each call: avoids index writes on
   reads; turns off the fsmonitor, pager, filters, external diff, textconv and hook
