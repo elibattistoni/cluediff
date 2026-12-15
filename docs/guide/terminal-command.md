@@ -19,6 +19,9 @@ ClueDiff must be in your Applications folder first (see [Install](install.md)).
 
 1. Open **Use with Claude Code / Codex…**: from the **ClueDiff** menu, the **Help**
    menu, or the start screen's link **Open ClueDiff from your agent**.
+
+   ![The Use with Claude Code / Codex panel, at step 1, Terminal command: the label says Not installed, and the Install command button is at the bottom right of the step.](images/terminal-command-panel.png)
+
 2. In step **1 · Terminal command**, press **Install command**. Or, if the folder
    the command goes in needs an administrator password, the panel shows a
    line to paste into Terminal instead, with a **Copy** button: ClueDiff never asks for
