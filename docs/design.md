@@ -668,7 +668,9 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
 
 Behind the switch for unfinished features (README, "Unfinished features"): in a release
 build and in the online demo the tab is still disabled, "coming later". Built so far: the
-list and the description. The diff of a pull request is next.
+list of open ones, the description, and what one changes, whole or a commit at a time. Still
+to come, from "The PR tab's design" below: Open | Closed, Ask why, the two-column overview,
+the line about new commits, the guide.
 
 - **List** (`PullsPanel`, `src/PullsPanel.tsx`), in the place of the Files part: the header
   "Pull requests" and its count, the GitHub repository's name under it (in a fork it isn't
@@ -684,6 +686,27 @@ list and the description. The diff of a pull request is next.
   `<!-- … -->` hints are left out, hidden characters are shown. A table row has the cells
   written in it, never filled up to the header: a wide header with many short rows would
   freeze the app (Codex review of PR #113).
+- **Opening one** (`OpenedPull`, `src/OpenedPull.tsx`), in the place of the list: click, Enter
+  or Right (`SelectList`'s `onOpen`; its arrows only select). `usePullReview` holds its state,
+  apart from the Files tab's A, B and file. Only the tree scrolls: a scroll around the whole
+  panel would cut the commits' menu at its edge. Opening moves the focus to Overview, going
+  back (the button or Esc) to its row in the list; when a clicked button goes away ("Try
+  again", "All commits") the panel itself takes the focus, so Esc keeps working.
+- **Its commits** (`pull_commits`, Rust `git/pull.rs`): those the repository doesn't have are
+  downloaded by `git fetch`, by commit id, into a folder of ClueDiff's own that is deleted
+  when the pull request is closed for newer ones (3 kept per tab), with the tab, or on quit.
+  Nothing is written to the repository. It is the one git command allowed on the network:
+  https to github.com only, no redirects, 180 s at most, the address built by ClueDiff and
+  the ids taken from GitHub's list, never from the page. `gh` gives git the sign-in;
+  ClueDiff never reads it. The download borrows objects from ClueDiff's private view, never
+  from the repository: git runs a command in the folder it borrows from, which would read
+  the repository's own configuration.
+- **What it compares** (`pull_files`): from where it split off (the merge base of the base
+  branch and its newest commit) to its newest commit, as on GitHub; a commit with its first
+  parent. At most the newest 250 commits are in the menu; a line says so. These comparisons
+  have their own 4 places in memory, so they never push out the Files tab's.
+- **A and B in the bar** (`PullSideLabel`) are labels, not menus. Ask why is off in this tab
+  for now: it would send the newest commit's message for the whole pull request.
 - **"Open in GitHub"** is GitHub's mark in an icon button, the name in its tooltip (Elisa's
   choice of 15 Dec 2026). GitHub's logo rules allow the mark for a link to GitHub, unchanged
   and in black or white, hence its own token `--github-mark`.
