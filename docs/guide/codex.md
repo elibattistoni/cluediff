@@ -17,6 +17,10 @@ the diff of `src/login.ts` in ClueDiff", in Codex CLI or in the ChatGPT app.
    your Mac.
 3. Start a new Codex session or chat.
 
+The label next to the step says **Checking…** until Codex answers. If Codex doesn't
+answer within 10 seconds, the label says **Unknown** and the step says so: ClueDiff checks
+again when you come back to the panel. The rest of the panel works meanwhile.
+
 Codex may ask to run the `cluediff` command outside its sandbox: allow that one command,
 for the worktree or file you asked to open. If the plugin is **Turned off**, turn on
 Open in ClueDiff in Codex's plugin settings.
