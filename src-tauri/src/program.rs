@@ -210,6 +210,8 @@ mod tests {
         assert_eq!(look(Path::new("claude")), Found::Nothing);
         let plain = fake.dir.path().join("plain");
         fs::write(&plain, "text").unwrap();
+        // Whatever the umask: writable by the group, it would be `Unguarded`.
+        mode(&plain, 0o644);
         assert_eq!(look(&plain), Found::Nothing);
         // Executable for others only: not for the user who owns it
         // (root may execute it all the same).
