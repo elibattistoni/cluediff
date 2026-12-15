@@ -66,10 +66,11 @@ const UNUSED_WHEN_EMPTY: &[(&str, &[&str])] = &[
 fn accounts_are_local(nsswitch: &str, unused: &dyn Fn(&Path) -> bool) -> bool {
     let (mut users, mut groups) = (false, false);
     for line in nsswitch.lines() {
-        let line = line.split('#').next().unwrap_or_default().trim();
-        // As glibc reads it: a space ends the name too, with or without `:`.
+        // As glibc reads it: a space ends the name too, with or without `:`,
+        // and `#` starts a comment only at the start of a line. Later on it
+        // is a source like any other, and so are the words after it.
         let ends = |c: char| c == ':' || c.is_whitespace();
-        let Some((database, sources)) = line.split_once(ends) else {
+        let Some((database, sources)) = line.trim().split_once(ends) else {
             continue;
         };
         let sources = sources.trim_start_matches(ends);
@@ -155,9 +156,10 @@ fn is_only_mine(gid: u32, me: u32, passwd: &str, group: &str) -> bool {
         };
         if id == gid {
             exists = true;
-            let mut members = members.split(',').map(str::trim).filter(|m| !m.is_empty());
+            let mut members = members.split(',').filter(|m| !m.is_empty());
             // Members are listed by name: one that another user has too
-            // gives that user the group as well.
+            // gives that user the group as well. A space counts: to glibc
+            // `ann ` is another user than `ann`.
             if !members.all(|name| my_names.contains(&name) && !other_names.contains(&name)) {
                 return false;
             }
@@ -169,7 +171,7 @@ fn is_only_mine(gid: u32, me: u32, passwd: &str, group: &str) -> bool {
 /// The lines of an account file that hold an entry.
 fn entries(text: &str) -> impl Iterator<Item = &str> {
     text.lines()
-        .map(str::trim)
+        .map(str::trim_start)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
 }
 
@@ -199,9 +201,9 @@ mod tests {
 
     #[test]
     fn a_group_someone_else_is_in_is_not_private() {
-        for members in ["bob", "ann,bob", "gone"] {
+        for members in ["bob", "ann,bob", "gone", "ann ", "ann ,ann"] {
             let shared = GROUP.replace("ann:x:1000:", &format!("ann:x:1000:{members}"));
-            assert!(!is_only_mine(1000, 1000, PASSWD, &shared), "{members}");
+            assert!(!is_only_mine(1000, 1000, PASSWD, &shared), "{members:?}");
         }
         // A second entry for the same group adds its members.
         let twice = format!("{GROUP}team:x:1000:bob\n");
@@ -260,7 +262,7 @@ mod tests {
             false
         }));
         let actions = "passwd: files [!SUCCESS=continue] systemd\n\
-                       group: files[SUCCESS=merge]systemd # ldap\n";
+                       group: files[SUCCESS=merge]systemd\n  # group: ldap\n";
         assert!(accounts_are_local(actions, &|_| true));
         assert!(accounts_are_local("passwd files\ngroup : files", &|_| {
             false
@@ -273,6 +275,8 @@ mod tests {
             "passwd: files\ngroup: files [SUCCESS=merge] ldap",
             "passwd: files\ngroup: files\ninitgroups: files nis",
             "passwd: compat\ngroup: compat",
+            // Not a comment: glibc asks `#` and then ldap.
+            "passwd: files\ngroup: files # ldap",
             // No colon, or a space before it: glibc reads these too.
             "passwd: files\ngroup: files\ninitgroups ldap",
             "passwd: files\ngroup: files\n  initgroups : ldap",
