@@ -1704,6 +1704,9 @@ The git core is a prototype:
 - Each comparison reads and hashes every file of a worktree side, where `git status`
   trusts the times its index records (which an agent can fake): about 2.7 s for
   `rust-lang/rust` on an M3 (see "Speed on a large repository").
+- The PR tab (unfinished) finds only a GitHub sign-in in `gh`'s usual settings folder
+  (`~/.config/gh`), not one made with `GH_CONFIG_DIR` or `XDG_CONFIG_HOME` set: an app opened
+  from the Finder doesn't get those variables. Run `gh auth login` without them.
 - The Files tree groups files by their display label, so two folders whose labels match
   show as one folder row: `a` followed by the byte FF (not UTF-8, shown as `\xFF`; a
   commit made on any system can hold such a name) and a folder really named `a\xFF`.
