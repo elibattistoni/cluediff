@@ -29,10 +29,10 @@ panel installs into each agent's default folder; if you installed it with
    claude plugin marketplace list --json
    ```
 
-   Go on only if `cluediff` points to ClueDiff's releases on GitHub
-   (`elibattistoni/cluediff`); its `ref` is the release it's pinned to. If it points
-   somewhere else (a folder of your own, say), leave it: that isn't the one ClueDiff
-   installed.
+   Go on only if `cluediff` points to ClueDiff's repository on GitHub
+   (`elibattistoni/cluediff`). A `ref` such as `v1.0.0` is the release it's pinned to.
+   If it points somewhere else (a folder of your own, say), leave it: that isn't the one
+   ClueDiff installed.
 
 2. Remove the plugin and its source:
 
