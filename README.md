@@ -185,9 +185,16 @@ A Claude Code plugin (`claude-code-plugin/`) adds two things:
   `[ Open in ClueDiff: feat/repo-tabs · 12 files ]`. Press Ctrl+X, then Tab, then Enter:
   it runs `cluediff` ("Open from the terminal", needed first) on the worktree Claude last
   changed. The down arrow doesn't reach it, and in a terminal a click works only in
-  Claude Code's fullscreen view (`/tui fullscreen`).
+  Claude Code's fullscreen view (`/tui fullscreen`). In the Claude desktop app's Code
+  tab, a click works, and so do Tab (after the app's own controls) and Enter.
 - **A skill**, `open-in-cluediff` (`claude-code-plugin/skills/open-in-cluediff/SKILL.md`):
   asked to "open this in ClueDiff", Claude finds the worktree or file and runs `cluediff`.
+
+**Where both are tried:** Claude Code in a terminal, and the Claude desktop app's Code tab
+(15 Dec 2026: app 18.35363.2, Claude Code 2.1.347, plugin 0.2.0), where the same plugin
+works unchanged: the button (the `AbovePrompt` render site) showed the branch and file
+count, a click and Tab + Enter opened the right worktree, and the skill did too. VS Code
+isn't tried yet.
 
 **To install it from the app:** menu **ClueDiff → Use with Claude Code / Codex…**, then
 **Install plugin** in the Claude Code section (after the command). The panel's **What it
