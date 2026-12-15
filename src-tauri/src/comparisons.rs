@@ -20,9 +20,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-/// How many comparisons are kept. More than one, so a preview still loads
-/// while a Refresh computes the next comparison.
+/// How many comparisons of each [`Shown`] are kept. More than one, so a
+/// preview still loads while a Refresh computes the next comparison.
 const KEPT: usize = 4;
+
+/// Which part of the page shows a comparison. The PR tab keeps the file open
+/// in Files behind it, and Files refreshes on its own behind the PR tab: the
+/// comparisons of one never push out those of the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// A and B, as chosen for Files and History.
+    Sides,
+    /// A pull request, or one of its commits.
+    #[cfg_attr(not(unfinished), allow(dead_code))]
+    Pull,
+}
 
 /// Opaque handle for a kept comparison, e.g. `"comparison-1"`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,8 +45,16 @@ pub struct ComparisonId(String);
 pub struct Comparisons<T>(Mutex<Inner<T>>);
 
 struct Inner<T> {
-    kept: VecDeque<(Ticket, ComparisonId, RepoId, Arc<T>)>,
+    kept: VecDeque<Kept<T>>,
     next: u64,
+}
+
+struct Kept<T> {
+    ticket: Ticket,
+    id: ComparisonId,
+    repo: RepoId,
+    shown: Shown,
+    comparison: Arc<T>,
 }
 
 /// When a comparison started: later tickets are newer.
@@ -58,7 +78,8 @@ impl<T> Comparisons<T> {
         Ticket(inner.next)
     }
 
-    /// Keeps the comparison of `repo` started with `ticket` and returns its
+    /// Keeps the comparison of `repo` started with `ticket`, for the part of
+    /// the page `shown`, and returns its
     /// id (`None` if it is already out of date: newer ones filled every
     /// place), plus the comparison that started first if room was needed
     /// (possibly this one). The caller drops it where deleting its snapshot
@@ -74,6 +95,7 @@ impl<T> Comparisons<T> {
         &self,
         ticket: Ticket,
         repo: RepoId,
+        shown: Shown,
         comparison: T,
         open: impl FnOnce(&RepoId) -> bool,
     ) -> Result<(Option<ComparisonId>, Option<Arc<T>>), T> {
@@ -82,17 +104,25 @@ impl<T> Comparisons<T> {
             return Err(comparison);
         }
         let id = ComparisonId(format!("comparison-{}", ticket.0));
-        let at = inner.kept.partition_point(|(t, ..)| *t < ticket);
-        inner
-            .kept
-            .insert(at, (ticket, id.clone(), repo, Arc::new(comparison)));
-        let dropped = (inner.kept.len() > KEPT)
-            .then(|| inner.kept.pop_front())
-            .flatten();
-        Ok(match dropped {
-            Some((oldest, _, _, comparison)) => {
-                ((oldest != ticket).then_some(id), Some(comparison))
-            }
+        let at = inner.kept.partition_point(|kept| kept.ticket < ticket);
+        inner.kept.insert(
+            at,
+            Kept {
+                ticket,
+                id: id.clone(),
+                repo,
+                shown,
+                comparison: Arc::new(comparison),
+            },
+        );
+        let same = |kept: &Kept<T>| kept.shown == shown;
+        let full = inner.kept.iter().filter(|kept| same(kept)).count() > KEPT;
+        let oldest = inner.kept.iter().position(same).filter(|_| full);
+        Ok(match oldest.and_then(|at| inner.kept.remove(at)) {
+            Some(oldest) => (
+                (oldest.ticket != ticket).then_some(id),
+                Some(oldest.comparison),
+            ),
             None => (Some(id), None),
         })
     }
@@ -103,8 +133,8 @@ impl<T> Comparisons<T> {
         self.lock()
             .kept
             .iter()
-            .find(|(_, kept, ..)| kept == id)
-            .map(|(.., comparison)| Arc::clone(comparison))
+            .find(|kept| kept.id == *id)
+            .map(|kept| Arc::clone(&kept.comparison))
             .ok_or_else(|| "this comparison is out of date; press Refresh".to_owned())
     }
 
@@ -115,7 +145,7 @@ impl<T> Comparisons<T> {
         self.lock()
             .kept
             .drain(..)
-            .map(|(.., comparison)| comparison)
+            .map(|kept| kept.comparison)
             .collect()
     }
 
@@ -126,12 +156,9 @@ impl<T> Comparisons<T> {
         let (dropped, kept) = inner
             .kept
             .drain(..)
-            .partition(|(_, _, owner, _)| owner == repo);
+            .partition::<VecDeque<_>, _>(|kept| kept.repo == *repo);
         inner.kept = kept;
-        dropped
-            .into_iter()
-            .map(|(.., comparison)| comparison)
-            .collect::<Vec<_>>()
+        dropped.into_iter().map(|kept| kept.comparison).collect()
     }
 
     /// A panic while the lock was held can't leave the list half-written
@@ -169,7 +196,7 @@ mod tests {
     ) -> (ComparisonId, Option<Arc<T>>) {
         let ticket = kept.start();
         let (id, dropped) = kept
-            .add(ticket, repo(owner), comparison, open)
+            .add(ticket, repo(owner), Shown::Sides, comparison, open)
             .ok()
             .unwrap();
         (id.expect("the newest comparison is kept"), dropped)
@@ -209,20 +236,44 @@ mod tests {
         let kept = Comparisons::default();
         let tickets: Vec<Ticket> = (0..=KEPT).map(|_| kept.start()).collect();
         let (newest, _) = kept
-            .add(tickets[KEPT], repo("repo-1"), "newest", open)
+            .add(tickets[KEPT], repo("repo-1"), Shown::Sides, "newest", open)
             .unwrap();
         let newest = newest.unwrap();
         for ticket in &tickets[1..KEPT] {
-            let (id, _) = kept.add(*ticket, repo("repo-1"), "older", open).unwrap();
+            let (id, _) = kept
+                .add(*ticket, repo("repo-1"), Shown::Sides, "older", open)
+                .unwrap();
             assert!(id.is_some());
         }
         // The oldest finishes last: out of date at once, and said so.
         let (id, dropped) = kept
-            .add(tickets[0], repo("repo-1"), "oldest", open)
+            .add(tickets[0], repo("repo-1"), Shown::Sides, "oldest", open)
             .unwrap();
         assert_eq!(id, None);
         assert_eq!(dropped.as_deref(), Some(&"oldest"));
         assert_eq!(*kept.get(&newest).unwrap(), "newest");
+    }
+
+    /// Stepping through a pull request's commits leaves the comparison Files
+    /// shows behind the PR tab, and Files refreshing leaves theirs.
+    #[test]
+    fn a_pull_request_never_pushes_out_what_files_shows() {
+        let kept = Comparisons::default();
+        let add = |shown, n: usize| {
+            let (id, _) = kept
+                .add(kept.start(), repo("repo-1"), shown, n, open)
+                .unwrap();
+            id.unwrap()
+        };
+        let files = add(Shown::Sides, 100);
+        let pulls: Vec<ComparisonId> = (0..=KEPT).map(|n| add(Shown::Pull, n)).collect();
+        assert_eq!(*kept.get(&files).unwrap(), 100);
+        assert!(kept.get(&pulls[0]).is_err());
+        for _ in 0..=KEPT {
+            add(Shown::Sides, 0);
+        }
+        assert!(kept.get(&files).is_err());
+        assert_eq!(*kept.get(&pulls[KEPT]).unwrap(), KEPT);
     }
 
     #[test]
@@ -274,7 +325,7 @@ mod tests {
         let kept = Comparisons::default();
         let ids: Vec<ComparisonId> = (0..KEPT).map(|n| add_for(&kept, "repo-2", n).0).collect();
         let ticket = kept.start();
-        let back = kept.add(ticket, repo("repo-1"), KEPT, |repo| {
+        let back = kept.add(ticket, repo("repo-1"), Shown::Sides, KEPT, |repo| {
             *repo != super::tests::repo("repo-1")
         });
         assert_eq!(back.err(), Some(KEPT));

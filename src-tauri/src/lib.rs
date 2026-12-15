@@ -30,7 +30,7 @@ mod testing;
 mod watch;
 
 use ask::{AgentKind, Agents, Answer, Asks, Choice};
-use comparisons::{ComparisonId, Comparisons};
+use comparisons::{ComparisonId, Comparisons, Shown, Ticket};
 use git::{
     AskSide, Branch, BranchBase, ChangedFile, Commit, Comparison, FileContent, FileContents,
     FolderListing, GitInfo, IgnoredCutShort, LineCounts, MergedBranch, PerSide, Request, Selection,
@@ -229,10 +229,23 @@ async fn changed_files(
     let folder = repos.path(&repo)?;
     let ticket = comparisons.start();
     let options = compare_options(show_ignored);
-    let mut comparison = request(Request::Comparison, move || {
+    let comparison = request(Request::Comparison, move || {
         git::compare_with(&folder, &a, &b, options)
     })
     .await?;
+    keep_comparison(&repos, &comparisons, ticket, repo, Shown::Sides, comparison)
+}
+
+/// Keeps `comparison` for its previews (see `comparisons.rs`) and returns
+/// what the page gets of it.
+fn keep_comparison(
+    repos: &Repos,
+    comparisons: &Comparisons<Comparison>,
+    ticket: Ticket,
+    repo: RepoId,
+    shown: Shown,
+    mut comparison: Comparison,
+) -> Result<ChangedFiles, String> {
     let files = comparison.files().to_vec();
     let nested = comparison.nested_folders();
     let linked = comparison.linked_files();
@@ -240,7 +253,9 @@ async fn changed_files(
     let ignored = comparison.take_ignored_files();
     let ignored_cut_short = comparison.ignored_cut_short();
     // Kept only if the tab is still open (see `Comparisons::add`).
-    let added = comparisons.add(ticket, repo, comparison, |repo| repos.path(repo).is_ok());
+    let added = comparisons.add(ticket, repo, shown, comparison, |repo| {
+        repos.path(repo).is_ok()
+    });
     // Dropping a comparison deletes its snapshot folder: off the async workers.
     let (id, dropped) = match added {
         Ok(added) => added,
@@ -542,6 +557,53 @@ async fn pull_requests(app: tauri::AppHandle, repo: RepoId) -> Result<pulls::Pul
     use tauri::Manager;
     let path = app.state::<Repos>().path(&repo)?;
     blocking(move || app.state::<pulls::Pulls>().list(repo, &path)).await
+}
+
+/// Opens pull request `number` of `github` in the PR tab: its commits,
+/// downloaded from GitHub when the repository doesn't have them (see
+/// `git/pull.rs`). Only a pull request this tab has listed, with the commits
+/// that list gave.
+#[cfg(unfinished)]
+#[tauri::command]
+async fn pull_commits(
+    app: tauri::AppHandle,
+    repo: RepoId,
+    github: String,
+    number: u32,
+) -> Result<pulls::PullCommits, String> {
+    use tauri::Manager;
+    let path = app.state::<Repos>().path(&repo)?;
+    request(Request::Download, move || {
+        app.state::<pulls::Pulls>()
+            .open_commits(&path, repo, &github, number, |repo| {
+                app.state::<Repos>().path(repo).is_ok()
+            })
+    })
+    .await
+}
+
+/// The files that the pull request `pull` (from `pull_commits`) changes, or
+/// only its commit `commit`. Kept like `changed_files`' comparison, for the
+/// same previews and line counts.
+#[cfg(unfinished)]
+#[tauri::command]
+async fn pull_files(
+    app: tauri::AppHandle,
+    repo: RepoId,
+    pull: pulls::PullId,
+    commit: Option<String>,
+) -> Result<ChangedFiles, String> {
+    use tauri::Manager;
+    let repos = app.state::<Repos>();
+    let comparisons = app.state::<Comparisons<Comparison>>();
+    let folder = repos.path(&repo)?;
+    let pulled = app.state::<pulls::Pulls>().opened_as(&repo, &pull)?;
+    let ticket = comparisons.start();
+    let comparison = request(Request::Comparison, move || {
+        pulled.compare(&folder, commit.as_deref())
+    })
+    .await?;
+    keep_comparison(&repos, &comparisons, ticket, repo, Shown::Pull, comparison)
 }
 
 /// Opens pull request `number` of `github`, the repository the page's list is
@@ -886,6 +948,10 @@ pub fn run() {
             #[cfg(unfinished)]
             pull_requests,
             #[cfg(unfinished)]
+            pull_commits,
+            #[cfg(unfinished)]
+            pull_files,
+            #[cfg(unfinished)]
             open_pull_request,
         ])
         .build(tauri::generate_context!())
@@ -913,6 +979,8 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             drop(app.state::<Comparisons<Comparison>>().clear());
             drop(app.state::<Watching>().clear());
+            #[cfg(unfinished)]
+            app.state::<pulls::Pulls>().clear();
         }
     });
 }
@@ -1015,7 +1083,12 @@ mod tests {
             assert_eq!(names, ["default", "unfinished"]);
             assert_eq!(
                 granted["unfinished"]["permissions"],
-                serde_json::json!(["allow-pull-requests", "allow-open-pull-request"])
+                serde_json::json!([
+                    "allow-pull-requests",
+                    "allow-pull-commits",
+                    "allow-pull-files",
+                    "allow-open-pull-request"
+                ])
             );
             assert_eq!(
                 granted["unfinished"]["windows"],
