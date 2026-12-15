@@ -679,6 +679,9 @@ list and the description. The diff of a pull request is next.
   branches and the date, "Open in GitHub", then the text with code, bold and italic only
   (`FormattedText`, as in "Ask why"). A template's `<!-- … -->` hints are left out, hidden
   characters are shown.
+- **"Open in GitHub"** is GitHub's mark in an icon button, the name in its tooltip (Elisa's
+  choice of 15 Dec 2026). GitHub's logo rules allow the mark for a link to GitHub, unchanged
+  and in black or white, hence its own token `--github-mark`.
 - **No list:** one sentence on why (no remote on github.com, no GitHub CLI, not signed in, no
   connection) and what to do, with the command to run.
 - **When it asks GitHub:** each time the tab is opened, and on Refresh or ⌘R while it is

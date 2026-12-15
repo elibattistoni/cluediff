@@ -389,7 +389,7 @@ Security and click **Open Anyway** (only for a copy you trust).
 with every copy. The file is generated and committed at
 `src-tauri/resources/THIRD-PARTY-NOTICES.txt` (about 480 KB). It holds:
 
-- the icons' licences (`src/ui/icons-LICENSE.txt`: Lucide ISC, Feather MIT);
+- the icons' licences (`src/ui/icons-LICENSE.txt`: Lucide ISC, Feather MIT, Octicons MIT);
 - the Geist fonts' SIL OFL (`src/assets/fonts/OFL.txt`);
 - the licence files of the npm packages in the production bundle: a Vite build with
   source maps lists every module it bundled (20 packages; dev tools such as Vitest don't

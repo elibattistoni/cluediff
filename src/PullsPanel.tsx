@@ -4,7 +4,7 @@ import { errorMessage, visibleText } from "./compare";
 import { FormattedText } from "./FormattedText";
 import { fullDate, relativeDate } from "./history";
 import { authorName, descriptionText } from "./pulls";
-import { Button, CountPill, SelectList, Tag } from "./ui";
+import { CountPill, GitHubIcon, IconButton, SelectList, Tag } from "./ui";
 import type { AsyncState } from "./useAsync";
 
 /**
@@ -136,7 +136,7 @@ export function PullOverview({
         <h2 className="pull-title">
           {visibleText(pull.title)} <span className="pull-number muted">#{number}</span>
         </h2>
-        <Button onClick={open}>Open in GitHub</Button>
+        <IconButton icon={<GitHubIcon size={18} />} label="Open in GitHub" onClick={open} />
       </header>
       <p className="pull-facts muted">
         {pull.draft && <Tag>draft</Tag>}
