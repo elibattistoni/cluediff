@@ -238,6 +238,15 @@ describe("renderGuide", () => {
     );
   });
 
+  it("shows a 2× picture at half its pixels", () => {
+    const guide = build(
+      readme([["about", "What it does"]]),
+      { "about.md": "# What it does\n\n![The window](images/about-window.png)\n" },
+      { size: () => ({ width: 2560, height: 1426 }) },
+    );
+    expect(guide.sections).toContain('alt="The window" width="1280" height="713" loading="lazy" />');
+  });
+
   it("stops when a picture doesn't exist", () => {
     expect(() =>
       build(
