@@ -14,9 +14,18 @@ import { withoutComments } from "./pulls";
  * and HTML stays as written, without its comments.
  */
 export const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
-  if (text.length > FORMATTED_LIMIT) return <p>{text}</p>;
-  return blocks(markdown.parse(text).topNode, text, 0);
+  const top = text.length > FORMATTED_LIMIT ? null : parsed(text);
+  return top ? blocks(top, text, 0) : <p>{text}</p>;
 });
+
+/** The text's tree; `null` when it is nested so deep that the parser itself overflows the stack. */
+function parsed(text: string): Node | null {
+  try {
+    return markdown.parse(text).topNode;
+  } catch {
+    return null;
+  }
+}
 
 const markdown = parser.configure(GFM);
 type Node = ReturnType<typeof markdown.parse>["topNode"];

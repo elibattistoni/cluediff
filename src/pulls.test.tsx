@@ -122,6 +122,8 @@ describe("a pull request's description", () => {
     for (const text of [">", "- ", "*a ", "[", "**"]) {
       expect(body(text.repeat(60_000 / text.length) + "end")).toContain("end");
     }
+    // Pictures in pictures: too deep for the parser too, so as typed.
+    expect(body("![".repeat(10_000) + "end" + "](b)".repeat(10_000))).toContain("end");
     // Longer than GitHub allows: as typed.
     expect(body("# a\n".repeat(20_000))).toContain("# a");
   });
