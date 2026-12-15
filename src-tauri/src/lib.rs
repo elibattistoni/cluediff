@@ -16,6 +16,8 @@ mod menu;
 mod open;
 #[cfg(unix)]
 mod plugin;
+#[cfg(target_os = "linux")]
+mod private_group;
 mod process;
 #[cfg(unix)]
 mod program;

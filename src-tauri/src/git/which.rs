@@ -69,7 +69,7 @@ const PROBE_TIME: Duration = Duration::from_secs(3);
 enum Found {
     Program(PathBuf),
     Nothing,
-    Unguarded,
+    Unguarded(String),
 }
 
 #[cfg(not(unix))]
@@ -367,9 +367,9 @@ fn search(
         let program = match look(place) {
             Found::Program(program) => program,
             Found::Nothing => continue,
-            Found::Unguarded => {
+            Found::Unguarded(why) => {
                 passed_over.push(format!(
-                    "{}: someone else on this computer could replace it",
+                    "{}: someone else on this computer could replace it, because {why}",
                     place.display()
                 ));
                 continue;
@@ -483,11 +483,10 @@ fn check_chosen(
                  Choose another, or use the one ClueDiff finds."
             ));
         }
-        Found::Unguarded => {
+        Found::Unguarded(why) => {
             return Err(format!(
                 "ClueDiff doesn't run the git you chose, {shown}: someone else on this \
-                 computer could replace it (the file, or a folder on the way to it, isn't \
-                 owned by you or root, or others can write to it)."
+                 computer could replace it, because {why}."
             ));
         }
     };

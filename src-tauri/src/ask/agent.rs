@@ -196,8 +196,8 @@ impl Agent {
                         home,
                     });
                 }
-                Found::Unguarded => {
-                    unguarded.get_or_insert(place);
+                Found::Unguarded(why) => {
+                    unguarded.get_or_insert((place, why));
                 }
                 Found::Nothing => {}
             }
@@ -214,10 +214,9 @@ impl Agent {
             )));
         }
         Err(match unguarded {
-            Some(place) => Missing::Refused(format!(
+            Some((place, why)) => Missing::Refused(format!(
                 "ClueDiff doesn't start the {name} at {}: someone else on this computer \
-                 could replace it (the file, or a folder on the way to it, isn't owned by you \
-                 or root, or others can write to it).",
+                 could replace it, because {why}.",
                 place.display()
             )),
             None => Missing::NotFound(format!(
