@@ -69,12 +69,18 @@ pub fn address(section: Option<Section>) -> String {
 /// to the system and exits at once): run it on a blocking thread, never on
 /// the main one.
 pub fn open(section: Option<Section>) -> Result<(), String> {
-    run(Path::new(OPENER), &address(section))
+    open_address("the guide", &address(section))
 }
 
-fn run(opener: &Path, address: &str) -> Result<(), String> {
+/// Opens `address`, one the app built itself, in the user's default
+/// browser; `what` names it in the error. Blocks as [`open`] does.
+pub(crate) fn open_address(what: &str, address: &str) -> Result<(), String> {
+    run(Path::new(OPENER), what, address)
+}
+
+fn run(opener: &Path, what: &str, address: &str) -> Result<(), String> {
     let failed =
-        |why: String| format!("Couldn't open the guide in your browser ({why}). It's at {address}");
+        |why: String| format!("Couldn't open {what} in your browser ({why}). It's at {address}");
     let status = Command::new(opener)
         .arg(address)
         .env("PATH", PATH)
@@ -112,13 +118,16 @@ mod tests {
 
     #[test]
     fn says_when_the_opener_fails() {
-        assert_eq!(run(Path::new("/usr/bin/true"), ADDRESS), Ok(()));
-        let failed = run(Path::new("/usr/bin/false"), ADDRESS).unwrap_err();
+        assert_eq!(
+            run(Path::new("/usr/bin/true"), "the guide", ADDRESS),
+            Ok(())
+        );
+        let failed = run(Path::new("/usr/bin/false"), "the guide", ADDRESS).unwrap_err();
         assert!(
             failed.ends_with("It's at https://cluediff.com/guide/"),
             "{failed}"
         );
-        assert!(run(Path::new("/nonexistent/opener"), ADDRESS).is_err());
+        assert!(run(Path::new("/nonexistent/opener"), "the guide", ADDRESS).is_err());
     }
 
     /// The table's rows under `heading`, up to the next heading: each row's cells.

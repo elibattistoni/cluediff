@@ -101,6 +101,75 @@ pub(crate) fn read_capped_in_thread<R: Read + Send + 'static>(
     rx
 }
 
+/// How a program [`finish`] ran ended, and what it wrote.
+#[cfg(unfinished)]
+#[derive(Debug)]
+pub(crate) struct Finished {
+    /// `None` when a signal ended it.
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
+}
+
+/// Runs `cmd` with nothing on its standard input, for `limit` at most, and
+/// returns what it wrote: up to `cap` bytes per pipe, more is an error. At
+/// the limit it is killed with every process it started; whatever it left
+/// behind ends with it. `name` is the program's, for the errors.
+#[cfg(unfinished)]
+pub(crate) fn finish(
+    cmd: &mut Command,
+    name: &str,
+    limit: std::time::Duration,
+    cap: usize,
+) -> Result<Finished, String> {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + limit;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut process = spawn(cmd).map_err(|e| format!("Couldn't start {name}: {e}"))?;
+    let stdout = read_capped_in_thread(process.child.stdout.take(), cap);
+    let stderr = read_capped_in_thread(process.child.stderr.take(), cap);
+    let too_long = || format!("{name} took over {} s and was stopped.", limit.as_secs());
+    let mut pause = Duration::from_millis(1);
+    loop {
+        match has_exited(&mut process) {
+            Ok(true) => break,
+            Ok(false) => {}
+            // Its state is unknown: nothing is signalled (see `kill`).
+            Err(e) => return Err(format!("{name}: {e}")),
+        }
+        if Instant::now() >= deadline {
+            kill(process);
+            return Err(too_long());
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(50));
+    }
+    // While the unreaped child still holds its group's id: a process it left
+    // can't keep its output open and the reading below waiting.
+    kill_group(&process);
+    let read =
+        |rx: &Receiver<Output>| rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    let (Ok(stdout), Ok(stderr)) = (read(&stdout), read(&stderr)) else {
+        kill(process);
+        return Err(too_long());
+    };
+    let status = process.child.wait().map_err(|e| format!("{name}: {e}"))?;
+    if stdout.truncated || stderr.truncated {
+        return Err(format!(
+            "{name}'s answer is larger than {} MiB",
+            cap / (1024 * 1024)
+        ));
+    }
+    Ok(Finished {
+        code: status.code(),
+        stdout: stdout.bytes,
+        stderr: stderr.bytes,
+    })
+}
+
 /// True once the child has exited. On Unix, it is left unreaped
 /// (`WNOWAIT`): a process that exited but wasn't reaped keeps its pid, so
 /// the pid can't go to another process before `kill` or `wait` runs.
@@ -256,5 +325,49 @@ mod windows {
             return Err(io::Error::last_os_error());
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix, unfinished))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn sh(script: &str, limit: Duration, cap: usize) -> Result<Finished, String> {
+        finish(
+            Command::new("/bin/sh").args(["-c", script]),
+            "the script",
+            limit,
+            cap,
+        )
+    }
+
+    #[test]
+    fn finish_returns_both_outputs_and_the_code() {
+        let done = sh(
+            "echo out; echo err >&2; exit 4",
+            Duration::from_secs(20),
+            99,
+        )
+        .unwrap();
+        assert_eq!(done.code, Some(4));
+        assert_eq!(
+            (&done.stdout[..], &done.stderr[..]),
+            (&b"out\n"[..], &b"err\n"[..])
+        );
+    }
+
+    #[test]
+    fn finish_stops_at_the_limit_and_the_cap() {
+        let start = Instant::now();
+        let late = sh("sleep 30", Duration::from_millis(200), 99).unwrap_err();
+        assert!(late.contains("was stopped"), "{late}");
+        // A child left behind with the output open doesn't keep it waiting.
+        let left = sh("sleep 30 & echo done", Duration::from_secs(20), 99).unwrap();
+        assert_eq!(left.stdout, b"done\n");
+        assert!(start.elapsed() < Duration::from_secs(15));
+
+        let large = sh("head -c 200 /dev/zero", Duration::from_secs(20), 99).unwrap_err();
+        assert!(large.contains("larger than"), "{large}");
     }
 }

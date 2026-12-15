@@ -1076,6 +1076,29 @@ fn parse_config(folder: &MetaFolder, name: &str, deadline: Instant) -> Result<Ve
         .collect())
 }
 
+/// The remotes of the repository at `location`, by name, each with the
+/// address git fetches from (the first `url`), in the config's order. Only
+/// the repository's own config, as for [`Settings`]: no include is followed.
+#[cfg(unfinished)]
+pub(crate) fn remotes(
+    location: &Location,
+    deadline: Instant,
+) -> Result<Vec<(String, String)>, String> {
+    let folder = MetaFolder::open(&location.common)?;
+    let mut remotes: Vec<(String, String)> = Vec::new();
+    for (key, value) in parse_config(&folder, "config", deadline)? {
+        let name = key
+            .strip_prefix("remote.")
+            .and_then(|rest| rest.strip_suffix(".url"));
+        if let (Some(name), Some(url)) = (name, value)
+            && !remotes.iter().any(|(known, _)| known == name)
+        {
+            remotes.push((name.to_owned(), url));
+        }
+    }
+    Ok(remotes)
+}
+
 // ---------------------------------------------------------------------------
 // The repository and its private view
 // ---------------------------------------------------------------------------

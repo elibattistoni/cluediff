@@ -293,6 +293,37 @@ fn lists_branches_commits_and_worktrees() {
 
 /// Each commit names its parents, first parent first; `skip` pages through
 /// a history pinned to its newest commit.
+/// The PR tab's remotes: the first address of each, from the repository's
+/// own config; a file it includes is never read.
+#[cfg(unfinished)]
+#[test]
+fn lists_the_remotes_without_following_includes() {
+    let s = sample();
+    let included = s.repo.join("included");
+    write(
+        &included,
+        "[remote \"evil\"]\n\turl = https://github.com/evil/app\n",
+    );
+    let config = s.repo.join(".git").join("config");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\
+         \turl = git@github.com:octo/app.git\n\turl = /second\n\
+         [include]\n\tpath = {}\n\
+         [remote \"My.Fork\"]\n\turl = https://github.com/me/app\n",
+        git_path(&included)
+    ));
+    write(&config, text);
+    let remote = |name: &str, url: &str| (name.to_owned(), url.to_owned());
+    let expected = [
+        remote("origin", "git@github.com:octo/app.git"),
+        remote("My.Fork", "https://github.com/me/app"),
+    ];
+    assert_eq!(remotes(&s.repo).unwrap(), expected);
+    // The same from a linked worktree.
+    assert_eq!(remotes(&s.agent).unwrap(), expected);
+}
+
 #[test]
 fn commits_name_their_parents_and_page() {
     let s = sample();
@@ -531,7 +562,11 @@ fn a_worktree_without_commits_compares_with_the_empty_side() {
     let worktrees = list_worktrees(&repo).unwrap();
     assert_eq!(worktrees.len(), 1);
     assert_eq!(worktrees[0].head, None);
-    let added = ["Added .gitignore", "Added staged.txt", "Added untracked.txt"];
+    let added = [
+        "Added .gitignore",
+        "Added staged.txt",
+        "Added untracked.txt",
+    ];
     let files = changed_files(&repo, &Side::Empty, &wt(&repo)).unwrap();
     assert_eq!(summary(&files), added);
 
@@ -10116,7 +10151,10 @@ fn an_ask_gets_the_lines_the_diff_the_file_and_the_commit_message() {
     assert_eq!(asked.diff.unwrap().text, "");
 
     // A deleted file has lines only in A; an added one only in B.
-    assert_eq!(c.ask_context("b.txt", in_a(1, 1)).unwrap().selected, "bravo");
+    assert_eq!(
+        c.ask_context("b.txt", in_a(1, 1)).unwrap().selected,
+        "bravo"
+    );
     let err = c.ask_context("b.txt", in_b(1, 1)).unwrap_err();
     assert!(err.contains("isn't shown as text"), "{err}");
     let added = c.ask_context("c.txt", in_b(1, 1)).unwrap();
@@ -10159,13 +10197,21 @@ fn an_ask_keeps_the_hunk_at_the_selection_in_a_file_with_lone_carriage_returns()
     assert!(near.selected.starts_with("bbbb"), "{:.20}", near.selected);
     let diff = near.diff.unwrap();
     assert!(!diff.whole);
-    assert!(diff.text.starts_with("@@ -8,7 +8,7 @@"), "{:.40}", diff.text);
+    assert!(
+        diff.text.starts_with("@@ -8,7 +8,7 @@"),
+        "{:.40}",
+        diff.text
+    );
     assert!(!diff.text.contains("dddd"));
 
     let far = c.ask_context("mixed.txt", in_b(4_900, 4_900)).unwrap();
     assert!(far.selected.starts_with("dddd"), "{:.20}", far.selected);
     let diff = far.diff.unwrap();
-    assert!(diff.text.starts_with("@@ -1898,7 +1898,7 @@"), "{:.40}", diff.text);
+    assert!(
+        diff.text.starts_with("@@ -1898,7 +1898,7 @@"),
+        "{:.40}",
+        diff.text
+    );
     assert!(!diff.text.contains("bbbb"));
 }
 
@@ -10177,7 +10223,15 @@ fn an_ask_reads_the_commit_message_of_the_commit_shown() {
     write(&s.repo.join("a.txt"), "alpha again\n");
     setup_git(
         &s.repo,
-        &["commit", "-q", "-a", "-m", "second subject", "-m", "With a body."],
+        &[
+            "commit",
+            "-q",
+            "-a",
+            "-m",
+            "second subject",
+            "-m",
+            "With a body.",
+        ],
     );
     setup_git(&s.repo, &["checkout", "-q", "main"]);
 
@@ -10226,7 +10280,10 @@ fn an_ask_about_a_worktree_never_holds_an_ignored_file() {
     for file in c.files() {
         for selection in [in_a(1, 1), in_b(1, 1)] {
             if let Ok(asked) = c.ask_context(&file.id(), selection) {
-                assert!(!format!("{asked:?}").contains("ignored secret"), "{asked:?}");
+                assert!(
+                    !format!("{asked:?}").contains("ignored secret"),
+                    "{asked:?}"
+                );
             }
         }
     }
@@ -10244,7 +10301,10 @@ fn an_ask_refuses_lines_the_side_does_not_have_and_too_many() {
     assert_eq!(c.ask_context("a.txt", in_b(2, 2)).unwrap().selected, "");
     for (first, last) in [(0, 1), (2, 1), (1, 3), (3, 3)] {
         let err = c.ask_context("a.txt", in_b(first, last)).unwrap_err();
-        assert!(err.contains("are not in this side"), "{first}-{last}: {err}");
+        assert!(
+            err.contains("are not in this side"),
+            "{first}-{last}: {err}"
+        );
     }
     // Lines are counted as the diff view counts them, whatever ends them.
     let asked = c.ask_context("crlf.txt", in_b(2, 3)).unwrap();

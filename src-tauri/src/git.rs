@@ -609,6 +609,18 @@ fn locate(dir: &Path) -> Result<(Repo, Instant), String> {
     Ok((Repo::at(location, deadline)?, deadline))
 }
 
+/// The remotes of the repository that holds the folder `repo`: each name
+/// and the address it fetches from. Text from an untrusted config: only
+/// [`crate::pulls`] reads it, and takes a GitHub owner and name from it.
+#[cfg(unfinished)]
+pub fn remotes(repo: &Path) -> Result<Vec<(String, String)>, String> {
+    request::scoped(Request::Listing, || {
+        ensure_supported_git()?;
+        let (repo, deadline) = locate(repo)?;
+        view::remotes(&repo.location, deadline)
+    })
+}
+
 /// The repository's worktrees, main worktree first. Bare and missing
 /// worktrees are left out, and so is any entry that isn't really a worktree
 /// of this repository (see [`own_worktree`]).
