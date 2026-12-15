@@ -5,24 +5,10 @@ Codex…** shows each command. Run the commands in the settings folder each plug
 installed in: if you installed it with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set, set it
 the same way in the terminal.
 
-1. **The plugins**, in a terminal:
-
-   ```sh
-   claude plugin uninstall open-in-cluediff@cluediff --scope user
-   codex plugin remove open-in-cluediff@cluediff
-   ```
-
-   This leaves each agent's `cluediff` source in place, pinned to the release it was
-   installed from, and the agents refuse to add a later release while it's there. To
-   remove the sources too, first check where each one points, as step 1 of
-   [Updating](updating.md#the-plugins) says. Then remove only the ones that point to
-   ClueDiff's releases:
-
-   ```sh
-   claude plugin marketplace remove cluediff --scope user
-   codex plugin marketplace remove cluediff
-   ```
-
+1. **The plugins:** for each agent you set up, follow steps 1 and 2 in Updating, which
+   check where the plugin comes from, then remove it and its source:
+   [Claude Code](updating.md#claude-code), [Codex](updating.md#codex). Skip an agent you
+   didn't set up.
 2. **Open with → ClueDiff** in the ChatGPT app: in `~/.codex/config.toml`, remove the
    whole `[desktop.custom_file_handlers.cluediff]` table, the line with that name and
    the values under it. Then quit and reopen the ChatGPT app.
