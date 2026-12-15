@@ -556,6 +556,9 @@ async fn open_pull_request(
     number: u32,
 ) -> Result<(), String> {
     use tauri::Manager;
+    // Only for an open tab: a list that comes in after its tab was closed is
+    // still remembered.
+    app.state::<Repos>().path(&repo)?;
     blocking(move || app.state::<pulls::Pulls>().open(&repo, &github, number)).await
 }
 
