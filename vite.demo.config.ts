@@ -43,7 +43,11 @@ export default defineConfig({
   // Served under cluediff.com/demo/.
   base: "/demo/",
   // The demo backend, chosen at build time: the Tauri adapter is left out.
-  define: { "import.meta.env.VITE_BACKEND": JSON.stringify("demo") },
+  define: {
+    "import.meta.env.VITE_BACKEND": JSON.stringify("demo"),
+    // The public demo never shows a feature still being built.
+    "import.meta.env.VITE_UNFINISHED": "false",
+  },
   // Its own dependency cache, like the product page's (see site/vite.config.ts).
   cacheDir: "node_modules/.vite-demo",
   // Only the files the app imports: a root public/ folder (none today) would
