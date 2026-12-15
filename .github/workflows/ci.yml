@@ -189,6 +189,34 @@ jobs:
       - name: Rust tests
         run: npm run test:rust
 
+      # Everything above but the page's build has the unfinished features (the
+      # README, "Unfinished features"). A release build must have none: not
+      # in the page (built with them too, so a changed text can't make the
+      # search find nothing for the wrong reason), and no command granted.
+      - name: Unfinished features are off in a release build
+        shell: bash
+        env:
+          TEXT: gh auth login
+        run: |
+          CLUEDIFF_UNFINISHED=1 npx vite build --outDir "$RUNNER_TEMP/page-on"
+          if ! grep -rqF "$TEXT" "$RUNNER_TEMP/page-on"; then
+            echo "::error::'$TEXT' isn't in the page with the unfinished features: search for another text"
+            exit 1
+          fi
+          npx vite build --outDir "$RUNNER_TEMP/page-off"
+          if grep -rqF "$TEXT" "$RUNNER_TEMP/page-off"; then
+            echo "::error::the release page has unfinished features"
+            exit 1
+          fi
+          name=tests::unfinished_commands_are_granted_only_in_builds_that_have_them
+          out=$(CLUEDIFF_UNFINISHED=0 cargo test --manifest-path src-tauri/Cargo.toml \
+            --lib -- --exact "$name") || { echo "$out"; exit 1; }
+          echo "$out"
+          if ! grep -Fxq "test $name ... ok" <<< "$out"; then
+            echo "::error::the test of the granted commands did not run"
+            exit 1
+          fi
+
       # The temporary folder's owner check needs a second user account. In a
       # fresh shared folder, open to all users like /tmp (1777), it creates
       # the runner user's private folder (cluediff-<uid>) first, closed
