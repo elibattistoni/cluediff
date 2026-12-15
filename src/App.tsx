@@ -721,9 +721,13 @@ function RepoView({
     if (retries(stale)) setRefresh((n) => n + 1);
     viewer.current?.focus();
   };
-  const refreshByHand = () => {
+  /** Reads the repository again, without asking GitHub: for a change of the git in use. */
+  const refreshLocal = () => {
     setHeld(null);
     setRefresh((n) => n + 1);
+  };
+  const refreshByHand = () => {
+    refreshLocal();
     if (view === "prs") setPullsAsked((n) => n + 1);
   };
   const viewNow = useRef(view);
@@ -787,7 +791,7 @@ function RepoView({
             <p className="error">Couldn't read the repository: {repoInfo.error}</p>
           )}
           {/* The git in use may be the cause: it can be changed here, and the repository is read again. */}
-          <GitLine backend={backend} onChanged={refreshByHand} />
+          <GitLine backend={backend} onChanged={refreshLocal} />
         </div>
       )}
 
