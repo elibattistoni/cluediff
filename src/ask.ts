@@ -182,12 +182,14 @@ export function linesLabel(lines: AskLines): string {
  * card's header names the lines and says it is a preview. B's commit message
  * goes only when B is a commit (`commitMessage`): a worktree has none. Of a
  * large file only the part around the lines goes (see the README): "the
- * file" says more, never less.
+ * file" says more, never less. The path is named because it can hold private
+ * names the code doesn't (CD-420); a renamed file's old path goes too, which
+ * the guide says ("Learn more").
  */
 export function sentNote(commitMessage: boolean, agent: AgentKind): string {
   const what = commitMessage
-    ? "these lines, the file, its diff and B's commit message"
-    : "these lines, the file and its diff";
+    ? "your question, these lines, the file, its path, its diff and B's commit message"
+    : "your question, these lines, the file, its path and its diff";
   return `Sends ${what} to ${agentWithModel(agent)}, on your account, only when you ask.`;
 }
 

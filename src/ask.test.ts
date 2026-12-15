@@ -285,14 +285,15 @@ describe("the card's texts", () => {
 
   it("says what is sent, where, and that nothing is sent before asking", () => {
     expect(sentNote(true, "claude")).toBe(
-      "Sends these lines, the file, its diff and B's commit message to Claude Code (Sonnet), " +
-        "on your account, only when you ask.",
+      "Sends your question, these lines, the file, its path, its diff and B's commit message " +
+        "to Claude Code (Sonnet), on your account, only when you ask.",
     );
   });
 
   it("names no commit message when B is a worktree", () => {
     expect(sentNote(false, "claude")).toBe(
-      "Sends these lines, the file and its diff to Claude Code (Sonnet), on your account, only when you ask.",
+      "Sends your question, these lines, the file, its path and its diff to Claude Code (Sonnet), " +
+        "on your account, only when you ask.",
     );
   });
 
