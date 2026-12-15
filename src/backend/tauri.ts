@@ -103,7 +103,7 @@ export function createTauriBackend(): Backend {
         ticket,
       }),
     stopAsk: (ticket) => invoke<void>("stop_ask", { ticket }),
-    pullRequests: (repo) => invoke<PullRequests>("pull_requests", { repo }),
+    pullRequests: (repo, which) => invoke<PullRequests>("pull_requests", { repo, which }),
     pullCommits: (repo, github, number, ends) =>
       invoke<PullCommits>("pull_commits", { repo, github, number, ends }),
     pullFiles: (repo, pull, commit) => invoke<ChangedFiles>("pull_files", { repo, pull, commit }),

@@ -43,6 +43,7 @@ import { FileList } from "./FileList";
 import { OpenedPull, PullSideLabel } from "./OpenedPull";
 import { PullOverview, PullsPanel } from "./PullsPanel";
 import { type PickedPull, pullSides, shownPull, sideText } from "./pulls";
+import { usePullLists } from "./usePullLists";
 import { type PullReview, usePullReview } from "./usePullReview";
 import { UNFINISHED } from "./unfinished";
 import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
@@ -236,12 +237,9 @@ function RepoView({
   const [view, setView] = useState<View>("files");
   /** The History view was shown once: it stays in the page, hidden, to keep its list and scroll. */
   const [historyShown, setHistoryShown] = useState(false);
-  /**
-   * How many times the user asked for the pull requests: opening the PR tab,
-   * or a refresh by hand while it is shown. The list is asked for then and
-   * never on its own, since it goes to GitHub; 0 asks for nothing.
-   */
-  const [pullsAsked, setPullsAsked] = useState(0);
+  /** The PR tab's lists: asked for when it opens, and on a refresh by hand while it is shown. */
+  const pullLists = usePullLists(backend, repo);
+  const askPulls = pullLists.ask;
   /** The pull request picked in the PR tab. */
   const [pickedPull, setPickedPull] = useState<PickedPull | null>(null);
   /** The History tab's branch picker; `null` means the default (the opened worktree's HEAD). */
@@ -506,18 +504,15 @@ function RepoView({
     if (id !== "files" && id !== "history" && !(UNFINISHED && id === "prs")) return;
     setView(id);
     if (id === "history") setHistoryShown(true);
-    if (id === "prs" && view !== "prs") setPullsAsked((n) => n + 1);
+    if (id === "prs" && view !== "prs") askPulls();
   };
-  const pulls = useAsync(
-    UNFINISHED && pullsAsked > 0 ? () => backend.pullRequests(repo) : null,
-    [backend, repo],
-    pullsAsked,
-  );
+  const pulls = pullLists.list;
   const pullsListed = pulls.status === "ok" && pulls.data.kind === "listed" ? pulls.data : null;
   const pullShown = shownPull(pullsListed, pickedPull);
   const showsPulls = UNFINISHED && view === "prs";
   // The one opened from the list: its own commits, files and diff, apart from A and B.
-  const review = usePullReview(backend, repo, pullsAsked);
+  const review = usePullReview(backend, repo, pullLists.asked);
+  const pullsToPick = pullsListed !== null && pullsListed.pulls.length > 0;
   const pullInBar = review.opened?.pull ?? pullShown;
   const pullAB =
     showsPulls && pullInBar
@@ -743,7 +738,7 @@ function RepoView({
   };
   const refreshByHand = () => {
     refreshLocal();
-    if (view === "prs") setPullsAsked((n) => n + 1);
+    if (view === "prs") askPulls();
   };
   const viewNow = useRef(view);
   viewNow.current = view;
@@ -753,8 +748,8 @@ function RepoView({
     if (refreshAsked?.repo !== repo) return;
     setHeld(null);
     setRefresh((n) => n + 1);
-    if (viewNow.current === "prs") setPullsAsked((n) => n + 1);
-  }, [refreshAsked, repo]);
+    if (viewNow.current === "prs") askPulls();
+  }, [refreshAsked, repo, askPulls]);
 
   return (
     <div className="repo-view" id={panelId} role="tabpanel" aria-labelledby={tabId} hidden={!active}>
@@ -769,7 +764,7 @@ function RepoView({
               <PullSideLabel label="B" side={pullAB.b} />
             </>
           ) : (
-            <span className="muted">Pick a pull request to see what it changes.</span>
+            <span className="muted">{pullsToPick && "Pick a pull request to see what it changes."}</span>
           )
         ) : (
           <>
@@ -884,6 +879,11 @@ function RepoView({
                   ) : (
                     <PullsPanel
                       state={pulls}
+                      which={pullLists.which}
+                      onChooseWhich={(which) => {
+                        setPickedPull(null);
+                        pullLists.choose(which);
+                      }}
                       selected={pullShown?.number ?? null}
                       onSelect={(number) => pullsListed && setPickedPull({ github: pullsListed.github, number })}
                       onOpen={openPull}
@@ -957,7 +957,7 @@ function RepoView({
                 {review.opened && !review.showsOverview ? (
                   <PullDiff review={review} sides={pullAB} wrap={wrap} />
                 ) : (
-                  (review.opened || (pullsListed && pullsListed.pulls.length > 0)) && (
+                  (review.opened || pullsToPick) && (
                     <PullOverview pull={review.opened?.pull ?? pullShown} />
                   )
                 )}

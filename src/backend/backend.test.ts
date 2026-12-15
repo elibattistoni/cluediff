@@ -15,6 +15,7 @@ import {
   createBackend,
   type FileId,
   type FolderId,
+  type PullsWhich,
   type RepoId,
   selectBackendKind,
   type Side,
@@ -557,8 +558,8 @@ describe("demo backend: askWhy", () => {
 
 describe("the demo's pull requests", () => {
   const backend = createBackend("demo");
-  const listed = async () => {
-    const answer = await backend.pullRequests(AGENT_REPO_ID);
+  const listed = async (which: PullsWhich = "open") => {
+    const answer = await backend.pullRequests(AGENT_REPO_ID, which);
     if (answer.kind !== "listed") throw new Error("not listed");
     return answer;
   };
@@ -586,6 +587,18 @@ describe("the demo's pull requests", () => {
     const contents = await backend.fileContents(whole.comparison, whole.files[0].id);
     expect(contents.old).not.toEqual(contents.new);
     await expect(backend.pullFiles(AGENT_REPO_ID, opened.pull, "0".repeat(40))).rejects.toThrow("not a commit");
+  });
+
+  it("has closed ones too, which open like the others", async () => {
+    expect((await listed()).pulls.every((p) => p.state === "open")).toBe(true);
+    const { github, pulls } = await listed("closed");
+    expect(pulls.map((p) => p.state)).toEqual(["merged", "closed"]);
+    for (const { number, ends } of pulls) {
+      const { pull, commits } = await backend.pullCommits(AGENT_REPO_ID, github, number, ends);
+      for (const c of commits) {
+        expect((await backend.pullFiles(AGENT_REPO_ID, pull, c.id)).files.length).toBeGreaterThan(0);
+      }
+    }
   });
 
   it("shows a download that fails", async () => {

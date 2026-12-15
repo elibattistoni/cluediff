@@ -5,17 +5,20 @@
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Commit, PullCommits, PullId, PullRequest, PullRequests } from "./backend";
+import type { Commit, PullCommits, PullId, PullRequest, PullRequests, PullsWhich } from "./backend";
 import { MarkdownText } from "./MarkdownText";
 import { OpenedPull } from "./OpenedPull";
 import { commitPlace, descriptionText, mergeNote, nextCommit, pullSides, shownPull, sideText } from "./pulls";
 import { PullOverview, PullsPanel } from "./PullsPanel";
+import type { AsyncState } from "./useAsync";
+import { NOT_ASKED, askAgain, askFor } from "./usePullLists";
 import type { OpenedReview } from "./usePullReview";
 
 const pull: PullRequest = {
   number: 7,
   title: "Fix login",
   author: "octo",
+  state: "open",
   draft: false,
   base: "main",
   head: "fix/login",
@@ -26,10 +29,19 @@ const pull: PullRequest = {
 };
 
 const nothing = () => {};
-const panel = (data: PullRequests, selected: number | null = null) =>
+const list = (state: AsyncState<PullRequests>, which: PullsWhich = "open", selected: number | null = null) =>
   renderToStaticMarkup(
-    <PullsPanel state={{ status: "ok", data, reloading: false }} selected={selected} onSelect={nothing} onOpen={nothing} />,
+    <PullsPanel
+      state={state}
+      which={which}
+      onChooseWhich={nothing}
+      selected={selected}
+      onSelect={nothing}
+      onOpen={nothing}
+    />,
   );
+const panel = (data: PullRequests, selected: number | null = null, which?: PullsWhich) =>
+  list({ status: "ok", data, reloading: false }, which, selected);
 const overview = (changes: Partial<PullRequest>) =>
   renderToStaticMarkup(<PullOverview pull={{ ...pull, ...changes }} />);
 
@@ -163,10 +175,44 @@ describe("the list of pull requests", () => {
   });
 
   it("says when there are none, and when there are more", () => {
-    expect(panel({ kind: "listed", github: "octo/app", pulls: [], more: false })).toContain(
-      "No open pull requests in octo/app",
-    );
-    expect(panel({ kind: "listed", github: "octo/app", pulls: [pull], more: true })).toContain("Only the newest 1");
+    const none = { kind: "listed", github: "octo/app", pulls: [], more: false } as const;
+    expect(panel({ ...none, pulls: [] })).toContain("No open pull requests.");
+    expect(panel({ ...none, pulls: [] })).toContain("under Closed");
+    expect(panel({ ...none, pulls: [] }, null, "closed")).toContain("No closed pull requests.");
+    const more = panel({ ...none, pulls: [pull], more: true });
+    expect(more).toContain("Only the newest 1");
+    // The number alone would read as all of them.
+    expect(more).toContain('aria-label="The newest 1 open pull requests"');
+  });
+
+  it("says which are drafts, merged or closed", () => {
+    const tags = (changes: Partial<PullRequest>) =>
+      panel({ kind: "listed", github: "octo/app", pulls: [{ ...pull, ...changes }], more: false }).match(
+        /(?<=class="tag">)\w+/g,
+      );
+    expect(tags({})).toBeNull();
+    expect(tags({ draft: true })).toEqual(["draft"]);
+    expect(tags({ state: "merged" })).toEqual(["merged"]);
+    // A draft can be closed: that says more.
+    expect(tags({ state: "closed", draft: true })).toEqual(["closed"]);
+  });
+
+  it("keeps the switch while a list loads or fails", () => {
+    const on = /aria-checked="true"[^>]*>(\w+)/;
+    expect(list({ status: "loading" }, "closed").match(on)?.[1]).toBe("Closed");
+    expect(list({ status: "error", error: "x" }).match(on)?.[1]).toBe("Open");
+    // Neither list can be had.
+    expect(panel({ kind: "signedOut" })).not.toContain("radiogroup");
+  });
+
+  it("is asked for when it is shown, and again on a refresh", () => {
+    const opened = askAgain(NOT_ASKED);
+    expect(opened).toEqual({ which: "open", open: 1, closed: 0 });
+    const closed = askFor(opened, "closed");
+    expect(closed).toEqual({ which: "closed", open: 1, closed: 1 });
+    expect(askAgain(closed)).toEqual({ which: "closed", open: 1, closed: 2 });
+    expect(askFor(closed, "closed")).toBe(closed);
+    expect(askFor(closed, "open")).toEqual({ which: "open", open: 2, closed: 1 });
   });
 
   it("says what to do when there is no list", () => {
@@ -175,9 +221,7 @@ describe("the list of pull requests", () => {
     expect(missing).toContain("GitHub CLI not found.");
     expect(missing).toContain("brew install gh");
     expect(panel({ kind: "signedOut" })).toContain("gh auth login");
-    const failed = renderToStaticMarkup(
-      <PullsPanel state={{ status: "error", error: "Couldn't reach GitHub." }} selected={null} onSelect={nothing} onOpen={nothing} />,
-    );
+    const failed = list({ status: "error", error: "Couldn't reach GitHub." });
     expect(failed).toContain("Couldn&#x27;t reach GitHub.");
   });
 });
@@ -201,6 +245,18 @@ const opened = (commits: Commit[], total = commits.length): PullCommits => ({
   total,
 });
 const three = opened([commit(1), commit(2), commit(3)]);
+
+describe("the overview's facts", () => {
+  const text = (html: string) => html.replace(/<[^>]+>/g, "");
+
+  it("says what became of it", () => {
+    expect(text(overview({}))).toContain("octo wants to merge fix/login into main");
+    expect(text(overview({ state: "merged" }))).toContain("octo&#x27;s fix/login was merged into main");
+    expect(text(overview({ state: "closed", fromFork: true }))).toContain(
+      "octo wanted to merge fix/login (from a fork) into main",
+    );
+  });
+});
 
 describe("what an opened pull request compares", () => {
   const sides = (commits: PullCommits | null, one: string | null) => {

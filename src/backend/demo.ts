@@ -493,6 +493,10 @@ function historyOf(rev: string): Commit[] {
  */
 const NOTES_COMMIT = DEMO_HISTORY_LENGTH - 10;
 
+/** The newest commits of the two closed pull requests. */
+const ARCHIVE_COMMIT = DEMO_HISTORY_LENGTH - 20;
+const LOGO_COMMIT = DEMO_HISTORY_LENGTH - 40;
+
 const isNotes = (rev: string) => rev === "docs/notes" || rev === "refs/heads/docs/notes";
 
 const BRANCHES: Branch[] = [
@@ -773,6 +777,7 @@ const DEMO_PULLS: PullRequest[] = [
     number: 42,
     title: "Fix login for emails with capital letters",
     author: "notes-agent",
+    state: "open",
     draft: false,
     base: "main",
     head: "agent/fix-login",
@@ -794,6 +799,7 @@ const DEMO_PULLS: PullRequest[] = [
     number: 41,
     title: "Write down how notes are kept, and the small fixes that came up on the way there",
     author: "sam-writes",
+    state: "open",
     draft: false,
     base: "main",
     head: "docs/notes",
@@ -806,6 +812,7 @@ const DEMO_PULLS: PullRequest[] = [
     number: 40,
     title: "Draft: search in the notes' titles",
     author: "sam-writes",
+    state: "open",
     draft: true,
     base: "main",
     head: "search-titles",
@@ -816,17 +823,49 @@ const DEMO_PULLS: PullRequest[] = [
   },
 ];
 
+/** The closed ones, merged or not. */
+const DEMO_CLOSED: PullRequest[] = [
+  {
+    number: 39,
+    title: "Archive old notes",
+    author: "sam-writes",
+    state: "merged",
+    draft: false,
+    base: "main",
+    head: "archive",
+    ends: { base: COMMITS.base.id, head: HISTORY[ARCHIVE_COMMIT - 1].id },
+    fromFork: false,
+    updated: HISTORY[ARCHIVE_COMMIT - 1].date,
+    body: "Old notes move to `notes/archive/`, so the list stays short.\n",
+  },
+  {
+    number: 38,
+    title: "Try a smaller logo",
+    author: null,
+    state: "closed",
+    draft: false,
+    base: "main",
+    head: "logo",
+    ends: { base: COMMITS.base.id, head: HISTORY[LOGO_COMMIT - 1].id },
+    fromFork: true,
+    updated: HISTORY[LOGO_COMMIT - 1].date,
+    body: "",
+  },
+];
+
 /** The made-up repository on GitHub. */
 const DEMO_GITHUB = "demo/notes-app";
 
 /**
  * The commits of each made-up pull request, oldest first: one for the
- * agent's, the last five of the branch `docs/notes`, and none for the draft,
- * whose download fails.
+ * agent's, the last five of the branch `docs/notes`, none for the draft,
+ * whose download fails, and older ones of the history for the closed.
  */
 const DEMO_PULL_COMMITS: ReadonlyMap<number, Commit[]> = new Map([
   [42, [COMMITS.agent]],
   [41, firstParents(NOTES_COMMIT, 5)],
+  [39, firstParents(ARCHIVE_COMMIT, 4)],
+  [38, firstParents(LOGO_COMMIT, 1)],
 ]);
 
 /** Generated commit `n` and the ones before it, following first parents: `count` of them, oldest first. */
@@ -1036,13 +1075,14 @@ export function createDemoBackend(): Backend {
       asking.stop();
       asking = null;
     },
-    pullRequests: async (repo) => {
+    pullRequests: async (repo, which) => {
       pickedPath(repo);
-      return { kind: "listed", github: DEMO_GITHUB, pulls: DEMO_PULLS, more: false };
+      const open = which === "open";
+      return { kind: "listed", github: DEMO_GITHUB, pulls: open ? DEMO_PULLS : DEMO_CLOSED, more: !open };
     },
     pullCommits: async (repo, github, number, ends) => {
       pickedPath(repo);
-      const listed = DEMO_PULLS.some(
+      const listed = [...DEMO_PULLS, ...DEMO_CLOSED].some(
         (p) => p.number === number && p.ends.base === ends.base && p.ends.head === ends.head,
       );
       if (github !== DEMO_GITHUB || !listed) throw new Error("press Refresh to list the pull requests first");

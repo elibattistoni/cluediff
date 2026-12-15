@@ -54,6 +54,12 @@ export function authorName(pull: PullRequest): string {
   return visibleText(pull.author ?? "ghost");
 }
 
+/** The word next to a pull request's title, if its state needs one: an open one has none. */
+export function stateTag(pull: PullRequest): "merged" | "closed" | "draft" | null {
+  if (pull.state !== "open") return pull.state;
+  return pull.draft ? "draft" : null;
+}
+
 /** One side of the PR tab's bar: what it is called, and its commit's short id. */
 export interface PullSide {
   icon: "branch" | "commit";

@@ -185,12 +185,12 @@ export interface Backend {
   /** Stops the ask numbered `ticket`, if it is still running: its `askWhy` rejects. */
   stopAsk(ticket: number): Promise<void>;
   /**
-   * The open pull requests of the repository on GitHub, or why there is no
-   * list (the PR tab, T320). On the network, through the user's own GitHub
-   * CLI: call it only when the user opens the tab or refreshes it. Rejects
-   * when GitHub can't be reached or doesn't show the repository.
+   * The open or the closed pull requests of the repository on GitHub, or why
+   * there is no list (the PR tab, T320). On the network, through the user's
+   * own GitHub CLI: call it only when the user shows that list or refreshes
+   * it. Rejects when GitHub can't be reached or doesn't show the repository.
    */
-  pullRequests(repo: RepoId): Promise<PullRequests>;
+  pullRequests(repo: RepoId, which: PullsWhich): Promise<PullRequests>;
   /**
    * The commits of pull request `number` of `github` (as for
    * `openPullRequest`) between `ends`, its own in the list shown: a Refresh
@@ -565,6 +565,9 @@ export interface AskAnswer {
   cutShort: boolean;
 }
 
+/** Which pull requests to list: "closed" holds the merged ones and those closed without merging. */
+export type PullsWhich = "open" | "closed";
+
 /** What the PR tab shows (Rust `PullRequests`, in `pulls.rs`). */
 export type PullRequests =
   /** No remote of the repository is on github.com. */
@@ -577,7 +580,7 @@ export type PullRequests =
       kind: "listed";
       /** `owner/name` on github.com. */
       github: string;
-      /** The open ones, newest first: at most 100. */
+      /** Newest first: at most 100 open ones, or 30 closed ones. */
       pulls: PullRequest[];
       /** There are more than those listed. */
       more: boolean;
@@ -613,6 +616,8 @@ export interface PullRequest {
   title: string;
   /** The author's GitHub name; `null` for a deleted account. */
   author: string | null;
+  /** "closed": without merging. */
+  state: "open" | "merged" | "closed";
   draft: boolean;
   /** The branch it is to be merged into, e.g. "main". */
   base: string;

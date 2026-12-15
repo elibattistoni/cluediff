@@ -1,25 +1,35 @@
 import { lazy, Suspense } from "react";
-import type { PullRequest, PullRequests } from "./backend";
+import type { PullRequest, PullRequests, PullsWhich } from "./backend";
 import { visibleText } from "./compare";
 import { fullDate, relativeDate } from "./history";
-import { authorName, descriptionText } from "./pulls";
-import { CountPill, SelectList, Tag } from "./ui";
+import { authorName, descriptionText, stateTag } from "./pulls";
+import { CountPill, Segmented, SelectList, Tag } from "./ui";
 import type { AsyncState } from "./useAsync";
 
 // Loaded with the first description: its parser stays out of the app's main file.
 const MarkdownText = /* @__PURE__ */ lazy(async () => ({ default: (await import("./MarkdownText")).MarkdownText }));
 
+const WHICH = [
+  { key: "open", label: "Open", title: "Open pull requests, drafts included" },
+  { key: "closed", label: "Closed", title: "Merged, and closed without merging" },
+] as const;
+
 /**
- * The PR tab's left panel (T320): the repository's open pull requests on
- * GitHub, newest first, or why there is no list and what to do.
+ * The PR tab's left panel (T320): the repository's open or closed pull
+ * requests on GitHub, newest first, or why there is no list and what to do.
  */
 export function PullsPanel({
   state,
+  which,
+  onChooseWhich,
   selected,
   onSelect,
   onOpen,
 }: {
+  /** The list that `which` names. */
   state: AsyncState<PullRequests>;
+  which: PullsWhich;
+  onChooseWhich: (which: PullsWhich) => void;
   /** The pull request shown, by its number. */
   selected: number | null;
   onSelect: (number: number) => void;
@@ -32,13 +42,23 @@ export function PullsPanel({
     <>
       <h2 className="files-header">
         Pull requests
-        {listed && !listed.more && (
+        {listed && (
           <CountPill
             count={listed.pulls.length}
-            label={`${listed.pulls.length} open pull ${listed.pulls.length === 1 ? "request" : "requests"}`}
+            label={
+              listed.more
+                ? `The newest ${listed.pulls.length} ${which} pull requests`
+                : `${listed.pulls.length} ${which} pull ${listed.pulls.length === 1 ? "request" : "requests"}`
+            }
           />
         )}
       </h2>
+      {/* There while a list loads or fails too: it has the focus, and leads back to the other one. */}
+      {(listed || state.status !== "ok") && (
+        <div className="files-controls">
+          <Segmented label="Pull requests shown" options={WHICH} value={which} onChange={onChooseWhich} />
+        </div>
+      )}
       {state.status === "error" ? (
         <p className="error">Couldn't list the pull requests: {state.error}</p>
       ) : state.status !== "ok" ? (
@@ -48,25 +68,28 @@ export function PullsPanel({
       ) : listed && (
         <>
           {/* Which repository: in a fork it isn't the one the folder's name suggests. */}
-          <p className="pulls-source muted">
-            {listed.pulls.length === 0 && "No open pull requests in "}
-            {visibleText(listed.github)}
-            {listed.pulls.length > 0 && " on GitHub"}
-          </p>
-          <SelectList
-            label="Open pull requests"
-            items={listed.pulls}
-            itemKey={pullKey}
-            selectedKey={selected === null ? undefined : String(selected)}
-            onSelect={(pull) => onSelect(pull.number)}
-            itemTitle={(pull) =>
-              `${visibleText(pull.title)}\n#${pull.number} · ${authorName(pull)} · updated ${fullDate(pull.updated)}`
-            }
-            onOpen={onOpen}
-            renderItem={(pull) => <PullRow pull={pull} now={now} />}
-          />
+          <p className="pulls-source muted">{visibleText(listed.github)} on GitHub</p>
+          {listed.pulls.length === 0 ? (
+            <div className="pulls-help pulls-note">
+              <p>No {which} pull requests.</p>
+              {which === "open" && <p className="muted">The merged and closed ones are under Closed.</p>}
+            </div>
+          ) : (
+            <SelectList
+              label={which === "open" ? "Open pull requests" : "Closed pull requests"}
+              items={listed.pulls}
+              itemKey={pullKey}
+              selectedKey={selected === null ? undefined : String(selected)}
+              onSelect={(pull) => onSelect(pull.number)}
+              itemTitle={(pull) =>
+                `${visibleText(pull.title)}\n#${pull.number} · ${authorName(pull)} · updated ${fullDate(pull.updated)}`
+              }
+              onOpen={onOpen}
+              renderItem={(pull) => <PullRow pull={pull} now={now} />}
+            />
+          )}
           {listed.more && (
-            <p className="muted pad">Only the newest {listed.pulls.length} are listed. The others are on GitHub.</p>
+            <p className="pulls-note muted">Only the newest {listed.pulls.length} are listed. The others are on GitHub.</p>
           )}
         </>
       )}
@@ -86,9 +109,14 @@ function PullRow({ pull, now }: { pull: PullRequest; now: number }) {
           <time dateTime={pull.updated}>{relativeDate(pull.updated, now)}</time>
         </span>
       </span>
-      {pull.draft && <Tag>draft</Tag>}
+      <StateTag pull={pull} />
     </>
   );
+}
+
+function StateTag({ pull }: { pull: PullRequest }) {
+  const tag = stateTag(pull);
+  return tag && <Tag>{tag}</Tag>;
 }
 
 /** Why there is no list, and what to do about it. */
@@ -132,11 +160,8 @@ export function PullOverview({ pull }: { pull: PullRequest | undefined }) {
         </h2>
       </header>
       <p className="pull-facts muted">
-        {pull.draft && <Tag>draft</Tag>}
-        <span>
-          {authorName(pull)} wants to merge <code>{visibleText(pull.head)}</code>
-          {pull.fromFork && " (from a fork)"} into <code>{visibleText(pull.base)}</code>
-        </span>
+        <StateTag pull={pull} />
+        <PullBranches pull={pull} />
         <span>
           Updated <time dateTime={pull.updated}>{fullDate(pull.updated)}</time>
         </span>
@@ -152,4 +177,24 @@ export function PullOverview({ pull }: { pull: PullRequest | undefined }) {
       </div>
     </article>
   );
+}
+
+/** Who wants, or wanted, to merge which branch into which. */
+function PullBranches({ pull }: { pull: PullRequest }) {
+  const author = authorName(pull);
+  const head = (
+    <>
+      <code>{visibleText(pull.head)}</code>
+      {pull.fromFork && " (from a fork)"}
+    </>
+  );
+  const base = <code>{visibleText(pull.base)}</code>;
+  switch (pull.state) {
+    case "open":
+      return <span>{author} wants to merge {head} into {base}</span>;
+    case "merged":
+      return <span>{author}&apos;s {head} was merged into {base}</span>;
+    case "closed":
+      return <span>{author} wanted to merge {head} into {base}</span>;
+  }
 }

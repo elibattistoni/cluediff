@@ -1268,7 +1268,7 @@
 }
 
 /*
- * The PR tab (T320): the open pull requests on the left, two lines a row
+ * The PR tab (T320): the open or closed pull requests on the left, two lines a row
  * like History's commits, and the one picked on the right.
  */
 .pulls-source {
@@ -1285,6 +1285,12 @@
 
 .pull-row {
   flex: 1;
+}
+
+/* In line with the rows' text. */
+.pulls-note {
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
 }
 
 .pulls-help p {

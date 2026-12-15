@@ -548,15 +548,20 @@ async fn open_guide(section: Option<guide::Section>) -> Result<(), String> {
     blocking(move || guide::open(section)).await
 }
 
-/// The open pull requests of the repository on GitHub, for the PR tab, or
-/// why there is no list (see `pulls.rs`). On the network, through the
-/// user's GitHub CLI: the page asks when the tab is opened and on Refresh.
+/// The open or the closed pull requests of the repository on GitHub, for the
+/// PR tab, or why there is no list (see `pulls.rs`). On the network, through
+/// the user's GitHub CLI: the page asks when the user shows that list and on
+/// Refresh.
 #[cfg(unfinished)]
 #[tauri::command]
-async fn pull_requests(app: tauri::AppHandle, repo: RepoId) -> Result<pulls::PullRequests, String> {
+async fn pull_requests(
+    app: tauri::AppHandle,
+    repo: RepoId,
+    which: pulls::Which,
+) -> Result<pulls::PullRequests, String> {
     use tauri::Manager;
     let path = app.state::<Repos>().path(&repo)?;
-    blocking(move || app.state::<pulls::Pulls>().list(repo, &path)).await
+    blocking(move || app.state::<pulls::Pulls>().list(repo, &path, which)).await
 }
 
 /// Opens pull request `number` of `github` in the PR tab: its commits up to
