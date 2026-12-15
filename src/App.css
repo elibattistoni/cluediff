@@ -610,6 +610,12 @@
   overflow: auto;
 }
 
+/* Under the PR tab, the Files part and the diff wait, hidden. */
+.files-section[hidden],
+.viewer[hidden] {
+  display: none;
+}
+
 /*
  * "Changed files" and the count: as tall as the diff headers, so the two
  * lines up top match; text lined up with the file names below.
@@ -1259,6 +1265,108 @@
 
 .history-more-error {
   flex-shrink: 0;
+}
+
+/*
+ * The PR tab (T320): the open pull requests on the left, two lines a row
+ * like History's commits, and the one picked on the right.
+ */
+.pulls-source {
+  margin: 0;
+  padding: 0 var(--space-16) var(--space-8);
+  font: var(--text-label);
+  overflow-wrap: anywhere;
+}
+
+/* As tall as a commit row (`COMMIT_ROW_HEIGHT`): two lines. */
+.list-row:has(> .pull-row) {
+  height: 48px;
+}
+
+.pull-row {
+  flex: 1;
+}
+
+.pulls-help p {
+  margin: 0 0 var(--space-8);
+  overflow-wrap: anywhere;
+}
+
+.pull-overview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-16) var(--space-24);
+  user-select: text;
+}
+
+.pull-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-16);
+}
+
+.pull-header .button {
+  flex-shrink: 0;
+}
+
+.pull-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pull-number {
+  font-weight: 400;
+}
+
+.pull-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6) var(--space-16);
+  margin: var(--space-8) 0 var(--space-16);
+  overflow-wrap: anywhere;
+}
+
+.pull-facts code,
+.pulls-help code,
+.pull-description code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+/* The description as its author wrote it, with its line breaks. */
+.pull-description {
+  max-width: 80ch;
+  padding-top: var(--space-16);
+  border-top: 1px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pull-description > * {
+  margin: 0;
+}
+
+.pull-description > :not(:first-child) {
+  margin-top: var(--space-8);
+}
+
+.pull-description strong {
+  font-weight: 600;
+}
+
+.pull-description pre {
+  padding: var(--space-6) var(--space-8);
+  overflow-x: auto;
+  white-space: pre;
+  font: var(--text-code);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
 }
 
 /*

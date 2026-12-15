@@ -45,6 +45,8 @@ import {
 import type { Asker } from "./AskWhy";
 import { DemoWelcome, PhoneNote } from "./DemoIntro";
 import { DiffView, FileView } from "./DiffView";
+import { PullOverview, PullsPanel } from "./PullsPanel";
+import { UNFINISHED } from "./unfinished";
 import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
 import {
@@ -240,6 +242,14 @@ function RepoView({
   const [view, setView] = useState<View>("files");
   /** The History view was shown once: it stays in the page, hidden, to keep its list and scroll. */
   const [historyShown, setHistoryShown] = useState(false);
+  /**
+   * How many times the user asked for the pull requests: opening the PR tab,
+   * or a refresh by hand while it is shown. The list is asked for then and
+   * never on its own, since it goes to GitHub; 0 asks for nothing.
+   */
+  const [pullsAsked, setPullsAsked] = useState(0);
+  /** The pull request shown in the PR tab, by its number. */
+  const [pickedPull, setPickedPull] = useState<number | null>(null);
   /** The History tab's branch picker; `null` means the default (the opened worktree's HEAD). */
   const [historyRev, setHistoryRev] = useState<string | null>(null);
   /**
@@ -499,10 +509,21 @@ function RepoView({
   const parentMissing =
     files.status === "error" && commitShown?.shallow === true && optionA?.key === commitA?.key;
   const chooseView = (id: string) => {
-    if (id !== "files" && id !== "history") return;
+    if (id !== "files" && id !== "history" && !(UNFINISHED && id === "prs")) return;
     setView(id);
     if (id === "history") setHistoryShown(true);
+    if (id === "prs" && view !== "prs") setPullsAsked((n) => n + 1);
   };
+  const pulls = useAsync(
+    UNFINISHED && pullsAsked > 0 ? () => backend.pullRequests(repo) : null,
+    [backend, repo],
+    pullsAsked,
+  );
+  const shownPull =
+    pulls.status === "ok" && pulls.data.kind === "listed"
+      ? pulls.data.pulls.find((pull) => pull.number === pickedPull)
+      : undefined;
+  const showsPulls = UNFINISHED && view === "prs";
 
   // A new comparison of the same sides (a Refresh) keeps the open diff on
   // screen until the file is read again: unchanged, it isn't rebuilt at all.
@@ -525,7 +546,7 @@ function RepoView({
     [backend, optionA?.key, optionB?.key, unchanged?.id],
     comparison,
   );
-  const reloading = [repoInfo, files, contents, unchangedContent].some(
+  const reloading = [repoInfo, files, contents, unchangedContent, pulls].some(
     (s) => s.status === "ok" && s.reloading,
   );
 
@@ -703,13 +724,17 @@ function RepoView({
   const refreshByHand = () => {
     setHeld(null);
     setRefresh((n) => n + 1);
+    if (view === "prs") setPullsAsked((n) => n + 1);
   };
+  const viewNow = useRef(view);
+  viewNow.current = view;
   // ⌘R: each ask is a new object, so it refreshes once; one for another tab
   // (or made before this tab was put in the page) does nothing here.
   useEffect(() => {
     if (refreshAsked?.repo !== repo) return;
     setHeld(null);
     setRefresh((n) => n + 1);
+    if (viewNow.current === "prs") setPullsAsked((n) => n + 1);
   }, [refreshAsked, repo]);
 
   return (
@@ -809,7 +834,12 @@ function RepoView({
                 </section>
               )}
               {view === "history" && split.splitter}
-              <section className="files-section" aria-labelledby={filesHeading}>
+              {showsPulls && (
+                <section className="files-section" aria-label="Pull requests">
+                  <PullsPanel state={pulls} selected={pickedPull} onSelect={setPickedPull} />
+                </section>
+              )}
+              <section className="files-section" aria-labelledby={filesHeading} hidden={showsPulls}>
                 <h2 className="files-header" id={filesHeading}>
                   Files
                   {files.status === "ok" && (
@@ -870,8 +900,17 @@ function RepoView({
               </section>
             </aside>
             {sidebar.splitter}
+            {showsPulls && (
+              <section className="viewer" tabIndex={-1} aria-label="Pull request">
+                {pulls.status === "ok" && pulls.data.kind === "listed" && pulls.data.pulls.length > 0 && (
+                  <PullOverview pull={shownPull} onOpen={(number) => backend.openPullRequest(repo, number)} />
+                )}
+              </section>
+            )}
+            {/* Hidden, not removed, under the PR tab: the diff keeps its place. */}
             <section
               className="viewer"
+              hidden={showsPulls}
               ref={viewer}
               tabIndex={-1}
               aria-label="Diff"
@@ -1303,7 +1342,7 @@ interface BackTo {
 }
 
 /** The left panel's views (Elisa's choice: icons only, the name in a tooltip). */
-type View = "files" | "history";
+type View = "files" | "history" | "prs";
 
 const VIEWS = [
   { id: "files", icon: <FilesIcon size={20} />, name: "Files" },
@@ -1312,7 +1351,7 @@ const VIEWS = [
     id: "prs",
     icon: <PullRequestIcon size={20} />,
     name: "Pull requests",
-    disabled: true,
+    disabled: !UNFINISHED,
     disabledNote: "coming later",
   },
 ];

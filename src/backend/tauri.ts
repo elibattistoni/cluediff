@@ -17,6 +17,7 @@ import type {
   OpenedPath,
   OpenRepos,
   PickedRepo,
+  PullRequests,
   GitInfo,
   UseWithAgents,
   WatchSignal,
@@ -101,6 +102,8 @@ export function createTauriBackend(): Backend {
         ticket,
       }),
     stopAsk: (ticket) => invoke<void>("stop_ask", { ticket }),
+    pullRequests: (repo) => invoke<PullRequests>("pull_requests", { repo }),
+    openPullRequest: (repo, number) => invoke<void>("open_pull_request", { repo, number }),
     watch: async (repo, sides, onSignal) => {
       // Rust holds the channel until the next watch replaces this one: the
       // returned function only stops passing its messages on.

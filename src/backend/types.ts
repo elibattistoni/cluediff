@@ -185,6 +185,18 @@ export interface Backend {
   /** Stops the ask numbered `ticket`, if it is still running: its `askWhy` rejects. */
   stopAsk(ticket: number): Promise<void>;
   /**
+   * The open pull requests of the repository on GitHub, or why there is no
+   * list (the PR tab, T320). On the network, through the user's own GitHub
+   * CLI: call it only when the user opens the tab or refreshes it. Rejects
+   * when GitHub can't be reached or doesn't show the repository.
+   */
+  pullRequests(repo: RepoId): Promise<PullRequests>;
+  /**
+   * Opens pull request `number` of the last list in the user's browser. The
+   * page names a number, never an address.
+   */
+  openPullRequest(repo: RepoId, number: number): Promise<void>;
+  /**
    * Watches what the page compares: the worktrees among `sides` (at most
    * two) and the repository's git folder, for moved branches. `onSignal`
    * hears `changed` about 1.5 s after the last change (at least every 10 s
@@ -534,6 +546,44 @@ export interface AskAnswer {
   text: string;
   /** The answer was longer than 64 KiB: `text` is its start. */
   cutShort: boolean;
+}
+
+/** What the PR tab shows (Rust `PullRequests`, in `pulls.rs`). */
+export type PullRequests =
+  /** No remote of the repository is on github.com. */
+  | { kind: "notOnGithub" }
+  /** No GitHub CLI to ask, and why. */
+  | { kind: "noCli"; error: string }
+  /** The GitHub CLI isn't signed in, or its sign-in has expired. */
+  | { kind: "signedOut" }
+  | {
+      kind: "listed";
+      /** `owner/name` on github.com. */
+      github: string;
+      /** The open ones, newest first: at most 100. */
+      pulls: PullRequest[];
+      /** There are more than those listed. */
+      more: boolean;
+    };
+
+/** One pull request. Every text in it is other people's: show it as text only. */
+export interface PullRequest {
+  number: number;
+  title: string;
+  /** The author's GitHub name; `null` for a deleted account. */
+  author: string | null;
+  draft: boolean;
+  /** The branch it is to be merged into, e.g. "main". */
+  base: string;
+  /** The branch it comes from. */
+  head: string;
+  /** Its newest commit, a full id. */
+  headCommit: string;
+  fromFork: boolean;
+  /** When it last changed, ISO 8601. */
+  updated: string;
+  /** The description, in Markdown. */
+  body: string;
 }
 
 export interface FileContents {
