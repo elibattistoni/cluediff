@@ -120,8 +120,9 @@ describe("a pull request's description", () => {
 
   it("survives a text made to break it", () => {
     for (const text of [">", "- ", "*a ", "[", "**"]) {
-      expect(body(text.repeat(60_000 / text.length) + "end")).toContain("end");
+      expect(body(text.repeat(20_000 / text.length) + "end")).toContain("end");
     }
+    expect(body(">".repeat(20_000) + "end").split("<blockquote>").length).toBeLessThan(50);
     // Pictures in pictures: too deep for the parser too, so as typed.
     expect(body("![".repeat(10_000) + "end" + "](b)".repeat(10_000))).toContain("end");
     // Longer than GitHub allows: as typed.

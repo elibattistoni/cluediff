@@ -33,7 +33,7 @@ type Node = ReturnType<typeof markdown.parse>["topNode"];
 /** GitHub's own limit for a description; a longer text isn't worth the parser's time. */
 const FORMATTED_LIMIT = 65_536;
 
-/** How many elements deep the formatting goes: a text of 60,000 ">" would overflow the stack. */
+/** How many elements deep the formatting goes: 60,000 ">" would be as many boxes inside each other. */
 const DEPTH_LIMIT = 40;
 
 /** The marks of the formatting itself, not shown. */
