@@ -775,6 +775,17 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /*
+   * One stack for the merge view and the divider over it: CodeMirror's
+   * gutters (z-index 200), the divider, then "Ask why" (.ask-host, 300). All
+   * of it stays under the menus outside.
+   */
+  isolation: isolate;
+}
+
+/* Above the gutters, under "Ask why": the card covers it. */
+.merge-area > .splitter {
+  z-index: 250;
 }
 
 /*
@@ -834,8 +845,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  /* CodeMirror's gutters stack at z-index 200: keep them under the menus. */
-  isolation: isolate;
+  /* No z-index or isolation here: see .merge-area. */
   display: flex;
   flex-direction: column;
 }
@@ -866,7 +876,8 @@
 /*
  * "Ask why" (AskWhy.tsx, AskCard.tsx): a button under the selected lines,
  * then a floating card there. Both sit in `.ask-host`, an empty box at the
- * top left of the scrolling area, above CodeMirror's gutters (z-index 200).
+ * top left of the scrolling area, above CodeMirror's gutters (z-index 200)
+ * and the divider between A and B (250).
  */
 .ask-host {
   position: absolute;

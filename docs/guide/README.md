@@ -68,6 +68,11 @@ how the guide is written. The sections themselves are written in CD-412.
     appearance, after **Open the agent's worktree**, with the demo's "demo data" label
     hidden. The panel pictures (Files, History) are the left panel, 312 px wide, cut from
     the same window. Take a new one the same way, so they keep matching.
+  - **The Ask why card** (CD-424) is from the desktop app: a development build with its own app
+    data (`npm run tauri dev -- --config '{"identifier":"dev.cluediff.screenshot"}'`), so no saved
+    tabs show, on a throwaway repository with one changed file. Lines 1–4 of B selected, **Ask why**
+    pressed, nothing asked. The window was captured with ⌘⇧4, Space, Option-click, then cut to
+    B's side (about 1261 × 720 px).
   - **The Use with Claude Code / Codex panel** (CD-422) is the app's own panel in that
     same Chrome, with made-up facts: a temporary change to `src/backend/demo.ts`, not
     committed, where `listenMenu` calls `onItem("useWithAgents")` and `useWithAgents`

@@ -3,6 +3,8 @@
 **Ask why** lets you ask your own Claude Code or Codex why some lines changed, without
 leaving the diff.
 
+![The Ask why card open under four selected lines of B, in the desktop app. Its header says Ask why, Preview and lines 1–4 of B. Below are the question box with Why was this changed? in it, a note saying what is sent and to which agent, the Claude Code | Codex choice, and the Ask Claude Code button.](images/ask-why-card.png)
+
 ## Ask about some lines
 
 1. In a [diff](diff.md), select the lines you want to ask about, on A's side or B's.
