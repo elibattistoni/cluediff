@@ -79,7 +79,7 @@ export function pullSides(
   if (!commits || !one) {
     return {
       a: { icon: "branch", name: visibleText(pull.base), shortId: commits && short(commits.splitOff) },
-      b: { icon: "branch", name: visibleText(pull.head), shortId: short(commits?.head ?? pull.headCommit) },
+      b: { icon: "branch", name: visibleText(pull.head), shortId: short(commits?.head ?? pull.ends.head) },
     };
   }
   const parentId = one.parents[0];

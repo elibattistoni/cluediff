@@ -571,13 +571,13 @@ async fn pull_commits(
     repo: RepoId,
     github: String,
     number: u32,
-    head: String,
+    ends: pulls::Ends,
 ) -> Result<pulls::PullCommits, String> {
     use tauri::Manager;
     let path = app.state::<Repos>().path(&repo)?;
     request(Request::Download, move || {
         app.state::<pulls::Pulls>()
-            .open_commits(&path, repo, &github, number, &head, |repo| {
+            .open_commits(&path, repo, &github, number, ends, |repo| {
                 app.state::<Repos>().path(repo).is_ok()
             })
     })

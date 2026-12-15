@@ -697,9 +697,9 @@ the line about new commits, the guide.
   when the pull request is closed for newer ones (3 kept per tab), with the tab, or on quit.
   Nothing is written to the repository. It is the one git command allowed on the network:
   https to github.com only, no redirects, 180 s at most, the address built by ClueDiff and
-  the ids taken from GitHub's list. The page sends the pull request's number and newest
-  commit, as in the list it shows: after a Refresh found newer commits, a click still opens
-  the ones its title and description go with. `gh` gives git the sign-in;
+  the ids taken from GitHub's list. The page sends the pull request's number and these two
+  ids, as in the list it shows: after a Refresh found newer commits or another base branch, a
+  click still opens the ones its title and description go with. `gh` gives git the sign-in;
   ClueDiff never reads it. The download borrows objects from ClueDiff's private view, never
   from the repository: git runs a command in the folder it borrows from, which would read
   the repository's own configuration.

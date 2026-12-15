@@ -19,7 +19,7 @@ const pull: PullRequest = {
   draft: false,
   base: "main",
   head: "fix/login",
-  headCommit: "0".repeat(40),
+  ends: { base: "1".repeat(40), head: "0".repeat(40) },
   fromFork: false,
   updated: "2026-12-14T20:56:37Z",
   body: "Why.",

@@ -193,13 +193,13 @@ export interface Backend {
   pullRequests(repo: RepoId): Promise<PullRequests>;
   /**
    * The commits of pull request `number` of `github` (as for
-   * `openPullRequest`) up to `head`, its `headCommit` in the list shown: a
-   * Refresh may have found newer ones since. Those the repository
+   * `openPullRequest`) between `ends`, its own in the list shown: a Refresh
+   * may have found others since. Those the repository
    * doesn't have are downloaded from GitHub into a folder of ClueDiff's own,
    * never into the repository: call it only when the user opens the pull
    * request. Rejects when they can't be had, with what to do.
    */
-  pullCommits(repo: RepoId, github: string, number: number, head: string): Promise<PullCommits>;
+  pullCommits(repo: RepoId, github: string, number: number, ends: PullEnds): Promise<PullCommits>;
   /**
    * The files an opened pull request changes, from where it split off to its
    * newest commit; or with `commit` (one of its commits) only that one's,
@@ -599,6 +599,14 @@ export interface PullCommits {
   total: number;
 }
 
+/** The two commits a pull request's changes are read from, full ids. */
+export interface PullEnds {
+  /** A commit of the branch it is to be merged into. */
+  base: string;
+  /** Its newest commit. */
+  head: string;
+}
+
 /** One pull request. Every text in it is other people's: show it as text only. */
 export interface PullRequest {
   number: number;
@@ -610,8 +618,7 @@ export interface PullRequest {
   base: string;
   /** The branch it comes from. */
   head: string;
-  /** Its newest commit, a full id. */
-  headCommit: string;
+  ends: PullEnds;
   fromFork: boolean;
   /** When it last changed, ISO 8601. */
   updated: string;

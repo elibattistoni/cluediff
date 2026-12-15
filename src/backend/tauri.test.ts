@@ -148,12 +148,12 @@ describe("tauri backend: pull requests", () => {
   it("names the tab, the repository listed and a number, never an address", async () => {
     const backend = createTauriBackend();
     await backend.pullRequests(repo);
-    await backend.pullCommits(repo, "octo/app", 42, "a1b2");
+    await backend.pullCommits(repo, "octo/app", 42, { base: "c3d4", head: "a1b2" });
     await backend.pullFiles(repo, "pull-1" as PullId, null);
     await backend.openPullRequest(repo, "octo/app", 42);
     expect(invoke.mock.calls).toEqual([
       ["pull_requests", { repo }],
-      ["pull_commits", { repo, github: "octo/app", number: 42, head: "a1b2" }],
+      ["pull_commits", { repo, github: "octo/app", number: 42, ends: { base: "c3d4", head: "a1b2" } }],
       ["pull_files", { repo, pull: "pull-1", commit: null }],
       ["open_pull_request", { repo, github: "octo/app", number: 42 }],
     ]);

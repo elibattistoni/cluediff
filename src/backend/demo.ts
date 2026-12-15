@@ -776,7 +776,7 @@ const DEMO_PULLS: PullRequest[] = [
     draft: false,
     base: "main",
     head: "agent/fix-login",
-    headCommit: COMMITS.agent.id,
+    ends: { base: COMMITS.base.id, head: COMMITS.agent.id },
     fromFork: false,
     updated: COMMITS.agent.date,
     body:
@@ -797,7 +797,7 @@ const DEMO_PULLS: PullRequest[] = [
     draft: false,
     base: "main",
     head: "docs/notes",
-    headCommit: HISTORY[NOTES_COMMIT - 1].id,
+    ends: { base: COMMITS.base.id, head: HISTORY[NOTES_COMMIT - 1].id },
     fromFork: false,
     updated: HISTORY[NOTES_COMMIT - 1].date,
     body: "How notes are stored, for whoever works on it next.\n",
@@ -809,7 +809,7 @@ const DEMO_PULLS: PullRequest[] = [
     draft: true,
     base: "main",
     head: "search-titles",
-    headCommit: "40".repeat(20),
+    ends: { base: COMMITS.base.id, head: "40".repeat(20) },
     fromFork: true,
     updated: COMMITS.base.date,
     body: "",
@@ -1040,9 +1040,11 @@ export function createDemoBackend(): Backend {
       pickedPath(repo);
       return { kind: "listed", github: DEMO_GITHUB, pulls: DEMO_PULLS, more: false };
     },
-    pullCommits: async (repo, github, number, head) => {
+    pullCommits: async (repo, github, number, ends) => {
       pickedPath(repo);
-      const listed = DEMO_PULLS.some((p) => p.number === number && p.headCommit === head);
+      const listed = DEMO_PULLS.some(
+        (p) => p.number === number && p.ends.base === ends.base && p.ends.head === ends.head,
+      );
       if (github !== DEMO_GITHUB || !listed) throw new Error("press Refresh to list the pull requests first");
       await new Promise((resolve) => setTimeout(resolve, DEMO_DOWNLOAD_MS));
       const commits = DEMO_PULL_COMMITS.get(number);
