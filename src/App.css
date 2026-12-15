@@ -1292,6 +1292,177 @@
   overflow-wrap: anywhere;
 }
 
+/*
+ * A pull request opened from the list (OpenedPull.tsx). Only the tree
+ * scrolls: a scroll around the commits' menu would cut it at the panel's edge.
+ */
+.files-section:has(> .opened-pull) {
+  overflow: visible;
+}
+
+.opened-pull {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.opened-pull:focus {
+  outline: none;
+}
+
+.pull-files {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.pull-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-16) 0;
+}
+
+/* Two lines at most; the whole title is in the tooltip. */
+.pull-name {
+  flex-shrink: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: var(--space-12) var(--space-16) var(--space-8);
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pull-overview-row {
+  flex-shrink: 0;
+  padding: 0 var(--space-8) var(--space-8);
+}
+
+.pull-overview-row .list-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.pull-overview-row .list-row.selected {
+  background: var(--selected);
+  font-weight: 600;
+}
+
+.pull-downloading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+}
+
+.pull-failed {
+  padding: var(--space-8) var(--space-16);
+}
+
+.pull-failed p {
+  margin: 0 0 var(--space-8);
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.pull-commits,
+.pull-commit-facts {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0 var(--space-16);
+}
+
+.pull-commit-menu {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.pull-commit-menu .dropdown {
+  flex: 1;
+  min-width: 0;
+}
+
+.pull-step {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
+.pull-step-before,
+.pull-step-after {
+  display: inline-flex;
+  transform: rotate(90deg);
+}
+
+.pull-step-after {
+  transform: rotate(-90deg);
+}
+
+.pull-commit-place {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-top: var(--space-6);
+  font: var(--text-label);
+  white-space: nowrap;
+}
+
+.pull-commit-place .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pull-commit-facts,
+.pull-merge-note {
+  font: var(--text-label);
+}
+
+.pull-merge-note {
+  margin: 0;
+  padding-top: var(--space-6);
+  overflow-wrap: anywhere;
+}
+
+/* A button that reads as a word in its line. */
+.text-button {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* A and B in the bar while the PR tab shows: labels, as tall as the menus they stand for. */
+.pull-side {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  max-width: 44ch;
+  height: var(--control-height);
+  white-space: nowrap;
+}
+
+.pull-side-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .pull-overview {
   flex: 1;
   min-height: 0;

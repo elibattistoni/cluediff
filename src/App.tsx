@@ -19,6 +19,7 @@ import type {
   FolderId,
   OpenedPath,
   PickedRepo,
+  PullRequest,
   RepoId,
   Side,
 } from "./backend";
@@ -39,8 +40,10 @@ import type { Asker } from "./AskWhy";
 import { DemoWelcome, PhoneNote } from "./DemoIntro";
 import { DiffView, FileView } from "./DiffView";
 import { FileList } from "./FileList";
+import { OpenedPull, PullSideLabel } from "./OpenedPull";
 import { PullOverview, PullsPanel } from "./PullsPanel";
-import { type PickedPull, shownPull } from "./pulls";
+import { type PickedPull, pullSides, shownPull, sideText } from "./pulls";
+import { type PullReview, usePullReview } from "./usePullReview";
 import { UNFINISHED } from "./unfinished";
 import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
@@ -513,6 +516,29 @@ function RepoView({
   const pullsListed = pulls.status === "ok" && pulls.data.kind === "listed" ? pulls.data : null;
   const pullShown = shownPull(pullsListed, pickedPull);
   const showsPulls = UNFINISHED && view === "prs";
+  // The one opened from the list: its own commits, files and diff, apart from A and B.
+  const review = usePullReview(backend, repo, pullsAsked);
+  const pullInBar = review.opened?.pull ?? pullShown;
+  const pullAB =
+    showsPulls && pullInBar
+      ? pullSides(pullInBar, review.commits.status === "ok" ? review.commits.data : null, review.commit)
+      : null;
+  // What was clicked goes away with its panel: the focus moves to the panel that takes its place.
+  const pullsPanel = useRef<HTMLElement>(null);
+  const focusInPulls = (selector: string) => pullsPanel.current?.querySelector<HTMLElement>(selector)?.focus();
+  const openPull = (pull: PullRequest) => {
+    if (!pullsListed) return;
+    const { github } = pullsListed;
+    flushSync(() => {
+      setPickedPull({ github, number: pull.number });
+      review.open(github, pull);
+    });
+    focusInPulls(".pull-overview-row button");
+  };
+  const closePull = () => {
+    flushSync(review.close);
+    focusInPulls('[role="option"][tabindex="0"]');
+  };
 
   // A new comparison of the same sides (a Refresh) keeps the open diff on
   // screen until the file is read again: unchanged, it isn't rebuilt at all.
@@ -535,7 +561,7 @@ function RepoView({
     [backend, optionA?.key, optionB?.key, unchanged?.id],
     comparison,
   );
-  const reloading = [repoInfo, files, contents, unchangedContent, pulls].some(
+  const reloading = [repoInfo, files, contents, unchangedContent, pulls, review.files, review.contents].some(
     (s) => s.status === "ok" && s.reloading,
   );
 
@@ -733,25 +759,41 @@ function RepoView({
   return (
     <div className="repo-view" id={panelId} role="tabpanel" aria-labelledby={tabId} hidden={!active}>
       <Toolbar>
-        <SidePicker
-          label="A"
-          options={optionsA}
-          value={optionA}
-          other={optionB}
-          loading={repoInfo.status === "loading"}
-          onChange={chooseA}
-        />
-        <span className="arrow">
-          <ArrowIcon />
-        </span>
-        <SidePicker
-          label="B"
-          options={optionsB}
-          value={optionB}
-          other={optionA}
-          loading={repoInfo.status === "loading"}
-          onChange={chooseB}
-        />
+        {showsPulls ? (
+          pullAB ? (
+            <>
+              <PullSideLabel label="A" side={pullAB.a} />
+              <span className="arrow">
+                <ArrowIcon />
+              </span>
+              <PullSideLabel label="B" side={pullAB.b} />
+            </>
+          ) : (
+            <span className="muted">Pick a pull request to see what it changes.</span>
+          )
+        ) : (
+          <>
+            <SidePicker
+              label="A"
+              options={optionsA}
+              value={optionA}
+              other={optionB}
+              loading={repoInfo.status === "loading"}
+              onChange={chooseA}
+            />
+            <span className="arrow">
+              <ArrowIcon />
+            </span>
+            <SidePicker
+              label="B"
+              options={optionsB}
+              value={optionB}
+              other={optionA}
+              loading={repoInfo.status === "loading"}
+              onChange={chooseB}
+            />
+          </>
+        )}
         <ToolbarSpacer />
         <Button icon={<WrapIcon />} pressed={wrap} onClick={() => onWrap(!wrap)}>
           Wrap lines
@@ -828,12 +870,25 @@ function RepoView({
               )}
               {view === "history" && split.splitter}
               {showsPulls && (
-                <section className="files-section" aria-label="Pull requests">
-                  <PullsPanel
-                    state={pulls}
-                    selected={pullShown?.number ?? null}
-                    onSelect={(number) => pullsListed && setPickedPull({ github: pullsListed.github, number })}
-                  />
+                <section className="files-section" aria-label="Pull requests" ref={pullsPanel}>
+                  {review.opened ? (
+                    <OpenedPull
+                      review={{ ...review, opened: review.opened }}
+                      onClose={closePull}
+                      onOpenInGitHub={() =>
+                        review.opened
+                          ? backend.openPullRequest(repo, review.opened.github, review.opened.pull.number)
+                          : Promise.resolve()
+                      }
+                    />
+                  ) : (
+                    <PullsPanel
+                      state={pulls}
+                      selected={pullShown?.number ?? null}
+                      onSelect={(number) => pullsListed && setPickedPull({ github: pullsListed.github, number })}
+                      onOpen={openPull}
+                    />
+                  )}
                 </section>
               )}
               <section className="files-section" aria-labelledby={filesHeading} hidden={showsPulls}>
@@ -899,11 +954,12 @@ function RepoView({
             {sidebar.splitter}
             {showsPulls && (
               <section className="viewer" tabIndex={-1} aria-label="Pull request">
-                {pullsListed && pullsListed.pulls.length > 0 && (
-                  <PullOverview
-                    pull={pullShown}
-                    onOpen={(number) => backend.openPullRequest(repo, pullsListed.github, number)}
-                  />
+                {review.opened && !review.showsOverview ? (
+                  <PullDiff review={review} sides={pullAB} wrap={wrap} />
+                ) : (
+                  (review.opened || (pullsListed && pullsListed.pulls.length > 0)) && (
+                    <PullOverview pull={review.opened?.pull ?? pullShown} />
+                  )
                 )}
               </section>
             )}
@@ -1038,6 +1094,37 @@ function SidePicker({
       onChange={onChange}
       placeholder={loading ? "Loading…" : options.length ? "Choose…" : "—"}
       disabled={options.length === 0}
+    />
+  );
+}
+
+/** The right side of the PR tab with a file selected: its diff in the pull request, or in one of its commits. */
+function PullDiff({
+  review,
+  sides,
+  wrap,
+}: {
+  review: PullReview;
+  sides: ReturnType<typeof pullSides> | null;
+  wrap: boolean;
+}) {
+  const { selected, files, contents } = review;
+  // Without a list, the panel says why.
+  if (!selected) return files.status === "loading" ? <p className="muted pad">Comparing…</p> : null;
+  if (contents.status === "error") {
+    return (
+      <p className="error">
+        Couldn't read {visibleText(selected.path)}: {contents.error}
+      </p>
+    );
+  }
+  if (contents.status !== "ok") return <p className="muted pad">Loading {visibleText(selected.path)}…</p>;
+  return (
+    <DiffView
+      file={selected}
+      contents={contents.data}
+      sideNames={{ a: sides ? sideText(sides.a) : undefined, b: sides ? sideText(sides.b) : undefined }}
+      wrap={wrap}
     />
   );
 }

@@ -1,0 +1,133 @@
+import { useCallback, useMemo, useState } from "react";
+import type {
+  Backend,
+  ChangedFile,
+  ChangedFiles,
+  FileContents,
+  PullCommits,
+  PullRequest,
+  RepoId,
+} from "./backend";
+import { type FolderNode, type TreeRow, buildTree, filesInOrder, firstFile, toggleClosed, visibleRows } from "./fileTree";
+import { type CountsById, useLineCounts } from "./lineCounts";
+import { type AsyncState, useAsync } from "./useAsync";
+
+/** The pull request opened in the PR tab, from which repository's list. */
+interface OpenedPull {
+  github: string;
+  pull: PullRequest;
+  /** Each opening counts as a new one: opened again, it starts anew. */
+  time: number;
+}
+
+/** What the right side shows: the description, or a file's diff (`null`: the first one). */
+type Shown = { kind: "overview" } | { kind: "file"; id: string | null };
+
+const OVERVIEW: Shown = { kind: "overview" };
+const NO_FILES: ChangedFile[] = [];
+const ALL_OPEN: ReadonlySet<string> = new Set();
+
+export interface PullReview {
+  opened: OpenedPull | null;
+  open: (github: string, pull: PullRequest) => void;
+  /** Back to the list. */
+  close: () => void;
+  /** Its commits, downloaded when the repository doesn't have them. */
+  commits: AsyncState<PullCommits>;
+  /** Asks for the commits, or the files, again after an error. */
+  retry: () => void;
+  /** The one commit shown, a full id; `null` for the whole pull request. */
+  commit: string | null;
+  chooseCommit: (id: string | null) => void;
+  files: AsyncState<ChangedFiles>;
+  rows: TreeRow[];
+  lineCounts: CountsById;
+  counting: boolean;
+  /** The file whose diff shows; none while the overview does. */
+  selected: ChangedFile | undefined;
+  showsOverview: boolean;
+  showOverview: () => void;
+  selectFile: (id: string) => void;
+  toggleFolder: (folder: FolderNode, open: boolean) => void;
+  contents: AsyncState<FileContents>;
+}
+
+/** The same, once a pull request is opened. */
+export type OpenedReview = PullReview & { opened: OpenedPull };
+
+/**
+ * The pull request opened in the PR tab (T320, docs/design.md "The PR tab's
+ * design"): its commits, the files of the whole of it or of one commit, and
+ * the file shown. Apart from the Files tab's A, B and file, which stay as
+ * they are behind it. `reload` changes on a Refresh by hand: the files load
+ * again, of the same commits. Nothing loads on its own.
+ */
+export function usePullReview(backend: Backend, repo: RepoId, reload: number): PullReview {
+  const [opened, setOpened] = useState<OpenedPull | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [commit, setCommit] = useState<string | null>(null);
+  const [shown, setShown] = useState<Shown>(OVERVIEW);
+  const [closed, setClosed] = useState<ReadonlySet<string>>(ALL_OPEN);
+
+  const commits = useAsync(
+    opened ? () => backend.pullCommits(repo, opened.github, opened.pull.number) : null,
+    [backend, repo, opened],
+    attempt,
+  );
+  const pull = commits.status === "ok" ? commits.data.pull : null;
+  const files = useAsync(
+    pull !== null ? () => backend.pullFiles(repo, pull, commit) : null,
+    [backend, repo, pull, commit],
+    `${attempt} ${reload}`,
+  );
+  const fileList = files.status === "ok" ? files.data.files : NO_FILES;
+  const comparison = files.status === "ok" ? files.data.comparison : null;
+  const tree = useMemo(() => buildTree(fileList), [fileList]);
+  const rows = useMemo(() => visibleRows(tree, closed), [tree, closed]);
+  const countOrder = useMemo(() => filesInOrder(tree), [tree]);
+  const { counts: lineCounts, counting } = useLineCounts(backend, comparison, `${pull}\0${commit}`, countOrder);
+
+  const selected =
+    shown.kind === "overview" ? undefined : (fileList.find((f) => f.id === shown.id) ?? firstFile(tree));
+  const contents = useAsync(
+    comparison !== null && selected ? () => backend.fileContents(comparison, selected.id) : null,
+    [backend, pull, commit, selected?.id],
+    comparison,
+  );
+
+  const start = useCallback((next: Omit<OpenedPull, "time"> | null) => {
+    setOpened((before) => next && { ...next, time: (before?.time ?? 0) + 1 });
+    setCommit(null);
+    setShown(OVERVIEW);
+    setClosed(ALL_OPEN);
+  }, []);
+  const selectedId = selected?.id ?? null;
+  return {
+    opened,
+    open: useCallback((github: string, pull: PullRequest) => start({ github, pull }), [start]),
+    close: useCallback(() => start(null), [start]),
+    commits,
+    retry: useCallback(() => setAttempt((n) => n + 1), []),
+    commit,
+    // The same file when the commit changes it too, else its first one: in
+    // an open folder, whatever was closed in the list before.
+    chooseCommit: (id) => {
+      setCommit(id);
+      setClosed(ALL_OPEN);
+      setShown({ kind: "file", id: selectedId ?? (shown.kind === "file" ? shown.id : null) });
+    },
+    files,
+    rows,
+    lineCounts,
+    counting,
+    selected,
+    showsOverview: shown.kind === "overview",
+    showOverview: useCallback(() => setShown(OVERVIEW), []),
+    selectFile: useCallback((id: string) => setShown({ kind: "file", id }), []),
+    toggleFolder: useCallback(
+      (folder: FolderNode, open: boolean) => setClosed((before) => toggleClosed(before, folder, open)),
+      [],
+    ),
+    contents,
+  };
+}

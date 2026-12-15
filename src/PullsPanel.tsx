@@ -1,9 +1,9 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense } from "react";
 import type { PullRequest, PullRequests } from "./backend";
-import { errorMessage, visibleText } from "./compare";
+import { visibleText } from "./compare";
 import { fullDate, relativeDate } from "./history";
 import { authorName, descriptionText } from "./pulls";
-import { CountPill, GitHubIcon, IconButton, SelectList, Tag } from "./ui";
+import { CountPill, SelectList, Tag } from "./ui";
 import type { AsyncState } from "./useAsync";
 
 // Loaded with the first description: its parser stays out of the app's main file.
@@ -17,11 +17,14 @@ export function PullsPanel({
   state,
   selected,
   onSelect,
+  onOpen,
 }: {
   state: AsyncState<PullRequests>;
   /** The pull request shown, by its number. */
   selected: number | null;
   onSelect: (number: number) => void;
+  /** A click, Enter or Right on one: what it changes shows (see `OpenedPull`). */
+  onOpen: (pull: PullRequest) => void;
 }) {
   const listed = state.status === "ok" && state.data.kind === "listed" ? state.data : null;
   const now = Date.now();
@@ -59,6 +62,7 @@ export function PullsPanel({
             itemTitle={(pull) =>
               `${visibleText(pull.title)}\n#${pull.number} · ${authorName(pull)} · updated ${fullDate(pull.updated)}`
             }
+            onOpen={onOpen}
             renderItem={(pull) => <PullRow pull={pull} now={now} />}
           />
           {listed.more && (
@@ -115,21 +119,9 @@ function NoList({ answer }: { answer: Exclude<PullRequests, { kind: "listed" }> 
 }
 
 /** The right side of the PR tab: the pull request picked, with its description. */
-export function PullOverview({
-  pull,
-  onOpen,
-}: {
-  pull: PullRequest | undefined;
-  /** Opens it in the browser; rejects with why it couldn't. */
-  onOpen: (number: number) => Promise<void>;
-}) {
-  const [problem, setProblem] = useState<{ number: number; error: string } | null>(null);
+export function PullOverview({ pull }: { pull: PullRequest | undefined }) {
   if (!pull) return <p className="muted pad">Pick a pull request to read its description.</p>;
   const { number } = pull;
-  const open = () => {
-    setProblem(null);
-    onOpen(number).catch((error: unknown) => setProblem({ number, error: errorMessage(error) }));
-  };
   const body = descriptionText(pull.body);
   return (
     // A new element for each one, so it starts at its top.
@@ -138,7 +130,6 @@ export function PullOverview({
         <h2 className="pull-title">
           {visibleText(pull.title)} <span className="pull-number muted">#{number}</span>
         </h2>
-        <IconButton icon={<GitHubIcon size={18} />} label="Open in GitHub" onClick={open} />
       </header>
       <p className="pull-facts muted">
         {pull.draft && <Tag>draft</Tag>}
@@ -150,7 +141,6 @@ export function PullOverview({
           Updated <time dateTime={pull.updated}>{fullDate(pull.updated)}</time>
         </span>
       </p>
-      {problem?.number === number && <p className="error">{problem.error}</p>}
       <div className="pull-description">
         {body ? (
           <Suspense fallback={null}>
