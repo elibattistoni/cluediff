@@ -16,6 +16,9 @@ use std::ffi::OsStr;
 use std::process::Command;
 use std::time::{Instant, SystemTime};
 
+#[cfg(unfinished)]
+mod pull;
+
 const OLD_TXT: &str = "line one\nline two\nline three\nline four\nline five\n";
 
 struct Sample {

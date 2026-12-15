@@ -54,8 +54,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Largest config, `.git` or `commondir` file read: real ones are tiny.
@@ -1148,6 +1148,9 @@ pub(crate) struct View {
     extra: AtomicUsize,
     /// What copying may still use, shared by every worktree folder added.
     budget: Mutex<Budget>,
+    /// An object folder of ClueDiff's own that git also reads, and the
+    /// temporary folder holding it (see [`View::also_read`]).
+    extra_objects: Option<(PathBuf, Arc<TempDir>)>,
 }
 
 impl View {
@@ -1215,6 +1218,7 @@ impl View {
             objects,
             extra: AtomicUsize::new(0),
             budget: Mutex::new(budget),
+            extra_objects: None,
             tmp,
         };
         if location.git_dir == location.common {
@@ -1244,7 +1248,45 @@ impl View {
         let git = Git::new(dir).env("GIT_DIR", git_dir);
         #[cfg(not(unix))]
         let git = git.env("GIT_OBJECT_DIRECTORY", git_arg(&self.objects));
-        git
+        match &self.extra_objects {
+            Some((objects, _)) => git.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects),
+            None => git,
+        }
+    }
+
+    /// Makes git also read the object folder `objects`, in the temporary
+    /// folder `folder`, which is kept as long as this view: a pull request's
+    /// downloaded commits (see [`super::pull`]). Only for a view whose sides
+    /// are all commits: a worktree side's snapshot takes the same place. An
+    /// error if the folder is gone.
+    #[cfg(unfinished)]
+    pub(crate) fn also_read(
+        &mut self,
+        objects: &Path,
+        folder: &Arc<TempDir>,
+    ) -> Result<(), String> {
+        folder.mark_in_use().map_err(|_| super::snapshot_gone())?;
+        self.extra_objects = Some((objects.to_path_buf(), Arc::clone(folder)));
+        Ok(())
+    }
+
+    /// The private object folder, for another private git folder to borrow
+    /// from. On Unix its git folder is the view's own, with the config
+    /// ClueDiff wrote.
+    #[cfg(unfinished)]
+    pub(crate) fn objects_folder(&self) -> PathBuf {
+        self.common.join("objects")
+    }
+
+    /// Copies where a shallow clone's history ends into the private git
+    /// folder `to`; false when the repository isn't one.
+    #[cfg(unfinished)]
+    pub(crate) fn copy_shallow(&self, to: &Path) -> Result<bool, String> {
+        match fs::copy(self.common.join("shallow"), to.join("shallow")) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(format!("temporary file: {e}")),
+        }
     }
 
     /// The private git folder that stands for the worktree of the repository
@@ -1296,6 +1338,9 @@ impl View {
     /// Records that the view is in use (see [`TempDir::mark_in_use`]); an
     /// error if it is gone.
     pub(crate) fn mark_in_use(&self) -> io::Result<()> {
+        if let Some((_, folder)) = &self.extra_objects {
+            folder.mark_in_use()?;
+        }
         self.tmp.mark_in_use()
     }
 
@@ -1332,7 +1377,8 @@ impl View {
 
     /// True when the view's folder no longer exists.
     pub(crate) fn is_gone(&self) -> bool {
-        !self.git_dir.exists()
+        let gone = |(objects, _): &(PathBuf, _)| !objects.exists();
+        !self.git_dir.exists() || self.extra_objects.as_ref().is_some_and(gone)
     }
 
     /// The bytes copied so far.
