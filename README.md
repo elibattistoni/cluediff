@@ -770,8 +770,14 @@ Decisions:
   hands git its sign-in (as a credential helper); ClueDiff doesn't see it. So as not to
   download what the repository has, it borrows objects from the private view (below), never
   from the repository itself: for borrowed objects git runs `for-each-ref` in the folder they
-  are in, which would read the repository's own configuration. Tested with one prepared as a
-  trap.
+  are in, which would read the repository's own configuration. Nor does it use the
+  repository's multi-pack index, as in the view. Both are tested with a repository prepared
+  as a trap. GitHub hears the ids of commits a remote has already (`refs/remotes/`), so that
+  it sends only the others, never those of unpublished ones. What comes is kept as one pack
+  (`fetch.unpackLimit=1`): unpacking it, git would give the repository's own copy of an
+  object a new date, through the hard link. Quitting stops it. In a shallow clone whose cut
+  leaves out part of the pull request's history, the tab says to run
+  `git fetch --unshallow`: the list would miss commits.
 - **One hardened git runner.** Every other git call goes through `Git` in `git/runner.rs`;
   never call `Command::new("git")` anywhere else. Each call: avoids index writes on
   reads; turns off the fsmonitor, pager, filters, external diff, textconv and hook
