@@ -73,9 +73,10 @@ For development only: there is no Linux release yet (see "Platforms"). Tried on 
   (`ppa:git-core/ppa`).
 
 Then `npm ci`, and the commands under "Run" and "Test". Ubuntu's default umask (002) makes
-new folders writable by the user's own group, and ClueDiff refuses to start a program from
-such a folder (see "Known limits"). A test that makes a folder or file for a program sets
-its mode itself, so that it passes with any umask: CI's runners use 022 and don't show it.
+new folders writable by the user's own group, and ClueDiff starts a program from such a
+folder only when it can tell that nobody else is in that group (see "Known limits"). A
+test that makes a folder or file for a program sets its mode itself, so that it passes with
+any umask: CI's runners use 022 and don't show it.
 
 ## Run
 
@@ -680,6 +681,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/ask/codex.rs    Codex's fixed options (tools off), its sandbox rules, the check of its events, its answer
   src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
+  src/private_group.rs  Linux: whether a group is the user's own private one, for program.rs
   src/settings.rs     The user's settings (settings.json): the git they chose, the open repo tabs
   src/testing.rs      Tests only: write_script, for scripts a test runs (see "Test")
   src/repos.rs        Open repositories (the repo tabs) behind opaque ids, saved for the next start
@@ -1509,13 +1511,27 @@ Decisions:
     the user execute it (a root-only `claude` is passed over for the next place). A folder or file on a
     macOS volume that ignores ownership (usual for external disks: every user sees
     every file as their own) is refused, unless the volume is read-only.
-    Two exceptions: a folder with the sticky bit (like `/tmp`, where only a file's
-    owner can replace it), and a folder writable by an administrators' group (root's,
-    and `admin` on macOS: Homebrew's `bin` is, and its members can become root). A
-    `claude` that fails this is passed over; if no other is found, the error names it.
+    Three exceptions: a folder with the sticky bit (like `/tmp`, where only a file's
+    owner can replace it), a folder or file writable by an administrators' group (root's,
+    and `admin` on macOS: Homebrew's `bin` is, and its members can become root), and, on
+    Linux, one writable by the user's own private group (next point). A
+    `claude` that fails this is passed over; if no other is found, the error names it, the
+    first file or folder that isn't safe and, when others may write to it, the `chmod`
+    that stops that.
     `git` goes through the same check (`git/which.rs`), the one the user chose too.
     This doesn't cover a `PATH` folder of the user's own inside a checkout (see "Known
     limits").
+  - **The user's private group (Linux, CD-425):** Ubuntu gives each user a main group of
+    their own and lets it write to every new folder (umask 002), so Claude Code's
+    installer leaves `~/.local/share/claude` writable by that group. `private_group.rs`
+    trusts a group only when `/etc/passwd` and `/etc/group` show that it is the user's
+    main group, has no other member and is nobody else's main group, and
+    `/etc/nsswitch.conf` shows that those files hold every account. Ubuntu also lists
+    `systemd` and `sss` (SSSD, for network accounts) there from the start, so those two
+    are fine while nothing is set up for them; with network accounts in use, or anything
+    that can't be read, the group isn't trusted: most such sources can't list all their
+    users. A folder with an access control list isn't trusted either: the group's
+    permission bits then also stand for the other users the list names.
   - **Limits per ask:** 120 s, then the process group is killed (also when the agent
     itself has exited and only a child of it still holds its output open; Stop does
     the same, and a Stop that comes before the agent starts means it never starts).
@@ -1824,8 +1840,10 @@ Ask why (a preview in 1.0):
   to it, set there directly or inherited from a folder above, isn't seen, so such a
   program is still started.
 - On Linux, a `claude` or `git` in a folder writable by the user's own group (the default on
-  systems with a umask of 002) is refused: only root's group counts as administrators
-  there.
+  systems with a umask of 002) is refused when ClueDiff can't tell that the group is
+  theirs alone: network accounts (LDAP, Active Directory) are set up, say, or the folder
+  has an access control list. The message gives the `chmod` that fixes it. A password set
+  on the group (`gpasswd`), which lets others join it, isn't seen: only root can read it.
 - An ask still running when ClueDiff quits isn't stopped: with no tools it only ends
   its answer, which nobody reads. The card closes when another file is opened or the
   diff is rebuilt by a Refresh that changed the file; the ask is then stopped.
