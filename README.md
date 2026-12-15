@@ -1300,7 +1300,7 @@ Decisions:
     link to it, so no name is looked up. Without `/proc` the page polls. The watch is
     added before the folder is listed, so a folder made in between isn't missed. On any
     folder made or moved, the watches known at its path are dropped and what is there now
-    is gone through again, whatever the order of the events. Tested by swapping a folder
+    is gone through again, once for all the events read together, whatever their order. Tested by swapping a folder
     for a link just before and just after it is opened, and reading from the system
     (`/proc/self/fdinfo`) which folders are watched. 15,151 folders holding 120,000 files
     take 0.44 s to start on a Linux laptop (release build, files in the system's cache).
@@ -1344,7 +1344,7 @@ Decisions:
     network drive, too many folders on Linux), or the system reports an error or dropped
     events later, the page refreshes every 10 s and says why under the toolbar. On Linux
     dropped events don't end in polling: all the watches are added again, at most every
-    10 s, and the page refreshes after.
+    10 s, and the page refreshes after (if that fails, the watcher ends and the page polls).
 - **Commands don't block the main thread.** Tauri runs a command without `async` on the
   main thread, so commands are `async` and run git in `spawn_blocking`.
 - **Strict CSP**, set in `tauri.conf.json`: the built app allows only its own files and
@@ -1643,7 +1643,8 @@ The git core is a prototype:
   On Linux, a folder moved out of the worktree at the moment its watches are added can be
   watched until the event of the move is handled, right after; only refreshes come from it
   (nothing there is read). A folder that can't be listed (no read permission) makes the
-  page poll. A change made while the watch is still starting (on Linux, adding a watch to
+  page poll. A folder above a watched worktree that is moved isn't noticed, nor a disk
+  mounted over a folder already watched: the next Refresh shows it. A change made while the watch is still starting (on Linux, adding a watch to
   each folder can take a few seconds in a large repository) shows at the next change or
   Refresh. On Windows a watch the system stops
   silently isn't noticed, nor a folder whose permissions alone change.

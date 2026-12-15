@@ -14,11 +14,13 @@
 //! - **The watch first, the listing after**, so a folder made in between is
 //!   in the listing, in an event, or both.
 //! - **A folder made, moved in or moved away**: the watches known at its path
-//!   are dropped, and what is there now is gone through again
-//!   ([`Folders::renew`]). One step for every case, so the order of the
-//!   events (e.g. two folders swapped in one call) doesn't matter. A folder
-//!   moved out of the worktree while it was gone through can have got
-//!   watches; its event is already waiting, and drops them. For a folder
+//!   are dropped, and what is there now is gone through again, once all the
+//!   events read together are looked at ([`Folders::handle`]): a folder
+//!   renamed a hundred times is gone through once. One step for every case,
+//!   so the order of the events (e.g. two folders swapped in one call)
+//!   doesn't matter. A folder moved out of the worktree while it was gone
+//!   through can have got watches; its event is already waiting, and drops
+//!   them. For a folder removed, or a watched worktree itself moved or
 //!   removed, the watches are only dropped.
 //! - **At most [`Limits::folders`] folders at any time**, those made later
 //!   included: the user's other tools share the watches. Each walk also
@@ -27,7 +29,9 @@
 //! - **Events dropped by the system** (more came than its queue holds): some
 //!   folders may have no watch. All are dropped and added again, at most
 //!   every [`Limits::rebuild_every`], so a build writing faster than the
-//!   events are read doesn't keep ClueDiff walking the disk.
+//!   events are read doesn't keep ClueDiff walking the disk. If that fails,
+//!   the watcher ends: watches missing some changes would be worse than the
+//!   page's polling.
 //!
 //! What an event means is decided in the parent module, from the same
 //! `notify` events as on the other systems. Reads are not asked for: each
@@ -38,7 +42,7 @@ use notify::Event;
 use notify::event::{
     CreateKind, DataChange, EventKind, MetadataKind, ModifyKind, RemoveKind, RenameMode,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{CString, OsStr};
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -161,26 +165,22 @@ fn run(mut folders: Folders, mut tell: impl FnMut(notify::Result<Event>)) {
                 return;
             }
             rebuilt = Some(Instant::now());
+            if let Err(e) = done {
+                return tell(Err(error(e)));
+            }
             // After the walk: it can have missed changes until then.
-            tell(done.map(|()| anywhere()).map_err(error));
+            tell(Ok(anywhere()));
             continue;
         }
         let read = match read(&folders.inotify, &mut buffer) {
             Ok(read) => read,
             Err(e) => return tell(Err(notify::Error::io(e))),
         };
-        for raw in raw_events(&buffer[..read]) {
-            if stop.asked() {
-                return;
-            }
-            if raw.mask & libc::IN_Q_OVERFLOW != 0 {
-                let now = Instant::now();
-                let earliest = rebuilt.map_or(now, |at| at + folders.limits.rebuild_every);
-                rebuild_at.get_or_insert(earliest.max(now));
-                tell(Ok(anywhere()));
-            } else {
-                folders.handle(&raw, &mut tell);
-            }
+        if folders.handle(&raw_events(&buffer[..read]), &mut tell) {
+            let now = Instant::now();
+            let earliest = rebuilt.map_or(now, |at| at + folders.limits.rebuild_every);
+            rebuild_at.get_or_insert(earliest.max(now));
+            tell(Ok(anywhere()));
         }
     }
 }
@@ -203,8 +203,9 @@ struct Folders {
     /// Each watched folder's watch. In path order, where a folder comes
     /// right before all it holds.
     by_path: BTreeMap<PathBuf, i32>,
-    /// The same, by watch. The system never gives out a number again in one
-    /// inotify, so an event waiting for a dropped watch finds nothing.
+    /// The same, by watch. In one inotify the system gives a number out again
+    /// only after some two thousand million others, so an event waiting for a
+    /// dropped watch finds nothing.
     by_watch: HashMap<i32, PathBuf>,
 }
 
@@ -312,10 +313,8 @@ impl Folders {
         }
     }
 
-    /// Drops the watches known at `path` and below it, and adds those of the
-    /// folder there now, if any.
-    fn renew(&mut self, path: &Path) -> Result<(), String> {
-        self.forget(path);
+    /// Watches the folder at `path` now, if any, with its subfolders.
+    fn add_at(&mut self, path: &Path) -> Result<(), String> {
         // Looked up from the innermost watched folder above it.
         let Some(root) = self
             .roots
@@ -338,14 +337,58 @@ impl Folders {
         unsafe { libc::inotify_rm_watch(self.inotify.as_raw_fd(), watch) };
     }
 
-    /// Keeps the watches in step with one event, and tells it. Told last:
-    /// what was made in a new folder before its watch is then covered by
-    /// this event.
-    fn handle(&mut self, raw: &Raw<'_>, tell: &mut impl FnMut(notify::Result<Event>)) {
-        // A watch dropped since.
-        let Some(folder) = self.by_watch.get(&raw.watch).cloned() else {
-            return;
-        };
+    /// Keeps the watches in step with events read together, then tells them.
+    /// Told last: what was made in a new folder before its watch is then
+    /// covered by the folder's event. Returns whether the system dropped
+    /// events.
+    fn handle(&mut self, events: &[Raw<'_>], tell: &mut impl FnMut(notify::Result<Event>)) -> bool {
+        let mut dropped = false;
+        // Where a folder was made or moved: no watch is known there or below
+        // from its event until all the events are looked at.
+        let mut renew = BTreeSet::new();
+        let mut heard = Vec::new();
+        for raw in events {
+            if raw.mask & libc::IN_Q_OVERFLOW != 0 {
+                dropped = true;
+            } else if let Some(event) = self.look_at(raw, &mut renew) {
+                heard.push(event);
+            }
+        }
+        // In path order: a folder comes right before all it holds, which is
+        // gone through with it.
+        let mut last: Option<&PathBuf> = None;
+        for path in &renew {
+            if last.is_some_and(|last| path.starts_with(last)) {
+                continue;
+            }
+            last = Some(path);
+            let added = self.add_at(path);
+            if self.stop.asked() {
+                return dropped;
+            }
+            if let Err(e) = added {
+                tell(Err(error(e)));
+            }
+            // A watched folder inside it, gone with it.
+            for root in &self.roots {
+                if root.starts_with(path) && !self.by_path.contains_key(root) {
+                    tell(Ok(
+                        Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.clone())
+                    ));
+                }
+            }
+        }
+        for event in heard {
+            tell(Ok(event));
+        }
+        dropped
+    }
+
+    /// Drops the watches that `raw` makes out of date, and adds to `renew`
+    /// the path to go through again. Returns the event to tell, if any.
+    fn look_at(&mut self, raw: &Raw<'_>, renew: &mut BTreeSet<PathBuf>) -> Option<Event> {
+        // `None`: a watch dropped since.
+        let folder = self.by_watch.get(&raw.watch)?.clone();
         let has = |bits: u32| raw.mask & bits != 0;
         if has(libc::IN_IGNORED) {
             // The system dropped the watch: the folder is gone.
@@ -353,13 +396,15 @@ impl Folders {
             if self.by_path.get(&folder) == Some(&raw.watch) {
                 self.by_path.remove(&folder);
             }
-            return;
+            return None;
         }
-        let itself = has(libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_UNMOUNT);
-        // The folder above tells the same, unless it isn't watched or on
-        // another disk.
-        if itself && !has(libc::IN_UNMOUNT) && !self.roots.contains(&folder) {
-            return;
+        if has(libc::IN_DELETE_SELF | libc::IN_MOVE_SELF) {
+            // The folder above tells the same, unless it isn't watched.
+            if !self.roots.contains(&folder) {
+                return None;
+            }
+            // Now somewhere else, or nowhere: the page polls from here on.
+            self.forget(&folder);
         }
         let path = match raw.name {
             Some(name) => folder.join(name),
@@ -373,22 +418,10 @@ impl Folders {
         }
         let moved = libc::IN_CREATE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO;
         if has(libc::IN_UNMOUNT) || (has(libc::IN_ISDIR) && has(moved)) {
-            if let Err(e) = self.renew(&path) {
-                if self.stop.asked() {
-                    return;
-                }
-                tell(Err(error(e)));
-            }
-            // A watched folder inside it, gone with it.
-            for root in &self.roots {
-                if root.starts_with(&path) && !self.by_path.contains_key(root) {
-                    tell(Ok(
-                        Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.clone())
-                    ));
-                }
-            }
+            self.forget(&path);
+            renew.insert(path.clone());
         }
-        tell(Ok(Event::new(kind(raw.mask)).add_path(path)));
+        Some(Event::new(kind(raw.mask)).add_path(path))
     }
 }
 
@@ -552,7 +585,6 @@ fn owned(fd: libc::c_int) -> io::Result<OwnedFd> {
 mod tests {
     use super::*;
     use crate::git::{TempDir, WALK_STEP, WalkStep};
-    use std::collections::BTreeSet;
     use std::fs;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
@@ -653,16 +685,11 @@ mod tests {
             if read == 0 {
                 return heard;
             }
-            for raw in raw_events(&buffer[..read]) {
-                if raw.mask & libc::IN_Q_OVERFLOW != 0 {
-                    heard.overflowed = true;
-                    continue;
-                }
-                folders.handle(&raw, &mut |event| match event {
-                    Ok(event) => heard.events.push(event),
-                    Err(e) => heard.errors.push(e.to_string()),
-                });
-            }
+            let dropped = folders.handle(&raw_events(&buffer[..read]), &mut |event| match event {
+                Ok(event) => heard.events.push(event),
+                Err(e) => heard.errors.push(e.to_string()),
+            });
+            heard.overflowed |= dropped;
         }
     }
 
@@ -876,6 +903,34 @@ mod tests {
             heard.events[0].kind,
             EventKind::Modify(ModifyKind::Name(_))
         ));
+        // Nothing is watched at its new place.
+        assert!(watched_ids(&folders).is_empty());
+        assert!(folders.by_path.is_empty() && folders.by_watch.is_empty());
+    }
+
+    /// Many renames of one folder, read together, are one walk of it.
+    #[test]
+    fn a_folder_renamed_many_times_is_gone_through_once() {
+        let s = sample();
+        let (src, other) = (s.wt.join("src"), s.wt.join("src2"));
+        let mut folders = watch(&[&s.wt], LIMITS).unwrap();
+        for _ in 0..50 {
+            fs::rename(&src, &other).unwrap();
+            fs::rename(&other, &src).unwrap();
+        }
+        let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (count, deep) = (opened.clone(), src.join("deep"));
+        WALK_STEP.set(Some(Box::new(move |step, at| {
+            if step == WalkStep::Opened && at == deep {
+                count.set(count.get() + 1);
+            }
+        })));
+        let heard = take_events(&mut folders);
+        WALK_STEP.set(None);
+        assert!(heard.errors.is_empty());
+        assert_eq!(heard.events.len(), 200);
+        assert_eq!(opened.get(), 1);
+        assert_watches(&folders, &[&s.wt]);
     }
 
     #[test]
@@ -965,34 +1020,41 @@ mod tests {
         );
     }
 
+    /// A watcher of `wt` whose thread is held at its first event, reading no
+    /// more, until the returned sender is dropped; and what it tells.
+    fn held_watcher(
+        wt: &Path,
+    ) -> (
+        Watcher,
+        std::sync::mpsc::Sender<()>,
+        std::sync::mpsc::Receiver<notify::Result<Event>>,
+    ) {
+        use std::sync::mpsc::channel;
+        let (tell, heard) = channel();
+        let (entered, at_first) = channel();
+        let (release, held) = channel::<()>();
+        let watcher = Watcher::start(&[wt.to_path_buf()], limits(100, 1000), move |event| {
+            let _ = entered.send(());
+            // An error once `release` is dropped: from then on, no wait.
+            let _ = held.recv();
+            let _ = tell.send(event);
+        })
+        .unwrap();
+        fs::write(wt.join("first"), "x").unwrap();
+        at_first.recv_timeout(Duration::from_secs(10)).unwrap();
+        (watcher, release, heard)
+    }
+
     /// The same through the thread: no error told, and the folder missed is
     /// watched after.
     #[test]
     fn the_thread_rebuilds_after_dropped_events() {
         let s = sample();
-        let (send, heard) = std::sync::mpsc::channel();
-        // The thread is held at its first event, so the queue fills up.
-        let gate = Arc::new(std::sync::Mutex::new(()));
-        let held = gate.lock().unwrap();
-        let wait = gate.clone();
-        let _watcher = Watcher::start(
-            std::slice::from_ref(&s.wt),
-            limits(100, 1000),
-            move |event| {
-                drop(wait.lock().unwrap_or_else(|e| e.into_inner()));
-                let _ = send.send(event);
-            },
-        )
-        .unwrap();
-        fs::write(s.wt.join("first"), "x").unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        // Twice: the first read can take part of them out of the queue.
+        let (_watcher, release, heard) = held_watcher(&s.wt);
         overflow(&s.wt);
-        fs::remove_dir_all(s.wt.join("missed")).unwrap();
-        overflow(&s.wt);
-        drop(held);
+        drop(release);
         // The folder missed: a file written in it is heard in the end (a
-        // new one each time, until the rebuild is done).
+        // new change each time, until the rebuild is done).
         let file = s.wt.join("missed/deep/file");
         let end = Instant::now() + Duration::from_secs(20);
         let mut anywhere = 0;
@@ -1009,6 +1071,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A rebuild that fails is told, and ends the watcher with its watches.
+    #[test]
+    fn a_failed_rebuild_ends_the_thread() {
+        use std::sync::mpsc::RecvTimeoutError;
+        let s = sample();
+        let (_watcher, release, heard) = held_watcher(&s.wt);
+        // The worktree's own move is among the events dropped.
+        overflow(&s.wt);
+        fs::rename(&s.wt, s.wt.with_file_name("wt2")).unwrap();
+        drop(release);
+        let mut errors = 0;
+        loop {
+            match heard.recv_timeout(Duration::from_secs(10)) {
+                Ok(event) => errors += usize::from(event.is_err()),
+                // The thread ended, and what it told with it.
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => panic!("the thread goes on"),
+            }
+        }
+        assert_eq!(errors, 1);
     }
 
     /// Dropping the watcher gives its watches back: the thread ends.
