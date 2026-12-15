@@ -676,9 +676,13 @@ why, the line about new commits, the guide.
   "Pull requests" and its count, the switch Open | Closed, the GitHub repository's name under
   it (in a fork it isn't the one the folder suggests), then a `SelectList` with History's
   rows: two lines, 48 px, the title, then number, author and relative date. A `Tag` says
-  "draft", "merged" or "closed"; a closed draft is "closed". At most the newest 100 open and
-  30 closed ones; a line below says so when there are more. The switch stays while a list
-  loads or fails: it has the focus. `gh pr list --state closed` gives the merged ones too.
+  "draft", "merged" or "closed"; a closed draft is "closed". At most the newest 100 open ones,
+  and the 30 closed ones updated last (the date their rows show): among the 30 created last,
+  one merged today after months would be missing. A line below says so when there are more.
+  `gh pr list --state closed` gives the merged ones too; with `--search` for the order, a
+  repository that was renamed or that the user can't see gives an empty list and no error, so
+  an empty answer is asked for again without it. The switch stays while a list loads or
+  fails: it has the focus, and takes it when the user comes back to a list without rows.
 - **Description** (`PullOverview`), in the place of the diff: title, number, author, the two
   branches and the date, then the text formatted as on GitHub (`MarkdownText`): headings,
   lists, tasks, tables, quotes, code, bold, italic, struck text. It is a stranger's text, so
@@ -965,7 +969,7 @@ already in code has its own "In code" section.
   half the rows for files: 7 against 14 in a window 832 px tall.
 - **The list:** a switch **Open | Closed** (`Segmented`) under the header. Open is the default
   and includes drafts (tag "draft"). Closed holds the merged ones and those closed without
-  merging (tags "merged" and "closed"), the newest 30, with a line saying that the others are
+  merging (tags "merged" and "closed"), the 30 updated last, with a line saying that the others are
   on GitHub; GitHub is asked for them only when Closed is chosen. No open ones: "No open pull
   requests.", and that the others are under Closed. A closed one opens like an open one.
 - **Opening one:** a click, or Enter or Right on its row. Up and Down only move through the
