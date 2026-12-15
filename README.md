@@ -687,6 +687,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/menu.rs         The app's menu: Tauri's default, with Close Window on ⌘⇧W (⌘W closes a repo tab)
   src/comparisons.rs  The latest comparisons behind opaque ids, for the previews
   src/watch.rs        Watches the compared worktrees and the git folder; which changes count, and when to tell
+  src/watch/linux.rs  Linux: one inotify watch per folder, added through the folder held open
   src/lib.rs          Tauri commands, including the folder picker
   build.rs            Allow-list of app commands
   capabilities/       What the window may call
@@ -1284,14 +1285,27 @@ Decisions:
   is back (or has failed), so a change made while the watch starts isn't missed (its kept
   comparison may also be gone by then, see `comparisons.rs`), and closing the last tab
   stops the watch. Decisions and why:
-  - **`notify` 8.2** (FSEvents on macOS, inotify on Linux, ReadDirectoryChangesW on
-    Windows), not 9.0, released two weeks before (21 Nov 2026) and adding one more crate;
+  - **`notify` 8.2** (FSEvents on macOS, ReadDirectoryChangesW on Windows; on Linux only
+    its event types, see below), not 9.0, released two weeks before (21 Nov 2026) and adding one more crate;
     our own debounce, not `notify-debouncer-full`. Checked on 7 Dec 2026: 219 M downloads,
     CC0-1.0, 4 new crates in the lock file, none compiled with a build script on our
     platforms, `cargo audit` with no new finding.
   - **Only a signal.** An event is never read: the page compares again, as Refresh does.
-  - **ClueDiff's own reads never count.** On Linux inotify reports every open, and each
-    comparison opens every file it hashes; counted, each refresh would start the next.
+  - **Our own inotify watcher on Linux** (T311, `src-tauri/src/watch/linux.rs`). inotify
+    watches one folder, not what is below it, so each folder takes a watch, and `notify`
+    adds them by path: a folder an agent swaps for a symlink at that moment would be
+    watched wherever the link leads. ClueDiff opens each folder as a comparison does
+    (relative to the one above, no link followed) and adds the watch to that open folder,
+    named as `/proc/self/fd/<n>`. inotify takes no handle, and this is the system's own
+    link to it, so no name is looked up. Without `/proc` the page polls. The watch is
+    added before the folder is listed, so a folder made in between isn't missed. On any
+    folder made or moved, the watches known at its path are dropped and what is there now
+    is gone through again, whatever the order of the events. Tested by swapping a folder
+    for a link just before and just after it is opened, and reading from the system
+    (`/proc/self/fdinfo`) which folders are watched. 15,151 folders holding 120,000 files
+    take 0.44 s to start on a Linux laptop (release build, files in the system's cache).
+  - **ClueDiff's own reads never count.** Each comparison opens every file it hashes;
+    counted, each refresh would start the next. On Linux they aren't even asked for.
     Access events don't count, and in the git folder only what a comparison or a listing
     reads: `HEAD`, `index`, `packed-refs`, `refs/`, `reftable/`, `config`, `shallow`,
     `info/exclude` and `worktrees/<id>` (all but its reflogs); not objects (the view
@@ -1306,10 +1320,11 @@ Decisions:
     Tested with real comparisons of watched worktrees: no signal; a commit in one: one.
   - **Symlinks aren't followed**: a link to `/` in a worktree would make inotify add a
     watch for every folder of the disk. **On Linux, at most 20,000 folders** are watched
-    (counted first, through the same safe reader, looking at no more than 200,000
-    entries in all the watched folders together, and within the request's time): each takes one of the inotify watches the
-    user's other tools share; past that the page polls. A watched folder moved or
-    removed (e.g. the git folder) makes the page poll too.
+    at any time, those made later included: each takes one of the inotify watches the
+    user's other tools share. Finding them looks at no more than 200,000 entries, in all
+    the watched folders together at the start (within the request's time) and for each
+    folder made later (within 30 s). Past a limit the page polls. A watched folder moved
+    or removed (e.g. the git folder) makes the page poll too.
   - **Debounce in Rust**: 1.5 s after the last change, at least every 10 s while changes
     go on, so a build or an agent writing many files doesn't flood the page (tested:
     50 files every 10 ms for 2 s, with a 1 s maximum wait, give 2 to 4 signals). However
@@ -1327,7 +1342,9 @@ Decisions:
     needs no event permission (an event listener would need `core:event`).
   - **Polling as the fallback**: if the watch can't start (e.g. Linux's watch limit, a
     network drive, too many folders on Linux), or the system reports an error or dropped
-    events later, the page refreshes every 10 s and says why under the toolbar.
+    events later, the page refreshes every 10 s and says why under the toolbar. On Linux
+    dropped events don't end in polling: all the watches are added again, at most every
+    10 s, and the page refreshes after.
 - **Commands don't block the main thread.** Tauri runs a command without `async` on the
   main thread, so commands are `async` and run git in `spawn_blocking`.
 - **Strict CSP**, set in `tauri.conf.json`: the built app allows only its own files and
@@ -1623,12 +1640,12 @@ The git core is a prototype:
   ignore rules (see `git/ignore.rs`) for every change; not done until measured to matter.
   Whether WebKit (the Mac app) reports a hidden window when it is only covered by
   another one, and not minimised, was not checked: then it keeps refreshing.
-  On Linux, `notify` adds each folder's watch by its path: a folder an agent swaps for a
-  symlink at that moment can be watched outside the worktree. Only refreshes come from
-  it (nothing there is read), within the 20,000-folder budget. A watcher holding folder
-  handles would close it (planned for the Linux build). A change made while the watch is
-  still starting (on Linux, counting the folders can take a few seconds in a large
-  repository) shows at the next change or Refresh. On Windows a watch the system stops
+  On Linux, a folder moved out of the worktree at the moment its watches are added can be
+  watched until the event of the move is handled, right after; only refreshes come from it
+  (nothing there is read). A folder that can't be listed (no read permission) makes the
+  page poll. A change made while the watch is still starting (on Linux, adding a watch to
+  each folder can take a few seconds in a large repository) shows at the next change or
+  Refresh. On Windows a watch the system stops
   silently isn't noticed, nor a folder whose permissions alone change.
 - A repo tab is remembered by its folder's path, approved again at the next start and
   resolved again by each request, as a folder picked in the same run already was: if
