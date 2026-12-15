@@ -23,8 +23,12 @@ const REPOSITORY: &str = "elibattistoni/cluediff";
 /// The skill the plugin ships, as shown before installing.
 pub const SKILL: &str = include_str!("../../claude-code-plugin/skills/open-in-cluediff/SKILL.md");
 
-/// How long one `plugin` command may take (it clones the repository).
-const LIMIT: Duration = Duration::from_secs(120);
+/// How long one command of an install may take (it clones the repository).
+const INSTALL_LIMIT: Duration = Duration::from_secs(120);
+/// How long `plugin list` may take: it only reads settings (0.6 s with
+/// Claude Code), and the panel waits for it. An agent that hangs must not
+/// keep its step waiting as long as an install (CD-421).
+const LIST_LIMIT: Duration = Duration::from_secs(10);
 /// Maximum bytes read from a command's output.
 const MAX_OUTPUT: usize = 1024 * 1024;
 /// The `PATH` of the commands: the system's, as for Ask why; git is in it.
@@ -68,7 +72,18 @@ pub enum Listed {
 
 /// Whether the plugin is installed for the user.
 pub fn installed(agent: &Agent) -> Result<Listed, String> {
-    let out = run(agent, &["plugin", "list", "--json"])?;
+    installed_within(agent, LIST_LIMIT)
+}
+
+fn installed_within(agent: &Agent, limit: Duration) -> Result<Listed, String> {
+    let out = run(agent, &["plugin", "list", "--json"], limit).map_err(|failed| match failed {
+        Failed::TooLong(_) => format!(
+            "{} didn't answer within {} s. ClueDiff checks again when you come back to this panel.",
+            agent.kind.name(),
+            limit.as_secs()
+        ),
+        Failed::Other(error) => error,
+    })?;
     match agent.kind {
         AgentKind::Codex => codex_listed(&out),
         AgentKind::Claude => is_listed(&out),
@@ -138,14 +153,30 @@ fn is_listed(out: &str) -> Result<Listed, String> {
 pub fn install(agent: &Agent, version: &str) -> Result<(), String> {
     for command in commands(agent.kind, version) {
         let words: Vec<&str> = command.iter().map(String::as_str).collect();
-        run(agent, &words)?;
+        run(agent, &words, INSTALL_LIMIT).map_err(|failed| match failed {
+            Failed::TooLong(error) | Failed::Other(error) => error,
+        })?;
     }
     Ok(())
 }
 
-/// Runs the agent and returns its standard output. Codex errors can
-/// quote settings, so keep its diagnostic output out of the webview.
-fn run(agent: &Agent, args: &[&str]) -> Result<String, String> {
+/// Why a command gave no output to read, as a message for the panel.
+enum Failed {
+    /// Stopped at its limit.
+    TooLong(String),
+    Other(String),
+}
+
+impl From<String> for Failed {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+/// Runs the agent, for `limit` at most, and returns its standard output.
+/// Codex errors can quote settings, so keep its diagnostic output out of
+/// the webview.
+fn run(agent: &Agent, args: &[&str], limit: Duration) -> Result<String, Failed> {
     let shown = format!("{} {}", agent.kind.program(), args.join(" "));
     // Empty and private, deleted afterwards: no project settings in it.
     let folder = TempDir::new_in(&private_dir()?, ASK_PREFIX)
@@ -170,19 +201,19 @@ fn run(agent: &Agent, args: &[&str]) -> Result<String, String> {
     let mut process = spawn(&mut cmd).map_err(|e| format!("Couldn't start {shown}: {e}"))?;
     let stdout = read_capped_in_thread(process.child.stdout.take(), MAX_OUTPUT);
     let stderr = read_capped_in_thread(process.child.stderr.take(), MAX_OUTPUT);
-    let deadline = Instant::now() + LIMIT;
+    let deadline = Instant::now() + limit;
     loop {
         match has_exited(&mut process) {
             Ok(true) => break,
             Ok(false) => {}
-            Err(e) => return Err(format!("{shown}: {e}")),
+            Err(e) => return Err(format!("{shown}: {e}").into()),
         }
         if Instant::now() >= deadline {
             kill(process);
-            return Err(format!(
+            return Err(Failed::TooLong(format!(
                 "{shown} took over {} s and was stopped.",
-                LIMIT.as_secs()
-            ));
+                limit.as_secs()
+            )));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -197,7 +228,7 @@ fn run(agent: &Agent, args: &[&str]) -> Result<String, String> {
     let (out, err) = (text(stdout), text(stderr));
     let (Ok(out), Ok(err)) = (out, err) else {
         kill(process);
-        return Err(format!("{shown}: its output couldn't be read."));
+        return Err(format!("{shown}: its output couldn't be read.").into());
     };
     let status = process.child.wait().map_err(|e| format!("{shown}: {e}"))?;
     if !status.success() {
@@ -216,9 +247,9 @@ fn run(agent: &Agent, args: &[&str]) -> Result<String, String> {
             } else {
                 "Check your Codex version and run the command in Terminal for details."
             };
-            return Err(format!("{shown} failed. {reason}"));
+            return Err(format!("{shown} failed. {reason}").into());
         }
-        return Err(format!("{shown} failed: {}", shortened(message)));
+        return Err(format!("{shown} failed: {}", shortened(message)).into());
     }
     Ok(out)
 }
@@ -366,6 +397,31 @@ mod tests {
         assert_eq!(installed(&agent), Ok(Listed::On));
         let (_dir, agent) = fake("echo '[]'");
         assert_eq!(installed(&agent), Ok(Listed::Missing));
+    }
+
+    #[test]
+    fn an_agent_that_hangs_is_stopped_at_the_limit() {
+        let (dir, mut agent) = fake("echo $$ > \"$HOME/seen\"\nsleep 60");
+        agent.kind = AgentKind::Codex;
+        let started = Instant::now();
+        let error = installed_within(&agent, Duration::from_secs(1)).unwrap_err();
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(
+            error.starts_with("Codex didn't answer within 1 s."),
+            "{error}"
+        );
+        // Stopped, not left behind.
+        let pid = seen(dir.path());
+        let alive = Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!pid.trim().is_empty() && !alive.success(), "{pid}");
     }
 
     #[test]
