@@ -7,11 +7,22 @@ import { visibleText } from "./compare";
  */
 
 /**
- * A description ready to show: without its HTML comments (the hints of a
- * pull request template, which GitHub hides too), and with each hidden
- * character made visible (see `visibleText`), line breaks and tabs kept.
+ * A description ready to show: each hidden character made visible (see
+ * `visibleText`), line breaks and tabs kept; empty when it holds nothing but
+ * HTML comments. Other comments stay, for `MarkdownText` to leave out: only
+ * its parser can tell them from code.
  */
 export function descriptionText(body: string): string {
+  if (!withoutComments(body).trim()) return "";
+  return body
+    .replace(/\r\n?/g, "\n")
+    .replace(/[^\n\t]+/g, visibleText)
+    .replace(/^(?:[ \t]*\n)+/, "")
+    .trimEnd();
+}
+
+/** `body` without its HTML comments: the hints of a pull request template, which GitHub hides too. */
+export function withoutComments(body: string): string {
   let text = "";
   let from = 0;
   for (;;) {
@@ -22,11 +33,7 @@ export function descriptionText(body: string): string {
     text += body.slice(from, open);
     from = close + 3;
   }
-  text += body.slice(from);
-  return text
-    .replace(/\r\n?/g, "\n")
-    .replace(/[^\n\t]+/g, visibleText)
-    .trim();
+  return text + body.slice(from);
 }
 
 /** The pull request picked: its number means nothing without its repository. */

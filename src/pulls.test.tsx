@@ -36,10 +36,35 @@ const body = (text: string) => renderToStaticMarkup(<MarkdownText text={descript
 
 describe("a pull request's description", () => {
   it("leaves out a template's comments", () => {
-    expect(descriptionText("<!-- Describe\nyour change -->\r\nFixes it.<!-- x -->\r\n")).toBe("Fixes it.");
-    expect(descriptionText("<!-- only a hint -->")).toBe("");
+    expect(body("<!-- Describe\nyour change -->\r\nFixes it.<!-- x -->\r\n")).toBe("<p>Fixes it.</p>");
+    expect(body("<!-- a --><!-- b --> kept")).toBe("<p> kept</p>");
+    expect(body("<details>\n<!-- a -->\nkept")).not.toContain("a --");
+    expect(descriptionText("<!-- only a hint -->\n")).toBe("");
     // One that never closes stays, so nothing after it is lost unseen.
-    expect(descriptionText("a <!-- b")).toBe("a <!-- b");
+    expect(body("a <!-- b")).toContain("a &lt;!-- b");
+    expect(body("<!-- a\n\nb")).toContain("b");
+    // In code it is no comment.
+    expect(body("```html\n<!-- a -->\n```")).toBe("<pre>&lt;!-- a --&gt;</pre>");
+    expect(body("`<!-- a -->`")).toBe("<p><code>&lt;!-- a --&gt;</code></p>");
+  });
+
+  it("can start with indented code", () => {
+    expect(body("\n    one\n      two\n\nthree")).toBe("<pre>one\n  two</pre><p>three</p>");
+  });
+
+  it("puts code of two lines on one, without the marks around it", () => {
+    expect(body("> `one\n> two`")).toBe("<blockquote><p><code>one two</code></p></blockquote>");
+    expect(body("- `one\n  two`")).toBe("<ul><li><p><code>one two</code></p></li></ul>");
+  });
+
+  it("tells where a link really goes", () => {
+    expect(body("[https://good.test](https://evil.test)")).toBe(
+      '<p><span class="markdown-link" title="https://evil.test">https://good.test</span></p>',
+    );
+    expect(body("[](https://evil.test)")).toBe(
+      '<p><span class="markdown-link" title="https://evil.test">https://evil.test</span></p>',
+    );
+    expect(body("[https://good.test]")).toBe("<p>[https://good.test]</p>");
   });
 
   it("shows hidden characters, and keeps lines and tabs", () => {

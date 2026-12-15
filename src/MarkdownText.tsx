@@ -1,6 +1,7 @@
 import { memo, type ReactNode } from "react";
 import { GFM, parser } from "@lezer/markdown";
 import { visibleText } from "./compare";
+import { withoutComments } from "./pulls";
 
 /**
  * A pull request's description, formatted as GitHub does (T320): headings,
@@ -10,7 +11,7 @@ import { visibleText } from "./compare";
  * every piece goes on the page as text in an element this file names.
  * Nothing in it becomes HTML, a link to click or a picture to load: a link
  * shows its text with the address in the tooltip, a picture its description,
- * and HTML stays as written.
+ * and HTML stays as written, without its comments.
  */
 export const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
   if (text.length > FORMATTED_LIMIT) return <p>{text}</p>;
@@ -92,7 +93,12 @@ function Block({ node, text, depth }: { node: Node; text: string; depth: number 
       return <Table node={node} text={text} depth={depth} />;
     case "Paragraph":
       return <p>{inline(node, text, depth)}</p>;
-    // HTML and the addresses of links written elsewhere: as typed.
+    case "CommentBlock":
+    case "HTMLBlock": {
+      const shown = withoutComments(source(node, text));
+      return shown.trim() ? <p>{shown}</p> : null;
+    }
+    // The addresses of links written elsewhere: as typed.
     default:
       return <p>{source(node, text)}</p>;
   }
@@ -163,11 +169,13 @@ function piece(node: Node, text: string, depth: number): ReactNode {
       return <code key={key}>{codeText(node, text)}</code>;
     case "Link":
     case "Image": {
-      const address = node.getChild("URL");
       const [open, close] = node.getChildren("LinkMark");
+      // After the text, which can hold an address of its own.
+      const address = node.getChildren("URL").find((url) => close && url.from > close.from);
       // "[T320]", or a link whose address is elsewhere in the text: as typed.
       if (!address || !open || !close) return source(node, text);
-      const label = inline(node, text, depth, open.to, close.from);
+      const named = text.slice(open.to, close.from).trim() !== "";
+      const label = named ? inline(node, text, depth, open.to, close.from) : source(address, text);
       return (
         <span key={key} className="markdown-link" title={source(address, text)}>
           {node.name === "Image" ? <>[picture: {label}]</> : label}
@@ -176,6 +184,8 @@ function piece(node: Node, text: string, depth: number): ReactNode {
     }
     case "Autolink":
       return source(node, text).slice(1, -1);
+    case "Comment":
+      return withoutComments(source(node, text));
     case "HardBreak":
       return "\n";
     case "Escape":
@@ -187,10 +197,19 @@ function piece(node: Node, text: string, depth: number): ReactNode {
   }
 }
 
-/** What is between the backticks; code padded with a space on each side loses them. */
+/**
+ * What is between the backticks, on one line: without the marks and the
+ * indentation of the quote or list around it. Code padded with a space on
+ * each side loses them.
+ */
 function codeText(node: Node, text: string): string {
-  const [open, close] = node.getChildren("CodeMark");
-  const code = text.slice(open.to, close.from).replace(/\n/g, " ");
+  let code = "";
+  let at = node.firstChild!.to;
+  for (const mark of children(node).slice(1)) {
+    code += text.slice(at, mark.from);
+    at = mark.to;
+  }
+  code = code.replace(/\n[ \t]*/g, " ");
   return code.trim() && code.startsWith(" ") && code.endsWith(" ") ? code.slice(1, -1) : code;
 }
 

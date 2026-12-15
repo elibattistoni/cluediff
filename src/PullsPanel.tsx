@@ -153,7 +153,7 @@ export function PullOverview({
       {problem?.number === number && <p className="error">{problem.error}</p>}
       <div className="pull-description">
         {body ? (
-          <Suspense fallback={<p>{body}</p>}>
+          <Suspense fallback={null}>
             <MarkdownText text={body} />
           </Suspense>
         ) : (
