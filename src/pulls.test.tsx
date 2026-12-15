@@ -79,7 +79,14 @@ describe("a pull request's description", () => {
 
   it("keeps a table's empty cells in their column", () => {
     const html = body("| a | b | c |\n|---|---|---|\n| 1 | | 3 |\n| | 2 |");
-    expect(html).toContain("<tr><td>1</td><td></td><td>3</td></tr><tr><td></td><td>2</td><td></td></tr>");
+    expect(html).toContain("<tr><td>1</td><td></td><td>3</td></tr><tr><td></td><td>2</td></tr>");
+  });
+
+  it("has only the table cells that were written, and all of them", () => {
+    expect(body("| a |\n|---|\n| 1 | 2 |")).toContain("<tr><td>1</td><td>2</td></tr>");
+    // Filled up to the header, these rows would be 8 million cells.
+    const wide = "|a".repeat(4_000) + "|\n" + "|-".repeat(4_000) + "|\n" + "|b|\n".repeat(2_000);
+    expect(body(wide).split("<td>")).toHaveLength(2_001);
   });
 
   it("shows a hidden character written as an entity", () => {

@@ -100,24 +100,19 @@ function Block({ node, text, depth }: { node: Node; text: string; depth: number 
 
 function Table({ node, text, depth }: { node: Node; text: string; depth: number }) {
   const header = node.getChild("TableHeader");
-  const columns = header ? cells(header) : [];
   const shown = (cell: Node | null) => cell && inline(cell, text, depth);
   return (
     // Scrolls by itself when it is wider than the text.
     <div className="markdown-table">
       <table>
         <thead>
-          <tr>{columns.map((cell, n) => <th key={n}>{shown(cell)}</th>)}</tr>
+          <tr>{header && cells(header).map((cell, n) => <th key={n}>{shown(cell)}</th>)}</tr>
         </thead>
         <tbody>
-          {node.getChildren("TableRow").map((row) => {
-            const found = cells(row);
-            return (
-              <tr key={row.from}>
-                {columns.map((_, n) => <td key={n}>{shown(found[n] ?? null)}</td>)}
-              </tr>
-            );
-          })}
+          {/* As many cells as written: a short row filled up to a wide header, many times, is millions of them. */}
+          {node.getChildren("TableRow").map((row) => (
+            <tr key={row.from}>{cells(row).map((cell, n) => <td key={n}>{shown(cell)}</td>)}</tr>
+          ))}
         </tbody>
       </table>
     </div>

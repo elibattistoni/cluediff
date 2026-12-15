@@ -681,7 +681,9 @@ list and the description. The diff of a pull request is next.
   the parser (`@lezer/markdown`, already there for the diff's colours) only says where each
   piece is, and the pieces go on the page as text. A link isn't clickable: dotted underline,
   address in the tooltip. A picture is "[picture: …]", HTML stays as typed. A template's
-  `<!-- … -->` hints are left out, hidden characters are shown.
+  `<!-- … -->` hints are left out, hidden characters are shown. A table row has the cells
+  written in it, never filled up to the header: a wide header with many short rows would
+  freeze the app (Codex review of PR #113).
 - **"Open in GitHub"** is GitHub's mark in an icon button, the name in its tooltip (Elisa's
   choice of 15 Dec 2026). GitHub's logo rules allow the mark for a link to GitHub, unchanged
   and in black or white, hence its own token `--github-mark`.
