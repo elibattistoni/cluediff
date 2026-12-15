@@ -13,5 +13,5 @@
 - **Line counts** show for the first 300 changed files at most, and not for binary,
   very large or unreadable files.
 - **Files over 5 MiB** and binary files aren't shown as text.
-- **The Claude Code button and skill** are checked in a terminal only, not yet in the
-  Claude desktop app or VS Code.
+- **The Claude Code button and skill** are checked in a terminal and in the Claude
+  desktop app, not yet in VS Code.
