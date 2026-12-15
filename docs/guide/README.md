@@ -61,13 +61,17 @@ how the guide is written. The sections themselves are written in CD-412.
   from the online demo (fake data, nothing private) where it has the screen. The demo
   has no app menus, start screen or Use with Claude Code / Codex panel, and shows
   prepared Ask why examples: take those from the desktop app, on a throwaway repository,
-  with nothing private on screen (names, paths, accounts). Each picture gets alt text
+  with nothing private on screen (names, paths, accounts), or the panel as below. Each picture gets alt text
   that says what it shows. A few per section at most: the words must work without them.
   - **The demo's pictures** (CD-422) were taken from the demo run locally from `main`
     (`npm run dev:demo`), in Chrome with a 1280 × 713 px page at 2× in the dark
     appearance, after **Open the agent's worktree**, with the demo's "demo data" label
     hidden. The panel pictures (Files, History) are the left panel, 312 px wide, cut from
     the same window. Take a new one the same way, so they keep matching.
+  - **The Use with Claude Code / Codex panel** (CD-422) is the app's own panel in that
+    same Chrome, with made-up facts: a temporary change to `src/backend/demo.ts`, not
+    committed, where `listenMenu` calls `onItem("useWithAgents")` and `useWithAgents`
+    returns nothing installed. So nobody's own setup is on screen.
   - **Linked as plain Markdown images** (`![…](images/<name>.png)`): they show on
     GitHub as they are, and the website's build copies `docs/guide/images/` with the page.
 - **No script** on the guide page (the same check as the product page,
