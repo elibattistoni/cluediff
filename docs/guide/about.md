@@ -25,8 +25,8 @@ Comparing and History work offline: your code stays on your Mac.
 Two things use the network, and only when you start them:
 
 - [**Ask why**](ask-why.md) sends your question, the lines you selected, the file they're
-  in (or the part around them), its diff and, when B is a branch or a commit, B's commit
-  message to your own Claude Code (and so to Anthropic) or Codex (and so to OpenAI).
+  in (or the part around them), its path, its diff and, when B is a branch or a
+  commit, B's commit message to your own Claude Code (and so to Anthropic) or Codex (and so to OpenAI).
   [What Ask why sends](what-ask-why-sends.md) lists every part.
 - Installing or updating the plugins for Claude Code and Codex downloads them.
 
