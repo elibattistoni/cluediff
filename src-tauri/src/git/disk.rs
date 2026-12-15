@@ -200,6 +200,22 @@ impl OpenWorktree {
         sys::list(folder, at_most).map(Some).map_err(cant)
     }
 
+    /// Folder `dir` (`""` for the worktree itself), held open; `None` as for
+    /// [`Self::list`]. A listing of `dir` right after reads this same handle.
+    #[cfg(target_os = "linux")]
+    pub(super) fn handle(
+        &mut self,
+        dir: &Path,
+    ) -> Result<Option<std::os::fd::BorrowedFd<'_>>, String> {
+        use std::os::fd::AsFd;
+        super::request::check()?;
+        let shown = self.root.join(dir);
+        let folder = self
+            .folder(dir)
+            .map_err(|e| format!("can't open folder {}: {e}", shown.display()))?;
+        Ok(folder.map(|fd| fd.as_fd()))
+    }
+
     /// What is at `path`, without following a symlink; `None` when nothing
     /// is there, or a part of its folder isn't a folder.
     pub(super) fn stat(&mut self, path: &Path) -> Result<Option<Stat>, String> {
