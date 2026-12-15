@@ -500,14 +500,18 @@ A feature too big for one pull request is merged in parts, behind one switch (T2
 in development (`npm run tauri dev`, `npm run dev:demo`) and in the tests, **off** in a
 release build (`npm run tauri build`, `scripts/update-app`) and always in the online demo.
 `CLUEDIFF_UNFINISHED=1` or `=0` before a command sets it for that build, e.g.
-`CLUEDIFF_UNFINISHED=1 npm run tauri build` to try a feature in a built app.
+`CLUEDIFF_UNFINISHED=1 npm run tauri build` to try a feature in a built app. The page and
+the Rust side each read it. Set it yourself for the two commands where their defaults
+differ: `npm run tauri dev -- --release` (the page has the feature, its calls fail) and
+`npm run tauri build -- --debug` (only the Rust side has it).
 
-Off means not there, not only hidden: the page's code for it is left out (`UNFINISHED` in
-`src/unfinished.ts`, set by `vite.config.ts`), the Rust code isn't compiled
+Off means it can't be opened or called, not only hidden: the page has no screen for it
+(`UNFINISHED` in `src/unfinished.ts`, set by `vite.config.ts`), the Rust code isn't compiled
 (`#[cfg(unfinished)]`, set by `src-tauri/build.rs`), and its commands are neither registered
-nor granted to the window (`src-tauri/capabilities/unfinished.json` is left out). Only the
-commands' names stay, in the list of permissions Tauri generates, which grants nothing by
-itself. CI checks a build with the switch off. A finished feature drops its `UNFINISHED` and `cfg`, and its
+nor granted to the window (`src-tauri/capabilities/unfinished.json` is left out). What stays
+does nothing: the commands' names, in the page's adapter and in the list of permissions
+Tauri generates, the feature's styles and the demo's made-up data. CI checks a build with
+the switch off, and that a release build has it off by default. A finished feature drops its `UNFINISHED` and `cfg`, and its
 permissions move to `capabilities/default.json`.
 
 Behind the switch now: the PR tab (T320).

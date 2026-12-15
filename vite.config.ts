@@ -6,16 +6,16 @@ const host = process.env.TAURI_DEV_HOST;
 
 /**
  * Whether features still being built are in this build of the page (T291),
- * decided as in `src-tauri/build.rs`: as `CLUEDIFF_UNFINISHED` says (`1` or
- * `0`), else in development, in tests and in a debug build of the app
- * (`TAURI_ENV_DEBUG`, set by the Tauri CLI), never in a release build. See
- * the README, "Unfinished features".
+ * as `CLUEDIFF_UNFINISHED` says (`1` or `0`), else only in development and
+ * in tests, never in a page built for an app. `src-tauri/build.rs` decides
+ * for the Rust side; see the README, "Unfinished features", also for the
+ * two commands where the sides differ unless the variable is set.
  */
 function unfinished(command: "build" | "serve"): boolean {
   const asked = process.env.CLUEDIFF_UNFINISHED;
   if (asked === "1" || asked === "0") return asked === "1";
   if (asked) throw new Error("CLUEDIFF_UNFINISHED must be 1 or 0");
-  return command === "serve" || process.env.TAURI_ENV_DEBUG === "true";
+  return command === "serve";
 }
 
 // https://vite.dev/config/
