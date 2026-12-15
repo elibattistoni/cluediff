@@ -6,7 +6,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PullRequest, PullRequests } from "./backend";
-import { descriptionText } from "./pulls";
+import { descriptionText, shownPull } from "./pulls";
 import { PullOverview, PullsPanel } from "./PullsPanel";
 
 const pull: PullRequest = {
@@ -57,6 +57,19 @@ describe("a pull request's description", () => {
 
   it("says when there is none", () => {
     expect(overview({ body: " \n" })).toContain("No description.");
+  });
+});
+
+describe("the pull request picked", () => {
+  it("is shown only from the repository it was picked in", () => {
+    const listed = (github: string): PullRequests => ({ kind: "listed", github, pulls: [pull], more: false });
+    const picked = { github: "octo/app", number: 7 };
+    expect(shownPull(listed("octo/app"), picked)).toBe(pull);
+    // The remote changed: its number 7 is another pull request.
+    expect(shownPull(listed("new/app"), picked)).toBeUndefined();
+    expect(shownPull(listed("octo/app"), { ...picked, number: 8 })).toBeUndefined();
+    expect(shownPull({ kind: "signedOut" }, picked)).toBeUndefined();
+    expect(shownPull(null, picked)).toBeUndefined();
   });
 });
 

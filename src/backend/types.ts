@@ -192,10 +192,11 @@ export interface Backend {
    */
   pullRequests(repo: RepoId): Promise<PullRequests>;
   /**
-   * Opens pull request `number` of the last list in the user's browser. The
-   * page names a number, never an address.
+   * Opens pull request `number` in the user's browser. `github` is the
+   * repository its list is from, as the list named it: only one this tab has
+   * listed is opened, and the page never gives an address.
    */
-  openPullRequest(repo: RepoId, number: number): Promise<void>;
+  openPullRequest(repo: RepoId, github: string, number: number): Promise<void>;
   /**
    * Watches what the page compares: the worktrees among `sides` (at most
    * two) and the repository's git folder, for moved branches. `onSignal`

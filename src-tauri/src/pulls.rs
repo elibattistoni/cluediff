@@ -228,10 +228,12 @@ impl From<Listed> for PullRequest {
     }
 }
 
-/// The GitHub repository each open tab's last list came from: the one
-/// "Open in GitHub" opens, whatever the repository's config says since.
+/// The GitHub repositories each open tab has listed. Usually one; another
+/// when the remote changed since. "Open in GitHub" opens only these, and the
+/// page says which of them its list is from: answers can come in any order,
+/// so the last one here may not be the one on screen.
 #[derive(Default)]
-pub struct Pulls(Mutex<HashMap<RepoId, GitHubRepo>>);
+pub struct Pulls(Mutex<HashMap<RepoId, Vec<GitHubRepo>>>);
 
 impl Pulls {
     /// The open pull requests of the repository in the folder `path`, the
@@ -248,22 +250,32 @@ impl Pulls {
         };
         let answer = list_with(&gh, &github)?;
         if matches!(answer, PullRequests::Listed { .. }) {
-            self.lock().insert(repo, github);
+            self.remember(repo, github);
         }
         Ok(answer)
     }
 
-    /// Opens pull request `number` of the last list of the tab `repo` in the
-    /// browser. The address is built here: the page gives only a number.
-    pub fn open(&self, repo: &RepoId, number: u32) -> Result<(), String> {
-        let address = self.address(repo, number)?;
+    fn remember(&self, repo: RepoId, github: GitHubRepo) {
+        let mut listed = self.lock();
+        let listed = listed.entry(repo).or_default();
+        if !listed.contains(&github) {
+            listed.push(github);
+        }
+    }
+
+    /// Opens pull request `number` of `github` (`owner/name`, as a list of
+    /// the tab `repo` named it) in the browser. The address is built here,
+    /// and only for a repository that tab has listed.
+    pub fn open(&self, repo: &RepoId, github: &str, number: u32) -> Result<(), String> {
+        let address = self.address(repo, github, number)?;
         crate::guide::open_address("the pull request", &address)
     }
 
-    fn address(&self, repo: &RepoId, number: u32) -> Result<String, String> {
+    fn address(&self, repo: &RepoId, github: &str, number: u32) -> Result<String, String> {
         self.lock()
             .get(repo)
-            .map(|github| github.pull_request_address(number))
+            .and_then(|listed| listed.iter().find(|known| known.label() == github))
+            .map(|known| known.pull_request_address(number))
             .ok_or_else(|| "press Refresh to list the pull requests first".to_owned())
     }
 
@@ -272,7 +284,7 @@ impl Pulls {
         self.lock().remove(repo);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<RepoId, GitHubRepo>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<RepoId, Vec<GitHubRepo>>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -683,13 +695,22 @@ mod tests {
     fn opens_only_a_pull_request_of_the_repository_listed() {
         let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
         let pulls = Pulls::default();
-        assert!(pulls.address(&id, 7).is_err());
-        pulls.lock().insert(id.clone(), repo("octo", "app"));
-        assert_eq!(
-            pulls.address(&id, 7).unwrap(),
-            "https://github.com/octo/app/pull/7"
-        );
+        assert!(pulls.address(&id, "octo/app", 7).is_err());
+        // The remote changed between two requests, and the older answer came
+        // last: each list still opens its own repository.
+        pulls.remember(id.clone(), repo("new", "app"));
+        pulls.remember(id.clone(), repo("octo", "app"));
+        pulls.remember(id.clone(), repo("octo", "app"));
+        for github in ["new/app", "octo/app"] {
+            assert_eq!(
+                pulls.address(&id, github, 7).unwrap(),
+                format!("https://github.com/{github}/pull/7")
+            );
+        }
+        for other in ["evil/app", "octo/app/pull/1?x=", ""] {
+            assert!(pulls.address(&id, other, 7).is_err(), "{other}");
+        }
         pulls.forget(&id);
-        assert!(pulls.address(&id, 7).is_err());
+        assert!(pulls.address(&id, "octo/app", 7).is_err());
     }
 }

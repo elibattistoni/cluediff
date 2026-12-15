@@ -740,8 +740,9 @@ Decisions:
   an owner and a name on github.com (the remote `upstream`, else `origin`, else the first
   one there), both checked; `gh` then runs in an empty private folder with a fixed
   environment, 30 s at most, only from a place nobody else on the computer can write to
-  (`program.rs`, as for the agents). The page names a tab and a number: `pulls.rs` builds the
-  address "Open in GitHub" opens. A title or a description is a stranger's text, shown as
+  (`program.rs`, as for the agents). The page names a tab, the repository its list is from and
+  a number: `pulls.rs` builds the address "Open in GitHub" opens, only for a repository that
+  tab has listed. A title or a description is a stranger's text, shown as
   text: no HTML, links or pictures, so reading one contacts nobody.
 - **One hardened git runner.** Every git call goes through `Git` in `git/runner.rs`;
   never call `Command::new("git")` anywhere else. Each call: avoids index writes on

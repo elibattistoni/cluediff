@@ -46,6 +46,7 @@ import type { Asker } from "./AskWhy";
 import { DemoWelcome, PhoneNote } from "./DemoIntro";
 import { DiffView, FileView } from "./DiffView";
 import { PullOverview, PullsPanel } from "./PullsPanel";
+import { type PickedPull, shownPull } from "./pulls";
 import { UNFINISHED } from "./unfinished";
 import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
@@ -248,8 +249,8 @@ function RepoView({
    * never on its own, since it goes to GitHub; 0 asks for nothing.
    */
   const [pullsAsked, setPullsAsked] = useState(0);
-  /** The pull request shown in the PR tab, by its number. */
-  const [pickedPull, setPickedPull] = useState<number | null>(null);
+  /** The pull request picked in the PR tab. */
+  const [pickedPull, setPickedPull] = useState<PickedPull | null>(null);
   /** The History tab's branch picker; `null` means the default (the opened worktree's HEAD). */
   const [historyRev, setHistoryRev] = useState<string | null>(null);
   /**
@@ -519,10 +520,8 @@ function RepoView({
     [backend, repo],
     pullsAsked,
   );
-  const shownPull =
-    pulls.status === "ok" && pulls.data.kind === "listed"
-      ? pulls.data.pulls.find((pull) => pull.number === pickedPull)
-      : undefined;
+  const pullsListed = pulls.status === "ok" && pulls.data.kind === "listed" ? pulls.data : null;
+  const pullShown = shownPull(pullsListed, pickedPull);
   const showsPulls = UNFINISHED && view === "prs";
 
   // A new comparison of the same sides (a Refresh) keeps the open diff on
@@ -840,7 +839,11 @@ function RepoView({
               {view === "history" && split.splitter}
               {showsPulls && (
                 <section className="files-section" aria-label="Pull requests">
-                  <PullsPanel state={pulls} selected={pickedPull} onSelect={setPickedPull} />
+                  <PullsPanel
+                    state={pulls}
+                    selected={pullShown?.number ?? null}
+                    onSelect={(number) => pullsListed && setPickedPull({ github: pullsListed.github, number })}
+                  />
                 </section>
               )}
               <section className="files-section" aria-labelledby={filesHeading} hidden={showsPulls}>
@@ -906,8 +909,11 @@ function RepoView({
             {sidebar.splitter}
             {showsPulls && (
               <section className="viewer" tabIndex={-1} aria-label="Pull request">
-                {pulls.status === "ok" && pulls.data.kind === "listed" && pulls.data.pulls.length > 0 && (
-                  <PullOverview pull={shownPull} onOpen={(number) => backend.openPullRequest(repo, number)} />
+                {pullsListed && pullsListed.pulls.length > 0 && (
+                  <PullOverview
+                    pull={pullShown}
+                    onOpen={(number) => backend.openPullRequest(repo, pullsListed.github, number)}
+                  />
                 )}
               </section>
             )}

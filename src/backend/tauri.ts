@@ -103,7 +103,7 @@ export function createTauriBackend(): Backend {
       }),
     stopAsk: (ticket) => invoke<void>("stop_ask", { ticket }),
     pullRequests: (repo) => invoke<PullRequests>("pull_requests", { repo }),
-    openPullRequest: (repo, number) => invoke<void>("open_pull_request", { repo, number }),
+    openPullRequest: (repo, github, number) => invoke<void>("open_pull_request", { repo, github, number }),
     watch: async (repo, sides, onSignal) => {
       // Rust holds the channel until the next watch replaces this one: the
       // returned function only stops passing its messages on.

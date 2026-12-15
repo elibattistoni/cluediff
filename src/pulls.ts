@@ -1,4 +1,4 @@
-import type { PullRequest } from "./backend";
+import type { PullRequest, PullRequests } from "./backend";
 import { visibleText } from "./compare";
 
 /**
@@ -27,6 +27,18 @@ export function descriptionText(body: string): string {
     .replace(/\r\n?/g, "\n")
     .replace(/[^\n\t]+/g, visibleText)
     .trim();
+}
+
+/** The pull request picked: its number means nothing without its repository. */
+export interface PickedPull {
+  github: string;
+  number: number;
+}
+
+/** The pull request picked, if it is in `answer`: a list of another repository holds another one. */
+export function shownPull(answer: PullRequests | null, picked: PickedPull | null): PullRequest | undefined {
+  if (answer?.kind !== "listed" || picked === null || answer.github !== picked.github) return undefined;
+  return answer.pulls.find((pull) => pull.number === picked.number);
 }
 
 /** Who opened it, for display; GitHub shows a deleted account as "ghost". */

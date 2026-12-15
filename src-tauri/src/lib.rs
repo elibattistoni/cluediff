@@ -544,13 +544,19 @@ async fn pull_requests(app: tauri::AppHandle, repo: RepoId) -> Result<pulls::Pul
     blocking(move || app.state::<pulls::Pulls>().list(repo, &path)).await
 }
 
-/// Opens pull request `number` of the PR tab's list in the browser: the page
-/// names a number, never an address.
+/// Opens pull request `number` of `github`, the repository the page's list is
+/// from, in the browser: never an address, and only a repository this tab
+/// has listed.
 #[cfg(unfinished)]
 #[tauri::command]
-async fn open_pull_request(app: tauri::AppHandle, repo: RepoId, number: u32) -> Result<(), String> {
+async fn open_pull_request(
+    app: tauri::AppHandle,
+    repo: RepoId,
+    github: String,
+    number: u32,
+) -> Result<(), String> {
     use tauri::Manager;
-    blocking(move || app.state::<pulls::Pulls>().open(&repo, number)).await
+    blocking(move || app.state::<pulls::Pulls>().open(&repo, &github, number)).await
 }
 
 /// Hears the menu items the page handles (see `menu.rs`).
