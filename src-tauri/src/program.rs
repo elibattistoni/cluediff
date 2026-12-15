@@ -130,9 +130,8 @@ fn resolve(path: &Path, private: &dyn Fn(u32) -> bool) -> Result<PathBuf, Found>
 /// checked by its own owner.
 ///
 /// A group may write when its members are administrators, or when it is the
-/// user's own private group (`private`) and there is no access control
-/// list: on Linux the group's permission bits then stand for everyone the
-/// list names, not only for the group. macOS's lists aren't read (README,
+/// user's own private group (`private`) and only that group can use its
+/// permission bits (see [`bits_are_the_groups`]). macOS's lists aren't read (README,
 /// "Known limits"), and a volume that ignores ownership is refused apart
 /// (see [`without_owners`]).
 fn unguarded(at: &Path, meta: &std::fs::Metadata, private: &dyn Fn(u32) -> bool) -> Option<String> {
@@ -159,7 +158,7 @@ fn unguarded(at: &Path, meta: &std::fs::Metadata, private: &dyn Fn(u32) -> bool)
     let others = mode & 0o002 != 0;
     let group = mode & 0o020 != 0
         && !ADMIN_GROUPS.contains(&meta.gid())
-        && !(private(meta.gid()) && !has_access_list(at));
+        && !(private(meta.gid()) && bits_are_the_groups(at));
     let who = match (group, others) {
         (false, false) => return None,
         (true, false) => "g",
@@ -187,14 +186,56 @@ fn quoted(path: &Path) -> Option<String> {
     })
 }
 
-/// True when the file or folder at `path` has a POSIX access control list,
-/// or when that can't be told: only "no such attribute" means it has none.
+/// True when the group's permission bits of the file or folder at `path`
+/// stand for that group, as this computer knows it, and for nobody else.
+/// On a network disk the server decides who is in the group. With an access
+/// control list the bits also stand for the users and groups it names.
 #[cfg(target_os = "linux")]
-fn has_access_list(path: &Path) -> bool {
+fn bits_are_the_groups(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        return true;
+        return false;
     };
+    on_local_disk(&path) && !has_access_list(&path)
+}
+
+/// Asked only about a private group's folder, which only Linux has.
+#[cfg(not(target_os = "linux"))]
+fn bits_are_the_groups(_: &Path) -> bool {
+    false
+}
+
+/// File systems of a disk of this computer (or of its memory), by the type
+/// `statfs` gives (`man 2 statfs`): ext2 to ext4, Btrfs, XFS, F2FS,
+/// bcachefs, ZFS, tmpfs. Any other may be a network's, or have rules of its
+/// own.
+#[cfg(target_os = "linux")]
+const LOCAL_DISKS: &[u32] = &[
+    0xef53,
+    0x9123_683e,
+    0x5846_5342,
+    0xf2f5_2010,
+    0xca45_1a4e,
+    0x2fc1_2fc1,
+    0x0102_1994,
+];
+
+/// True when `path` is on one of [`LOCAL_DISKS`]; false when that can't be
+/// told.
+#[cfg(target_os = "linux")]
+fn on_local_disk(path: &std::ffi::CStr) -> bool {
+    // SAFETY: an all-zero statfs is valid; statfs only writes into it.
+    let mut disk: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: plain system call with a valid string and a valid pointer.
+    let asked = unsafe { libc::statfs(path.as_ptr(), &mut disk) } == 0;
+    // The types are 32-bit numbers in a field that is wider on some systems.
+    asked && LOCAL_DISKS.contains(&(disk.f_type as u32))
+}
+
+/// True when `path` has a POSIX access control list, or when that can't be
+/// told: only "no such attribute" means it has none.
+#[cfg(target_os = "linux")]
+fn has_access_list(path: &std::ffi::CStr) -> bool {
     // SAFETY: valid, NUL-terminated strings; with size 0 nothing is written.
     let size = unsafe {
         libc::lgetxattr(
@@ -205,12 +246,6 @@ fn has_access_list(path: &Path) -> bool {
         )
     };
     size >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ENODATA)
-}
-
-/// Asked only about a private group's folder, which only Linux has.
-#[cfg(not(target_os = "linux"))]
-fn has_access_list(_: &Path) -> bool {
-    true
 }
 
 /// True when the volume `path` is on tells every user that each file is
@@ -495,7 +530,10 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::MetadataExt;
         let fake = fake();
-        let dir = fake.dir.path();
+        let dir = &fs::canonicalize(fake.dir.path()).unwrap();
+        // Without the list the same folder, with the same mode, is fine.
+        mode(dir, 0o775);
+        assert_eq!(look_with(&fake.program, &|_| true), program(&fake.program));
         mode(dir, 0o755);
         // linux/posix_acl_xattr.h: version 2, then tag, permissions, id.
         let mut list = 2u32.to_le_bytes().to_vec();
@@ -527,8 +565,19 @@ mod tests {
             return; // The temporary folder's file system has no lists.
         }
         assert_eq!(fs::metadata(dir).unwrap().mode() & 0o777, 0o775);
-        let found = look_with(&fake.program, &|_| true);
-        assert!(matches!(found, Found::Unguarded(_)), "{found:?}");
+        let Found::Unguarded(why) = look_with(&fake.program, &|_| true) else {
+            panic!("not refused");
+        };
+        let this = format!("others may write to {}.", dir.display());
+        assert!(why.starts_with(&this), "{why}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_known_local_disks_count() {
+        assert!(on_local_disk(c"/") || on_local_disk(c"/tmp"));
+        assert!(!on_local_disk(c"/proc"));
+        assert!(!on_local_disk(c"/no such place"));
     }
 
     #[test]
