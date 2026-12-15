@@ -533,7 +533,7 @@ Behind the switch now: the PR tab (T320).
 | `npm run build` | Type check and frontend build. |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_agent` | One real "ask why", by hand: the Claude Code installed and signed in on this computer answers about a made-up change (which goes to Anthropic). Not part of `npm run test:rust` or CI. |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_codex` | The same with the Codex installed and signed in (the sample goes to OpenAI). Its commit message also asks for a command: the ask must answer, not stop or obey. |
-| `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_github` | Lists this repository's open pull requests on GitHub, by hand, with the GitHub CLI installed and signed in on this computer. `CLUEDIFF_PULLS_OF=<folder>` before it: those of the repository in that folder. |
+| `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_github` | Lists this repository's open and closed pull requests on GitHub, by hand, with the GitHub CLI installed and signed in on this computer. `CLUEDIFF_PULLS_OF=<folder>` before it: those of the repository in that folder. |
 | `CLUEDIFF_PULLS_OF=<folder> CLUEDIFF_PULL=<number> cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture opens_a_pull_request_from_github` | Opens one of those pull requests, by hand: downloads its commits and lists the files it changes. `signs_in_through_gh` (`src/pulls.rs`) does it for a private repository. |
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
@@ -687,8 +687,9 @@ src/                  React + TypeScript UI (Vite)
   HistoryPanel.tsx    History tab: its branch picker, where the branch split off, the commit list with its git graph, 200 commits a page
   graph/              Git graph of the History tab: the lane layout (no React; tested) and one row's SVG, see docs/git-graph.md
   FileList.tsx        The changed files as a tree, in the Files tab and in an opened pull request
-  PullsPanel.tsx      PR tab (unfinished): the open pull requests, and the description of the one picked (tested as HTML)
+  PullsPanel.tsx      PR tab (unfinished): the open or closed pull requests, and the description and commits of the one picked (tested as HTML)
   OpenedPull.tsx      PR tab: the pull request opened from the list, with its commits and files (tested as HTML)
+  usePullLists.ts     PR tab: the two lists, and when GitHub is asked for each
   usePullReview.ts    PR tab: what is opened and selected there, apart from the Files tab's A, B and file
   pulls.ts            PR tab: a description made ready to show, what A and B are, the commits' order (no React; tested)
   FormattedText.tsx   Other people's text with code, bold and italic, never HTML: an agent's answer, a description
@@ -720,7 +721,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/ask.rs          "Ask why": the prompt, its data blocks, one ask at a time
   src/ask/agent.rs    Finds and starts Claude Code or Codex, outside the repository (the only place that starts them)
   src/ask/codex.rs    Codex's fixed options (tools off), its sandbox rules, the check of its events, its answer
-  src/pulls.rs        PR tab (unfinished): finds the GitHub repository, asks the user's GitHub CLI for its open pull requests
+  src/pulls.rs        PR tab (unfinished): finds the GitHub repository, asks the user's GitHub CLI for its open or closed pull requests
   src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
   src/private_group.rs  Linux: whether a group is the user's own private one, for program.rs
@@ -752,8 +753,8 @@ Decisions:
   against that.
 - **GitHub through the user's own `gh`** (the PR tab, T320; unfinished, see "Unfinished
   features"). ClueDiff has no sign-in of its own: the GitHub CLI makes the request with the
-  token it keeps, which ClueDiff never reads. Asked only when the user opens the tab or
-  refreshes it there, never by an automatic refresh. From the repository's config comes only
+  token it keeps, which ClueDiff never reads. Asked only when the user opens the tab, switches
+  between open and closed ones or refreshes it there, never by an automatic refresh. From the repository's config comes only
   an owner and a name on github.com (the remote `upstream`, else `origin`, else the first
   one there), both checked; `gh` then runs in an empty private folder with a fixed
   environment, 30 s at most, only from a place nobody else on the computer can write to

@@ -668,15 +668,17 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
 
 Behind the switch for unfinished features (README, "Unfinished features"): in a release
 build and in the online demo the tab is still disabled, "coming later". Built so far: the
-list of open ones, the description, and what one changes, whole or a commit at a time. Still
-to come, from "The PR tab's design" below: Open | Closed, Ask why, the two-column overview,
-the line about new commits, the guide.
+lists of open and closed ones, the description with the commits beside it, and what one
+changes, whole or a commit at a time. Still to come, from "The PR tab's design" below: Ask
+why, the line about new commits, the guide.
 
 - **List** (`PullsPanel`, `src/PullsPanel.tsx`), in the place of the Files part: the header
-  "Pull requests" and its count, the GitHub repository's name under it (in a fork it isn't
-  the one the folder suggests), then a `SelectList` with History's rows: two lines, 48 px,
-  the title, then number, author and relative date. A `Tag` marks a draft. At most 100, the
-  newest; a line below says so when there are more.
+  "Pull requests" and its count, the switch Open | Closed, the GitHub repository's name under
+  it (in a fork it isn't the one the folder suggests), then a `SelectList` with History's
+  rows: two lines, 48 px, the title, then number, author and relative date. A `Tag` says
+  "draft", "merged" or "closed"; a closed draft is "closed". At most the newest 100 open and
+  30 closed ones; a line below says so when there are more. The switch stays while a list
+  loads or fails: it has the focus. `gh pr list --state closed` gives the merged ones too.
 - **Description** (`PullOverview`), in the place of the diff: title, number, author, the two
   branches and the date, then the text formatted as on GitHub (`MarkdownText`): headings,
   lists, tasks, tables, quotes, code, bold, italic, struck text. It is a stranger's text, so
@@ -686,6 +688,11 @@ the line about new commits, the guide.
   `<!-- … -->` hints are left out, hidden characters are shown. A table row has the cells
   written in it, never filled up to the header: a wide header with many short rows would
   freeze the app (Codex review of PR #113).
+- **The commits beside it** (`PullCommitList`): below the description, or on its right when the
+  area is at least 860 px wide, measured on the area and not on the window (a container
+  query; WebKit before Safari 16 has none and keeps one column). A click shows that commit in
+  the panel, which takes the focus; the only commit of a pull request shows the whole of it.
+  They are there once downloaded, so only for one that is opened.
 - **Opening one** (`OpenedPull`, `src/OpenedPull.tsx`), in the place of the list: click, Enter
   or Right (`SelectList`'s `onOpen`; its arrows only select). `usePullReview` holds its state,
   apart from the Files tab's A, B and file. Only the tree scrolls: a scroll around the whole
@@ -714,8 +721,9 @@ the line about new commits, the guide.
   and in black or white, hence its own token `--github-mark`.
 - **No list:** one sentence on why (no remote on github.com, no GitHub CLI, not signed in, no
   connection) and what to do, with the command to run.
-- **When it asks GitHub:** each time the tab is opened, and on Refresh or ⌘R while it is
-  shown. Meanwhile the last list stays. An automatic refresh never asks.
+- **When it asks GitHub:** for the list on screen only (`usePullLists`), each time the tab is
+  opened or the switch changed, and on Refresh or ⌘R while it is shown. Meanwhile that list's
+  last answer stays. An automatic refresh never asks.
 - The Files part and the diff stay in the page, hidden, so switching back keeps the open
   file and its scroll.
 
