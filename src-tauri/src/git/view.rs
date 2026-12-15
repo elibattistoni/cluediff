@@ -1278,15 +1278,11 @@ impl View {
         self.common.join("objects")
     }
 
-    /// Copies where a shallow clone's history ends into the private git
-    /// folder `to`; false when the repository isn't one.
+    /// Whether the repository is a shallow clone, as git tells: by its
+    /// `shallow` file, which the view copied.
     #[cfg(unfinished)]
-    pub(crate) fn copy_shallow(&self, to: &Path) -> Result<bool, String> {
-        match fs::copy(self.common.join("shallow"), to.join("shallow")) {
-            Ok(_) => Ok(true),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(format!("temporary file: {e}")),
-        }
+    pub(crate) fn is_shallow(&self) -> bool {
+        self.common.join("shallow").exists()
     }
 
     /// The private git folder that stands for the worktree of the repository

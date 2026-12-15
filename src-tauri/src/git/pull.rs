@@ -40,7 +40,6 @@ use super::{
     private_git_dir, request,
 };
 use crate::process::{Finished, finish};
-use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -55,8 +54,10 @@ const MOST_COMMITS: usize = 250;
 const MAX_MESSAGES: usize = 1024 * 1024;
 /// Most characters of a message of git shown to the user.
 const MAX_ERROR_CHARS: usize = 600;
-const SHALLOW: &str = "this repository is a shallow clone: it doesn't have all the history this \
-     pull request needs. Run `git fetch --unshallow` in it, then try again";
+/// Refused whatever the pull request is: where the history is cut decides
+/// which commits git lists, and a wrong list looks like a right one.
+const SHALLOW: &str = "this repository is a shallow clone: without its whole history, the list of \
+     commits could be wrong. Run `git fetch --unshallow` in it, then try again";
 /// The `PATH` of the download: the system's, as for `gh`.
 const PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -139,13 +140,13 @@ impl Pulled {
             }
         }
         let (_, view) = open(repo)?;
+        if view.is_shallow() {
+            return Err(SHALLOW.to_owned());
+        }
         let folder = TempDir::new_in(&private_dir()?, PULL_PREFIX)
             .map_err(|e| format!("temporary folder: {e}"))?;
         let git_dir = private_git_dir(view.object_format(), folder.path(), "git")?;
         ignore_caches(&git_dir)?;
-        // Where a shallow clone's history ends: without it git would take the
-        // commits there for complete and fail on their parents.
-        let shallow = view.copy_shallow(&git_dir)?;
 
         let missing = missing(&view, &[base, head])?;
         if !missing.is_empty() {
@@ -164,15 +165,10 @@ impl Pulled {
             .run()?;
         let split_off = output_line(&out);
         if !is_oid(&split_off) {
-            return Err(if shallow {
-                SHALLOW.to_owned()
-            } else {
+            return Err(
                 "this pull request has no commit in common with the branch it is to be merged into"
-                    .to_owned()
-            });
-        }
-        if shallow && is_cut(git(), &git_dir, base, head)? {
-            return Err(SHALLOW.to_owned());
+                    .to_owned(),
+            );
         }
         // Like GitHub's list: without the commits a merge brought in from the
         // base branch.
@@ -269,21 +265,6 @@ fn ignore_caches(git_dir: &Path) -> Result<(), String> {
             config.write_all(b"[core]\n\tmultiPackIndex = false\n\tcommitGraph = false\n")
         })
         .map_err(|e| format!("temporary file: {e}"))
-}
-
-/// Whether the history of `base` or `head`, after where they split, reaches
-/// a commit where a shallow clone cut it: there, commits are missing and
-/// others look like first commits.
-fn is_cut(git: Git, git_dir: &Path, base: &str, head: &str) -> Result<bool, String> {
-    let out = git
-        .args(["rev-list", "--max-parents=0", &format!("{base}...{head}")])
-        .run()?;
-    let cut = std::fs::read_to_string(git_dir.join("shallow"))
-        .map_err(|e| format!("temporary file: {e}"))?;
-    let cut: HashSet<&str> = cut.lines().collect();
-    Ok(String::from_utf8_lossy(&out)
-        .lines()
-        .any(|id| cut.contains(id)))
 }
 
 /// Which of the commits `ids` the repository doesn't have.

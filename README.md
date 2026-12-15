@@ -772,12 +772,12 @@ Decisions:
   from the repository itself: for borrowed objects git runs `for-each-ref` in the folder they
   are in, which would read the repository's own configuration. Nor does it use the
   repository's multi-pack index, as in the view. Both are tested with a repository prepared
-  as a trap. GitHub hears the ids of commits a remote has already (`refs/remotes/`), so that
-  it sends only the others, never those of unpublished ones. What comes is kept as one pack
+  as a trap. GitHub hears the ids of commits one of the repository's remotes has already
+  (`refs/remotes/`), so that it sends only the others, never those of unpublished ones. What comes is kept as one pack
   (`fetch.unpackLimit=1`): unpacking it, git would give the repository's own copy of an
-  object a new date, through the hard link. Quitting stops it. In a shallow clone whose cut
-  leaves out part of the pull request's history, the tab says to run
-  `git fetch --unshallow`: the list would miss commits.
+  object a new date, through the hard link. Quitting stops it. In a shallow clone nothing is
+  downloaded and the tab says to run `git fetch --unshallow`: where the history is cut decides
+  which commits git lists, so the list could be wrong.
 - **One hardened git runner.** Every other git call goes through `Git` in `git/runner.rs`;
   never call `Command::new("git")` anywhere else. Each call: avoids index writes on
   reads; turns off the fsmonitor, pager, filters, external diff, textconv and hook

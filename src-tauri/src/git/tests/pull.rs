@@ -265,51 +265,29 @@ fn a_merge_of_the_base_brings_no_commits_of_its_own() {
     assert_eq!(paths(&merge), ["b.txt"]);
 }
 
+/// Where a shallow clone is cut decides which commits git lists: here those
+/// of the base branch, merged into the pull request, would count as its own.
+/// So none is opened, and the repository's whole history puts it right.
 #[test]
-fn a_shallow_clone_without_the_split_says_so() {
+fn a_shallow_clone_says_so() {
     let s = server();
     let root = s.sample.repo.parent().unwrap();
-    // Its history starts at `newer`, after the pull request split off.
-    let url = file_url(&s.path);
-    setup_git(root, &["clone", "-q", "--depth=1", &url, "shallow"]);
-    let shallow = root.join("shallow");
-    let before = tree_state(&shallow.join(".git"));
-    let opened = open_pull(&shallow, &s.remote(), &s.newer, &s.head);
-    let error = opened.err().expect("no split to compare with");
-    assert!(error.contains("git fetch --unshallow"), "{error}");
-    assert_eq!(before, tree_state(&shallow.join(".git")));
-}
-
-/// The split is there, but the history of a branch merged into the pull
-/// request is cut: a commit would be missing from the list, and the one at
-/// the cut would look like a first commit, with every file added.
-#[test]
-fn a_shallow_clone_with_a_cut_branch_says_so() {
-    let s = server();
-    let root = s.sample.repo.parent().unwrap();
-    setup_git(&s.path, &["checkout", "-q", "-b", "side", &s.sample.base]);
-    commit(&s.path, "one.txt", "1\n");
-    commit(&s.path, "two.txt", "2\n");
     setup_git(&s.path, &["checkout", "-q", "pr"]);
-    setup_git(&s.path, &["merge", "-q", "-m", "Merge side", "side"]);
+    setup_git(&s.path, &["merge", "-q", "-m", "Merge main", &s.newer]);
     let head = setup_git(&s.path, &["rev-parse", "HEAD"]);
     let url = file_url(&s.path);
-    let clone = ["clone", "-q", "--depth=1", "--branch=side", &url, "shallow"];
+    let clone = ["clone", "-q", "--depth=1", "--branch=main", &url, "shallow"];
     setup_git(root, &clone);
     let shallow = root.join("shallow");
-    setup_git(&shallow, &["fetch", "-q", "origin", "main", "pr"]);
-    let split = setup_git(&shallow, &["merge-base", &s.newer, &head]);
-    assert_eq!(split, s.sample.base, "sanity: the split is there");
+    let before = tree_state(&shallow.join(".git"));
     let error = open_pull(&shallow, &s.remote(), &s.newer, &head).err();
-    let error = error.expect("a commit is missing");
+    let error = error.expect("the list would be wrong");
     assert!(error.contains("git fetch --unshallow"), "{error}");
+    assert_eq!(before, tree_state(&shallow.join(".git")));
 
-    // A cut before the split changes nothing.
-    let clone = ["clone", "-q", "--depth=2", "--branch=main", &url, "deeper"];
-    setup_git(root, &clone);
-    let deeper = root.join("deeper");
-    let pulled = open_pull(&deeper, &s.remote(), &s.newer, &s.head).unwrap();
-    assert_eq!((pulled.total(), pulled.split_off()), (2, &*s.sample.base));
+    setup_git(&shallow, &["fetch", "-q", "--unshallow"]);
+    let pulled = open_pull(&shallow, &s.remote(), &s.newer, &head).unwrap();
+    assert_eq!((pulled.total(), pulled.split_off()), (3, &*s.newer));
 }
 
 #[test]
