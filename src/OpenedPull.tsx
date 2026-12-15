@@ -15,6 +15,7 @@ import {
   type DropdownOption,
   GitHubIcon,
   IconButton,
+  PullRequestIcon,
   SideBadge,
   classes,
 } from "./ui";
@@ -92,6 +93,9 @@ export function OpenedPull({
           aria-current={review.showsOverview}
           onClick={review.showOverview}
         >
+          <span className="pull-overview-icon">
+            <PullRequestIcon size={14} />
+          </span>
           Overview
         </button>
       </div>
@@ -164,7 +168,7 @@ function Commits({ commits, review }: { commits: PullCommits; review: OpenedRevi
   }
   const all = `All ${commits.total} commits`;
   const options: DropdownOption[] = [
-    { key: ALL, label: all },
+    { key: ALL, label: all, icon: <CommitIcon size={14} /> },
     ...commits.commits.map((c) => ({
       key: c.id,
       label: visibleText(c.summary),
@@ -190,14 +194,14 @@ function Commits({ commits, review }: { commits: PullCommits; review: OpenedRevi
         />
         <IconButton
           className="pull-step"
-          icon={<span className="pull-step-before"><ChevronIcon /></span>}
+          icon={<span className="pull-step-before"><ChevronIcon size={14} /></span>}
           label={before === null ? all : "Previous commit"}
           disabled={before === undefined}
           onClick={() => before !== undefined && review.chooseCommit(before)}
         />
         <IconButton
           className="pull-step"
-          icon={<span className="pull-step-after"><ChevronIcon /></span>}
+          icon={<ChevronIcon size={14} />}
           label="Next commit"
           disabled={after === undefined}
           onClick={() => after !== undefined && review.chooseCommit(after)}

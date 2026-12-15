@@ -1356,6 +1356,14 @@
   font-weight: 600;
 }
 
+/* As wide as a file's kind badge below it, so the names line up. */
+.pull-overview-icon {
+  display: inline-flex;
+  justify-content: center;
+  width: 20px;
+  color: var(--muted);
+}
+
 .pull-downloading {
   display: flex;
   align-items: center;
@@ -1398,14 +1406,10 @@
   height: 26px;
 }
 
-.pull-step-before,
-.pull-step-after {
+/* Up for the one before: the menu lists the oldest first. */
+.pull-step-before {
   display: inline-flex;
-  transform: rotate(90deg);
-}
-
-.pull-step-after {
-  transform: rotate(-90deg);
+  transform: rotate(180deg);
 }
 
 .pull-commit-place {
