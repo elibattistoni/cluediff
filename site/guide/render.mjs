@@ -121,14 +121,15 @@ export function readOutline(readme) {
 /**
  * Builds the guide's page from README's text and the section files
  * (`{ "about.md": "# What ClueDiff does…" }`). `images` says where a
- * picture is served from, and whether it exists:
- * `{ src(path), exists(path) }`, with `path` as written (`images/x.png`).
+ * picture is served from, whether it exists and its size in pixels, if known:
+ * `{ src(path), exists(path), size(path) }`, with `path` as written
+ * (`images/x.png`).
  *
  * Returns the list of sections (`contents`, for the page's navigation),
  * their HTML (`sections`) and every address on the page (`ids`). Throws
  * with every problem found, not only the first.
  */
-export function renderGuide(readme, files, { src = (path) => path, exists = () => true } = {}) {
+export function renderGuide(readme, files, { src = (path) => path, exists = () => true, size = () => null } = {}) {
   const { sections, oldAnchors } = readOutline(readme);
   const problems = [];
   const ids = new Map(); // address → where it comes from
@@ -256,7 +257,11 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
           problems.push(`${file}: the picture ${href} isn't a .png in docs/guide/images/`);
         } else if (!exists(href)) problems.push(`${file}: the picture ${href} doesn't exist`);
         if (!alt.trim()) problems.push(`${file}: the picture ${href} has no alt text`);
-        return `<img src="${escapeHtml(src(href))}" alt="${escapeAttribute(alt)}" loading="lazy" />`;
+        // The pictures are taken at 2×: shown at half their pixels. With the
+        // size known, a picture that loads late doesn't move the text.
+        const pixels = exists(href) ? size(href) : null;
+        const sizeAttrs = pixels ? ` width="${Math.round(pixels.width / 2)}" height="${Math.round(pixels.height / 2)}"` : "";
+        return `<img src="${escapeHtml(src(href))}" alt="${escapeAttribute(alt)}"${sizeAttrs} loading="lazy" />`;
       },
       html({ text }) {
         problems.push(`${file} has raw HTML (${text.trim().slice(0, 40)}): write \`<…>\` in backticks`);
@@ -283,6 +288,13 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
   return { contents: contents.join("\n"), sections: html.join("\n\n"), ids: [...ids.keys()] };
 }
 
+/** A PNG's size in pixels, from its header; null when it has none. */
+function pngSize(file) {
+  const png = readFileSync(file);
+  if (png.length < 24 || png.toString("latin1", 12, 16) !== "IHDR") return null;
+  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+}
+
 /** The guide in `dir` (docs/guide/): README and every section file. */
 export function loadGuide(dir, images) {
   const files = {};
@@ -292,6 +304,7 @@ export function loadGuide(dir, images) {
   return renderGuide(readFileSync(join(dir, "README.md"), "utf8"), files, {
     // A plain file: not a folder, and not a link to a file elsewhere.
     exists: (path) => existsSync(join(dir, path)) && lstatSync(join(dir, path)).isFile(),
+    size: (path) => pngSize(join(dir, path)),
     ...images,
   });
 }

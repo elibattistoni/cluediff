@@ -155,10 +155,12 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   text. Attributes are escaped as marked escapes them: an entity already written
   (`&amp;`, `&#38;`) stays for the browser to read. Codex
   review of PR #104 found the gaps in the first version.
-- **Pictures** (none yet; CD-422): `![alt](images/x.png)` becomes an `<img>` with the
+- **Pictures** (CD-422): `![alt](images/x.png)` becomes an `<img>` with the
   path from `site/guide/`, so Vite copies the file into the build with a hashed name.
   The plugin runs before Vite's own HTML step for that. In dev the picture is served
-  from `/@fs/`, since Vite rewrites only the build's relative paths.
+  from `/@fs/`, since Vite rewrites only the build's relative paths. The pictures are
+  taken at 2×, so the build reads each PNG's size and writes half of it as `width` and
+  `height`: they show at the app's real size, and the text doesn't move when one loads.
 - **Wide tables and code blocks** scroll sideways in their own box, not the page. The box
   takes the keyboard focus (`tabindex="0"`), and a table's box is a region named after
   its section, for screen readers.
