@@ -313,8 +313,17 @@ impl Folders {
         }
     }
 
-    /// Watches the folder at `path` now, if any, with its subfolders.
+    /// Watches the folder at `path` now, if any, with its subfolders. Only
+    /// when the folder above it is watched, whose events say when this one
+    /// is moved away: it isn't once its worktree was moved, whatever took
+    /// its place.
     fn add_at(&mut self, path: &Path) -> Result<(), String> {
+        if !path
+            .parent()
+            .is_some_and(|up| self.by_path.contains_key(up))
+        {
+            return Ok(());
+        }
         // Looked up from the innermost watched folder above it.
         let Some(root) = self
             .roots
@@ -369,13 +378,14 @@ impl Folders {
             if let Err(e) = added {
                 tell(Err(error(e)));
             }
-            // A watched folder inside it, gone with it.
-            for root in &self.roots {
-                if root.starts_with(path) && !self.by_path.contains_key(root) {
-                    tell(Ok(
-                        Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.clone())
-                    ));
-                }
+        }
+        // A watched folder inside one of them, gone with it. After the
+        // errors: the page shows the first trouble, and they say more.
+        for root in &self.roots {
+            if !self.by_path.contains_key(root) && renew.iter().any(|path| root.starts_with(path)) {
+                tell(Ok(
+                    Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.clone())
+                ));
             }
         }
         for event in heard {
@@ -906,6 +916,44 @@ mod tests {
         // Nothing is watched at its new place.
         assert!(watched_ids(&folders).is_empty());
         assert!(folders.by_path.is_empty() && folders.by_watch.is_empty());
+    }
+
+    /// A folder made in the worktree, then the worktree moved and replaced,
+    /// all read together: nothing is watched in the new one, whose own moves
+    /// nobody would tell.
+    #[test]
+    fn a_worktree_moved_and_replaced_is_not_watched_in_part() {
+        let s = sample();
+        let mut folders = watch(&[&s.wt], LIMITS).unwrap();
+        fs::create_dir(s.wt.join("new")).unwrap();
+        fs::rename(&s.wt, s.wt.with_file_name("wt2")).unwrap();
+        fs::create_dir_all(s.wt.join("new/deep")).unwrap();
+        let heard = take_events(&mut folders);
+        assert!(heard.errors.is_empty(), "{:?}", heard.errors);
+        assert!(heard.events.iter().any(|e| e.paths == [s.wt.clone()]));
+        assert!(folders.by_path.is_empty(), "{:?}", folders.by_path);
+        assert!(watched_ids(&folders).is_empty());
+    }
+
+    /// The page shows the first trouble: an error says more than "moved or
+    /// removed".
+    #[test]
+    fn errors_are_told_before_a_worktree_gone() {
+        let s = sample();
+        let inner = s.wt.join("src/deep");
+        let mut folders = watch(&[&s.wt, &inner], limits(4, 100)).unwrap();
+        // The inner worktree moves with `src`; one folder more than allowed.
+        fs::rename(s.wt.join("src"), s.wt.join("src2")).unwrap();
+        fs::create_dir(s.wt.join("z")).unwrap();
+        let mut buffer = vec![0; 64 * 1024];
+        let read = read(&folders.inotify, &mut buffer).unwrap();
+        let mut told = Vec::new();
+        folders.handle(&raw_events(&buffer[..read]), &mut |event| told.push(event));
+        let error = told[0].as_ref().unwrap_err().to_string();
+        assert!(error.contains("too many folders to watch"), "{error}");
+        let gone = told[1].as_ref().unwrap();
+        assert!(matches!(gone.kind, EventKind::Remove(_)), "{gone:?}");
+        assert_eq!(gone.paths, [inner]);
     }
 
     /// Many renames of one folder, read together, are one walk of it.
