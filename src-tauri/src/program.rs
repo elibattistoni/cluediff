@@ -559,11 +559,7 @@ mod tests {
                 0,
             )
         };
-        if set != 0 {
-            let e = std::io::Error::last_os_error();
-            assert_eq!(e.raw_os_error(), Some(libc::EOPNOTSUPP), "{e}");
-            return; // The temporary folder's file system has no lists.
-        }
+        assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
         assert_eq!(fs::metadata(dir).unwrap().mode() & 0o777, 0o775);
         let Found::Unguarded(why) = look_with(&fake.program, &|_| true) else {
             panic!("not refused");
