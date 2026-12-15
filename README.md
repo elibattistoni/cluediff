@@ -1621,9 +1621,27 @@ docs/design.md. The prototype and its benchmarks are in `prototypes/git-graph/`.
 
 ## Platforms
 
+One codebase and one version number, with a separate package per system (decided on 15 Dec
+2026, CD-428). Users of one system must not pay, in quality, speed or reliability, for
+support of another, so:
+
+- Each system is released when ClueDiff is good enough there; no release waits for another
+  system.
+- The feature lists may differ: what can't be made safe or good on a system is left out
+  there.
+- Code, dependencies and bundled files for one system are built only for it: `cfg` modules,
+  target-specific dependencies in `Cargo.toml`, a Tauri configuration file per system.
+- A feature is removed, or kept to one system, when that clearly improves the app for the
+  users of the others.
+
+The systems:
+
 - **macOS:** the first release (R1.0).
-- **Linux:** next (R1.1). It shares the Unix code paths, and their security checks, with
-  macOS.
+- **Linux:** next (R1.1), after R1.0: one `.deb` for Ubuntu 26.04 (x86-64; Ubuntu 24.04's git
+  is too old). It shares the Unix code paths, and their security checks, with macOS. It has
+  the whole viewer and Ask why with Claude Code; not Codex (no system sandbox for it yet,
+  see "Ask why" under "Architecture"), the `cluediff` command or the "Use with Claude Code /
+  Codex" panel.
 - **Windows: paused** (10 Dec 2026). Every security check in the git core needs its own
   Windows version, and the remaining Windows work (temp folder owner check, ClueDiff's own
   folder picker, installer, signing, checks by hand on a Windows machine) is waiting for
@@ -1793,9 +1811,9 @@ Ask why (a preview in 1.0):
   Without a sign-in, Claude Code answers "Not logged in · Please run /login" with
   `api_error` `no_credential` (2.1.340, tried with an empty `HOME`); the card says to run
   `claude` in a terminal and sign in instead (`NOT_SIGNED_IN` in `ask/agent.rs`). Not
-  available on Windows yet, and not tried on Linux. An API key or a proxy set in the
-  environment isn't passed on, so an ask behind a proxy that Claude Code doesn't know
-  from its own settings fails.
+  available on Windows yet; on Linux only tried from a test, not in an installed app. An
+  API key or a proxy set in the environment isn't passed on, so an ask behind a proxy that
+  Claude Code doesn't know from its own settings fails.
 - ClueDiff always asks for Sonnet (`--model sonnet`), whatever the user's Claude Code uses
   by default, and the card names it. The alias follows the newest Sonnet without an app
   update. Sonnet is fast enough for an answer of about 80 words and uses less of the
