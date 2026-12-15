@@ -520,7 +520,11 @@ function RepoView({
       : null;
   // What was clicked goes away with its panel: the focus moves to the panel that takes its place.
   const pullsPanel = useRef<HTMLElement>(null);
-  const focusInPulls = (selector: string) => pullsPanel.current?.querySelector<HTMLElement>(selector)?.focus();
+  const focusInPulls = (...selectors: string[]) =>
+    selectors
+      .map((selector) => pullsPanel.current?.querySelector<HTMLElement>(selector))
+      .find((found) => found)
+      ?.focus();
   const openPull = (pull: PullRequest) => {
     if (!pullsListed) return;
     const { github } = pullsListed;
@@ -537,7 +541,8 @@ function RepoView({
   };
   const closePull = () => {
     flushSync(review.close);
-    focusInPulls('[role="option"][tabindex="0"]');
+    // No rows when a Refresh found none: then Open | Closed.
+    focusInPulls('[role="option"][tabindex="0"]', '[role="radio"][tabindex="0"]');
   };
 
   // A new comparison of the same sides (a Refresh) keeps the open diff on
@@ -886,6 +891,8 @@ function RepoView({
                       state={pulls}
                       which={pullLists.which}
                       onChooseWhich={(which) => {
+                        // The list that shows already keeps its picked one.
+                        if (which === pullLists.which) return;
                         setPickedPull(null);
                         pullLists.choose(which);
                       }}
