@@ -186,6 +186,10 @@ describe("the list of pull requests", () => {
     expect(more).toContain("Only the newest 1");
     // The number alone would read as all of them.
     expect(more).toContain('aria-label="The newest 1 open pull requests"');
+    // The closed ones come by their last update.
+    const closed = panel({ ...none, pulls: [pull], more: true }, null, "closed");
+    expect(closed).toContain("Only the 1 updated last");
+    expect(closed).toContain('aria-label="The 1 closed pull requests updated last"');
   });
 
   it("says which are drafts, merged or closed", () => {

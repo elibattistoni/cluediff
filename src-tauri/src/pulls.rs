@@ -48,7 +48,7 @@ const LIMIT: Duration = Duration::from_secs(30);
 /// Most bytes read from `gh`: GitHub allows a description of 64 Ki
 /// characters, and there are up to [`MOST_OPEN`] of them.
 const MAX_OUTPUT: usize = 32 * 1024 * 1024;
-/// Most pull requests in a list, the newest ones: see [`Which::most`].
+/// Most pull requests in a list: see [`Which::most`].
 const MOST_OPEN: usize = 100;
 /// Enough for a look at what was merged lately (Elisa's choice, CD-436).
 const MOST_CLOSED: usize = 30;
@@ -200,6 +200,16 @@ impl Which {
         match self {
             Self::Open => MOST_OPEN,
             Self::Closed => MOST_CLOSED,
+        }
+    }
+
+    /// `gh pr list`'s `--search`, for another order than the newest first:
+    /// among the last 30 created, one merged today after months would be
+    /// missing.
+    fn search(self) -> Option<&'static str> {
+        match self {
+            Self::Open => None,
+            Self::Closed => Some("sort:updated-desc"),
         }
     }
 }
@@ -646,11 +656,30 @@ fn find_in(places: &[PathBuf]) -> Result<PathBuf, String> {
     })
 }
 
-/// Asks `gh` for the pull requests of `github`.
+/// Asks `gh` for the pull requests of `github`. A search finds none, without
+/// an error, in a repository that was renamed or that the user can't see:
+/// then they are asked for without it.
 fn list_with(
     gh: &Path,
     github: &GitHubRepo,
     which: Which,
+    stop: &AtomicBool,
+) -> Result<PullRequests, String> {
+    if let Some(search) = which.search() {
+        let found = ask(gh, github, which, Some(search), stop)?;
+        if !matches!(&found, PullRequests::Listed { pulls, .. } if pulls.is_empty()) {
+            return Ok(found);
+        }
+    }
+    ask(gh, github, which, None, stop)
+}
+
+/// One request of `gh`, for [`list_with`].
+fn ask(
+    gh: &Path,
+    github: &GitHubRepo,
+    which: Which,
+    search: Option<&str>,
     stop: &AtomicBool,
 ) -> Result<PullRequests, String> {
     // Empty and private, deleted afterwards: no repository to read there.
@@ -661,6 +690,7 @@ fn list_with(
         .arg(format!("--limit={}", which.most() + 1))
         // With the host, or `gh` could take another one from its settings.
         .arg(format!("--repo=github.com/{}", github.label()))
+        .args(search.map(|search| format!("--search={search}")))
         .current_dir(folder.path())
         .env_clear()
         .env("PATH", PATH)
@@ -1003,6 +1033,47 @@ mod tests {
         let asked = std::fs::read_to_string(&seen).unwrap();
         let lines: Vec<&str> = asked.lines().collect();
         assert_eq!((lines[3], lines[6]), ("closed", "--limit=31"));
+    }
+
+    /// The closed ones by their last update. A search that finds none may
+    /// hide an error or a new name, so they are asked for again without it.
+    #[test]
+    fn asks_again_when_a_search_finds_none() {
+        let dir = TempDir::new("cluediff-gh-").unwrap();
+        let (gh, seen) = (dir.path().join("gh"), dir.path().join("seen"));
+        let asked = |searched: &str, plain: &str, which| {
+            let _ = std::fs::remove_file(&seen);
+            write_script(
+                &gh,
+                &format!(
+                    "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in\n*--search=sort:updated-desc*) {searched} ;;\n*) {plain} ;;\nesac\n",
+                    seen.display()
+                ),
+            );
+            let stop = AtomicBool::new(false);
+            let answer = list_with(&gh, &repo("octo", "app"), which, &stop);
+            (
+                answer,
+                std::fs::read_to_string(&seen).unwrap().lines().count(),
+            )
+        };
+        let one = format!("echo '[{ONE}]'");
+        let count = |answer: Result<PullRequests, String>| match answer.unwrap() {
+            PullRequests::Listed { pulls, .. } => pulls.len(),
+            other => panic!("not a list: {other:?}"),
+        };
+
+        let (found, times) = asked(&one, "exit 1", Which::Closed);
+        assert_eq!((count(found), times), (1, 1));
+        let (renamed, times) = asked("echo '[]'", &one, Which::Closed);
+        assert_eq!((count(renamed), times), (1, 2));
+        let unseen = "echo 'GraphQL: Could not resolve to a Repository' >&2; exit 1";
+        let (hidden, times) = asked("echo '[]'", unseen, Which::Closed);
+        assert!(hidden.unwrap_err().contains("no repository octo/app"));
+        assert_eq!(times, 2);
+        // The open ones are never searched for.
+        let (open, times) = asked("exit 1", &one, Which::Open);
+        assert_eq!((count(open), times), (1, 1));
     }
 
     /// The whole way, from this repository's remote to GitHub's answer:

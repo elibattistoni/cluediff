@@ -47,7 +47,9 @@ export function PullsPanel({
             count={listed.pulls.length}
             label={
               listed.more
-                ? `The newest ${listed.pulls.length} ${which} pull requests`
+                ? which === "open"
+                  ? `The newest ${listed.pulls.length} open pull requests`
+                  : `The ${listed.pulls.length} closed pull requests updated last`
                 : `${listed.pulls.length} ${which} pull ${listed.pulls.length === 1 ? "request" : "requests"}`
             }
           />
@@ -89,7 +91,10 @@ export function PullsPanel({
             />
           )}
           {listed.more && (
-            <p className="pulls-note muted">Only the newest {listed.pulls.length} are listed. The others are on GitHub.</p>
+            <p className="pulls-note muted">
+              Only the {which === "open" ? `newest ${listed.pulls.length}` : `${listed.pulls.length} updated last`} are
+              listed. The others are on GitHub.
+            </p>
           )}
         </>
       )}
