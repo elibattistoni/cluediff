@@ -554,3 +554,46 @@ describe("demo backend: askWhy", () => {
     expect((await third).text).toContain("line 1 of src/routes.ts");
   });
 });
+
+describe("the demo's pull requests", () => {
+  const backend = createBackend("demo");
+  const listed = async () => {
+    const answer = await backend.pullRequests(AGENT_REPO_ID);
+    if (answer.kind !== "listed") throw new Error("not listed");
+    return answer;
+  };
+
+  it("opens one, whole and by commit", async () => {
+    const { github, pulls } = await listed();
+    const long = pulls.find((p) => p.number === 41)!;
+    const opened = await backend.pullCommits(AGENT_REPO_ID, github, 41);
+    expect(opened.head).toBe(long.headCommit);
+    expect(opened.commits).toHaveLength(5);
+    // Each one follows the one before it, from where the branch split off.
+    expect(opened.commits.map((c) => c.parents[0])).toEqual([
+      opened.splitOff,
+      ...opened.commits.slice(0, -1).map((c) => c.id),
+    ]);
+    const whole = await backend.pullFiles(AGENT_REPO_ID, opened.pull, null);
+    const one = await backend.pullFiles(AGENT_REPO_ID, opened.pull, opened.commits[0].id);
+    expect(one.files.length).toBeGreaterThan(0);
+    expect(one.files.length).toBeLessThan(whole.files.length);
+    const contents = await backend.fileContents(whole.comparison, whole.files[0].id);
+    expect(contents.old).not.toEqual(contents.new);
+    await expect(backend.pullFiles(AGENT_REPO_ID, opened.pull, "0".repeat(40))).rejects.toThrow("not a commit");
+  });
+
+  it("shows a download that fails", async () => {
+    const { github } = await listed();
+    await expect(backend.pullCommits(AGENT_REPO_ID, github, 40)).rejects.toThrow("Couldn't reach GitHub");
+  });
+
+  it("keeps the Files tab's comparison while going through the commits", async () => {
+    const side = (rev: string): Side => ({ kind: "rev", rev });
+    const inFiles = await backend.changedFiles(AGENT_REPO_ID, side("main"), side("agent/fix-login"));
+    const { github } = await listed();
+    const { pull, commits } = await backend.pullCommits(AGENT_REPO_ID, github, 41);
+    for (const c of commits) await backend.pullFiles(AGENT_REPO_ID, pull, c.id);
+    await expect(backend.fileContents(inFiles.comparison, inFiles.files[0].id)).resolves.toBeDefined();
+  });
+});

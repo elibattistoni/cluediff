@@ -5,6 +5,7 @@ import type {
   BranchBase,
   ChangeKind,
   ChangedFile,
+  ChangedFiles,
   Commit,
   ComparisonId,
   FileContent,
@@ -15,6 +16,8 @@ import type {
   GitInfo,
   MergedBranch,
   PickedRepo,
+  PullCommits,
+  PullId,
   PullRequest,
   RepoId,
   Side,
@@ -746,9 +749,11 @@ interface Kept {
   a: Snapshot;
   b: Snapshot;
   files: ChangedFile[];
+  /** For the PR tab: as in the desktop app, it never pushes out what Files shows, nor the other way round. */
+  ofPull: boolean;
 }
 
-/** How many comparisons are kept, as in the desktop app. */
+/** How many comparisons are kept for each of the two, as in the desktop app. */
 const KEPT = 4;
 
 /** The demo's git, as the desktop app reports the one it found. */
@@ -786,6 +791,18 @@ const DEMO_PULLS: PullRequest[] = [
       "> Reported in [the forum](https://example.com/login).\n",
   },
   {
+    number: 41,
+    title: "Write down how notes are kept, and the small fixes that came up on the way there",
+    author: "sam-writes",
+    draft: false,
+    base: "main",
+    head: "docs/notes",
+    headCommit: HISTORY[NOTES_COMMIT - 1].id,
+    fromFork: false,
+    updated: HISTORY[NOTES_COMMIT - 1].date,
+    body: "How notes are stored, for whoever works on it next.\n",
+  },
+  {
     number: 40,
     title: "Draft: search in the notes' titles",
     author: "sam-writes",
@@ -798,6 +815,29 @@ const DEMO_PULLS: PullRequest[] = [
     body: "",
   },
 ];
+
+/** The made-up repository on GitHub. */
+const DEMO_GITHUB = "demo/notes-app";
+
+/**
+ * The commits of each made-up pull request, oldest first: one for the
+ * agent's, the last five of the branch `docs/notes`, and none for the draft,
+ * whose download fails.
+ */
+const DEMO_PULL_COMMITS: ReadonlyMap<number, Commit[]> = new Map([
+  [42, [COMMITS.agent]],
+  [41, firstParents(NOTES_COMMIT, 5)],
+]);
+
+/** Generated commit `n` and the ones before it, following first parents: `count` of them, oldest first. */
+function firstParents(n: number, count: number): Commit[] {
+  const out: Commit[] = [];
+  for (let m = n; out.length < count; m = HISTORY_PARENTS[m][0]) out.unshift(HISTORY[m - 1]);
+  return out;
+}
+
+/** How long the demo's download of a pull request's commits takes, in ms. */
+const DEMO_DOWNLOAD_MS = 400;
 
 /** How long the demo's "ask why" takes to answer, in ms. */
 export const DEMO_ANSWER_MS = 700;
@@ -813,6 +853,26 @@ export function createDemoBackend(): Backend {
     const found = kept.find((k) => k.id === comparison);
     if (!found) throw new Error("this comparison is out of date; press Refresh");
     return found;
+  };
+  const compare = (a: Side, b: Side, ofPull: boolean): ChangedFiles => {
+    const [before, after] = [snapshotOf(a), snapshotOf(b)];
+    const files = diffSnapshots(before, after);
+    next += 1;
+    const id = `comparison-${next}` as ComparisonId;
+    // The kept list is the allowlist for previews: the caller gets copies,
+    // so changing them can't unlock another file.
+    kept.push({ id, a: before, b: after, files: files.map((f) => ({ ...f })), ofPull });
+    const same = kept.filter((k) => k.ofPull === ofPull);
+    if (same.length > KEPT) kept.splice(kept.indexOf(same[0]), 1);
+    return {
+      comparison: id,
+      files,
+      nested: { a: [], b: [] },
+      linked: { a: [], b: [] },
+      ignored: { a: [], b: [] },
+      // The demo's lists are short.
+      ignoredCutShort: { a: null, b: null },
+    };
   };
   /** The ask that is waiting for its answer, as in the desktop app: one at a time. */
   let asking: { ticket: number; stop: () => void } | null = null;
@@ -880,24 +940,9 @@ export function createDemoBackend(): Backend {
     },
     changedFiles: async (repo, a, b, options) => {
       pickedPath(repo);
-      const [before, after] = [snapshotOf(a), snapshotOf(b)];
-      const files = diffSnapshots(before, after);
-      next += 1;
-      const id = `comparison-${next}` as ComparisonId;
-      // The kept list is the allowlist for previews: the caller gets copies,
-      // so changing them can't unlock another file.
-      kept.push({ id, a: before, b: after, files: files.map((f) => ({ ...f })) });
-      if (kept.length > KEPT) kept.shift();
+      const compared = compare(a, b, false);
       const showIgnored = options?.showIgnored === true;
-      return {
-        comparison: id,
-        files,
-        nested: { a: [], b: [] },
-        linked: { a: [], b: [] },
-        ignored: showIgnored ? { a: ignoredOf(a), b: ignoredOf(b) } : { a: [], b: [] },
-        // The demo's lists are short.
-        ignoredCutShort: { a: null, b: null },
-      };
+      return showIgnored ? { ...compared, ignored: { a: ignoredOf(a), b: ignoredOf(b) } } : compared;
     },
     fileContents: async (comparison, file) => {
       const found = keptComparison(comparison);
@@ -993,7 +1038,31 @@ export function createDemoBackend(): Backend {
     },
     pullRequests: async (repo) => {
       pickedPath(repo);
-      return { kind: "listed", github: "demo/notes-app", pulls: DEMO_PULLS, more: false };
+      return { kind: "listed", github: DEMO_GITHUB, pulls: DEMO_PULLS, more: false };
+    },
+    pullCommits: async (repo, github, number) => {
+      pickedPath(repo);
+      if (github !== DEMO_GITHUB) throw new Error("press Refresh to list the pull requests first");
+      await new Promise((resolve) => setTimeout(resolve, DEMO_DOWNLOAD_MS));
+      const commits = DEMO_PULL_COMMITS.get(number);
+      // Shows what a download that failed looks like.
+      if (!commits) throw new Error("Couldn't reach GitHub. Check your connection, then try again.");
+      return {
+        pull: `pull-${number}` as PullId,
+        head: commits[commits.length - 1].id,
+        splitOff: commits[0].parents[0],
+        commits,
+        total: commits.length,
+      } satisfies PullCommits;
+    },
+    pullFiles: async (repo, pull, commit) => {
+      pickedPath(repo);
+      const commits = DEMO_PULL_COMMITS.get(Number(pull.slice("pull-".length)));
+      if (!commits) throw new Error("this pull request is no longer open; open it again");
+      const one = commits.find((c) => c.id === commit);
+      if (commit !== null && !one) throw new Error(`"${commit}" is not a commit of this pull request`);
+      const rev = (id: string): Side => ({ kind: "rev", rev: id });
+      return compare(rev((one ?? commits[0]).parents[0]), rev((one ?? commits[commits.length - 1]).id), true);
     },
     openPullRequest: async () => {
       throw new Error("The demo's pull requests are made up: there is no page on GitHub to open.");
