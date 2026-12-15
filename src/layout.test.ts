@@ -37,12 +37,19 @@ function minWidth(selector: string): string | null {
 /** The declarations of the rules for exactly `selector`, in one string. */
 function declarations(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const rules = new RegExp(`(?:^|[{}])\\s*${escaped}\\s*\\{([^}]*)\\}`, "g");
+  // A lookbehind, so a rule right after another one is found too.
+  const rules = new RegExp(`(?<=^|[{}])\\s*${escaped}\\s*\\{([^}]*)\\}`, "g");
   return [...plain.matchAll(rules)].map(([, body]) => body).join(";");
 }
 
+/** What `property` is set to for `selector`: the last declaration wins, as in the browser. */
+function lastValue(selector: string, property: string): string | null {
+  const found = [...declarations(selector).matchAll(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]*?)\\s*(?=;|$)`, "g"))];
+  return found.length > 0 ? found[found.length - 1][1] : null;
+}
+
 function zIndex(selector: string): number {
-  return Number(/(?:^|;)\s*z-index\s*:\s*(\d+)/.exec(declarations(selector))?.[1]);
+  return Number(lastValue(selector, "z-index"));
 }
 
 describe("the app's layout", () => {
@@ -62,7 +69,7 @@ describe("the stacking around the divider between A and B", () => {
   });
 
   it("stacks both in one context, which keeps them under the menus", () => {
-    expect(declarations(".merge-area")).toMatch(/isolation\s*:\s*isolate/);
+    expect(lastValue(".merge-area", "isolation")).toBe("isolate");
     // The merge view as a context of its own would keep the card under the divider.
     expect(declarations(".merge")).not.toMatch(/isolation|z-index/);
   });
