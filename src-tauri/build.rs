@@ -34,6 +34,8 @@ const COMMANDS: &[&str] = &[
     "enable_codex_handler",
     // Unfinished: granted by `capabilities/unfinished.json` only.
     "pull_requests",
+    "pull_commits",
+    "pull_files",
     "open_pull_request",
 ];
 

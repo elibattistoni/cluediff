@@ -114,17 +114,24 @@ pub(crate) struct Finished {
 /// Runs `cmd` with nothing on its standard input, for `limit` at most, and
 /// returns what it wrote: up to `cap` bytes per pipe, more is an error. At
 /// the limit it is killed with every process it started; whatever it left
-/// behind ends with it. `name` is the program's, for the errors.
+/// behind ends with it. The same as soon as `stop` is true; it isn't started
+/// if that is so already. `name` is the program's, for the errors.
 #[cfg(unfinished)]
 pub(crate) fn finish(
     cmd: &mut Command,
     name: &str,
     limit: std::time::Duration,
     cap: usize,
+    stop: &std::sync::atomic::AtomicBool,
 ) -> Result<Finished, String> {
     use std::process::Stdio;
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + limit;
+    let stopped = || format!("{name} was stopped.");
+    if stop.load(Ordering::SeqCst) {
+        return Err(stopped());
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -139,6 +146,10 @@ pub(crate) fn finish(
             Ok(false) => {}
             // Its state is unknown: nothing is signalled (see `kill`).
             Err(e) => return Err(format!("{name}: {e}")),
+        }
+        if stop.load(Ordering::SeqCst) {
+            kill(process);
+            return Err(stopped());
         }
         if Instant::now() >= deadline {
             kill(process);
@@ -331,6 +342,8 @@ mod windows {
 #[cfg(all(test, unix, unfinished))]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     fn sh(script: &str, limit: Duration, cap: usize) -> Result<Finished, String> {
@@ -339,7 +352,29 @@ mod tests {
             "the script",
             limit,
             cap,
+            &AtomicBool::new(false),
         )
+    }
+
+    #[test]
+    fn finish_stops_when_told_to() {
+        let start = Instant::now();
+        let stop = Arc::new(AtomicBool::new(false));
+        let later = Arc::clone(&stop);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            later.store(true, Ordering::Relaxed);
+        });
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 30"]);
+        let limit = Duration::from_secs(20);
+        let stopped = finish(&mut cmd, "the script", limit, 99, &stop).unwrap_err();
+        assert_eq!(stopped, "the script was stopped.");
+        assert!(start.elapsed() < Duration::from_secs(15));
+        // Already told to: never started, or this would say it can't be.
+        let mut cmd = Command::new("/nowhere/script");
+        let stopped = finish(&mut cmd, "the script", limit, 99, &stop).unwrap_err();
+        assert_eq!(stopped, "the script was stopped.");
     }
 
     #[test]

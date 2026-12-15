@@ -1,5 +1,6 @@
-import type { PullRequest, PullRequests } from "./backend";
+import type { Commit, PullCommits, PullRequest, PullRequests } from "./backend";
 import { visibleText } from "./compare";
+import { NOTHING_LABEL } from "./history";
 
 /**
  * Helpers for the PR tab (T320): no React and no backend calls, so they are
@@ -51,4 +52,89 @@ export function shownPull(answer: PullRequests | null, picked: PickedPull | null
 /** Who opened it, for display; GitHub shows a deleted account as "ghost". */
 export function authorName(pull: PullRequest): string {
   return visibleText(pull.author ?? "ghost");
+}
+
+/** The word next to a pull request's title, if its state needs one: an open one has none. */
+export function stateTag(pull: PullRequest): "merged" | "closed" | "draft" | null {
+  if (pull.state !== "open") return pull.state;
+  return pull.draft ? "draft" : null;
+}
+
+/** One side of the PR tab's bar: what it is called, and its commit's short id. */
+export interface PullSide {
+  icon: "branch" | "commit";
+  name: string;
+  /** `null` while it isn't known: where a pull request split off is found when it is opened. */
+  shortId: string | null;
+}
+
+/** As short as git writes an id in a small repository, for a commit known only by its full one. */
+const short = (id: string) => id.slice(0, 7);
+
+/**
+ * What the PR tab compares, for its bar (docs/design.md, "The PR tab's
+ * design"): the whole pull request, from where it split off to its newest
+ * commit, or `commit` and the one before it.
+ */
+export function pullSides(
+  pull: PullRequest,
+  commits: PullCommits | null,
+  commit: string | null,
+): { a: PullSide; b: PullSide } {
+  const one = commits?.commits.find((c) => c.id === commit);
+  if (!commits || !one) {
+    return {
+      a: { icon: "branch", name: visibleText(pull.base), shortId: commits && short(commits.splitOff) },
+      b: { icon: "branch", name: visibleText(pull.head), shortId: short(commits?.head ?? pull.ends.head) },
+    };
+  }
+  const parentId = one.parents[0];
+  const parent = commits.commits.find((c) => c.id === parentId);
+  const before: PullSide =
+    parentId === undefined
+      ? { icon: "commit", name: NOTHING_LABEL, shortId: null }
+      : parent
+        ? { icon: "commit", name: visibleText(parent.summary), shortId: parent.shortId }
+        : parentId === commits.splitOff
+          ? { icon: "branch", name: visibleText(pull.base), shortId: short(parentId) }
+          : { icon: "commit", name: "Commit", shortId: short(parentId) };
+  return { a: before, b: { icon: "commit", name: visibleText(one.summary), shortId: one.shortId } };
+}
+
+/** A side in one line, e.g. "main 1f3a9c0": the diff's column titles. */
+export function sideText({ name, shortId }: PullSide): string {
+  return shortId === null ? name : `${name} ${shortId}`;
+}
+
+/** Where `commit` is among a pull request's commits, from 1; all of them count, listed or not. */
+export function commitPlace(commits: PullCommits, commit: string): number {
+  const at = commits.commits.findIndex((c) => c.id === commit);
+  return commits.total - commits.commits.length + at + 1;
+}
+
+/**
+ * The commit the buttons next to the menu go to: `step` -1 for the one
+ * before, 1 for the next. The whole pull request (`null`) comes before the
+ * first commit. `undefined` at either end.
+ */
+export function nextCommit(commits: readonly Commit[], commit: string | null, step: -1 | 1): string | null | undefined {
+  const at = commit === null ? -1 : commits.findIndex((c) => c.id === commit);
+  const to = at + step;
+  return to === -1 ? null : commits[to]?.id;
+}
+
+/**
+ * What to say about a commit that merges: it is compared with its first
+ * parent, so it shows what it brought in. From the base branch when what it
+ * merged isn't one of the pull request's own commits.
+ */
+export function mergeNote(pull: PullRequest, commits: PullCommits, commit: Commit): string | null {
+  if (commit.parents.length < 2) return null;
+  const own = new Set(commits.commits.map((c) => c.id));
+  const whole = commits.commits.length === commits.total;
+  if (!whole || commit.parents.slice(1).some((id) => own.has(id))) {
+    return "A merge: compared with the commit before it, it shows what it brought in.";
+  }
+  const base = visibleText(pull.base);
+  return `Brings ${base} into the branch: these changes come from ${base}.`;
 }

@@ -185,12 +185,28 @@ export interface Backend {
   /** Stops the ask numbered `ticket`, if it is still running: its `askWhy` rejects. */
   stopAsk(ticket: number): Promise<void>;
   /**
-   * The open pull requests of the repository on GitHub, or why there is no
-   * list (the PR tab, T320). On the network, through the user's own GitHub
-   * CLI: call it only when the user opens the tab or refreshes it. Rejects
-   * when GitHub can't be reached or doesn't show the repository.
+   * The open or the closed pull requests of the repository on GitHub, or why
+   * there is no list (the PR tab, T320). On the network, through the user's
+   * own GitHub CLI: call it only when the user shows that list or refreshes
+   * it. Rejects when GitHub can't be reached or doesn't show the repository.
    */
-  pullRequests(repo: RepoId): Promise<PullRequests>;
+  pullRequests(repo: RepoId, which: PullsWhich): Promise<PullRequests>;
+  /**
+   * The commits of pull request `number` of `github` (as for
+   * `openPullRequest`) between `ends`, its own in the list shown: a Refresh
+   * may have found others since. Those the repository
+   * doesn't have are downloaded from GitHub into a folder of ClueDiff's own,
+   * never into the repository: call it only when the user opens the pull
+   * request. Rejects when they can't be had, with what to do.
+   */
+  pullCommits(repo: RepoId, github: string, number: number, ends: PullEnds): Promise<PullCommits>;
+  /**
+   * The files an opened pull request changes, from where it split off to its
+   * newest commit; or with `commit` (one of its commits) only that one's,
+   * compared with its first parent. The comparison is kept like
+   * `changedFiles`', for `fileContents` and `lineCounts`.
+   */
+  pullFiles(repo: RepoId, pull: PullId, commit: string | null): Promise<ChangedFiles>;
   /**
    * Opens pull request `number` in the user's browser. `github` is the
    * repository its list is from, as the list named it: only one this tab has
@@ -549,6 +565,9 @@ export interface AskAnswer {
   cutShort: boolean;
 }
 
+/** Which pull requests to list: "closed" holds the merged ones and those closed without merging. */
+export type PullsWhich = "open" | "closed";
+
 /** What the PR tab shows (Rust `PullRequests`, in `pulls.rs`). */
 export type PullRequests =
   /** No remote of the repository is on github.com. */
@@ -561,11 +580,35 @@ export type PullRequests =
       kind: "listed";
       /** `owner/name` on github.com. */
       github: string;
-      /** The open ones, newest first: at most 100. */
+      /** Newest first: at most 100 open ones, or 30 closed ones. */
       pulls: PullRequest[];
       /** There are more than those listed. */
       more: boolean;
     };
+
+/** Opaque handle for a pull request opened with `pullCommits`. */
+export type PullId = string & { readonly __brand: "PullId" };
+
+/** An opened pull request's commits (Rust `PullCommits`): they stay these, also when GitHub gets new ones. */
+export interface PullCommits {
+  pull: PullId;
+  /** Its newest commit, a full id. */
+  head: string;
+  /** The commit where it split off from its base branch, a full id. */
+  splitOff: string;
+  /** Oldest first: the newest 250. */
+  commits: Commit[];
+  /** How many it has. */
+  total: number;
+}
+
+/** The two commits a pull request's changes are read from, full ids. */
+export interface PullEnds {
+  /** A commit of the branch it is to be merged into. */
+  base: string;
+  /** Its newest commit. */
+  head: string;
+}
 
 /** One pull request. Every text in it is other people's: show it as text only. */
 export interface PullRequest {
@@ -573,13 +616,14 @@ export interface PullRequest {
   title: string;
   /** The author's GitHub name; `null` for a deleted account. */
   author: string | null;
+  /** "closed": without merging. */
+  state: "open" | "merged" | "closed";
   draft: boolean;
   /** The branch it is to be merged into, e.g. "main". */
   base: string;
   /** The branch it comes from. */
   head: string;
-  /** Its newest commit, a full id. */
-  headCommit: string;
+  ends: PullEnds;
   fromFork: boolean;
   /** When it last changed, ISO 8601. */
   updated: string;

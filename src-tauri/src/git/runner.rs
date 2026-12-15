@@ -1,4 +1,6 @@
-//! The hardened git runner. Every git command in ClueDiff goes through [`Git`].
+//! The hardened git runner. Every git command in ClueDiff goes through [`Git`],
+//! except one: the download of a pull request's commits, the only one that may
+//! use the network (see [`super::pull`]).
 //!
 //! The repositories ClueDiff opens are untrusted: their config, hooks and
 //! file names may have been prepared by an agent or a stranger. Each call:
@@ -79,7 +81,7 @@ const HARDENED_CONFIG: &[&str] = &[
 
 /// Environment set on every git call, after removing all inherited `GIT_*`.
 /// (`GIT_ALLOW_PROTOCOL` is set separately: see [`allowed_protocol`].)
-const HARDENED_ENV: &[(&str, &str)] = &[
+pub(super) const HARDENED_ENV: &[(&str, &str)] = &[
     ("GIT_OPTIONAL_LOCKS", "0"),
     ("GIT_NO_LAZY_FETCH", "1"),
     ("GIT_TERMINAL_PROMPT", "0"),

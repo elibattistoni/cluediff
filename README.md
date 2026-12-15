@@ -533,7 +533,8 @@ Behind the switch now: the PR tab (T320).
 | `npm run build` | Type check and frontend build. |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_agent` | One real "ask why", by hand: the Claude Code installed and signed in on this computer answers about a made-up change (which goes to Anthropic). Not part of `npm run test:rust` or CI. |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_codex` | The same with the Codex installed and signed in (the sample goes to OpenAI). Its commit message also asks for a command: the ask must answer, not stop or obey. |
-| `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_github` | Lists this repository's open pull requests on GitHub, by hand, with the GitHub CLI installed and signed in on this computer. `CLUEDIFF_PULLS_OF=<folder>` before it: those of the repository in that folder. |
+| `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_github` | Lists this repository's open and closed pull requests on GitHub, by hand, with the GitHub CLI installed and signed in on this computer. `CLUEDIFF_PULLS_OF=<folder>` before it: those of the repository in that folder. |
+| `CLUEDIFF_PULLS_OF=<folder> CLUEDIFF_PULL=<number> cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture opens_a_pull_request_from_github` | Opens one of those pull requests, by hand: downloads its commits and lists the files it changes. `signs_in_through_gh` (`src/pulls.rs`) does it for a private repository. |
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
 
@@ -685,8 +686,12 @@ src/                  React + TypeScript UI (Vite)
   fileTree.ts         Files tab: changed files (ignored names, B's other files under "All") as a folder tree (no React; tested)
   HistoryPanel.tsx    History tab: its branch picker, where the branch split off, the commit list with its git graph, 200 commits a page
   graph/              Git graph of the History tab: the lane layout (no React; tested) and one row's SVG, see docs/git-graph.md
-  PullsPanel.tsx      PR tab (unfinished): the open pull requests, and the description of the one picked (tested as HTML)
-  pulls.ts            PR tab: a description made ready to show (no React; tested)
+  FileList.tsx        The changed files as a tree, in the Files tab and in an opened pull request
+  PullsPanel.tsx      PR tab (unfinished): the open or closed pull requests, and the description and commits of the one picked (tested as HTML)
+  OpenedPull.tsx      PR tab: the pull request opened from the list, with its commits and files (tested as HTML)
+  usePullLists.ts     PR tab: the two lists, and when GitHub is asked for each
+  usePullReview.ts    PR tab: what is opened and selected there, apart from the Files tab's A, B and file
+  pulls.ts            PR tab: a description made ready to show, what A and B are, the commits' order (no React; tested)
   FormattedText.tsx   Other people's text with code, bold and italic, never HTML: an agent's answer, a description
   unfinished.ts       Whether this build has the unfinished features (see "Unfinished features")
   history.ts          History tab: what a commit compares, picker options, pages, dates, merged notes (no React; tested)
@@ -706,8 +711,9 @@ src-tauri/            Tauri 2 app (Rust)
   src/git/browse.rs   B's folders and unchanged files of a kept comparison (the Files tab's "All")
   src/git/context.rs  What an "ask why" may send: the lines, the file's diff, the file around them, B's commit message
   src/git/lineage.rs  Where a branch split off from its base, and which branches are merged (History)
+  src/git/pull.rs     PR tab (unfinished): downloads a pull request's commits into a private folder (the only git that may use the network)
   src/git/request.rs  One time limit per request (comparison, preview, listing)
-  src/git/runner.rs   The hardened git runner (every git call goes through it)
+  src/git/runner.rs   The hardened git runner (every git call goes through it, except the download in pull.rs)
   src/git/submodule.rs A worktree submodule's checked-out commit, read without git
   src/git/temp.rs     Private temporary folders and their cleanup
   src/git/which.rs    Which git runs: the user's choice, or the first safe git that is new enough
@@ -715,7 +721,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/ask.rs          "Ask why": the prompt, its data blocks, one ask at a time
   src/ask/agent.rs    Finds and starts Claude Code or Codex, outside the repository (the only place that starts them)
   src/ask/codex.rs    Codex's fixed options (tools off), its sandbox rules, the check of its events, its answer
-  src/pulls.rs        PR tab (unfinished): finds the GitHub repository, asks the user's GitHub CLI for its open pull requests
+  src/pulls.rs        PR tab (unfinished): finds the GitHub repository, asks the user's GitHub CLI for its open or closed pull requests
   src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
   src/private_group.rs  Linux: whether a group is the user's own private one, for program.rs
@@ -747,8 +753,8 @@ Decisions:
   against that.
 - **GitHub through the user's own `gh`** (the PR tab, T320; unfinished, see "Unfinished
   features"). ClueDiff has no sign-in of its own: the GitHub CLI makes the request with the
-  token it keeps, which ClueDiff never reads. Asked only when the user opens the tab or
-  refreshes it there, never by an automatic refresh. From the repository's config comes only
+  token it keeps, which ClueDiff never reads. Asked only when the user opens the tab, switches
+  between open and closed ones or refreshes it there, never by an automatic refresh. From the repository's config comes only
   an owner and a name on github.com (the remote `upstream`, else `origin`, else the first
   one there), both checked; `gh` then runs in an empty private folder with a fixed
   environment, 30 s at most, only from a place nobody else on the computer can write to
@@ -756,7 +762,24 @@ Decisions:
   a number: `pulls.rs` builds the address "Open in GitHub" opens, only for a repository that
   tab has listed. A title or a description is a stranger's text, shown as
   text: no HTML, links or pictures, so reading one contacts nobody.
-- **One hardened git runner.** Every git call goes through `Git` in `git/runner.rs`;
+- **One git command may use the network** (`git/pull.rs`; the PR tab, unfinished): the
+  download of an opened pull request's commits, when the repository doesn't have them. It
+  runs apart from the runner below, in a private folder, never in the repository, which
+  nothing is written to. Only `https`, only to `https://github.com/<owner>/<name>`, built
+  from the two checked names, no redirects, 180 s at most, with an environment and a
+  configuration of ClueDiff's own; only full commit ids, the ones GitHub's list gave. `gh`
+  hands git its sign-in (as a credential helper); ClueDiff doesn't see it. So as not to
+  download what the repository has, it borrows objects from the private view (below), never
+  from the repository itself: for borrowed objects git runs `for-each-ref` in the folder they
+  are in, which would read the repository's own configuration. Nor does it use the
+  repository's multi-pack index, as in the view. Both are tested with a repository prepared
+  as a trap. GitHub hears the ids of commits one of the repository's remotes has already
+  (`refs/remotes/`), so that it sends only the others, never those of unpublished ones. What comes is kept as one pack
+  (`fetch.unpackLimit=1`): unpacking it, git would give the repository's own copy of an
+  object a new date, through the hard link. Quitting stops it. In a shallow clone nothing is
+  downloaded and the tab says to run `git fetch --unshallow`: where the history is cut decides
+  which commits git lists, so the list could be wrong.
+- **One hardened git runner.** Every other git call goes through `Git` in `git/runner.rs`;
   never call `Command::new("git")` anywhere else. Each call: avoids index writes on
   reads; turns off the fsmonitor, pager, filters, external diff, textconv and hook
   folders the repository configures; never fetches (`--no-lazy-fetch`: a partial clone's

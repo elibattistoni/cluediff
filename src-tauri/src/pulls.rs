@@ -1,12 +1,14 @@
-//! The PR tab (T320): the open pull requests of a repository on GitHub,
-//! asked through the user's own GitHub CLI (`gh`), and opening one of them
-//! in the browser.
+//! The PR tab (T320): the pull requests of a repository on GitHub, asked through the user's own GitHub CLI (`gh`), what one of them changes
+//! (its commits, downloaded by [`crate::git::Pulled`] when the repository
+//! doesn't have them), and opening one of them in the browser.
 //!
 //! - **ClueDiff never handles the sign-in.** `gh` makes the request with the
 //!   token it keeps itself: the token isn't read, passed on, logged or saved
 //!   here, and the page never hears of it.
-//! - **Only when the user asks.** The page calls [`Pulls::list`] when the tab
-//!   is opened and on Refresh, never on its own while files change.
+//! - **Only when the user asks.** The page calls [`Pulls::list`] when the
+//!   open or the closed ones are shown and on Refresh, and
+//!   [`Pulls::open_commits`] when a pull request is opened, never on its own
+//!   while files change.
 //! - **The repository is untrusted.** Its config names its remotes, so an
 //!   agent can point them anywhere. Only a plain owner and name on
 //!   github.com is taken from an address ([`GitHubRepo::parse`]), and `gh`
@@ -14,7 +16,11 @@
 //!   folder, with arguments ClueDiff writes. The tab names the repository
 //!   the list is from. The worst a changed remote can do is to list another
 //!   repository's pull requests, read-only.
-//! - **Reading only.** The one command run is `gh pr list`.
+//! - **Reading only.** The one command run here is `gh pr list`; git asks
+//!   `gh auth git-credential` for the sign-in when it downloads.
+//! - **The page names a pull request by its number and newest commit.** It
+//!   opens only what a list kept here has, as GitHub gave it; the commit
+//!   says which list, when a Refresh found newer ones meanwhile.
 //! - **The program is checked** like git and the agents: only a `gh` nobody
 //!   else on the computer could replace, started by its real path (see
 //!   [`crate::program::look`]), with a fixed environment, a time limit and
@@ -23,26 +29,29 @@
 //! Titles, names and descriptions are other people's text: the page shows
 //! them as text only.
 
-use crate::git::{ASK_PREFIX, TempDir, private_dir};
+use crate::git::Commit;
+use crate::git::{ASK_PREFIX, Pulled, Remote, TempDir, private_dir};
 use crate::process::{Finished, finish};
 use crate::program::{Found, look};
 use crate::repos::RepoId;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 /// How long `gh` may take to answer.
 const LIMIT: Duration = Duration::from_secs(30);
 /// Most bytes read from `gh`: GitHub allows a description of 64 Ki
-/// characters, and there are up to [`MOST`] of them.
+/// characters, and there are up to [`MOST_OPEN`] of them.
 const MAX_OUTPUT: usize = 32 * 1024 * 1024;
-/// Most pull requests listed, the newest ones. One more is asked for, to
-/// know whether there are more.
-const MOST: usize = 100;
+/// Most pull requests in a list: see [`Which::most`].
+const MOST_OPEN: usize = 100;
+/// Enough for a look at what was merged lately (Elisa's choice, CD-436).
+const MOST_CLOSED: usize = 30;
 /// The `PATH` of `gh`: the system's, as for git and the agents.
 const PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 /// Where `gh` may be, before the `PATH`: an app started from Finder doesn't
@@ -53,8 +62,11 @@ const NOT_SIGNED_IN: i32 = 4;
 /// Most characters of a message of `gh` shown to the user.
 const MAX_ERROR_CHARS: usize = 600;
 
+/// Most pull requests kept open per tab, the last ones opened.
+const KEPT_OPEN: usize = 3;
+
 /// What is asked of each pull request: the fields of [`Listed`].
-const FIELDS: &str = "number,title,author,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,updatedAt,body";
+const FIELDS: &str = "number,title,author,state,isDraft,baseRefName,headRefName,headRefOid,baseRefOid,isCrossRepository,updatedAt,body";
 
 /// A repository on github.com.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,11 +168,60 @@ pub enum PullRequests {
     Listed {
         /// `owner/name` on github.com.
         github: String,
-        /// The open ones, newest first.
+        /// The ones asked for, newest first.
         pulls: Vec<PullRequest>,
-        /// There are more than the [`MOST`] listed.
+        /// There are more than those listed (see [`Which::most`]).
         more: bool,
     },
+}
+
+/// Which pull requests to list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Which {
+    /// Drafts included.
+    Open,
+    /// Merged, and closed without merging.
+    Closed,
+}
+
+impl Which {
+    /// `gh pr list`'s `--state`: its "closed" holds the merged ones too.
+    fn state(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Closed => "closed",
+        }
+    }
+
+    /// Most of them listed. One more is asked for, to know whether there
+    /// are more.
+    fn most(self) -> usize {
+        match self {
+            Self::Open => MOST_OPEN,
+            Self::Closed => MOST_CLOSED,
+        }
+    }
+
+    /// `gh pr list`'s `--search`, for another order than the newest first:
+    /// among the last 30 created, one merged today after months would be
+    /// missing.
+    fn search(self) -> Option<&'static str> {
+        match self {
+            Self::Open => None,
+            Self::Closed => Some("sort:updated-desc"),
+        }
+    }
+}
+
+/// Whether a pull request is open, as GitHub says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase", deserialize = "UPPERCASE"))]
+pub enum State {
+    Open,
+    Merged,
+    /// Closed without merging.
+    Closed,
 }
 
 /// One pull request.
@@ -171,19 +232,31 @@ pub struct PullRequest {
     title: String,
     /// The author's GitHub name; `null` for a deleted account.
     author: Option<String>,
+    state: State,
     draft: bool,
     /// The branch it is to be merged into.
     base: String,
     /// The branch it comes from.
     head: String,
-    /// Its newest commit.
-    head_commit: String,
+    /// The page sends them back to open it.
+    ends: Ends,
     /// It comes from a fork.
     from_fork: bool,
     /// When it last changed, ISO 8601.
     updated: String,
     /// The description, in Markdown.
     body: String,
+}
+
+/// The two commits a pull request's changes are read from, as GitHub's list
+/// gave them.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Ends {
+    /// A commit of the branch it is to be merged into: the newest one there
+    /// when the pull request last changed.
+    base: String,
+    /// Its newest commit.
+    head: String,
 }
 
 /// One pull request as `gh pr list --json` writes it.
@@ -193,10 +266,12 @@ struct Listed {
     number: u32,
     title: String,
     author: Option<Author>,
+    state: State,
     is_draft: bool,
     base_ref_name: String,
     head_ref_name: String,
     head_ref_oid: String,
+    base_ref_oid: String,
     is_cross_repository: bool,
     updated_at: String,
     body: String,
@@ -217,10 +292,14 @@ impl From<Listed> for PullRequest {
                 .author
                 .map(|author| author.login)
                 .filter(|login| !login.is_empty()),
+            state: listed.state,
             draft: listed.is_draft,
             base: listed.base_ref_name,
             head: listed.head_ref_name,
-            head_commit: listed.head_ref_oid,
+            ends: Ends {
+                base: listed.base_ref_oid,
+                head: listed.head_ref_oid,
+            },
             from_fork: listed.is_cross_repository,
             updated: listed.updated_at,
             body: listed.body,
@@ -228,18 +307,101 @@ impl From<Listed> for PullRequest {
     }
 }
 
+/// Opaque handle for a pull request opened by [`Pulls::open_commits`], e.g.
+/// `"pull-1"`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PullId(String);
+
+/// The commits of a pull request, as the page gets them.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullCommits {
+    /// Names the pull request as opened, with exactly these commits.
+    pull: PullId,
+    /// Its newest commit.
+    head: String,
+    /// The commit where it split off from the branch it is to be merged into.
+    split_off: String,
+    /// Oldest first.
+    commits: Vec<Commit>,
+    /// How many it has: more than `commits` holds when there are very many,
+    /// and then those are the newest.
+    total: usize,
+}
+
+/// A repository a tab has listed, and its pull requests by number and
+/// commits, from every answer: the page may still show an earlier one.
+struct Known {
+    github: GitHubRepo,
+    pulls: HashSet<(u32, Ends)>,
+}
+
 /// The GitHub repositories each open tab has listed. Usually one; another
-/// when the remote changed since. "Open in GitHub" opens only these, and the
-/// page says which of them its list is from: answers can come in any order,
+/// when the remote changed since. The page opens only what is here, and
+/// says which repository its list is from: answers can come in any order,
 /// so the last one here may not be the one on screen.
 #[derive(Default)]
-pub struct Pulls(Mutex<HashMap<RepoId, Vec<GitHubRepo>>>);
+pub struct Pulls {
+    listed: Mutex<HashMap<RepoId, Vec<Known>>>,
+    opened: Mutex<Opened>,
+    /// Set when the app quits: what runs is stopped (see [`quit`](Self::quit)).
+    quitting: AtomicBool,
+    /// How many requests run, with a process or a folder of their own.
+    running: AtomicUsize,
+}
+
+/// Counts a request as running until it is dropped.
+struct Running<'a>(&'a AtomicUsize);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The pull requests opened last, oldest first: in the order they were asked
+/// for, as downloads end in any order.
+#[derive(Default)]
+struct Opened {
+    kept: VecDeque<Open>,
+    last: u64,
+}
+
+struct Open {
+    /// When it was last asked for.
+    ticket: u64,
+    id: PullId,
+    repo: RepoId,
+    ends: Ends,
+    pulled: Arc<Pulled>,
+}
+
+impl Opened {
+    fn insert(&mut self, open: Open) {
+        let at = self.kept.partition_point(|kept| kept.ticket < open.ticket);
+        self.kept.insert(at, open);
+    }
+}
+
+impl Open {
+    fn commits(&self) -> PullCommits {
+        PullCommits {
+            pull: self.id.clone(),
+            head: self.pulled.head().to_owned(),
+            split_off: self.pulled.split_off().to_owned(),
+            commits: self.pulled.commits().to_vec(),
+            total: self.pulled.total(),
+        }
+    }
+}
 
 impl Pulls {
-    /// The open pull requests of the repository in the folder `path`, the
-    /// tab `repo`. Takes up to [`LIMIT`], on the network: run it on a
-    /// blocking thread.
-    pub fn list(&self, repo: RepoId, path: &Path) -> Result<PullRequests, String> {
+    /// The pull requests of the repository in the folder `path`, the tab
+    /// `repo`: the open or the closed ones. Takes up to [`LIMIT`], on the
+    /// network: run it on a blocking thread.
+    pub fn list(&self, repo: RepoId, path: &Path, which: Which) -> Result<PullRequests, String> {
+        let _running = self.run()?;
         let remotes = crate::git::remotes(path)?;
         let Some(github) = GitHubRepo::of(&remotes) else {
             return Ok(PullRequests::NotOnGithub);
@@ -248,19 +410,156 @@ impl Pulls {
             Ok(gh) => gh,
             Err(error) => return Ok(PullRequests::NoCli { error }),
         };
-        let answer = list_with(&gh, &github)?;
-        if matches!(answer, PullRequests::Listed { .. }) {
-            self.remember(repo, github);
+        let answer = list_with(&gh, &github, which, &self.quitting)?;
+        if let PullRequests::Listed { pulls, .. } = &answer {
+            self.remember(repo, github, pulls);
         }
         Ok(answer)
     }
 
-    fn remember(&self, repo: RepoId, github: GitHubRepo) {
+    fn remember(&self, repo: RepoId, github: GitHubRepo, pulls: &[PullRequest]) {
+        let pulls = pulls.iter().map(|p| (p.number, p.ends.clone()));
         let mut listed = self.lock();
         let listed = listed.entry(repo).or_default();
-        if !listed.contains(&github) {
-            listed.push(github);
+        match listed.iter_mut().find(|known| known.github == github) {
+            Some(known) => known.pulls.extend(pulls),
+            None => listed.push(Known {
+                github,
+                pulls: pulls.collect(),
+            }),
         }
+    }
+
+    /// The commits of pull request `number` of `github` (as for
+    /// [`open`](Self::open)), between `ends` as a list gave them, for the tab
+    /// `repo` with the folder `path`, kept for [`opened_as`](Self::opened_as). What
+    /// the repository doesn't have is downloaded: up to
+    /// [`Request::Download`](crate::git::Request)'s limit, on the network.
+    /// `open` says whether the tab is still open (see [`keep`](Self::keep)).
+    pub fn open_commits(
+        &self,
+        path: &Path,
+        repo: RepoId,
+        github: &str,
+        number: u32,
+        ends: Ends,
+        open: impl FnOnce(&RepoId) -> bool,
+    ) -> Result<PullCommits, String> {
+        // Until its folder is kept or deleted.
+        let _running = self.run()?;
+        let from = self.listed_in(&repo, github, number, &ends)?;
+        let ticket = self.start();
+        // Opened before, with no new commits since: nothing to ask again.
+        if let Some(commits) = self.opened_before(ticket, &repo, &ends) {
+            return Ok(commits);
+        }
+        let remote = Remote::github(&from.owner, &from.name, find()?);
+        let pulled = Pulled::open(path, &remote, &ends.base, &ends.head, &self.quitting)?;
+        self.keep(ticket, repo, ends, pulled, open)
+    }
+
+    /// Counts a request as running, unless the app is quitting. Counted
+    /// first: [`quit`](Self::quit) waits for it, or it sees the quit here.
+    fn run(&self) -> Result<Running<'_>, String> {
+        self.running.fetch_add(1, Ordering::SeqCst);
+        let running = Running(&self.running);
+        if self.quitting.load(Ordering::SeqCst) {
+            return Err(QUITTING.to_owned());
+        }
+        Ok(running)
+    }
+
+    /// Call when a pull request is asked for, before downloading it.
+    fn start(&self) -> u64 {
+        let mut opened = self.opened();
+        opened.last += 1;
+        opened.last
+    }
+
+    /// The pull request the tab `repo` has kept for `ends`, now its last
+    /// opened one.
+    fn opened_before(&self, ticket: u64, repo: &RepoId, ends: &Ends) -> Option<PullCommits> {
+        let mut opened = self.opened();
+        let at = opened
+            .kept
+            .iter()
+            .position(|o| o.repo == *repo && o.ends == *ends && !o.pulled.is_gone())?;
+        let mut found = opened.kept.remove(at)?;
+        let commits = found.commits();
+        // A later request may have been here first.
+        found.ticket = found.ticket.max(ticket);
+        opened.insert(found);
+        Some(commits)
+    }
+
+    /// The repository `github`, if a list of the tab `repo` gave its pull
+    /// request `number` with `ends`.
+    fn listed_in(
+        &self,
+        repo: &RepoId,
+        github: &str,
+        number: u32,
+        ends: &Ends,
+    ) -> Result<GitHubRepo, String> {
+        let listed = self.lock();
+        listed
+            .get(repo)
+            .and_then(|listed| listed.iter().find(|known| known.github.label() == github))
+            .filter(|known| known.pulls.contains(&(number, ends.clone())))
+            .map(|known| known.github.clone())
+            .ok_or_else(|| NOT_LISTED.to_owned())
+    }
+
+    /// Keeps `pulled`, asked for with `ticket` for the tab `repo`, if that is
+    /// still open (`open`, asked under the lock [`forget`](Self::forget) takes
+    /// after the tab closes) and the app isn't quitting, and returns what the page gets. The pull request asked
+    /// for longest ago in that tab makes room: this one, if it took longer
+    /// than the ones asked for since.
+    fn keep(
+        &self,
+        ticket: u64,
+        repo: RepoId,
+        ends: Ends,
+        pulled: Pulled,
+        open: impl FnOnce(&RepoId) -> bool,
+    ) -> Result<PullCommits, String> {
+        // Dropped (and its folder deleted) after the lock is free.
+        let mut _dropped = None;
+        let mut opened = self.opened();
+        if !open(&repo) {
+            return Err("unknown repository: open it again".to_owned());
+        }
+        // Under the lock `quit` empties it with: nothing comes in after.
+        if self.quitting.load(Ordering::SeqCst) {
+            return Err(QUITTING.to_owned());
+        }
+        let kept = Open {
+            ticket,
+            id: PullId(format!("pull-{ticket}")),
+            repo: repo.clone(),
+            ends,
+            pulled: Arc::new(pulled),
+        };
+        let answer = kept.commits();
+        opened.insert(kept);
+        let of_tab = |open: &Open| open.repo == repo;
+        if opened.kept.iter().filter(|kept| of_tab(kept)).count() > KEPT_OPEN
+            && let Some(oldest) = opened.kept.iter().position(of_tab)
+        {
+            _dropped = opened.kept.remove(oldest);
+        }
+        drop(opened);
+        Ok(answer)
+    }
+
+    /// The pull request the tab `repo` opened as `pull`.
+    pub fn opened_as(&self, repo: &RepoId, pull: &PullId) -> Result<Arc<Pulled>, String> {
+        self.opened()
+            .kept
+            .iter()
+            .find(|open| open.id == *pull && open.repo == *repo)
+            .map(|open| Arc::clone(&open.pulled))
+            .ok_or_else(|| "this pull request is no longer open; open it again".to_owned())
     }
 
     /// Opens pull request `number` of `github` (`owner/name`, as a list of
@@ -274,20 +573,48 @@ impl Pulls {
     fn address(&self, repo: &RepoId, github: &str, number: u32) -> Result<String, String> {
         self.lock()
             .get(repo)
-            .and_then(|listed| listed.iter().find(|known| known.label() == github))
-            .map(|known| known.pull_request_address(number))
-            .ok_or_else(|| "press Refresh to list the pull requests first".to_owned())
+            .and_then(|listed| listed.iter().find(|known| known.github.label() == github))
+            .map(|known| known.github.pull_request_address(number))
+            .ok_or_else(|| NOT_LISTED.to_owned())
     }
 
-    /// Forgets the tab `repo`, once it is closed.
+    /// Forgets the tab `repo`, once it is closed, and deletes what was
+    /// downloaded for it.
     pub fn forget(&self, repo: &RepoId) {
         self.lock().remove(repo);
+        let mut opened = self.opened();
+        let (closed, kept) = std::mem::take(&mut opened.kept)
+            .into_iter()
+            .partition::<VecDeque<_>, _>(|open| open.repo == *repo);
+        opened.kept = kept;
+        drop(opened);
+        drop(closed);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<RepoId, Vec<GitHubRepo>>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    /// When the app quits: stops what runs (a program outlives the app that
+    /// started it) and deletes everything downloaded. Waits for that, a
+    /// second at most.
+    pub fn quit(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
+        let limit = Instant::now() + Duration::from_secs(1);
+        while self.running.load(Ordering::SeqCst) > 0 && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let kept = std::mem::take(&mut self.opened().kept);
+        drop(kept);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<RepoId, Vec<Known>>> {
+        self.listed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn opened(&self) -> MutexGuard<'_, Opened> {
+        self.opened.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
+
+const QUITTING: &str = "ClueDiff is quitting";
+const NOT_LISTED: &str = "press Refresh to list the pull requests first";
 
 /// The user's `gh`, by its real path, or why there is none to start.
 fn find() -> Result<PathBuf, String> {
@@ -329,16 +656,41 @@ fn find_in(places: &[PathBuf]) -> Result<PathBuf, String> {
     })
 }
 
-/// Asks `gh` for the open pull requests of `github`.
-fn list_with(gh: &Path, github: &GitHubRepo) -> Result<PullRequests, String> {
+/// Asks `gh` for the pull requests of `github`. A search finds none, without
+/// an error, in a repository that was renamed or that the user can't see:
+/// then they are asked for without it.
+fn list_with(
+    gh: &Path,
+    github: &GitHubRepo,
+    which: Which,
+    stop: &AtomicBool,
+) -> Result<PullRequests, String> {
+    if let Some(search) = which.search() {
+        let found = ask(gh, github, which, Some(search), stop)?;
+        if !matches!(&found, PullRequests::Listed { pulls, .. } if pulls.is_empty()) {
+            return Ok(found);
+        }
+    }
+    ask(gh, github, which, None, stop)
+}
+
+/// One request of `gh`, for [`list_with`].
+fn ask(
+    gh: &Path,
+    github: &GitHubRepo,
+    which: Which,
+    search: Option<&str>,
+    stop: &AtomicBool,
+) -> Result<PullRequests, String> {
     // Empty and private, deleted afterwards: no repository to read there.
     let folder = TempDir::new_in(&private_dir()?, ASK_PREFIX)
         .map_err(|e| format!("temporary folder: {e}"))?;
     let mut cmd = Command::new(gh);
-    cmd.args(["pr", "list", "--state", "open", "--json", FIELDS])
-        .arg(format!("--limit={}", MOST + 1))
+    cmd.args(["pr", "list", "--state", which.state(), "--json", FIELDS])
+        .arg(format!("--limit={}", which.most() + 1))
         // With the host, or `gh` could take another one from its settings.
         .arg(format!("--repo=github.com/{}", github.label()))
+        .args(search.map(|search| format!("--search={search}")))
         .current_dir(folder.path())
         .env_clear()
         .env("PATH", PATH)
@@ -355,13 +707,13 @@ fn list_with(gh: &Path, github: &GitHubRepo) -> Result<PullRequests, String> {
             cmd.env(name, value);
         }
     }
-    let finished = finish(&mut cmd, "GitHub CLI", LIMIT, MAX_OUTPUT)?;
-    answer(&finished, github)
+    let finished = finish(&mut cmd, "GitHub CLI", LIMIT, MAX_OUTPUT, stop)?;
+    answer(&finished, github, which)
 }
 
 /// What `gh` answered. Its own messages are shown only when ClueDiff has no
 /// better words; they never hold the token.
-fn answer(finished: &Finished, github: &GitHubRepo) -> Result<PullRequests, String> {
+fn answer(finished: &Finished, github: &GitHubRepo, which: Which) -> Result<PullRequests, String> {
     if finished.code == Some(0) {
         let mut pulls: Vec<PullRequest> = serde_json::from_slice::<Vec<Listed>>(&finished.stdout)
             .map_err(|_| {
@@ -370,8 +722,8 @@ fn answer(finished: &Finished, github: &GitHubRepo) -> Result<PullRequests, Stri
             .into_iter()
             .map(PullRequest::from)
             .collect();
-        let more = pulls.len() > MOST;
-        pulls.truncate(MOST);
+        let more = pulls.len() > which.most();
+        pulls.truncate(which.most());
         return Ok(PullRequests::Listed {
             github: github.label(),
             pulls,
@@ -404,12 +756,13 @@ fn answer(finished: &Finished, github: &GitHubRepo) -> Result<PullRequests, Stri
     }
     Err(match said {
         "" => "GitHub CLI ended without an answer.".to_owned(),
-        said => format!("GitHub CLI: {}", shortened(said)),
+        said => format!("GitHub CLI: {}", shortened(said, MAX_ERROR_CHARS)),
     })
 }
 
-fn shortened(text: &str) -> String {
-    match text.char_indices().nth(MAX_ERROR_CHARS) {
+/// The first `most` characters of `text`.
+pub(crate) fn shortened(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),
     }
@@ -520,7 +873,7 @@ mod tests {
         assert_eq!(of(&[]), None);
     }
 
-    const ONE: &str = r#"{"author":{"is_bot":false,"login":"octo"},"baseRefName":"main","body":"Why.","headRefName":"fix/login","headRefOid":"0123456789012345678901234567890123456789","isCrossRepository":true,"isDraft":false,"number":7,"title":"Fix login","updatedAt":"2026-12-14T20:56:37Z"}"#;
+    const ONE: &str = r#"{"author":{"is_bot":false,"login":"octo"},"baseRefName":"main","body":"Why.","headRefName":"fix/login","headRefOid":"0123456789012345678901234567890123456789","baseRefOid":"9876543210987654321098765432109876543210","isCrossRepository":true,"isDraft":false,"number":7,"state":"OPEN","title":"Fix login","updatedAt":"2026-12-14T20:56:37Z"}"#;
 
     #[test]
     fn lists_what_gh_answers() {
@@ -531,7 +884,7 @@ mod tests {
             github: label,
             pulls,
             more,
-        } = answer(&finished(0, &out, "a hint\n"), &github).unwrap()
+        } = answer(&finished(0, &out, "a hint\n"), &github, Which::Open).unwrap()
         else {
             panic!("not a list");
         };
@@ -544,27 +897,49 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&pulls[0]).unwrap(),
             serde_json::json!({
-                "number": 7, "title": "Fix login", "author": "octo", "draft": false,
+                "number": 7, "title": "Fix login", "author": "octo",
+                "state": "open", "draft": false,
                 "base": "main", "head": "fix/login",
-                "headCommit": "0123456789012345678901234567890123456789",
+                "ends": {
+                    "base": "9876543210987654321098765432109876543210",
+                    "head": "0123456789012345678901234567890123456789",
+                },
                 "fromFork": true, "updated": "2026-12-14T20:56:37Z", "body": "Why.",
             })
         );
 
-        let many = format!("[{}]", vec![ONE; MOST + 1].join(","));
-        let PullRequests::Listed { pulls, more, .. } =
-            answer(&finished(0, &many, ""), &github).unwrap()
-        else {
-            panic!("not a list");
-        };
-        assert_eq!((pulls.len(), more), (MOST, true));
+        for (which, most) in [(Which::Open, 100), (Which::Closed, 30)] {
+            for (given, more) in [(most, false), (most + 1, true)] {
+                let many = format!("[{}]", vec![ONE; given].join(","));
+                let listed = answer(&finished(0, &many, ""), &github, which).unwrap();
+                let PullRequests::Listed { pulls, more: m, .. } = listed else {
+                    panic!("not a list");
+                };
+                assert_eq!((pulls.len(), m), (most, more), "{which:?}");
+            }
+        }
+    }
+
+    /// `gh`'s words for the state, and the ones the page reads.
+    #[test]
+    fn tells_merged_from_closed() {
+        for (said, state) in [("OPEN", "open"), ("MERGED", "merged"), ("CLOSED", "closed")] {
+            let one = ONE.replace(r#""state":"OPEN""#, &format!(r#""state":"{said}""#));
+            let listed: Listed = serde_json::from_str(&one).unwrap();
+            let pull = serde_json::to_value(PullRequest::from(listed)).unwrap();
+            assert_eq!(pull["state"], state);
+        }
+        // The names the page sends (src/backend/types.ts).
+        for (sent, which) in [("open", Which::Open), ("closed", Which::Closed)] {
+            assert_eq!(serde_json::from_value::<Which>(sent.into()).unwrap(), which);
+        }
     }
 
     /// The messages as `gh` 2.106.1 writes them (tried on 15 Dec 2026).
     #[test]
     fn says_why_there_is_no_list() {
         let github = repo("octo", "app");
-        let of = |code, said| answer(&finished(code, "", said), &github);
+        let of = |code, said| answer(&finished(code, "", said), &github, Which::Open);
         assert_eq!(
             of(
                 4,
@@ -597,7 +972,7 @@ mod tests {
         assert_eq!(of(1, "odd\n").unwrap_err(), "GitHub CLI: odd");
         assert!(of(1, "").unwrap_err().contains("without an answer"));
         assert!(
-            answer(&finished(0, "not json", ""), &github)
+            answer(&finished(0, "not json", ""), &github, Which::Open)
                 .unwrap_err()
                 .contains("Couldn't read")
         );
@@ -616,7 +991,8 @@ mod tests {
                 seen.display()
             ),
         );
-        let listed = list_with(&gh, &repo("octo", "app")).unwrap();
+        let stop = AtomicBool::new(false);
+        let listed = list_with(&gh, &repo("octo", "app"), Which::Open, &stop).unwrap();
         assert_eq!(
             listed,
             PullRequests::Listed {
@@ -625,8 +1001,8 @@ mod tests {
                 more: false
             }
         );
-        let seen = std::fs::read_to_string(seen).unwrap();
-        let lines: Vec<&str> = seen.lines().collect();
+        let asked = std::fs::read_to_string(&seen).unwrap();
+        let lines: Vec<&str> = asked.lines().collect();
         assert_eq!(
             lines[..9],
             [
@@ -651,7 +1027,53 @@ mod tests {
                 "{line}"
             );
         }
-        assert!(!seen.contains("GH_TOKEN"));
+        assert!(!asked.contains("GH_TOKEN"));
+
+        list_with(&gh, &repo("octo", "app"), Which::Closed, &stop).unwrap();
+        let asked = std::fs::read_to_string(&seen).unwrap();
+        let lines: Vec<&str> = asked.lines().collect();
+        assert_eq!((lines[3], lines[6]), ("closed", "--limit=31"));
+    }
+
+    /// The closed ones by their last update. A search that finds none may
+    /// hide an error or a new name, so they are asked for again without it.
+    #[test]
+    fn asks_again_when_a_search_finds_none() {
+        let dir = TempDir::new("cluediff-gh-").unwrap();
+        let (gh, seen) = (dir.path().join("gh"), dir.path().join("seen"));
+        let asked = |searched: &str, plain: &str, which| {
+            let _ = std::fs::remove_file(&seen);
+            write_script(
+                &gh,
+                &format!(
+                    "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in\n*--search=sort:updated-desc*) {searched} ;;\n*) {plain} ;;\nesac\n",
+                    seen.display()
+                ),
+            );
+            let stop = AtomicBool::new(false);
+            let answer = list_with(&gh, &repo("octo", "app"), which, &stop);
+            (
+                answer,
+                std::fs::read_to_string(&seen).unwrap().lines().count(),
+            )
+        };
+        let one = format!("echo '[{ONE}]'");
+        let count = |answer: Result<PullRequests, String>| match answer.unwrap() {
+            PullRequests::Listed { pulls, .. } => pulls.len(),
+            other => panic!("not a list: {other:?}"),
+        };
+
+        let (found, times) = asked(&one, "exit 1", Which::Closed);
+        assert_eq!((count(found), times), (1, 1));
+        let (renamed, times) = asked("echo '[]'", &one, Which::Closed);
+        assert_eq!((count(renamed), times), (1, 2));
+        let unseen = "echo 'GraphQL: Could not resolve to a Repository' >&2; exit 1";
+        let (hidden, times) = asked("echo '[]'", unseen, Which::Closed);
+        assert!(hidden.unwrap_err().contains("no repository octo/app"));
+        assert_eq!(times, 2);
+        // The open ones are never searched for.
+        let (open, times) = asked("exit 1", &one, Which::Open);
+        assert_eq!((count(open), times), (1, 1));
     }
 
     /// The whole way, from this repository's remote to GitHub's answer:
@@ -663,18 +1085,26 @@ mod tests {
         let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
         let folder = std::env::var_os("CLUEDIFF_PULLS_OF")
             .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
-        let answer = Pulls::default().list(id, &folder);
-        let Ok(PullRequests::Listed { github, pulls, .. }) = &answer else {
-            panic!("{answer:?}");
-        };
-        println!("{github}: {} open", pulls.len());
-        for pull in pulls {
-            println!(
-                "#{} {} ({} characters)",
-                pull.number,
-                pull.title,
-                pull.body.len()
-            );
+        for which in [Which::Open, Which::Closed] {
+            let answer = Pulls::default().list(id.clone(), &folder, which);
+            let Ok(PullRequests::Listed {
+                github,
+                pulls,
+                more,
+            }) = &answer
+            else {
+                panic!("{answer:?}");
+            };
+            println!("{github}: {} {which:?}, more: {more}", pulls.len());
+            for pull in pulls {
+                println!(
+                    "#{} {:?} {} ({} characters)",
+                    pull.number,
+                    pull.state,
+                    pull.title,
+                    pull.body.len()
+                );
+            }
         }
     }
 
@@ -691,6 +1121,240 @@ mod tests {
         assert_eq!(places.len(), PLACES.len() + 1);
     }
 
+    /// The commits are those a list of that repository gave, never others the
+    /// page names.
+    #[test]
+    fn takes_a_pull_requests_commits_from_the_list() {
+        let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
+        let other: RepoId = serde_json::from_value(serde_json::json!("repo-2")).unwrap();
+        let listed = |json: &str| -> Vec<PullRequest> {
+            vec![serde_json::from_str::<Listed>(json).unwrap().into()]
+        };
+        let pulls = Pulls::default();
+        let github = repo("octo", "app");
+        let first = Ends {
+            base: "9876543210987654321098765432109876543210".to_owned(),
+            head: "0123456789012345678901234567890123456789".to_owned(),
+        };
+        assert!(pulls.listed_in(&id, "octo/app", 7, &first).is_err());
+        pulls.remember(id.clone(), github.clone(), &listed(ONE));
+        let from = pulls.listed_in(&id, "octo/app", 7, &first).unwrap();
+        assert_eq!(from, github);
+        // New commits, and another branch to be merged into.
+        let pushed = Ends {
+            head: "a".repeat(40),
+            ..first.clone()
+        };
+        let retargeted = Ends {
+            base: "b".repeat(40),
+            ..first.clone()
+        };
+        for (tab, label, number, ends) in [
+            (&id, "octo/app", 8, &first),
+            (&id, "octo/app", 7, &pushed),
+            (&id, "octo/app", 7, &retargeted),
+            (&id, "evil/app", 7, &first),
+            (&other, "octo/app", 7, &first),
+        ] {
+            assert!(pulls.listed_in(tab, label, number, ends).is_err());
+        }
+        // A Refresh finds either while the page still shows the list before:
+        // each list's own can be opened.
+        for now in [&pushed, &retargeted] {
+            let json = ONE
+                .replace(&first.base, &now.base)
+                .replace(&first.head, &now.head);
+            pulls.remember(id.clone(), github.clone(), &listed(&json));
+        }
+        for ends in [&first, &pushed, &retargeted] {
+            assert!(pulls.listed_in(&id, "octo/app", 7, ends).is_ok());
+        }
+        pulls.forget(&id);
+        assert!(pulls.listed_in(&id, "octo/app", 7, &first).is_err());
+    }
+
+    /// A private repository, which git can read only with `gh`'s sign-in:
+    /// `CLUEDIFF_PRIVATE=<owner>/<name> CLUEDIFF_BASE=<id> CLUEDIFF_HEAD=<id>
+    /// cargo test --lib -- --ignored signs_in_through_gh`, with two commits
+    /// of it.
+    #[test]
+    #[ignore = "needs the network and a private repository"]
+    fn signs_in_through_gh() {
+        let of = |name: &str| std::env::var(name).unwrap();
+        let address = format!("https://github.com/{}", of("CLUEDIFF_PRIVATE"));
+        let github = GitHubRepo::parse(&address).unwrap();
+        let dir = TempDir::new("cluediff-private-").unwrap();
+        let init = Command::new("git")
+            .args(["init", "-q"])
+            .arg(dir.path())
+            .status();
+        assert!(init.unwrap().success());
+        let (base, head) = (of("CLUEDIFF_BASE"), of("CLUEDIFF_HEAD"));
+        let open = |gh| {
+            let remote = Remote::github(&github.owner, &github.name, gh);
+            Pulled::open(dir.path(), &remote, &base, &head, &AtomicBool::new(false))
+        };
+        // Without a sign-in: refused, and said so.
+        let refused = open(PathBuf::from("/usr/bin/false")).err().unwrap();
+        assert!(refused.contains("gh auth status"), "{refused}");
+        let pulled = open(find().unwrap()).unwrap();
+        println!("{} commits", pulled.total());
+    }
+
+    /// The whole way for one open pull request of a real repository:
+    /// `CLUEDIFF_PULLS_OF=<folder> CLUEDIFF_PULL=<number> cargo test --lib --
+    /// --ignored --nocapture opens_a_pull_request_from_github`.
+    #[test]
+    #[ignore = "needs the network, a signed-in GitHub CLI and an open pull request"]
+    fn opens_a_pull_request_from_github() {
+        let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
+        let folder = PathBuf::from(std::env::var_os("CLUEDIFF_PULLS_OF").unwrap());
+        let number = std::env::var("CLUEDIFF_PULL").unwrap().parse().unwrap();
+        let pulls = Pulls::default();
+        let (mut github, mut listed) = (String::new(), Vec::new());
+        for which in [Which::Open, Which::Closed] {
+            let answer = pulls.list(id.clone(), &folder, which);
+            let Ok(PullRequests::Listed {
+                github: of, pulls, ..
+            }) = answer
+            else {
+                panic!("{answer:?}");
+            };
+            github = of;
+            listed.extend(pulls);
+        }
+        let started = std::time::Instant::now();
+        let ends = &listed.iter().find(|p| p.number == number).unwrap().ends;
+        let open =
+            || pulls.open_commits(&folder, id.clone(), &github, number, ends.clone(), |_| true);
+        let opened = open().unwrap();
+        println!("{} commits in {:?}", opened.total, started.elapsed());
+        // Again: the same one, not downloaded a second time.
+        assert_eq!(open().unwrap().pull, opened.pull);
+        let pulled = pulls.opened_as(&id, &opened.pull).unwrap();
+        let whole = pulled.compare(&folder, None).unwrap();
+        println!("{} files", whole.files().len());
+        for commit in pulled.commits() {
+            let files = pulled.compare(&folder, Some(&commit.id)).unwrap();
+            println!(
+                "{} {}: {} files",
+                commit.short_id,
+                commit.summary,
+                files.files().len()
+            );
+        }
+    }
+
+    /// A repository with one commit, as a pull request that needs no
+    /// download.
+    fn pulled(folder: &Path) -> Pulled {
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(folder)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t.test"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        if !folder.join(".git").exists() {
+            git(&["init", "-q"]);
+            git(&["commit", "-q", "--allow-empty", "-m", "One"]);
+        }
+        let id = git(&["rev-parse", "HEAD"]);
+        let nowhere = Remote::github("octo", "app", PathBuf::from("/nowhere/gh"));
+        Pulled::open(folder, &nowhere, &id, &id, &AtomicBool::new(false)).unwrap()
+    }
+
+    fn ends(head: &str) -> Ends {
+        Ends {
+            base: "b".to_owned(),
+            head: head.to_owned(),
+        }
+    }
+
+    /// The one asked for last stays, also when it was there first.
+    #[test]
+    fn keeps_the_pull_requests_asked_for_last() {
+        let dir = TempDir::new("cluediff-pulls-").unwrap();
+        let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
+        let pulls = Pulls::default();
+        let tickets: Vec<u64> = (0..4).map(|_| pulls.start()).collect();
+        let keep = |n: usize| {
+            let head = ends(&n.to_string());
+            let pulled = pulled(dir.path());
+            pulls.keep(tickets[n], id.clone(), head, pulled, |_| true)
+        };
+        let last = keep(3).unwrap().pull;
+        let first = keep(0).unwrap().pull;
+        for n in [1, 2] {
+            keep(n).unwrap();
+        }
+        assert!(pulls.opened_as(&id, &last).is_ok());
+        assert!(pulls.opened_as(&id, &first).is_err());
+        // Asked for again, number 1 is the newest: number 2 goes first.
+        let again = pulls.opened_before(pulls.start(), &id, &ends("1")).unwrap();
+        let pulled = pulled(dir.path());
+        let newer = pulls.keep(pulls.start(), id.clone(), ends("5"), pulled, |_| true);
+        assert!(newer.is_ok());
+        assert!(pulls.opened_as(&id, &again.pull).is_ok());
+        assert!(pulls.opened_before(9, &id, &ends("2")).is_none());
+        // Two requests for number 1 at once, and the older one ends last: it
+        // still counts as the newest.
+        let (older, newer) = (pulls.start(), pulls.start());
+        for ticket in [newer, older] {
+            assert!(pulls.opened_before(ticket, &id, &ends("1")).is_some());
+        }
+        assert_eq!(pulls.opened().kept.back().unwrap().ticket, newer);
+    }
+
+    /// Quitting stops what runs, and waits until its folder is gone.
+    #[test]
+    fn quitting_stops_a_request() {
+        let dir = TempDir::new("cluediff-gh-").unwrap();
+        let gh = dir.path().join("gh");
+        write_script(&gh, "#!/bin/sh\nsleep 30\n");
+        let pulls = Pulls::default();
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| {
+                let _running = pulls.run().unwrap();
+                list_with(&gh, &repo("octo", "app"), Which::Open, &pulls.quitting)
+            });
+            while pulls.running.load(Ordering::SeqCst) == 0 {
+                std::thread::yield_now();
+            }
+            pulls.quit();
+            assert_eq!(pulls.running.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                running.join().unwrap().unwrap_err(),
+                "GitHub CLI was stopped."
+            );
+        });
+        assert!(started.elapsed() < Duration::from_secs(15));
+    }
+
+    /// A request that was waiting for its turn when the app quit starts
+    /// nothing, and one that ends after keeps nothing.
+    #[test]
+    fn nothing_starts_or_stays_after_quitting() {
+        let dir = TempDir::new("cluediff-pulls-").unwrap();
+        let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
+        let pulls = Pulls::default();
+        let late = pulled(dir.path());
+        pulls.quit();
+        let quitting = Err(QUITTING.to_owned());
+        assert_eq!(pulls.list(id.clone(), dir.path(), Which::Open), quitting);
+        let opened = pulls.open_commits(dir.path(), id.clone(), "octo/app", 7, ends("1"), |_| true);
+        assert_eq!(opened.err(), quitting.err());
+        assert_eq!(pulls.running.load(Ordering::SeqCst), 0);
+        let kept = pulls.keep(pulls.start(), id, ends("1"), late, |_| true);
+        assert_eq!(kept.err().as_deref(), Some(QUITTING));
+        assert!(pulls.opened().kept.is_empty());
+    }
+
     #[test]
     fn opens_only_a_pull_request_of_the_repository_listed() {
         let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
@@ -698,9 +1362,9 @@ mod tests {
         assert!(pulls.address(&id, "octo/app", 7).is_err());
         // The remote changed between two requests, and the older answer came
         // last: each list still opens its own repository.
-        pulls.remember(id.clone(), repo("new", "app"));
-        pulls.remember(id.clone(), repo("octo", "app"));
-        pulls.remember(id.clone(), repo("octo", "app"));
+        pulls.remember(id.clone(), repo("new", "app"), &[]);
+        pulls.remember(id.clone(), repo("octo", "app"), &[]);
+        pulls.remember(id.clone(), repo("octo", "app"), &[]);
         for github in ["new/app", "octo/app"] {
             assert_eq!(
                 pulls.address(&id, github, 7).unwrap(),

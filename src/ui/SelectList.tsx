@@ -10,6 +10,11 @@ interface SelectListProps<T> {
   itemKey: (item: T) => string;
   selectedKey: string | undefined;
   onSelect: (item: T) => void;
+  /**
+   * Makes the rows something to open: a click, Enter, Space or Right does,
+   * and the arrows only move the selection (`onSelect`).
+   */
+  onOpen?: (item: T) => void;
   /** The row's content. */
   renderItem: (item: T, selected: boolean) => ReactNode;
   /** The row's tooltip, e.g. the full path when the row is cut. */
@@ -19,7 +24,8 @@ interface SelectListProps<T> {
 /**
  * A list with one selected row (e.g. the changed files): 32 px rows, one Tab
  * stop. Up/Down, Home and End move the selection and the focus together, like
- * the sidebar of a native app; Enter, Space and a click select the row.
+ * the sidebar of a native app; Enter, Space and a click select the row (or open
+ * it, see `onOpen`).
  */
 export function SelectList<T>({
   label,
@@ -27,9 +33,11 @@ export function SelectList<T>({
   itemKey,
   selectedKey,
   onSelect,
+  onOpen,
   renderItem,
   itemTitle,
 }: SelectListProps<T>) {
+  const choose = onOpen ?? onSelect;
   const rows = useRef<(HTMLLIElement | null)[]>([]);
   /** The key of the row that has focus, kept while focus is in the list. */
   const focusedKey = useRef<string | null>(null);
@@ -48,9 +56,9 @@ export function SelectList<T>({
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     const focused = rows.current.indexOf(event.target as HTMLLIElement);
-    if (event.key === "Enter" || event.key === " ") {
+    if (event.key === "Enter" || event.key === " " || (onOpen && event.key === "ArrowRight")) {
       event.preventDefault();
-      if (focused !== -1) onSelect(items[focused]);
+      if (focused !== -1) choose(items[focused]);
       return;
     }
     const to = nextIndex(event.key, focused, items.length, "vertical");
@@ -92,7 +100,7 @@ export function SelectList<T>({
             onFocus={() => {
               focusedKey.current = key;
             }}
-            onClick={() => onSelect(item)}
+            onClick={() => choose(item)}
           >
             {renderItem(item, isSelected)}
           </li>

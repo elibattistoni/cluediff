@@ -1268,7 +1268,7 @@
 }
 
 /*
- * The PR tab (T320): the open pull requests on the left, two lines a row
+ * The PR tab (T320): the open or closed pull requests on the left, two lines a row
  * like History's commits, and the one picked on the right.
  */
 .pulls-source {
@@ -1287,17 +1287,276 @@
   flex: 1;
 }
 
+/* In line with the rows' text. */
+.pulls-note {
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+}
+
 .pulls-help p {
   margin: 0 0 var(--space-8);
   overflow-wrap: anywhere;
 }
 
+/*
+ * A pull request opened from the list (OpenedPull.tsx). Only the tree
+ * scrolls: a scroll around the commits' menu would cut it at the panel's edge.
+ */
+.files-section:has(> .opened-pull) {
+  overflow: visible;
+}
+
+.opened-pull {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.opened-pull:focus {
+  outline: none;
+}
+
+.pull-files {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.pull-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-16) 0;
+}
+
+/* Two lines at most; the whole title is in the tooltip. */
+.pull-name {
+  flex-shrink: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: var(--space-12) var(--space-16) var(--space-8);
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pull-overview-row {
+  flex-shrink: 0;
+  padding: 0 var(--space-8) var(--space-8);
+}
+
+.pull-overview-row .list-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.pull-overview-row .list-row.selected {
+  background: var(--selected);
+  font-weight: 600;
+}
+
+/* As wide as a file's kind badge below it, so the names line up. */
+.pull-overview-icon {
+  display: inline-flex;
+  justify-content: center;
+  width: 20px;
+  color: var(--muted);
+}
+
+.pull-downloading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+}
+
+.pull-failed {
+  padding: var(--space-8) var(--space-16);
+}
+
+.pull-failed p {
+  margin: 0 0 var(--space-8);
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.pull-commits,
+.pull-commit-facts {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0 var(--space-16);
+}
+
+.pull-commit-menu {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.pull-commit-menu .dropdown {
+  flex: 1;
+  min-width: 0;
+}
+
+.pull-step {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
+/* Up for the one before: the menu lists the oldest first. */
+.pull-step-before {
+  display: inline-flex;
+  transform: rotate(180deg);
+}
+
+.pull-commit-place {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-top: var(--space-6);
+  font: var(--text-label);
+  white-space: nowrap;
+}
+
+.pull-commit-place .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pull-commit-facts,
+.pull-merge-note {
+  font: var(--text-label);
+}
+
+.pull-merge-note {
+  margin: 0;
+  padding-top: var(--space-6);
+  overflow-wrap: anywhere;
+}
+
+/* A button that reads as a word in its line. */
+.text-button {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* A and B in the bar while the PR tab shows: labels, as tall as the menus they stand for. */
+.pull-side {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  max-width: 44ch;
+  height: var(--control-height);
+  white-space: nowrap;
+}
+
+.pull-side-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The overview: its commits below the description, or beside it when there is room. */
+.pull-wide {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  container-type: inline-size;
+}
+
 .pull-overview {
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   padding: var(--space-16) var(--space-24);
   user-select: text;
+}
+
+.pull-aside {
+  max-width: 80ch;
+}
+
+.pull-aside p {
+  margin: 0;
+}
+
+.pull-aside-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0 0 var(--space-8);
+  font: var(--text-label);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.pull-aside-commits {
+  margin: 0 calc(-1 * var(--space-8));
+  padding: 0;
+  list-style: none;
+}
+
+.pull-aside-commit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-6) var(--space-8);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pull-aside-commit:is(:hover, .selected) {
+  background: var(--selected);
+}
+
+.pull-aside-commit > span {
+  width: 100%;
+}
+
+/* WebKit before Safari 16 has no container queries: one column there. */
+@container (min-width: 860px) {
+  .pull-overview {
+    flex-direction: row;
+    gap: calc(2 * var(--space-24));
+  }
+
+  .pull-main {
+    flex: 0 1 80ch;
+    min-width: 0;
+  }
+
+  .pull-aside {
+    flex: 1 1 280px;
+    min-width: 260px;
+    max-width: 400px;
+  }
 }
 
 .pull-header {

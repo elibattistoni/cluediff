@@ -45,6 +45,10 @@ pub(crate) const COMPARISON_LIMIT: Duration = Duration::from_secs(60);
 /// The time limit of a listing (branches, commits, worktrees): as before
 /// requests had one, the worktree check's budget.
 pub(crate) const LISTING_LIMIT: Duration = Duration::from_secs(30);
+/// The time limit of a pull request's download: on a slow connection a
+/// large one takes far longer than anything read from the disk.
+#[cfg(unfinished)]
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(180);
 
 /// What a request does, for its limit and its "took too long" message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +59,9 @@ pub enum Request {
     Preview,
     /// Branches, commits or worktrees of a repository.
     Listing,
+    /// The commits of a pull request, from GitHub (see [`super::pull`]).
+    #[cfg(unfinished)]
+    Download,
 }
 
 impl Request {
@@ -67,6 +74,8 @@ impl Request {
         match self {
             Self::Comparison | Self::Preview => COMPARISON_LIMIT,
             Self::Listing => LISTING_LIMIT,
+            #[cfg(unfinished)]
+            Self::Download => DOWNLOAD_LIMIT,
         }
     }
 
@@ -76,6 +85,8 @@ impl Request {
             Self::Comparison => "the comparison",
             Self::Preview => "loading this file",
             Self::Listing => "reading the repository",
+            #[cfg(unfinished)]
+            Self::Download => "downloading the commits",
         };
         format!(
             "{what} took longer than {} and was stopped; press Refresh to try again",

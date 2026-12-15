@@ -16,6 +16,9 @@ use std::ffi::OsStr;
 use std::process::Command;
 use std::time::{Instant, SystemTime};
 
+#[cfg(unfinished)]
+mod pull;
+
 const OLD_TXT: &str = "line one\nline two\nline three\nline four\nline five\n";
 
 struct Sample {
@@ -6510,20 +6513,12 @@ fn a_multi_pack_index_cannot_name_files_outside_through_folder_links() {
     multi_pack_index_trap(true);
 }
 
-/// A multi-pack index naming a trap that git, with the index on, reaches
-/// from the repository's `pack` folder and from the view's, in the layout
-/// `no_links` asks for; ClueDiff never opens it.
 #[cfg(unix)]
-fn multi_pack_index_trap(no_links: bool) {
-    let s = packed_sample();
-    // The views go in the sample's own folder, `root`: four levels up from
-    // `root/repo/.git/objects/pack` and from the view's
-    // `root/snapshot…/common/objects/pack`. Where that `pack` is a link to
-    // the repository's folder, `..` starts from the repository's: `root`
-    // as well.
-    let root = s.repo.parent().unwrap().to_path_buf();
-    setup_git(&s.repo, &["multi-pack-index", "write"]);
-    let midx = s.repo.join(".git/objects/pack/multi-pack-index");
+/// Gives the packed `repo`, in `root`, a multi-pack index naming a file in
+/// `root`, and returns that file's name; its pack is there, the file isn't.
+fn misleading_pack_index(repo: &Path, root: &Path) -> String {
+    setup_git(repo, &["multi-pack-index", "write"]);
+    let midx = repo.join(".git/objects/pack/multi-pack-index");
     let mut bytes = fs::read(&midx).unwrap();
     // The pack's name, `pack-<id>.idx`, becomes `../../../../aaa….idx` (the
     // same length): a file in `root`.
@@ -6537,13 +6532,29 @@ fn multi_pack_index_trap(no_links: bool) {
     bytes[start..start + len].copy_from_slice(outside.as_bytes());
     fs::write(&midx, bytes).unwrap();
     // Git only opens an index whose pack exists.
-    let pack = fs::read_dir(s.repo.join(".git/objects/pack"))
+    let pack = fs::read_dir(repo.join(".git/objects/pack"))
         .unwrap()
         .map(|e| e.unwrap().path())
         .find(|p| p.extension() == Some(OsStr::new("pack")))
         .unwrap();
     fs::copy(&pack, root.join(name.replace(".idx", ".pack"))).unwrap();
 
+    name
+}
+
+/// A multi-pack index naming a trap that git, with the index on, reaches
+/// from the repository's `pack` folder and from the view's, in the layout
+/// `no_links` asks for; ClueDiff never opens it.
+#[cfg(unix)]
+fn multi_pack_index_trap(no_links: bool) {
+    let s = packed_sample();
+    // The views go in the sample's own folder, `root`: four levels up from
+    // `root/repo/.git/objects/pack` and from the view's
+    // `root/snapshot…/common/objects/pack`. Where that `pack` is a link to
+    // the repository's folder, `..` starts from the repository's: `root`
+    // as well.
+    let root = s.repo.parent().unwrap().to_path_buf();
+    let name = misleading_pack_index(&s.repo, &root);
     let trap = Tripwire::new(root.join(&name));
     run_sanity(plain_git(&s.repo).args(["cat-file", "-p", &s.base]));
     assert!(trap.opened(), "sanity: plain git opens the named index");

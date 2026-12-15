@@ -17,6 +17,7 @@ import type {
   OpenedPath,
   OpenRepos,
   PickedRepo,
+  PullCommits,
   PullRequests,
   GitInfo,
   UseWithAgents,
@@ -102,7 +103,10 @@ export function createTauriBackend(): Backend {
         ticket,
       }),
     stopAsk: (ticket) => invoke<void>("stop_ask", { ticket }),
-    pullRequests: (repo) => invoke<PullRequests>("pull_requests", { repo }),
+    pullRequests: (repo, which) => invoke<PullRequests>("pull_requests", { repo, which }),
+    pullCommits: (repo, github, number, ends) =>
+      invoke<PullCommits>("pull_commits", { repo, github, number, ends }),
+    pullFiles: (repo, pull, commit) => invoke<ChangedFiles>("pull_files", { repo, pull, commit }),
     openPullRequest: (repo, github, number) => invoke<void>("open_pull_request", { repo, github, number }),
     watch: async (repo, sides, onSignal) => {
       // Rust holds the channel until the next watch replaces this one: the

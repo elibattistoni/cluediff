@@ -30,6 +30,8 @@ mod context;
 mod disk;
 mod ignore;
 mod lineage;
+#[cfg(unfinished)]
+mod pull;
 mod request;
 mod runner;
 mod submodule;
@@ -42,6 +44,8 @@ pub use context::{AskContext, AskSide, CommitNote, Selection};
 #[cfg(test)]
 pub use context::{Excerpt, FileExcerpt};
 pub use lineage::{BranchBase, MergedBranch, branch_base, merged_branches};
+#[cfg(unfinished)]
+pub use pull::{Pulled, Remote};
 pub use request::{Request, detached};
 pub use temp::remove_stale_snapshots;
 pub(crate) use temp::{ASK_PREFIX, TempDir, private_dir};
@@ -436,53 +440,18 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
     }
     let limit = limit.clamp(1, MAX_COMMITS);
     let (_, view) = open(repo)?;
-    // NUL between fields and between commits: no field can contain a NUL,
-    // so a control character in a name can't shift the fields.
-    let out = view
-        .git()
-        .args([
-            "log",
-            "--no-show-signature",
-            "--topo-order",
-            "-z",
-            &format!("--skip={skip}"),
-            &format!("--max-count={limit}"),
-            "--format=format:%H%x00%h%x00%an%x00%aI%x00%s%x00%P",
-            "--end-of-options",
-            rev,
-            "--",
-        ])
-        .run()?;
-    if out.is_empty() {
-        return Ok(Vec::new());
-    }
-    let fields: Vec<String> = out
-        .split(|b| *b == 0)
-        .map(|f| String::from_utf8_lossy(f).into_owned())
-        .collect();
-    let (commits, rest) = fields.as_chunks::<6>();
-    if !rest.is_empty() {
-        return Err(format!(
-            "unexpected git log output: {} fields",
-            fields.len()
-        ));
-    }
-    let mut commits: Vec<Commit> = commits
-        .iter()
-        .map(|[id, short_id, author, date, summary, parents]| Commit {
-            id: id.clone(),
-            short_id: short_id.clone(),
-            author: author.clone(),
-            date: date.clone(),
-            summary: summary.clone(),
-            parents: parents
-                .split(' ')
-                .filter(|p| !p.is_empty())
-                .map(String::from)
-                .collect(),
-            shallow: false,
-        })
-        .collect();
+    let mut commits = logged(view.git().args([
+        "log",
+        "--no-show-signature",
+        "--topo-order",
+        "-z",
+        &format!("--skip={skip}"),
+        &format!("--max-count={limit}"),
+        LOG_FORMAT,
+        "--end-of-options",
+        rev,
+        "--",
+    ]))?;
     // Git hides the parents of a commit where a shallow clone cut the
     // history, as if it were a first commit: the commit itself still
     // names them. Outside a shallow clone, a commit without parents is a
@@ -508,6 +477,46 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
         commit.parents = parents;
     }
     Ok(commits)
+}
+
+/// The `--format` of a `git log -z` that [`logged`] reads. NUL between
+/// fields and between commits: no field can contain a NUL, so a control
+/// character in a name can't shift the fields.
+const LOG_FORMAT: &str = "--format=format:%H%x00%h%x00%an%x00%aI%x00%s%x00%P";
+
+/// The commits `log`, a `git log -z` with [`LOG_FORMAT`], lists.
+fn logged(log: Git) -> Result<Vec<Commit>, String> {
+    let out = log.run()?;
+    if out.is_empty() {
+        return Ok(Vec::new());
+    }
+    let fields: Vec<String> = out
+        .split(|b| *b == 0)
+        .map(|f| String::from_utf8_lossy(f).into_owned())
+        .collect();
+    let (commits, rest) = fields.as_chunks::<6>();
+    if !rest.is_empty() {
+        return Err(format!(
+            "unexpected git log output: {} fields",
+            fields.len()
+        ));
+    }
+    Ok(commits
+        .iter()
+        .map(|[id, short_id, author, date, summary, parents]| Commit {
+            id: id.clone(),
+            short_id: short_id.clone(),
+            author: author.clone(),
+            date: date.clone(),
+            summary: summary.clone(),
+            parents: parents
+                .split(' ')
+                .filter(|p| !p.is_empty())
+                .map(String::from)
+                .collect(),
+            shallow: false,
+        })
+        .collect())
 }
 
 /// Whether the repository is a shallow clone (`git rev-parse
@@ -1344,16 +1353,34 @@ fn compare_sides(repo: &Path, a: &Side, b: &Side, options: Options) -> Result<Co
     step("repository and worktrees checked");
     let view = View::of(&repo, Budget::new(deadline))?;
     step("view built");
+    compare_in(
+        view,
+        a,
+        b,
+        [worktree_a.as_ref(), worktree_b.as_ref()],
+        options,
+    )
+}
+
+/// Compares A and B in the repository seen through `view`; `worktrees` are
+/// the worktree sides', found and checked by [`side_worktree`].
+fn compare_in(
+    view: View,
+    a: &Side,
+    b: &Side,
+    worktrees: [Option<&Repo>; 2],
+    options: Options,
+) -> Result<Comparison, String> {
     let same_worktree = a == b && matches!(a, Side::Worktree { .. });
     let b_side = b.clone();
-    let a = resolve(&view, a, worktree_a.as_ref(), options)?;
+    let a = resolve(&view, a, worktrees[0], options)?;
     step("side A resolved");
     // A worktree compared with itself: one snapshot for both sides. A
     // second would take as long again on a large worktree, and could only
     // differ by what changed in between.
     let b = match same_worktree {
         true => a.same_again(),
-        false => resolve(&view, b, worktree_b.as_ref(), options)?,
+        false => resolve(&view, b, worktrees[1], options)?,
     };
     step("side B resolved");
     let alternates = alternates(&[&a, &b])?;

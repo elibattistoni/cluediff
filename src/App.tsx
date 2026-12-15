@@ -1,6 +1,4 @@
 import {
-  type ReactNode,
-  memo,
   useCallback,
   useEffect,
   useId,
@@ -15,14 +13,13 @@ import { DEMO_ASK_EXAMPLES, DEMO_START_FILE } from "./backend/demo";
 import type {
   Backend,
   ChangedFile,
-  ChangedFiles,
   Commit,
   FileContent,
   FileId,
   FolderId,
-  LineCounts,
   OpenedPath,
   PickedRepo,
+  PullRequest,
   RepoId,
   Side,
 } from "./backend";
@@ -31,9 +28,6 @@ import {
   defaultSides,
   errorMessage,
   headedBy,
-  ignoredCutShortNote,
-  ignoredOnlyIn,
-  ignoredTooltip,
   NO_COMMITS,
   openedFile,
   sideOptions,
@@ -45,8 +39,12 @@ import {
 import type { Asker } from "./AskWhy";
 import { DemoWelcome, PhoneNote } from "./DemoIntro";
 import { DiffView, FileView } from "./DiffView";
+import { FileList } from "./FileList";
+import { OpenedPull, PullSideLabel } from "./OpenedPull";
 import { PullOverview, PullsPanel } from "./PullsPanel";
-import { type PickedPull, shownPull } from "./pulls";
+import { type PickedPull, pullSides, shownPull, sideText } from "./pulls";
+import { usePullLists } from "./usePullLists";
+import { type PullReview, usePullReview } from "./usePullReview";
 import { UNFINISHED } from "./unfinished";
 import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
@@ -55,7 +53,6 @@ import {
   type FolderState,
   type Listed,
   type ListingAnswer,
-  type TreeRow,
   type UnchangedNode,
   buildTree,
   filesInOrder,
@@ -90,8 +87,6 @@ import {
   HistoryIcon,
   IconButton,
   IconTabs,
-  IgnoredBadge,
-  KindBadge,
   PullRequestIcon,
   RefreshIcon,
   RepoIcon,
@@ -102,7 +97,6 @@ import {
   Tag,
   Toolbar,
   ToolbarSpacer,
-  Tree,
   WorktreeIcon,
   WrapIcon,
   iconTabId,
@@ -121,7 +115,7 @@ import {
   withPicked,
 } from "./repoTabs";
 import { RepoTabRow } from "./RepoTabRow";
-import { countsLabel, type CountsById, useLineCounts } from "./lineCounts";
+import { useLineCounts } from "./lineCounts";
 import { GitLine, gitLineStays } from "./GitLine";
 import { UseWithAgents } from "./UseWithAgents";
 import { type AsyncState, useAsync } from "./useAsync";
@@ -243,12 +237,9 @@ function RepoView({
   const [view, setView] = useState<View>("files");
   /** The History view was shown once: it stays in the page, hidden, to keep its list and scroll. */
   const [historyShown, setHistoryShown] = useState(false);
-  /**
-   * How many times the user asked for the pull requests: opening the PR tab,
-   * or a refresh by hand while it is shown. The list is asked for then and
-   * never on its own, since it goes to GitHub; 0 asks for nothing.
-   */
-  const [pullsAsked, setPullsAsked] = useState(0);
+  /** The PR tab's lists: asked for when it opens, and on a refresh by hand while it is shown. */
+  const pullLists = usePullLists(backend, repo);
+  const askPulls = pullLists.ask;
   /** The pull request picked in the PR tab. */
   const [pickedPull, setPickedPull] = useState<PickedPull | null>(null);
   /** The History tab's branch picker; `null` means the default (the opened worktree's HEAD). */
@@ -513,16 +504,46 @@ function RepoView({
     if (id !== "files" && id !== "history" && !(UNFINISHED && id === "prs")) return;
     setView(id);
     if (id === "history") setHistoryShown(true);
-    if (id === "prs" && view !== "prs") setPullsAsked((n) => n + 1);
+    if (id === "prs" && view !== "prs") askPulls();
   };
-  const pulls = useAsync(
-    UNFINISHED && pullsAsked > 0 ? () => backend.pullRequests(repo) : null,
-    [backend, repo],
-    pullsAsked,
-  );
+  const pulls = pullLists.list;
   const pullsListed = pulls.status === "ok" && pulls.data.kind === "listed" ? pulls.data : null;
   const pullShown = shownPull(pullsListed, pickedPull);
   const showsPulls = UNFINISHED && view === "prs";
+  // The one opened from the list: its own commits, files and diff, apart from A and B.
+  const review = usePullReview(backend, repo, pullLists.asked);
+  const pullsToPick = pullsListed !== null && pullsListed.pulls.length > 0;
+  const pullInBar = review.opened?.pull ?? pullShown;
+  const pullAB =
+    showsPulls && pullInBar
+      ? pullSides(pullInBar, review.commits.status === "ok" ? review.commits.data : null, review.commit)
+      : null;
+  // What was clicked goes away with its panel: the focus moves to the panel that takes its place.
+  const pullsPanel = useRef<HTMLElement>(null);
+  const focusInPulls = (...selectors: string[]) =>
+    selectors
+      .map((selector) => pullsPanel.current?.querySelector<HTMLElement>(selector))
+      .find((found) => found)
+      ?.focus();
+  const openPull = (pull: PullRequest) => {
+    if (!pullsListed) return;
+    const { github } = pullsListed;
+    flushSync(() => {
+      setPickedPull({ github, number: pull.number });
+      review.open(github, pull);
+    });
+    focusInPulls(".pull-overview-row button");
+  };
+  // From the overview, which goes away: in the panel, Esc goes back to the list.
+  const openPullCommit = (id: string | null) => {
+    flushSync(() => review.chooseCommit(id));
+    focusInPulls(".opened-pull");
+  };
+  const closePull = () => {
+    flushSync(review.close);
+    // No rows when a Refresh found none: then Open | Closed.
+    focusInPulls('[role="option"][tabindex="0"]', '[role="radio"][tabindex="0"]');
+  };
 
   // A new comparison of the same sides (a Refresh) keeps the open diff on
   // screen until the file is read again: unchanged, it isn't rebuilt at all.
@@ -545,7 +566,7 @@ function RepoView({
     [backend, optionA?.key, optionB?.key, unchanged?.id],
     comparison,
   );
-  const reloading = [repoInfo, files, contents, unchangedContent, pulls].some(
+  const reloading = [repoInfo, files, contents, unchangedContent, pulls, review.files, review.contents].some(
     (s) => s.status === "ok" && s.reloading,
   );
 
@@ -727,7 +748,7 @@ function RepoView({
   };
   const refreshByHand = () => {
     refreshLocal();
-    if (view === "prs") setPullsAsked((n) => n + 1);
+    if (view === "prs") askPulls();
   };
   const viewNow = useRef(view);
   viewNow.current = view;
@@ -737,31 +758,47 @@ function RepoView({
     if (refreshAsked?.repo !== repo) return;
     setHeld(null);
     setRefresh((n) => n + 1);
-    if (viewNow.current === "prs") setPullsAsked((n) => n + 1);
-  }, [refreshAsked, repo]);
+    if (viewNow.current === "prs") askPulls();
+  }, [refreshAsked, repo, askPulls]);
 
   return (
     <div className="repo-view" id={panelId} role="tabpanel" aria-labelledby={tabId} hidden={!active}>
       <Toolbar>
-        <SidePicker
-          label="A"
-          options={optionsA}
-          value={optionA}
-          other={optionB}
-          loading={repoInfo.status === "loading"}
-          onChange={chooseA}
-        />
-        <span className="arrow">
-          <ArrowIcon />
-        </span>
-        <SidePicker
-          label="B"
-          options={optionsB}
-          value={optionB}
-          other={optionA}
-          loading={repoInfo.status === "loading"}
-          onChange={chooseB}
-        />
+        {showsPulls ? (
+          pullAB ? (
+            <>
+              <PullSideLabel label="A" side={pullAB.a} />
+              <span className="arrow">
+                <ArrowIcon />
+              </span>
+              <PullSideLabel label="B" side={pullAB.b} />
+            </>
+          ) : (
+            <span className="muted">{pullsToPick && "Pick a pull request to see what it changes."}</span>
+          )
+        ) : (
+          <>
+            <SidePicker
+              label="A"
+              options={optionsA}
+              value={optionA}
+              other={optionB}
+              loading={repoInfo.status === "loading"}
+              onChange={chooseA}
+            />
+            <span className="arrow">
+              <ArrowIcon />
+            </span>
+            <SidePicker
+              label="B"
+              options={optionsB}
+              value={optionB}
+              other={optionA}
+              loading={repoInfo.status === "loading"}
+              onChange={chooseB}
+            />
+          </>
+        )}
         <ToolbarSpacer />
         <Button icon={<WrapIcon />} pressed={wrap} onClick={() => onWrap(!wrap)}>
           Wrap lines
@@ -838,12 +875,32 @@ function RepoView({
               )}
               {view === "history" && split.splitter}
               {showsPulls && (
-                <section className="files-section" aria-label="Pull requests">
-                  <PullsPanel
-                    state={pulls}
-                    selected={pullShown?.number ?? null}
-                    onSelect={(number) => pullsListed && setPickedPull({ github: pullsListed.github, number })}
-                  />
+                <section className="files-section" aria-label="Pull requests" ref={pullsPanel}>
+                  {review.opened ? (
+                    <OpenedPull
+                      review={{ ...review, opened: review.opened }}
+                      onClose={closePull}
+                      onOpenInGitHub={() =>
+                        review.opened
+                          ? backend.openPullRequest(repo, review.opened.github, review.opened.pull.number)
+                          : Promise.resolve()
+                      }
+                    />
+                  ) : (
+                    <PullsPanel
+                      state={pulls}
+                      which={pullLists.which}
+                      onChooseWhich={(which) => {
+                        // The list that shows already keeps its picked one.
+                        if (which === pullLists.which) return;
+                        setPickedPull(null);
+                        pullLists.choose(which);
+                      }}
+                      selected={pullShown?.number ?? null}
+                      onSelect={(number) => pullsListed && setPickedPull({ github: pullsListed.github, number })}
+                      onOpen={openPull}
+                    />
+                  )}
                 </section>
               )}
               <section className="files-section" aria-labelledby={filesHeading} hidden={showsPulls}>
@@ -909,11 +966,17 @@ function RepoView({
             {sidebar.splitter}
             {showsPulls && (
               <section className="viewer" tabIndex={-1} aria-label="Pull request">
-                {pullsListed && pullsListed.pulls.length > 0 && (
-                  <PullOverview
-                    pull={pullShown}
-                    onOpen={(number) => backend.openPullRequest(repo, pullsListed.github, number)}
-                  />
+                {review.opened && !review.showsOverview ? (
+                  <PullDiff review={review} sides={pullAB} wrap={wrap} />
+                ) : (
+                  (review.opened || pullsToPick) && (
+                    <PullOverview
+                      pull={review.opened?.pull ?? pullShown}
+                      commits={review.opened ? review.commits : null}
+                      commit={review.commit}
+                      onCommit={openPullCommit}
+                    />
+                  )
                 )}
               </section>
             )}
@@ -1052,188 +1115,35 @@ function SidePicker({
   );
 }
 
-/** Memoized: its props stay the same while the panel is resized. */
-const FileList = memo(function FileList({
-  state,
-  rows,
-  lineCounts,
-  selectedKey,
-  allFiles,
-  hasSides,
-  bothWorktrees,
-  repoStatus,
-  parentMissing,
-  onSelect,
-  onToggle,
-}: {
-  state: AsyncState<ChangedFiles>;
-  /** The folder tree's shown rows (see `visibleRows`). */
-  rows: TreeRow[];
-  /** Added and removed lines of the changed files counted so far. */
-  lineCounts: CountsById;
-  /** The selected row's key: `f:` and a changed file's id, `u:` and an unchanged one's. */
-  selectedKey: string | undefined;
-  /** "All": the tree has B's unchanged files too. */
-  allFiles: boolean;
-  /** A and B are both chosen. */
-  hasSides: boolean;
-  /** A and B are both worktrees: an ignored name says which side ignores it. */
-  bothWorktrees: boolean;
-  /** Loading the branches and worktrees; an error is shown above. */
-  repoStatus: AsyncState<unknown>["status"];
-  /**
-   * The comparison failed for a shallow commit of the History tab: its
-   * parent may not be in the clone. Only likely, not known: git's error
-   * still shows (Codex review of PR #50).
-   */
-  parentMissing: boolean;
-  /** A changed or unchanged file is chosen, by id. */
-  onSelect: (id: string) => void;
-  /** A folder is opened or closed. */
-  onToggle: (folder: FolderNode, open: boolean) => void;
-}) {
-  if (repoStatus === "loading") return <p className="muted pad">Loading branches and worktrees…</p>;
-  if (repoStatus === "error") return null;
-  if (!hasSides) return <p className="muted pad">Choose A and B.</p>;
-  if (state.status === "loading" || state.status === "idle") {
-    return <p className="muted pad">Comparing…</p>;
-  }
-  if (state.status === "error") {
-    return (
-      <>
-        {parentMissing && (
-          <p className="notice pad">
-            This commit is where a shallow clone was cut: its parent may not be in the clone.
-          </p>
-        )}
-        <p className="error">Couldn't compare: {state.error}</p>
-      </>
-    );
-  }
-  const nested = (
-    <>
-      <NotCompared
-        paths={state.data.nested}
-        what={
-          <>
-            folders holding a <code>.git</code>
-          </>
-        }
-        suffix="/"
-      />
-      <NotCompared paths={state.data.linked} what="files with more than one name (hard links)" />
-      <CutShort note={ignoredCutShortNote(state.data.ignored, state.data.ignoredCutShort)} />
-    </>
-  );
-  const noDifferences = state.data.files.length === 0 && (
-    <p className="muted pad">No differences.</p>
-  );
-  // Without changes, the tree still shows the ignored names, if any.
-  if (rows.length === 0) {
-    return (
-      <>
-        {nested}
-        {noDifferences}
-      </>
-    );
-  }
-  return (
-    <>
-      {nested}
-      {noDifferences}
-      <Tree
-        label={allFiles ? "Files" : "Changed files"}
-        rows={rows}
-        selectedKey={selectedKey}
-        onSelect={(row) =>
-          row.node.type === "file"
-            ? onSelect(row.node.file.id)
-            : row.node.type === "unchanged" && onSelect(row.node.id)
-        }
-        onToggle={(row, open) => row.node.type === "folder" && onToggle(row.node, open)}
-        rowTitle={(row) =>
-          row.node.type === "folder"
-            ? visibleText(row.node.path)
-            : row.node.type === "ignored"
-              ? `${visibleText(row.node.path)} (${ignoredLabel(row.node.sides, bothWorktrees)})`
-              : row.node.type === "unchanged"
-                ? `${visibleText(row.node.path)} (${unchangedLabel(row.node)})`
-                : row.node.type === "note"
-                  ? row.node.text
-                  : visibleText(
-                row.node.file.oldPath
-                  ? `${row.node.file.oldPath} → ${row.node.file.path}`
-                  : row.node.file.path,
-              )
-        }
-        renderRow={(row) =>
-          row.node.type === "folder" ? (
-            <>
-              <span className="file-name">{visibleText(row.node.name)}</span>
-              {row.node.fileCount > 0 && (
-                <span className="tree-count" aria-hidden="true">
-                  {row.node.fileCount}
-                </span>
-              )}
-            </>
-          ) : row.node.type === "ignored" ? (
-            <IgnoredRow sides={row.node.sides} name={row.node.name} bothWorktrees={bothWorktrees} />
-          ) : row.node.type === "unchanged" ? (
-            <>
-              <span className="badge kind-badge unchanged-badge">
-                <span className="visually-hidden">{unchangedLabel(row.node)}</span>
-              </span>
-              <span className="file-name unchanged-name">{visibleText(row.node.name)}</span>
-            </>
-          ) : row.node.type === "note" ? (
-            <span className={row.node.error ? "tree-note error-text" : "tree-note"}>{row.node.text}</span>
-          ) : (
-            <>
-              <KindBadge kind={row.node.file.kind} />
-              <FileName file={row.node.file} />
-              <LineCountsLabel counts={lineCounts.get(row.node.file.id)} />
-            </>
-          )
-        }
-      />
-    </>
-  );
-});
-
-/**
- * An ignored name in the tree: the dashed circle, the name in grey, and
- * the side that ignores it when only one of two worktrees does. Shown,
- * never opened: its content is never read.
- */
-function IgnoredRow({
-  name,
+/** The right side of the PR tab with a file selected: its diff in the pull request, or in one of its commits. */
+function PullDiff({
+  review,
   sides,
-  bothWorktrees,
+  wrap,
 }: {
-  name: string;
-  sides: ("a" | "b")[];
-  bothWorktrees: boolean;
+  review: PullReview;
+  sides: ReturnType<typeof pullSides> | null;
+  wrap: boolean;
 }) {
-  const only = ignoredOnlyIn(sides, bothWorktrees);
-  const tooltip = ignoredTooltip(sides, bothWorktrees);
+  const { selected, files, contents } = review;
+  // Without a list, the panel says why.
+  if (!selected) return files.status === "loading" ? <p className="muted pad">Comparing…</p> : null;
+  if (contents.status === "error") {
+    return (
+      <p className="error">
+        Couldn't read {visibleText(selected.path)}: {contents.error}
+      </p>
+    );
+  }
+  if (contents.status !== "ok") return <p className="muted pad">Loading {visibleText(selected.path)}…</p>;
   return (
-    <>
-      <IgnoredBadge label={ignoredLabel(sides, bothWorktrees)} title={tooltip} />
-      <span className="file-name ignored-name" title={tooltip}>
-        {visibleText(name)}
-      </span>
-      {only && (
-        <span className="tree-side" aria-hidden="true">
-          <SideBadge side={only} title={tooltip} />
-        </span>
-      )}
-    </>
+    <DiffView
+      file={selected}
+      contents={contents.data}
+      sideNames={{ a: sides ? sideText(sides.a) : undefined, b: sides ? sideText(sides.b) : undefined }}
+      wrap={wrap}
+    />
   );
-}
-
-/** What an unchanged row says to screen readers and in its tooltip. */
-function unchangedLabel(node: UnchangedNode): string {
-  return node.kind === "file" ? "unchanged" : `unchanged ${node.kind}`;
 }
 
 /** An unchanged file under "All": one read-only pane (Elisa's choice). */
@@ -1255,84 +1165,6 @@ function UnchangedViewer({
     );
   }
   return state.status === "ok" ? <FileView path={node.path} content={state.data} wrap={wrap} /> : null;
-}
-
-/** What an ignored row says to screen readers and in its tooltip. */
-function ignoredLabel(sides: ("a" | "b")[], bothWorktrees: boolean): string {
-  const only = ignoredOnlyIn(sides, bothWorktrees);
-  return only ? `ignored in ${only} only` : "ignored";
-}
-
-/** The note that a side's ignored names were cut short at the size limit. */
-function CutShort({ note }: { note: string | null }) {
-  return note ? <p className="notice pad">{note}</p> : null;
-}
-
-/**
- * Paths left out of the comparison: untracked folders that hold a `.git`
- * (e.g. a nested repository), and files with more than one name (a hard
- * link can be a file outside the worktree). Said, never hidden silently.
- */
-function NotCompared({
-  paths,
-  what,
-  suffix = "",
-}: {
-  paths: ChangedFiles["nested"];
-  what: ReactNode;
-  suffix?: string;
-}) {
-  const sides = (["a", "b"] as const).filter((side) => paths[side].length > 0);
-  if (sides.length === 0) return null;
-  return (
-    <p className="notice pad nested">
-      Not compared, {what}:{" "}
-      {sides.map((side, i) => (
-        <span key={side}>
-          {i > 0 && "; "}
-          {side.toUpperCase()}: {paths[side].map((path) => `${visibleText(path)}${suffix}`).join(", ")}
-        </span>
-      ))}
-      .
-    </p>
-  );
-}
-
-/**
- * The file's name (the tree shows its folder). A rename also shows the old
- * name in grey: only the name when it stayed in the same folder, else the
- * old path.
- */
-/** "+12 −3" at the row's end; nothing while not counted, and for a file with no counts. */
-function LineCountsLabel({ counts }: { counts: LineCounts | null | undefined }) {
-  if (!counts) return null;
-  return (
-    <span className="line-counts" title={countsLabel(counts)}>
-      <span aria-hidden="true">
-        <span className="line-added">+{counts.added}</span>{" "}
-        <span className="line-removed">−{counts.removed}</span>
-      </span>
-      <span className="visually-hidden">{countsLabel(counts)}</span>
-    </span>
-  );
-}
-
-function FileName({ file }: { file: ChangedFile }) {
-  const { name, dir } = gitSplit(file.path);
-  const old = file.oldPath ? gitSplit(file.oldPath) : null;
-  const oldLabel = old && (old.dir === dir ? old.name : file.oldPath);
-  return (
-    <span className="file-name">
-      {visibleText(name)}
-      {oldLabel && <span className="muted"> ← {visibleText(oldLabel)}</span>}
-    </span>
-  );
-}
-
-/** A git path's folder and name: only `/` separates them (a `\` is part of a name). */
-function gitSplit(path: string): { name: string; dir: string } {
-  const cut = path.lastIndexOf("/");
-  return cut < 0 ? { name: path, dir: "" } : { name: path.slice(cut + 1), dir: path.slice(0, cut) };
 }
 
 /** An empty list that keeps its identity, so the tree isn't built again for nothing. */

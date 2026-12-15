@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pull-commits"
+description = "Enables the pull_commits command without any pre-configured scope."
+commands.allow = ["pull_commits"]
+
+[[permission]]
+identifier = "deny-pull-commits"
+description = "Denies the pull_commits command without any pre-configured scope."
+commands.deny = ["pull_commits"]
