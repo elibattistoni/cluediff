@@ -66,6 +66,10 @@
   color: var(--text);
 }
 
+.icon-button .github-mark {
+  color: var(--github-mark);
+}
+
 /*
  * Dropdown: a 30 px control like a button, with its own floating menu
  * (12 px corners, the float shadow) listing icons, tags and groups.

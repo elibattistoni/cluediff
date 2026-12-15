@@ -15,6 +15,7 @@ import type {
   GitInfo,
   MergedBranch,
   PickedRepo,
+  PullRequest,
   RepoId,
   Side,
   Worktree,
@@ -758,6 +759,46 @@ const DEMO_GIT: GitInfo = {
   error: null,
 };
 
+/**
+ * The open pull requests of the made-up notes-app. The online demo doesn't
+ * show the PR tab yet (see `src/unfinished.ts`): these are for developing it.
+ */
+const DEMO_PULLS: PullRequest[] = [
+  {
+    number: 42,
+    title: "Fix login for emails with capital letters",
+    author: "notes-agent",
+    draft: false,
+    base: "main",
+    head: "agent/fix-login",
+    headCommit: COMMITS.agent.id,
+    fromFork: false,
+    updated: COMMITS.agent.date,
+    body:
+      "Signing in failed when the email was typed with capital letters.\n\n" +
+      "## What changes\n\n" +
+      "- `login` compares emails in **lower case**\n- the session keeps the email as typed\n" +
+      "  - so the profile page doesn't change\n\n" +
+      "| Typed | Before | Now |\n| --- | --- | --- |\n" +
+      "| `ada@example.com` | signed in | signed in |\n| `Ada@Example.com` | refused | signed in |\n\n" +
+      "## Checked\n\n- [x] tests\n- [ ] by hand, on a phone\n\n" +
+      "```sh\nnpm test\n```\n\n" +
+      "> Reported in [the forum](https://example.com/login).\n",
+  },
+  {
+    number: 40,
+    title: "Draft: search in the notes' titles",
+    author: "sam-writes",
+    draft: true,
+    base: "main",
+    head: "search-titles",
+    headCommit: "40".repeat(20),
+    fromFork: true,
+    updated: COMMITS.base.date,
+    body: "",
+  },
+];
+
 /** How long the demo's "ask why" takes to answer, in ms. */
 export const DEMO_ANSWER_MS = 700;
 
@@ -949,6 +990,13 @@ export function createDemoBackend(): Backend {
       if (asking?.ticket !== ticket) return;
       asking.stop();
       asking = null;
+    },
+    pullRequests: async (repo) => {
+      pickedPath(repo);
+      return { kind: "listed", github: "demo/notes-app", pulls: DEMO_PULLS, more: false };
+    },
+    openPullRequest: async () => {
+      throw new Error("The demo's pull requests are made up: there is no page on GitHub to open.");
     },
     // The demo's files never change.
     watch: async (repo) => {

@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "unfinished",
+  "description": "Commands of features still being built, only in builds that have them (see build.rs and the README, \"Unfinished features\"): the PR tab's list of the open pull requests of a repository on GitHub, asked through the user's own GitHub CLI, and opening one of them in the browser (by its number, never an address).",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-pull-requests",
+    "allow-open-pull-request"
+  ]
+}

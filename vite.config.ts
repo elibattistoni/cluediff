@@ -4,9 +4,25 @@ import react from "@vitejs/plugin-react";
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
+/**
+ * Whether features still being built are in this build of the page (T291),
+ * as `CLUEDIFF_UNFINISHED` says (`1` or `0`), else only in development and
+ * in tests, never in a page built for an app. `src-tauri/build.rs` decides
+ * for the Rust side; see the README, "Unfinished features", also for the
+ * two commands where the sides differ unless the variable is set.
+ */
+function unfinished(command: "build" | "serve"): boolean {
+  const asked = process.env.CLUEDIFF_UNFINISHED;
+  if (asked === "1" || asked === "0") return asked === "1";
+  if (asked) throw new Error("CLUEDIFF_UNFINISHED must be 1 or 0");
+  return command === "serve";
+}
+
 // https://vite.dev/config/
-export default defineConfig(() => ({
+export default defineConfig(({ command }) => ({
   plugins: [react()],
+
+  define: { "import.meta.env.VITE_UNFINISHED": JSON.stringify(unfinished(command)) },
 
   // The Claude Code plugin's tests run with `claude plugin test` (README).
   test: { exclude: [...configDefaults.exclude, "claude-code-plugin/**"] },

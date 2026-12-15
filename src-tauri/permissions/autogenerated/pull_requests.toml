@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pull-requests"
+description = "Enables the pull_requests command without any pre-configured scope."
+commands.allow = ["pull_requests"]
+
+[[permission]]
+identifier = "deny-pull-requests"
+description = "Denies the pull_requests command without any pre-configured scope."
+commands.deny = ["pull_requests"]

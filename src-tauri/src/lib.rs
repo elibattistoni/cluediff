@@ -21,6 +21,8 @@ mod private_group;
 mod process;
 #[cfg(unix)]
 mod program;
+#[cfg(unfinished)]
+mod pulls;
 mod repos;
 mod settings;
 #[cfg(all(test, unix))]
@@ -489,6 +491,8 @@ async fn close_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
     blocking(move || {
         let repos = app.state::<Repos>();
         let saved = repos.close(&repo);
+        #[cfg(unfinished)]
+        app.state::<pulls::Pulls>().forget(&repo);
         drop(app.state::<Comparisons<Comparison>>().drop_repo(&repo));
         if repos.open().repos.is_empty() {
             drop(app.state::<Watching>().clear());
@@ -527,6 +531,35 @@ async fn listen_opens(
 #[tauri::command]
 async fn open_guide(section: Option<guide::Section>) -> Result<(), String> {
     blocking(move || guide::open(section)).await
+}
+
+/// The open pull requests of the repository on GitHub, for the PR tab, or
+/// why there is no list (see `pulls.rs`). On the network, through the
+/// user's GitHub CLI: the page asks when the tab is opened and on Refresh.
+#[cfg(unfinished)]
+#[tauri::command]
+async fn pull_requests(app: tauri::AppHandle, repo: RepoId) -> Result<pulls::PullRequests, String> {
+    use tauri::Manager;
+    let path = app.state::<Repos>().path(&repo)?;
+    blocking(move || app.state::<pulls::Pulls>().list(repo, &path)).await
+}
+
+/// Opens pull request `number` of `github`, the repository the page's list is
+/// from, in the browser: never an address, and only a repository this tab
+/// has listed.
+#[cfg(unfinished)]
+#[tauri::command]
+async fn open_pull_request(
+    app: tauri::AppHandle,
+    repo: RepoId,
+    github: String,
+    number: u32,
+) -> Result<(), String> {
+    use tauri::Manager;
+    // Only for an open tab: a list that comes in after its tab was closed is
+    // still remembered.
+    app.state::<Repos>().path(&repo)?;
+    blocking(move || app.state::<pulls::Pulls>().open(&repo, &github, number)).await
 }
 
 /// Hears the menu items the page handles (see `menu.rs`).
@@ -804,7 +837,10 @@ pub fn run() {
     // window doesn't wait for it.
     std::thread::spawn(git::remove_stale_snapshots);
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(unfinished)]
+    let builder = builder.manage(pulls::Pulls::default());
+    let app = builder
         .manage(Repos::default())
         .manage(Opens::default())
         .manage(Comparisons::<Comparison>::default())
@@ -847,6 +883,10 @@ pub fn run() {
             remove_command,
             install_plugin,
             enable_codex_handler,
+            #[cfg(unfinished)]
+            pull_requests,
+            #[cfg(unfinished)]
+            open_pull_request,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -951,5 +991,38 @@ mod tests {
             ])
         );
         assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    }
+
+    /// What Tauri granted the windows in this very build, as its build
+    /// script resolved it (`build.rs`): the unfinished features' commands
+    /// only with the switch on (T291). CI runs this with it on and off.
+    /// What to expect comes from the environment, as for the build script,
+    /// never from the build itself: a switch stuck on or off fails here.
+    #[test]
+    fn unfinished_commands_are_granted_only_in_builds_that_have_them() {
+        let on = match std::env::var("CLUEDIFF_UNFINISHED").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => cfg!(debug_assertions),
+        };
+        assert_eq!(cfg!(unfinished), on, "the switch isn't as asked");
+        let granted: serde_json::Value =
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/capabilities.json")))
+                .unwrap();
+        let mut names: Vec<&String> = granted.as_object().unwrap().keys().collect();
+        names.sort();
+        if on {
+            assert_eq!(names, ["default", "unfinished"]);
+            assert_eq!(
+                granted["unfinished"]["permissions"],
+                serde_json::json!(["allow-pull-requests", "allow-open-pull-request"])
+            );
+            assert_eq!(
+                granted["unfinished"]["windows"],
+                serde_json::json!(["main"])
+            );
+        } else {
+            assert_eq!(names, ["default"]);
+        }
     }
 }

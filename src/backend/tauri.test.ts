@@ -142,6 +142,20 @@ describe("tauri backend: use with Claude Code", () => {
   });
 });
 
+describe("tauri backend: pull requests", () => {
+  beforeEach(() => invoke.mockReset());
+
+  it("names the tab, the repository listed and a number, never an address", async () => {
+    const backend = createTauriBackend();
+    await backend.pullRequests(repo);
+    await backend.openPullRequest(repo, "octo/app", 42);
+    expect(invoke.mock.calls).toEqual([
+      ["pull_requests", { repo }],
+      ["open_pull_request", { repo, github: "octo/app", number: 42 }],
+    ]);
+  });
+});
+
 describe("tauri backend: watch", () => {
   beforeEach(() => invoke.mockReset());
 

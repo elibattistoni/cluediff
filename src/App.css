@@ -610,6 +610,12 @@
   overflow: auto;
 }
 
+/* Under the PR tab, the Files part and the diff wait, hidden. */
+.files-section[hidden],
+.viewer[hidden] {
+  display: none;
+}
+
 /*
  * "Changed files" and the count: as tall as the diff headers, so the two
  * lines up top match; text lined up with the file names below.
@@ -1259,6 +1265,181 @@
 
 .history-more-error {
   flex-shrink: 0;
+}
+
+/*
+ * The PR tab (T320): the open pull requests on the left, two lines a row
+ * like History's commits, and the one picked on the right.
+ */
+.pulls-source {
+  margin: 0;
+  padding: 0 var(--space-16) var(--space-8);
+  font: var(--text-label);
+  overflow-wrap: anywhere;
+}
+
+/* As tall as a commit row (`COMMIT_ROW_HEIGHT`): two lines. */
+.list-row:has(> .pull-row) {
+  height: 48px;
+}
+
+.pull-row {
+  flex: 1;
+}
+
+.pulls-help p {
+  margin: 0 0 var(--space-8);
+  overflow-wrap: anywhere;
+}
+
+.pull-overview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-16) var(--space-24);
+  user-select: text;
+}
+
+.pull-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-16);
+}
+
+.pull-header .button {
+  flex-shrink: 0;
+}
+
+.pull-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pull-number {
+  font-weight: 400;
+}
+
+.pull-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6) var(--space-16);
+  margin: var(--space-8) 0 var(--space-16);
+  overflow-wrap: anywhere;
+}
+
+.pull-facts code,
+.pulls-help code,
+.pull-description code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+/* The description, formatted (`MarkdownText`); line breaks stay, as on GitHub. */
+.pull-description {
+  max-width: 80ch;
+  padding-top: var(--space-16);
+  border-top: 1px solid var(--border);
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.pull-description :is(p, ul, ol, blockquote, pre, hr, h3, h4, h5, h6) {
+  margin: 0;
+}
+
+.pull-description > :not(:first-child),
+.pull-description :is(li, blockquote) > :not(:first-child) {
+  margin-top: var(--space-12);
+}
+
+.pull-description > :is(h3, h4, h5, h6):not(:first-child) {
+  margin-top: var(--space-24);
+}
+
+.pull-description :is(h3, h4, h5, h6) {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pull-description .markdown-h1 {
+  font-size: 17px;
+}
+
+.pull-description .markdown-h2 {
+  font-size: 15px;
+}
+
+.pull-description strong {
+  font-weight: 600;
+}
+
+.pull-description :is(ul, ol) {
+  padding-left: var(--space-24);
+}
+
+.pull-description li:not(:first-child),
+.pull-description li > :is(ul, ol):not(:first-child) {
+  margin-top: var(--space-4);
+}
+
+.pull-description .markdown-task {
+  list-style: none;
+}
+
+.pull-description .markdown-task input {
+  margin: 0 var(--space-6) 0 -20px;
+  vertical-align: -2px;
+}
+
+.pull-description blockquote {
+  padding-left: var(--space-12);
+  color: var(--muted);
+  border-left: 3px solid var(--border);
+}
+
+.pull-description hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* Not a link to click: its address is in the tooltip. */
+.markdown-link {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.pull-description pre {
+  padding: var(--space-8) var(--space-12);
+  overflow-x: auto;
+  white-space: pre;
+  font: var(--text-code);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.markdown-table {
+  overflow-x: auto;
+}
+
+.markdown-table table {
+  border-collapse: collapse;
+}
+
+.markdown-table :is(th, td) {
+  padding: var(--space-4) var(--space-12);
+  text-align: left;
+  vertical-align: top;
+  border: 1px solid var(--border);
+}
+
+.markdown-table th {
+  font-weight: 600;
 }
 
 /*

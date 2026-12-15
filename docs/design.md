@@ -598,7 +598,7 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   Lucide 1.86.0 is "history") and "git-pull-request"; the name in a tooltip and as the
   tab's accessible name. Selected: accent icon on the `selected` tint and a 2 px accent
   bar on the left edge. PRs is shown but disabled (half opacity, like a disabled button),
-  "Pull requests (coming later)". A WAI-ARIA vertical tab list with one Tab stop:
+  "Pull requests (coming later)", until the PR tab is finished (next section). A WAI-ARIA vertical tab list with one Tab stop:
   Up/Down (wrapping), Home and End move and switch at once; the disabled tab gets the
   focus but is never selected, and points to no panel. The panel is the tab panel, one
   for Files and History, so the Files part stays the same element (Codex review of PR
@@ -663,6 +663,36 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
   notice says "This commit is where a shallow clone was cut: its parent may not be in the
   clone.", above git's error. Not instead of it: the failure can have another cause (a
   timeout), and only the backend could tell for sure (Codex review of PR #50).
+
+## In code (T320, PR tab)
+
+Behind the switch for unfinished features (README, "Unfinished features"): in a release
+build and in the online demo the tab is still disabled, "coming later". Built so far: the
+list and the description. The diff of a pull request is next.
+
+- **List** (`PullsPanel`, `src/PullsPanel.tsx`), in the place of the Files part: the header
+  "Pull requests" and its count, the GitHub repository's name under it (in a fork it isn't
+  the one the folder suggests), then a `SelectList` with History's rows: two lines, 48 px,
+  the title, then number, author and relative date. A `Tag` marks a draft. At most 100, the
+  newest; a line below says so when there are more.
+- **Description** (`PullOverview`), in the place of the diff: title, number, author, the two
+  branches and the date, then the text formatted as on GitHub (`MarkdownText`): headings,
+  lists, tasks, tables, quotes, code, bold, italic, struck text. It is a stranger's text, so
+  the parser (`@lezer/markdown`, already there for the diff's colours) only says where each
+  piece is, and the pieces go on the page as text. A link isn't clickable: dotted underline,
+  address in the tooltip. A picture is "[picture: …]", HTML stays as typed. A template's
+  `<!-- … -->` hints are left out, hidden characters are shown. A table row has the cells
+  written in it, never filled up to the header: a wide header with many short rows would
+  freeze the app (Codex review of PR #113).
+- **"Open in GitHub"** is GitHub's mark in an icon button, the name in its tooltip (Elisa's
+  choice of 15 Dec 2026). GitHub's logo rules allow the mark for a link to GitHub, unchanged
+  and in black or white, hence its own token `--github-mark`.
+- **No list:** one sentence on why (no remote on github.com, no GitHub CLI, not signed in, no
+  connection) and what to do, with the command to run.
+- **When it asks GitHub:** each time the tab is opened, and on Refresh or ⌘R while it is
+  shown. Meanwhile the last list stays. An automatic refresh never asks.
+- The Files part and the diff stay in the page, hidden, so switching back keeps the open
+  file and its scroll.
 
 ## In code (T181, line counts)
 
