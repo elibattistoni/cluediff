@@ -5,6 +5,9 @@
  * diff's width, B went off-screen and the divider's 50% was worked out on
  * the too-wide width. The layout itself was checked in Chromium and WebKit;
  * this keeps the rules that make it.
+ *
+ * The same for the stacking around the divider (CD-424): the Ask why card is
+ * drawn over it, and it over the line numbers.
  */
 // @ts-expect-error type error without @types/node package (as in vite.config.ts)
 import { readFileSync } from "node:fs";
@@ -31,11 +34,36 @@ function minWidth(selector: string): string | null {
   return last;
 }
 
+/** The declarations of the rules for exactly `selector`, in one string. */
+function declarations(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rules = new RegExp(`(?:^|[{}])\\s*${escaped}\\s*\\{([^}]*)\\}`, "g");
+  return [...plain.matchAll(rules)].map(([, body]) => body).join(";");
+}
+
+function zIndex(selector: string): number {
+  return Number(/(?:^|;)\s*z-index\s*:\s*(\d+)/.exec(declarations(selector))?.[1]);
+}
+
 describe("the app's layout", () => {
   it.each([
     [".body", "the sidebar and the viewer, in the workspace's row"],
     [".viewer", "the diff, next to the sidebar"],
   ])("%s (%s) can be narrower than its content", (selector) => {
     expect(minWidth(selector)).toBe("0");
+  });
+});
+
+describe("the stacking around the divider between A and B", () => {
+  it("puts Ask why over the divider, and the divider over the line numbers", () => {
+    const divider = zIndex(".merge-area > .splitter");
+    expect(divider).toBeGreaterThan(200); // CodeMirror's gutters
+    expect(zIndex(".ask-host")).toBeGreaterThan(divider);
+  });
+
+  it("stacks both in one context, which keeps them under the menus", () => {
+    expect(declarations(".merge-area")).toMatch(/isolation\s*:\s*isolate/);
+    // The merge view as a context of its own would keep the card under the divider.
+    expect(declarations(".merge")).not.toMatch(/isolation|z-index/);
   });
 });
