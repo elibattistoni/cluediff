@@ -419,8 +419,8 @@
                   <h3>Ask why</h3>
                   <p>
                     Select lines and ask your own Claude Code or Codex why they changed. Nothing is sent until you ask:
-                    then the lines, the file, its diff and the commit message, if there is one, go to Anthropic or
-                    OpenAI. The agent gets no tools and can't open your files. In preview in 1.0.
+                    then your question, the lines, the file, its path, its diff and the commit message, if there is
+                    one, go to Anthropic or OpenAI. The agent gets no tools and can't open your files. In preview in 1.0.
                   </p>
                   <!-- The Ask why card, drawn to match the app (docs/site.md, "The Ask why drawing"): four steps the
                        visitor moves through, CSS only (the step radios below pick what shows). -->
@@ -460,8 +460,8 @@
                             <div class="ask-card-body">
                               <div class="ask-card-question">Why was this changed?</div>
                               <p class="ask-card-note">
-                                Sends these lines, the file and its diff to Claude Code (Sonnet), on your account, only when
-                                you ask.
+                                Sends your question, these lines, the file, its path and its diff to Claude Code (Sonnet), on
+                                your account, only when you ask.
                               </p>
                               <div class="ask-card-actions">
                                 <span class="window-button is-primary">Ask Claude Code</span>
@@ -559,7 +559,7 @@
             <dl class="side-b added facts">
               <div class="fact">
                 <dt><span class="ln" aria-hidden="true">21</span><span class="mk mk-added" aria-hidden="true">+</span><span class="fact-key">offline</span></dt>
-                <dd>Works offline. Your code stays on your Mac, unless you use Ask why: then the selected lines, the file's diff, the file itself (or, for a large one, the part around them) and the commit message, if there is one, go through your own Claude Code to Anthropic, or your own Codex to OpenAI.</dd>
+                <dd>Works offline. Your code stays on your Mac, unless you use Ask why: then your question, the selected lines, the file's path and diff, the file itself (or, for a large one, the part around them) and the commit message, if there is one, go through your own Claude Code to Anthropic, or your own Codex to OpenAI.</dd>
               </div>
               <div class="fact">
                 <dt><span class="ln" aria-hidden="true">22</span><span class="mk mk-added" aria-hidden="true">+</span><span class="fact-key">source</span></dt>
