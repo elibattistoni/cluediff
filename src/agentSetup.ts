@@ -1,4 +1,4 @@
-import type { AgentKind, CommandState, PluginStatus, UseWithAgents } from "./backend";
+import type { AgentKind, Backend, CommandState, PluginStatus, UseWithAgents } from "./backend";
 
 /**
  * A section's state at a glance, next to its heading (CD-418): `on` when it's
@@ -23,8 +23,9 @@ export function commandPill(state: CommandState): Pill {
   }
 }
 
-/** A plugin's label. */
-export function pluginPill(status: PluginStatus): Pill {
+/** A plugin's label; `null` while its agent hasn't answered yet. */
+export function pluginPill(status: PluginStatus | null): Pill {
+  if (status === null) return { label: "Checking…", on: false };
   switch (status.kind) {
     case "installed":
       return { label: "Installed", on: true };
@@ -96,8 +97,8 @@ export function terminalLines(
  */
 export type PluginBlock = null | { error: string } | { hint: string };
 
-export function pluginBlocked(command: CommandState, plugin: PluginStatus): PluginBlock {
-  if (plugin.kind === "installed" || plugin.kind === "turnedOff") return null;
+export function pluginBlocked(command: CommandState, plugin: PluginStatus | null): PluginBlock {
+  if (plugin === null || plugin.kind === "installed" || plugin.kind === "turnedOff") return null;
   if (plugin.kind === "unknown" || plugin.kind === "unavailable") return { error: plugin.error };
   if (command.kind !== "installed") return { hint: "Needs the terminal command" };
   return null;
@@ -137,4 +138,54 @@ export function latestOnly<T>() {
       );
     },
   };
+}
+
+/** Reads something slow, one read at a time (see `oneAtATime`). */
+export interface Reader<T> {
+  /** The read still running, or a new one. */
+  read: () => Promise<T>;
+  /** A read that starts after this call: once the one running has ended. */
+  readAgain: () => Promise<T>;
+}
+
+/** Never two `start`s at once, however often it is asked (CD-421). */
+export function oneAtATime<T>(start: () => Promise<T>): Reader<T> {
+  let running: Promise<T> | null = null;
+  let next: Promise<T> | null = null;
+  const begin = () => {
+    running = start().finally(() => {
+      running = null;
+    });
+    return running;
+  };
+  const readAgain = () => {
+    if (next !== null) return next;
+    if (running === null) return begin();
+    const after = () => {
+      next = null;
+      return begin();
+    };
+    next = running.then(after, after);
+    return next;
+  };
+  return { read: () => next ?? running ?? begin(), readAgain };
+}
+
+type PluginReaders = Record<AgentKind, Reader<PluginStatus>>;
+const pluginReaders = new WeakMap<Backend, PluginReaders>();
+
+/**
+ * Each agent's plugin status, one lookup at a time per agent. Kept outside
+ * the panel: closed and opened again, it waits for the lookup still running.
+ */
+export function pluginReadersOf(backend: Backend): PluginReaders {
+  let readers = pluginReaders.get(backend);
+  if (readers === undefined) {
+    readers = {
+      claude: oneAtATime(() => backend.pluginStatus("claude")),
+      codex: oneAtATime(() => backend.pluginStatus("codex")),
+    };
+    pluginReaders.set(backend, readers);
+  }
+  return readers;
 }

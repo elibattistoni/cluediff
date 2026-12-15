@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AgentKind, Backend, UseWithAgents as Facts } from "./backend";
+import type { AgentKind, Backend, PluginStatus, UseWithAgents as Facts } from "./backend";
 import { copyText } from "./clipboard";
 import { errorMessage } from "./compare";
 import type { GuideSection } from "./guide";
@@ -14,6 +14,7 @@ import {
   type Pill,
   pluginBlocked,
   pluginPill,
+  pluginReadersOf,
   removePlugin,
   terminalLines,
 } from "./agentSetup";
@@ -25,6 +26,8 @@ interface Props {
 
 /** What the panel is doing: nothing, or one install or removal at a time. */
 type Busy = null | "installCommand" | "removeCommand" | AgentKind | "handler";
+
+type Statuses = Record<AgentKind, PluginStatus | null>;
 
 /** How long a Copy button reads "Copied". */
 const COPIED_MS = 2500;
@@ -43,6 +46,8 @@ const COPIED_MS = 2500;
 export function UseWithAgents({ backend, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [facts, setFacts] = useState<Facts | null>(null);
+  /** Each plugin's state, the last time its agent answered; `null` before. */
+  const [statuses, setStatuses] = useState<Statuses>({ claude: null, codex: null });
   /** Why reading what's installed failed, the last time it was read. */
   const [loadError, setLoadError] = useState<string | null>(null);
   /** Why the last install, removal or copy failed. */
@@ -61,7 +66,7 @@ export function UseWithAgents({ backend, onClose }: Props) {
 
   // Reads overlap (on focus, after an action): only the latest one counts.
   const reads = useMemo(() => latestOnly<Facts>(), []);
-  const load = useCallback(
+  const loadFacts = useCallback(
     () =>
       reads.track(
         backend.useWithAgents(),
@@ -74,11 +79,32 @@ export function UseWithAgents({ backend, onClose }: Props) {
     [backend, reads],
   );
 
+  // Each agent answers for itself, so one that hangs doesn't hold up the
+  // rest. The last answer stays on screen while it's asked again.
+  const statusReads = useMemo(
+    () => ({ claude: latestOnly<PluginStatus>(), codex: latestOnly<PluginStatus>() }),
+    [],
+  );
+  const loadStatus = useCallback(
+    (agent: AgentKind, how: "read" | "readAgain") => {
+      const show = (status: PluginStatus) => setStatuses((all) => ({ ...all, [agent]: status }));
+      return statusReads[agent].track(pluginReadersOf(backend)[agent][how](), show, (e: unknown) =>
+        show({ kind: "unknown", error: errorMessage(e) }),
+      );
+    },
+    [backend, statusReads],
+  );
+  const load = useCallback(() => {
+    void loadFacts();
+    void loadStatus("claude", "read");
+    void loadStatus("codex", "read");
+  }, [loadFacts, loadStatus]);
+
   useEffect(() => {
     dialog.current?.showModal();
-    void load();
+    load();
     // Back from Terminal: show what the pasted line did.
-    const onFocus = () => void load();
+    const onFocus = () => load();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [load]);
@@ -94,13 +120,15 @@ export function UseWithAgents({ backend, onClose }: Props) {
     setBusy(what);
     setError(null);
     // What was read before it is out of date once it starts.
+    const agent = what === "claude" || what === "codex" ? what : null;
     reads.invalidate();
+    if (agent !== null) statusReads[agent].invalidate();
     action()
       .then(() => {
         if (what === "handler") setTurnedOn(true);
       })
       .catch((e: unknown) => setError(errorMessage(e)))
-      .then(load)
+      .then(() => Promise.all([loadFacts(), agent !== null && loadStatus(agent, "readAgain")]))
       .finally(() => setBusy(null));
   };
 
@@ -182,7 +210,7 @@ export function UseWithAgents({ backend, onClose }: Props) {
                           {copied === line ? "Copied: paste it into Terminal." : ""}
                         </span>
                         {index === lines.length - 1 && (
-                          <Button disabled={busy !== null} onClick={() => void load()}>
+                          <Button disabled={busy !== null} onClick={load}>
                             Check again
                           </Button>
                         )}
@@ -240,6 +268,7 @@ export function UseWithAgents({ backend, onClose }: Props) {
                 agent={agent}
                 step={index + 2}
                 facts={facts}
+                status={statuses[agent]}
                 busy={busy}
                 copied={copied}
                 turnedOn={turnedOn}
@@ -275,6 +304,8 @@ function Heading({ id, level, title, pill }: { id: string; level: 2 | 3; title: 
 
 interface AgentProps {
   facts: Facts;
+  /** Its plugin's state; `null` until the agent answers. */
+  status: PluginStatus | null;
   agent: AgentKind;
   /** Its number in the panel: the command is 1. */
   step: number;
@@ -293,6 +324,7 @@ interface AgentProps {
 /** Missing agents get setup guidance, never an install button. */
 export function AgentSection({
   facts,
+  status,
   agent,
   step,
   busy,
@@ -303,7 +335,7 @@ export function AgentSection({
   copy,
   learnMore,
 }: AgentProps) {
-  const { status, commands } = facts[agent];
+  const { commands } = facts[agent];
   const codex = agent === "codex";
   const name = codex ? "Codex" : "Claude Code";
   const id = `use-with-agents-${agent}`;
@@ -313,7 +345,7 @@ export function AgentSection({
   return (
     <section className="use-with-agents-step" aria-labelledby={id}>
       <Heading id={id} level={2} title={`${step} · ${name}`} pill={pluginPill(status)} />
-      {status.kind === "unavailable" ? (
+      {status?.kind === "unavailable" ? (
         <p className="muted">{status.error}</p>
       ) : (
         <>
@@ -340,7 +372,7 @@ export function AgentSection({
               </ul>
             </>
           )}
-          {status.kind === "installed" ? (
+          {status?.kind === "installed" ? (
             <p className="muted">
               {codex ? (
                 "Start a new Codex session or chat to use it."
@@ -348,7 +380,7 @@ export function AgentSection({
                 <>Start a new Claude Code session, or run <code>/reload-plugins</code> in an open one.</>
               )}
             </p>
-          ) : status.kind === "turnedOff" ? (
+          ) : status?.kind === "turnedOff" ? (
             <p>
               Installed but turned off.{" "}
               {codex ? (
@@ -382,7 +414,7 @@ export function AgentSection({
                 </p>
               </div>
             </details>
-            {status.kind === "missing" && (blocked === null || hint !== null) && (
+            {status?.kind === "missing" && (blocked === null || hint !== null) && (
               <div className="use-with-agents-action">
                 {hint !== null && (
                   <span id={`${id}-hint`} className="ask-card-note muted">

@@ -1,11 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Backend, PluginStatus } from "./backend";
 import {
   commandActions,
   commandNote,
   commandPill,
   latestOnly,
+  oneAtATime,
   pluginBlocked,
   pluginPill,
+  pluginReadersOf,
   removePlugin,
   terminalLines,
 } from "./agentSetup";
@@ -59,6 +62,7 @@ describe("use with Claude Code: the plugin", () => {
   it("labels the plugin's state", () => {
     expect(pluginPill({ kind: "installed" })).toEqual({ label: "Installed", on: true });
     expect(pluginPill({ kind: "turnedOff" })).toEqual({ label: "Turned off", on: false });
+    expect(pluginPill(null)).toEqual({ label: "Checking…", on: false });
     expect(pluginPill({ kind: "missing" })).toEqual({ label: "Not installed", on: false });
     expect(pluginPill({ kind: "unavailable", error: "x" }).on).toBe(false);
   });
@@ -108,5 +112,48 @@ describe("use with Claude Code: reading the state again", () => {
     await read;
     expect(shown).toEqual([]);
     expect(errors).toEqual([]);
+  });
+});
+
+describe("one lookup at a time", () => {
+  /** A slow read whose answers the test gives, in the order it was started. */
+  function slow() {
+    const answers: { resolve: (value: string) => void; reject: (error: unknown) => void }[] = [];
+    const start = vi.fn(() => new Promise<string>((resolve, reject) => answers.push({ resolve, reject })));
+    return { start, answers };
+  }
+
+  it("joins the read still running, and starts a new one only after it", async () => {
+    const { start, answers } = slow();
+    const reader = oneAtATime(start);
+    const reads = [reader.read(), reader.read(), reader.read()];
+    expect(start).toHaveBeenCalledTimes(1);
+    answers[0].resolve("missing");
+    expect(await Promise.all(reads)).toEqual(["missing", "missing", "missing"]);
+    void reader.read();
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("after an install, waits for the old read and then reads once more", async () => {
+    const { start, answers } = slow();
+    const reader = oneAtATime(start);
+    const before = reader.read();
+    const after = [reader.readAgain(), reader.readAgain(), reader.read()];
+    expect(start).toHaveBeenCalledTimes(1);
+    answers[0].reject(new Error("stopped"));
+    await expect(before).rejects.toThrow("stopped");
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    answers[1].resolve("installed");
+    expect(await Promise.all(after)).toEqual(["installed", "installed", "installed"]);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("is shared by a panel closed and opened again, one per agent", () => {
+    const pluginStatus = vi.fn(() => new Promise<PluginStatus>(() => {}));
+    const backend = { pluginStatus } as unknown as Backend;
+    void pluginReadersOf(backend).codex.read();
+    void pluginReadersOf(backend).claude.read();
+    void pluginReadersOf(backend).codex.read();
+    expect(pluginStatus.mock.calls).toEqual([["codex"], ["claude"]]);
   });
 });
