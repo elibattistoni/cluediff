@@ -1,9 +1,9 @@
 import { lazy, Suspense } from "react";
-import type { PullRequest, PullRequests, PullsWhich } from "./backend";
+import type { PullCommits, PullRequest, PullRequests, PullsWhich } from "./backend";
 import { visibleText } from "./compare";
 import { fullDate, relativeDate } from "./history";
 import { authorName, descriptionText, stateTag } from "./pulls";
-import { CountPill, Segmented, SelectList, Tag } from "./ui";
+import { CountPill, Segmented, SelectList, Tag, classes } from "./ui";
 import type { AsyncState } from "./useAsync";
 
 // Loaded with the first description: its parser stays out of the app's main file.
@@ -146,36 +146,57 @@ function NoList({ answer }: { answer: Exclude<PullRequests, { kind: "listed" }> 
   }
 }
 
-/** The right side of the PR tab: the pull request picked, with its description. */
-export function PullOverview({ pull }: { pull: PullRequest | undefined }) {
+/**
+ * The right side of the PR tab: the pull request picked, with its
+ * description and, beside it when there is room, its commits.
+ */
+export function PullOverview({
+  pull,
+  commits,
+  commit,
+  onCommit,
+}: {
+  pull: PullRequest | undefined;
+  /** Its commits; `null` until it is opened. */
+  commits: AsyncState<PullCommits> | null;
+  /** The one picked in the left panel, a full id. */
+  commit: string | null;
+  /** Shows what a commit changes; `null` for the whole pull request. */
+  onCommit: (id: string | null) => void;
+}) {
   if (!pull) return <p className="muted pad">Pick a pull request to read its description.</p>;
   const { number } = pull;
   const body = descriptionText(pull.body);
   return (
     // A new element for each one, so it starts at its top.
-    <article key={number} className="pull-overview">
-      <header className="pull-header">
-        <h2 className="pull-title">
-          {visibleText(pull.title)} <span className="pull-number muted">#{number}</span>
-        </h2>
-      </header>
-      <p className="pull-facts muted">
-        <StateTag pull={pull} />
-        <PullBranches pull={pull} />
-        <span>
-          Updated <time dateTime={pull.updated}>{fullDate(pull.updated)}</time>
-        </span>
-      </p>
-      <div className="pull-description">
-        {body ? (
-          <Suspense fallback={null}>
-            <MarkdownText text={body} />
-          </Suspense>
-        ) : (
-          <p className="muted">No description.</p>
-        )}
-      </div>
-    </article>
+    <div key={number} className="pull-wide">
+      <article className="pull-overview">
+        <div className="pull-main">
+          <header className="pull-header">
+            <h2 className="pull-title">
+              {visibleText(pull.title)} <span className="pull-number muted">#{number}</span>
+            </h2>
+          </header>
+          <p className="pull-facts muted">
+            <StateTag pull={pull} />
+            <PullBranches pull={pull} />
+            <span>
+              Updated <time dateTime={pull.updated}>{fullDate(pull.updated)}</time>
+            </span>
+          </p>
+          <div className="pull-description">
+            {body ? (
+              <Suspense fallback={null}>
+                <MarkdownText text={body} />
+              </Suspense>
+            ) : (
+              <p className="muted">No description.</p>
+            )}
+          </div>
+        </div>
+        <PullCommitList commits={commits} commit={commit} onCommit={onCommit} />
+      </article>
+    </div>
   );
 }
 
@@ -197,4 +218,56 @@ function PullBranches({ pull }: { pull: PullRequest }) {
     case "closed":
       return <span>{author} wanted to merge {head} into {base}</span>;
   }
+}
+
+function PullCommitList({
+  commits,
+  commit,
+  onCommit,
+}: {
+  commits: AsyncState<PullCommits> | null;
+  commit: string | null;
+  onCommit: (id: string | null) => void;
+}) {
+  const listed = commits?.status === "ok" ? commits.data : null;
+  const now = Date.now();
+  return (
+    <section className="pull-aside" aria-label="Commits">
+      <h3 className="pull-aside-title">
+        Commits
+        {listed && (
+          <CountPill count={listed.total} label={`${listed.total} ${listed.total === 1 ? "commit" : "commits"}`} />
+        )}
+      </h3>
+      {listed ? (
+        <>
+          <ol className="pull-aside-commits">
+            {listed.commits.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  className={classes("pull-aside-commit", c.id === commit && "selected")}
+                  aria-current={c.id === commit}
+                  title={`${visibleText(c.summary)}\n${c.shortId} · ${visibleText(c.author)} · ${fullDate(c.date)}`}
+                  // The only one is the whole pull request: there is no menu to pick it in.
+                  onClick={() => onCommit(listed.total === 1 ? null : c.id)}
+                >
+                  <span className="commit-summary">{visibleText(c.summary)}</span>
+                  <span className="commit-meta">
+                    <span className="commit-id">{c.shortId}</span> · {visibleText(c.author)} ·{" "}
+                    <time dateTime={c.date}>{relativeDate(c.date, now)}</time>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          {listed.total > listed.commits.length && (
+            <p className="muted">Only the newest {listed.commits.length} are listed.</p>
+          )}
+        </>
+      ) : (
+        <p className="muted">{commits ? "They show once downloaded." : "They show once you open the pull request."}</p>
+      )}
+    </section>
+  );
 }

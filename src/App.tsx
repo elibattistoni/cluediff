@@ -530,6 +530,11 @@ function RepoView({
     });
     focusInPulls(".pull-overview-row button");
   };
+  // From the overview, which goes away: in the panel, Esc goes back to the list.
+  const openPullCommit = (id: string | null) => {
+    flushSync(() => review.chooseCommit(id));
+    focusInPulls(".opened-pull");
+  };
   const closePull = () => {
     flushSync(review.close);
     focusInPulls('[role="option"][tabindex="0"]');
@@ -958,7 +963,12 @@ function RepoView({
                   <PullDiff review={review} sides={pullAB} wrap={wrap} />
                 ) : (
                   (review.opened || pullsToPick) && (
-                    <PullOverview pull={review.opened?.pull ?? pullShown} />
+                    <PullOverview
+                      pull={review.opened?.pull ?? pullShown}
+                      commits={review.opened ? review.commits : null}
+                      commit={review.commit}
+                      onCommit={openPullCommit}
+                    />
                   )
                 )}
               </section>

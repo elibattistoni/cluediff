@@ -42,8 +42,11 @@ const list = (state: AsyncState<PullRequests>, which: PullsWhich = "open", selec
   );
 const panel = (data: PullRequests, selected: number | null = null, which?: PullsWhich) =>
   list({ status: "ok", data, reloading: false }, which, selected);
-const overview = (changes: Partial<PullRequest>) =>
-  renderToStaticMarkup(<PullOverview pull={{ ...pull, ...changes }} />);
+const overview = (
+  changes: Partial<PullRequest>,
+  commits: AsyncState<PullCommits> | null = null,
+  commit: string | null = null,
+) => renderToStaticMarkup(<PullOverview pull={{ ...pull, ...changes }} commits={commits} commit={commit} onCommit={nothing} />);
 
 /** A description as shown; the overview loads this part on its own, after the first drawing. */
 const body = (text: string) => renderToStaticMarkup(<MarkdownText text={descriptionText(text)} />);
@@ -246,7 +249,8 @@ const opened = (commits: Commit[], total = commits.length): PullCommits => ({
 });
 const three = opened([commit(1), commit(2), commit(3)]);
 
-describe("the overview's facts", () => {
+describe("the overview's facts and commits", () => {
+  const ok = (data: PullCommits) => ({ status: "ok", data, reloading: false }) as const;
   const text = (html: string) => html.replace(/<[^>]+>/g, "");
 
   it("says what became of it", () => {
@@ -255,6 +259,25 @@ describe("the overview's facts", () => {
     expect(text(overview({ state: "closed", fromFork: true }))).toContain(
       "octo wanted to merge fix/login (from a fork) into main",
     );
+  });
+
+  it("lists the commits once they are there, with the one picked", () => {
+    const html = overview({}, ok(three), commit(2).id);
+    expect(html.match(/class="pull-aside-commit[ "]/g)).toHaveLength(3);
+    expect(html.match(/aria-current="true"[^>]*title="([^"\n]+)/)?.[1]).toBe("Step 2");
+    expect(html).not.toContain("Only the newest");
+    expect(overview({}, ok(opened([commit(7), commit(8)], 300)))).toContain("Only the newest 2");
+  });
+
+  it("says when they will be there", () => {
+    expect(overview({})).toContain("once you open the pull request");
+    expect(overview({}, { status: "loading" })).toContain("once downloaded");
+  });
+
+  it("shows a commit's message as text", () => {
+    const html = overview({}, ok(opened([commit(1, { summary: "<img src=x>\u202e", author: "<b>me</b>" })])));
+    expect(html).not.toMatch(/<(img|b)[ >]/);
+    expect(html).not.toContain("\u202e");
   });
 });
 
