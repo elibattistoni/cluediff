@@ -776,8 +776,14 @@ const DEMO_PULLS: PullRequest[] = [
     updated: COMMITS.agent.date,
     body:
       "Signing in failed when the email was typed with capital letters.\n\n" +
-      "- `login` compares emails in **lower case**\n- the session keeps the email as typed\n\n" +
-      "```sh\nnpm test\n```\n",
+      "## What changes\n\n" +
+      "- `login` compares emails in **lower case**\n- the session keeps the email as typed\n" +
+      "  - so the profile page doesn't change\n\n" +
+      "| Typed | Before | Now |\n| --- | --- | --- |\n" +
+      "| `ada@example.com` | signed in | signed in |\n| `Ada@Example.com` | refused | signed in |\n\n" +
+      "## Checked\n\n- [x] tests\n- [ ] by hand, on a phone\n\n" +
+      "```sh\nnpm test\n```\n\n" +
+      "> Reported in [the forum](https://example.com/login).\n",
   },
   {
     number: 40,

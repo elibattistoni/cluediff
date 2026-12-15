@@ -510,7 +510,8 @@ Off means it can't be opened or called, not only hidden: the page has no screen 
 (`#[cfg(unfinished)]`, set by `src-tauri/build.rs`), and its commands are neither registered
 nor granted to the window (`src-tauri/capabilities/unfinished.json` is left out). What stays
 does nothing: the commands' names, in the page's adapter and in the list of permissions
-Tauri generates, the feature's styles and the demo's made-up data. CI checks a build with
+Tauri generates, the feature's styles, a small script file nothing loads (`MarkdownText`) and
+the demo's made-up data. CI checks a build with
 the switch off, and that a release build has it off by default. A finished feature drops its `UNFINISHED` and `cfg`, and its
 permissions move to `capabilities/default.json`.
 

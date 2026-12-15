@@ -6,6 +6,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PullRequest, PullRequests } from "./backend";
+import { MarkdownText } from "./MarkdownText";
 import { descriptionText, shownPull } from "./pulls";
 import { PullOverview, PullsPanel } from "./PullsPanel";
 
@@ -30,6 +31,9 @@ const panel = (data: PullRequests, selected: number | null = null) =>
 const overview = (changes: Partial<PullRequest>) =>
   renderToStaticMarkup(<PullOverview pull={{ ...pull, ...changes }} onOpen={async () => {}} />);
 
+/** A description as shown; the overview loads this part on its own, after the first drawing. */
+const body = (text: string) => renderToStaticMarkup(<MarkdownText text={descriptionText(text)} />);
+
 describe("a pull request's description", () => {
   it("leaves out a template's comments", () => {
     expect(descriptionText("<!-- Describe\nyour change -->\r\nFixes it.<!-- x -->\r\n")).toBe("Fixes it.");
@@ -44,15 +48,50 @@ describe("a pull request's description", () => {
     expect(shown).not.toContain("‮");
   });
 
-  it("is text only: no HTML, links or pictures", () => {
-    const html = overview({
-      title: "<img src=x onerror=alert(1)>",
-      author: "<b>me</b>",
-      head: "<i>x</i>",
-      body: '![p](https://evil.test/p.png) [l](https://evil.test) <img src="https://evil.test/q.png"> <a href="javascript:x">y</a>',
-    });
-    expect(html).not.toMatch(/<img|<a[ >]|<b>|<i>/);
-    expect(html).toContain("![p](https://evil.test/p.png)");
+  it("has no HTML, links or pictures of its own", () => {
+    const unsafe = /<(img|a|b|i|script)[ >]| (href|src)="/;
+    const written =
+      '![p](https://evil.test/p.png) [l](https://evil.test) <https://evil.test/a> https://evil.test/b\n\n' +
+      '<img src="https://evil.test/q.png"> <a href="javascript:x">y</a>\n\n' +
+      "<script>alert(1)</script>\n\n[![b](https://evil.test/b.png)](javascript:x)";
+    expect(
+      overview({ title: "<img src=x onerror=alert(1)>", author: "<b>me</b>", head: "<i>x</i>", body: written }),
+    ).not.toMatch(unsafe);
+    const html = body(written);
+    expect(html).not.toMatch(unsafe);
+    // A link's address is told, not followed.
+    expect(html).toContain('<span class="markdown-link" title="https://evil.test">l</span>');
+    expect(html).toContain("[picture: p]");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+
+  it("is formatted like on GitHub", () => {
+    expect(body("## The **switch**")).toBe('<h4 class="markdown-h2"> The <strong>switch</strong></h4>');
+    expect(body("- a\n  - `b`\n- c")).toBe("<ul><li><p>a</p><ul><li><p><code>b</code></p></li></ul></li><li><p>c</p></li></ul>");
+    expect(body("3. a\n4. b")).toBe('<ol start="3"><li><p>a</p></li><li><p>b</p></li></ol>');
+    expect(body("- [x] done")).toContain('<input type="checkbox" disabled="" checked=""/> done');
+    expect(body("> a\n> b")).toBe("<blockquote><p>a\n b</p></blockquote>");
+    expect(body("1. a\n\n   ```sh\n   x\n     y\n   ```")).toContain("<pre>x\n  y</pre>");
+    expect(body("*a* ~~b~~ \\* &lt; &nope; ``a`b``")).toBe("<p><em>a</em> <del>b</del> * &lt; &amp;nope; <code>a`b</code></p>");
+    // Brackets that are no link stay.
+    expect(body("[T320] x")).toBe("<p>[T320] x</p>");
+  });
+
+  it("keeps a table's empty cells in their column", () => {
+    const html = body("| a | b | c |\n|---|---|---|\n| 1 | | 3 |\n| | 2 |");
+    expect(html).toContain("<tr><td>1</td><td></td><td>3</td></tr><tr><td></td><td>2</td><td></td></tr>");
+  });
+
+  it("shows a hidden character written as an entity", () => {
+    expect(body("a&#x202e;b")).toContain("a⟨U+202E⟩b");
+  });
+
+  it("survives a text made to break it", () => {
+    for (const text of [">", "- ", "*a ", "[", "**"]) {
+      expect(body(text.repeat(60_000 / text.length) + "end")).toContain("end");
+    }
+    // Longer than GitHub allows: as typed.
+    expect(body("# a\n".repeat(20_000))).toContain("# a");
   });
 
   it("says when there is none", () => {

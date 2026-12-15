@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import type { PullRequest, PullRequests } from "./backend";
 import { errorMessage, visibleText } from "./compare";
-import { FormattedText } from "./FormattedText";
 import { fullDate, relativeDate } from "./history";
 import { authorName, descriptionText } from "./pulls";
 import { CountPill, GitHubIcon, IconButton, SelectList, Tag } from "./ui";
 import type { AsyncState } from "./useAsync";
+
+// Loaded with the first description: its parser stays out of the app's main file.
+const MarkdownText = /* @__PURE__ */ lazy(async () => ({ default: (await import("./MarkdownText")).MarkdownText }));
 
 /**
  * The PR tab's left panel (T320): the repository's open pull requests on
@@ -150,7 +152,13 @@ export function PullOverview({
       </p>
       {problem?.number === number && <p className="error">{problem.error}</p>}
       <div className="pull-description">
-        {body ? <FormattedText text={body} /> : <p className="muted">No description.</p>}
+        {body ? (
+          <Suspense fallback={<p>{body}</p>}>
+            <MarkdownText text={body} />
+          </Suspense>
+        ) : (
+          <p className="muted">No description.</p>
+        )}
       </div>
     </article>
   );
