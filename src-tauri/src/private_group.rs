@@ -46,14 +46,15 @@ const UNUSED_WHEN_EMPTY: &[(&str, &[&str])] = &[
             "/var/lib/systemd/home",
         ],
     ),
-    // SSSD, for network accounts: its configuration, and the socket it
-    // answers on while it runs.
+    // SSSD, for network accounts: its configuration, the socket it answers
+    // on while it runs, and its cache, which is read even when it doesn't.
     (
         "sss",
         &[
             "/etc/sssd/sssd.conf",
             "/etc/sssd/conf.d",
             "/var/lib/sss/pipes/nss",
+            "/var/lib/sss/mc",
         ],
     ),
 ];
@@ -65,11 +66,14 @@ const UNUSED_WHEN_EMPTY: &[(&str, &[&str])] = &[
 fn accounts_are_local(nsswitch: &str, unused: &dyn Fn(&Path) -> bool) -> bool {
     let (mut users, mut groups) = (false, false);
     for line in nsswitch.lines() {
-        let line = line.split('#').next().unwrap_or_default();
-        let Some((database, sources)) = line.split_once(':') else {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        // As glibc reads it: a space ends the name too, with or without `:`.
+        let ends = |c: char| c == ':' || c.is_whitespace();
+        let Some((database, sources)) = line.split_once(ends) else {
             continue;
         };
-        match database.trim() {
+        let sources = sources.trim_start_matches(ends);
+        match database {
             "passwd" => users = true,
             "group" => groups = true,
             // Where a user's other groups come from, when not from `group`.
@@ -122,7 +126,7 @@ fn nothing_at(path: &Path) -> bool {
 /// main group of the user `me`, of no other user, and has no other member.
 /// A line that can't be read makes it false.
 fn is_only_mine(gid: u32, me: u32, passwd: &str, group: &str) -> bool {
-    let mut my_names = Vec::new();
+    let (mut my_names, mut other_names) = (Vec::new(), Vec::new());
     let mut my_main = false;
     for line in entries(passwd) {
         // name:password:uid:gid:…
@@ -132,6 +136,8 @@ fn is_only_mine(gid: u32, me: u32, passwd: &str, group: &str) -> bool {
         };
         if uid == me {
             my_names.push(fields[0]);
+        } else {
+            other_names.push(fields[0]);
         }
         if main == gid {
             if uid != me {
@@ -150,7 +156,9 @@ fn is_only_mine(gid: u32, me: u32, passwd: &str, group: &str) -> bool {
         if id == gid {
             exists = true;
             let mut members = members.split(',').map(str::trim).filter(|m| !m.is_empty());
-            if !members.all(|member| my_names.contains(&member)) {
+            // Members are listed by name: one that another user has too
+            // gives that user the group as well.
+            if !members.all(|name| my_names.contains(&name) && !other_names.contains(&name)) {
                 return false;
             }
         }
@@ -201,6 +209,17 @@ mod tests {
     }
 
     #[test]
+    fn a_member_name_two_users_have_is_not_only_mine() {
+        let listed = GROUP.replace("ann:x:1000:", "ann:x:1000:ann");
+        let twice = format!("{PASSWD}ann:x:2000:2000::/:/bin/sh\n");
+        assert!(!is_only_mine(1000, 1000, &twice, &listed));
+        // Two names of the same user are fine.
+        let alias = format!("{PASSWD}annie:x:1000:1000::/:/bin/sh\n");
+        let both = GROUP.replace("ann:x:1000:", "ann:x:1000:ann,annie");
+        assert!(is_only_mine(1000, 1000, &alias, &both));
+    }
+
+    #[test]
     fn another_users_main_group_is_not_private() {
         let same = PASSWD.replace("bob:x:1001:1001", "bob:x:1001:1000");
         assert!(!is_only_mine(1000, 1000, &same, GROUP));
@@ -233,7 +252,7 @@ mod tests {
                       hosts:   files mdns4_minimal [NOTFOUND=return] dns\n";
         assert!(accounts_are_local(ubuntu, &|_| true));
         // systemd or SSSD set up: one place in use is enough.
-        for used in ["/etc/userdb", "/etc/sssd/sssd.conf"] {
+        for used in ["/etc/userdb", "/etc/sssd/sssd.conf", "/var/lib/sss/mc"] {
             let unused = |at: &Path| at != Path::new(used);
             assert!(!accounts_are_local(ubuntu, &unused), "{used}");
         }
@@ -243,6 +262,9 @@ mod tests {
         let actions = "passwd: files [!SUCCESS=continue] systemd\n\
                        group: files[SUCCESS=merge]systemd # ldap\n";
         assert!(accounts_are_local(actions, &|_| true));
+        assert!(accounts_are_local("passwd files\ngroup : files", &|_| {
+            false
+        }));
 
         // A source ClueDiff doesn't know, for users, groups or memberships.
         for other in [
@@ -251,6 +273,9 @@ mod tests {
             "passwd: files\ngroup: files [SUCCESS=merge] ldap",
             "passwd: files\ngroup: files\ninitgroups: files nis",
             "passwd: compat\ngroup: compat",
+            // No colon, or a space before it: glibc reads these too.
+            "passwd: files\ngroup: files\ninitgroups ldap",
+            "passwd: files\ngroup: files\n  initgroups : ldap",
         ] {
             assert!(!accounts_are_local(other, &|_| true), "{other}");
         }
