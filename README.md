@@ -55,6 +55,28 @@ npm may warn that it blocked an install script for `fsevents`, an optional macOS
 dependency of Vite. The lockfile marks it with `hasInstallScript`, but the package ships
 a prebuilt binary and has no explicit install hook, so nothing is missing.
 
+## Setup (Linux)
+
+For development only: there is no Linux release yet (see "Platforms"). Tried on Ubuntu
+26.04.1 LTS (GNOME on Wayland) with git 2.53.0, Node 26.13.1 and Rust 1.100.1.
+
+- The system packages Tauri builds with:
+
+  ```sh
+  sudo apt install build-essential curl file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+    libayatana-appindicator3-dev librsvg2-dev
+  ```
+
+- Rust (stable), with [rustup](https://rustup.rs).
+- Node.js and `git`: the same versions as on macOS. Ubuntu 26.04 has a new enough git;
+  on Ubuntu 24.04 (git 2.43) install a newer one first, e.g. from git's own PPA
+  (`ppa:git-core/ppa`).
+
+Then `npm ci`, and the commands under "Run" and "Test". Ubuntu's default umask (002) makes
+new folders writable by the user's own group, and ClueDiff refuses to start a program from
+such a folder (see "Known limits"). A test that makes a folder or file for a program sets
+its mode itself, so that it passes with any umask: CI's runners use 022 and don't show it.
+
 ## Run
 
 | Command | What it does |
