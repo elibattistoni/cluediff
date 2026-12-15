@@ -1,17 +1,17 @@
 //! Watching the compared worktrees and the repository's git folder, so the
 //! page refreshes on its own while agents work (T160).
 //!
-//! The system tells ClueDiff that something changed (FSEvents on macOS,
-//! inotify on Linux, ReadDirectoryChangesW on Windows, through `notify`);
-//! nothing is read because of it. The page then compares again, as a
-//! Refresh does.
+//! The system tells ClueDiff that something changed (FSEvents on macOS and
+//! ReadDirectoryChangesW on Windows, through `notify`; inotify on Linux,
+//! through our own `linux.rs`); nothing is read because of it. The page then
+//! compares again, as a Refresh does.
 //!
 //! - **Which changes count** ([`counts`]): anything in a compared worktree,
 //!   and in the git folder what a comparison or a listing reads: what can
 //!   move a branch or `HEAD`, the index, the settings and exclude rules,
 //!   `shallow`, and the worktree records. Objects, reflogs and git's `.lock`
 //!   files don't count: a commit also moves a ref. Reading a file doesn't
-//!   count either: on Linux inotify reports every open, and each comparison
+//!   count either (nor does Linux's watcher ask for it): each comparison
 //!   opens every file it hashes, so counting them would start the next
 //!   refresh forever.
 //! - **When the page hears of them** ([`Debounce`]): [`QUIET`] after the
@@ -21,16 +21,12 @@
 //!   ([`Shared`]), and the deadline is checked whenever the thread wakes.
 //! - **Missed changes** (an error, or the system saying it dropped events)
 //!   are told once as [`Signal::Trouble`]: the page then also refreshes on
-//!   a timer, since a folder created meanwhile may not be watched.
+//!   a timer, since a folder created meanwhile may not be watched. On Linux
+//!   dropped events aren't trouble: the folders are gone through again.
 //! - **Symlinks are not followed**: a link to `/` in a worktree would make
-//!   inotify watch the whole disk, one watch per folder. On Linux, notify
-//!   still adds each watch by path, so a folder swapped for a link while
-//!   its watch is added can be watched outside the worktree: only signals
-//!   come from there, nothing is read (see README "Known limits").
-//! - **On Linux each folder takes one inotify watch**, from a budget the
-//!   user's other tools share: more than [`MAX_LINUX_FOLDERS`] folders (or
-//!   [`MAX_LINUX_ENTRIES`] entries looked at to count them) are not watched
-//!   (the page polls instead).
+//!   inotify watch the whole disk, one watch per folder. On Linux each watch
+//!   is added through the folder held open, never by its path, and from a
+//!   limited number of watches (see `linux.rs`).
 //! - **Nothing is looked at by a path an event names**: each lookup opens
 //!   the watched folder as a comparison opens a worktree, from the top of
 //!   its disk without following a link ([`git::is_watched_folder`]), and
@@ -40,25 +36,20 @@
 //! slow call that finishes after a newer one is dropped (see [`Watching`]).
 
 use crate::git::{self, WatchTargets};
+use notify::Event;
 use notify::event::{EventKind, MetadataKind, ModifyKind};
-use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 /// How long the folders must stay unchanged before the page hears of it.
 pub const QUIET: Duration = Duration::from_millis(1500);
 /// Longest wait from a burst's first change while changes keep coming.
 pub const MAX_WAIT: Duration = Duration::from_secs(10);
-/// Most folders one watch may hold on Linux, where each takes one of the
-/// user's inotify watches (often a few tens of thousands in all, shared
-/// with editors and other tools).
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub const MAX_LINUX_FOLDERS: usize = 20_000;
-/// Most entries (files and folders) looked at to count the folders.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub const MAX_LINUX_ENTRIES: usize = 200_000;
 
 /// What the page hears, through its channel.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -76,7 +67,7 @@ pub enum Signal {
 /// ends with it.
 pub struct Watch {
     shared: Arc<Shared>,
-    _watcher: RecommendedWatcher,
+    _watcher: SystemWatcher,
 }
 
 impl Drop for Watch {
@@ -101,12 +92,8 @@ pub(crate) fn start_with(
     tell: impl Fn(Signal) + Send + 'static,
 ) -> Result<Watch, String> {
     let roots = roots(&targets);
-    #[cfg(target_os = "linux")]
-    git::count_watched_folders(&roots, MAX_LINUX_FOLDERS, MAX_LINUX_ENTRIES).map_err(|e| {
-        format!("too many folders to watch, which would use up the inotify watches: {e}")
-    })?;
     let folders = roots.clone();
-    // The count may have taken the request's whole time.
+    // Finding the targets may have taken the request's whole time.
     git::check_deadline()?;
     let shared = Arc::new(Shared::new(Debounce::new(quiet, max_wait)));
     let heard = shared.clone();
@@ -123,14 +110,7 @@ pub(crate) fn start_with(
         Ok(_) => {}
         Err(e) => heard.trouble(e.to_string()),
     };
-    let config = Config::default().with_follow_symlinks(false);
-    let mut watcher = RecommendedWatcher::new(handler, config)
-        .map_err(|e| format!("couldn't start watching for changes: {e}"))?;
-    for root in &roots {
-        watcher
-            .watch(root, RecursiveMode::Recursive)
-            .map_err(|e| format!("couldn't watch {}: {e}", root.display()))?;
-    }
+    let watcher = watch_folders(&roots, handler)?;
     let worker = shared.clone();
     std::thread::Builder::new()
         .name("watch-debounce".into())
@@ -140,6 +120,38 @@ pub(crate) fn start_with(
         shared,
         _watcher: watcher,
     })
+}
+
+/// The system's watcher: dropping it stops it.
+#[cfg(target_os = "linux")]
+type SystemWatcher = linux::Watcher;
+#[cfg(not(target_os = "linux"))]
+type SystemWatcher = notify::RecommendedWatcher;
+
+/// Watches the folders `roots` with all their subfolders, not following
+/// symlinks, and calls `handler` with each event.
+#[cfg(target_os = "linux")]
+fn watch_folders(
+    roots: &[PathBuf],
+    handler: impl FnMut(notify::Result<Event>) + Send + 'static,
+) -> Result<SystemWatcher, String> {
+    linux::Watcher::start(roots, linux::LIMITS, handler)
+}
+#[cfg(not(target_os = "linux"))]
+fn watch_folders(
+    roots: &[PathBuf],
+    handler: impl FnMut(notify::Result<Event>) + Send + 'static,
+) -> Result<SystemWatcher, String> {
+    use notify::{Config, RecursiveMode, Watcher};
+    let config = Config::default().with_follow_symlinks(false);
+    let mut watcher = SystemWatcher::new(handler, config)
+        .map_err(|e| format!("couldn't start watching for changes: {e}"))?;
+    for root in roots {
+        watcher
+            .watch(root, RecursiveMode::Recursive)
+            .map_err(|e| format!("couldn't watch {}: {e}", root.display()))?;
+    }
+    Ok(watcher)
 }
 
 /// What the watcher's handler hands the debounce thread: one small state,
@@ -810,34 +822,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn counts_folders_up_to_a_limit_without_following_links() {
-        let dir = temp_folder("count");
-        // temp_folder made `.git`, `.git/objects` and `src` in it.
-        std::fs::create_dir_all(dir.join("src/a/b")).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink("/", dir.join("src/root-link")).unwrap();
-        let count = |roots: &[PathBuf], folders, entries| {
-            git::count_watched_folders(roots, folders, entries)
-        };
-        let one = [dir.clone()];
-        assert_eq!(count(&one, 100, 100), Ok(6));
-        assert_eq!(count(&one, 6, 100), Ok(6));
-        assert!(count(&one, 5, 100).is_err());
-        assert!(count(&one, 0, 100).is_err());
-        // Entries: `.git`, `src`, `objects`, `file.txt`, `a`, `b`, the link.
-        let entries = if cfg!(unix) { 7 } else { 6 };
-        assert_eq!(count(&one, 100, entries), Ok(6));
-        assert!(count(&one, 100, entries - 1).is_err());
-        // One budget for all the roots: `src` (3 folders; `file.txt`, `a`,
-        // `b` and the link) and `.git` (2 folders; `objects`).
-        let two = [dir.join("src"), dir.join(".git")];
-        assert_eq!(count(&two, 5, entries - 2), Ok(5));
-        assert!(count(&two, 4, 100).is_err());
-        assert!(count(&two, 100, entries - 3).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     // On the real file system: the system's own events, through the debounce.
 
     fn temp_folder(name: &str) -> PathBuf {
@@ -916,17 +900,13 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let record = seen.clone();
         let check = targets.clone();
-        let mut raw = RecommendedWatcher::new(
-            move |event: notify::Result<Event>| {
-                let counted = event.as_ref().map_or(true, |e| counts(e, &check));
-                if counted {
-                    record.lock().unwrap().push(format!("{event:?}"));
-                }
-            },
-            Config::default().with_follow_symlinks(false),
-        )
+        let _raw = watch_folders(std::slice::from_ref(&dir), move |event| {
+            let counted = event.as_ref().map_or(true, |e| counts(e, &check));
+            if counted {
+                record.lock().unwrap().push(format!("{event:?}"));
+            }
+        })
         .unwrap();
-        raw.watch(&dir, RecursiveMode::Recursive).unwrap();
         std::thread::sleep(300 * MS);
         seen.lock().unwrap().clear();
         changed.store(0, Ordering::SeqCst);

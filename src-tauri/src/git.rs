@@ -661,54 +661,99 @@ pub fn is_watched_folder(roots: &[PathBuf], path: &Path) -> bool {
     matches!(open.stat(inside), Ok(Some(stat)) if stat.kind == disk::Kind::Folder)
 }
 
-/// The folders in the watched folders `roots`, each root included, found
-/// as [`is_watched_folder`] finds them; an error past `max_folders` folders
-/// or `max_entries` entries in all, or past the request's deadline. A
-/// folder that can't be opened or listed counts once, without what it
-/// holds.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn count_watched_folders(
-    roots: &[PathBuf],
-    max_folders: usize,
-    max_entries: usize,
-) -> Result<usize, String> {
-    let too_many = || format!("more than {max_folders} folders or {max_entries} files and folders");
-    let (mut folders, mut entries) = (0, 0);
-    for root in roots {
-        folders += 1;
-        if folders > max_folders {
-            return Err(too_many());
-        }
-        let Ok(mut walk) = disk::OpenWorktree::open(root) else {
-            continue;
-        };
-        let mut left = vec![PathBuf::new()];
+/// Linux: calls `each` with every folder at and below `from` (in the watched
+/// folder `root`, or `root` itself; both absolute), as its path and the
+/// folder held open, before what it holds is listed: so a watch added
+/// through the handle misses nothing made after the listing. `each` says
+/// whether to go on inside the folder.
+///
+/// `root` is opened as a comparison opens a worktree, from the top of its
+/// disk one part at a time, and so is each folder below it, never following
+/// a link ([`disk::OpenWorktree`]): a folder swapped for a link since it was
+/// listed is left out, as one that is gone. A folder that can't be opened or
+/// listed is an error.
+///
+/// `entries` is how many files and folders may still be looked at; it is
+/// counted down, and running out is an error ([`TOO_MANY_ENTRIES`]). One
+/// listing's time limit, or what is left of the current request's.
+#[cfg(target_os = "linux")]
+pub fn walk_watched_folder(
+    root: &Path,
+    from: &Path,
+    entries: &mut usize,
+    mut each: impl FnMut(&Path, std::os::fd::BorrowedFd<'_>) -> Result<bool, String>,
+) -> Result<(), String> {
+    request::scoped(Request::Listing, || {
+        let inside = from
+            .strip_prefix(root)
+            .map_err(|_| format!("{} is not in {}", from.display(), root.display()))?;
+        let mut walk = disk::OpenWorktree::open(root)?;
+        let mut left = vec![inside.to_path_buf()];
         while let Some(dir) = left.pop() {
-            request::check()?;
-            // At most the entries still allowed, plus one to know.
-            let names = match walk.list_at_most(&dir, max_entries - entries + 1) {
-                Ok(Some(Some(names))) => names,
-                Ok(Some(None)) => return Err(too_many()),
-                // Gone, not a folder any more, or can't be listed.
-                Ok(None) | Err(_) => continue,
+            let shown = if dir.as_os_str().is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(&dir)
             };
-            entries += names.len();
-            if entries > max_entries {
-                return Err(too_many());
+            #[cfg(test)]
+            walk_step(WalkStep::Opening, &shown);
+            // Gone, or not a folder any more (e.g. now a link).
+            let Some(folder) = walk.handle(&dir)? else {
+                continue;
+            };
+            #[cfg(test)]
+            walk_step(WalkStep::Opened, &shown);
+            if !each(&shown, folder)? {
+                continue;
             }
+            // Through the same handle. At most the entries still allowed,
+            // plus one to know.
+            let names = match walk.list_at_most(&dir, entries.saturating_add(1))? {
+                Some(Some(names)) if names.len() <= *entries => names,
+                Some(_) => return Err(TOO_MANY_ENTRIES.into()),
+                None => continue,
+            };
+            *entries -= names.len();
             for name in names {
                 let path = dir.join(name);
                 if matches!(walk.stat(&path)?, Some(stat) if stat.kind == disk::Kind::Folder) {
-                    folders += 1;
-                    if folders > max_folders {
-                        return Err(too_many());
-                    }
                     left.push(path);
                 }
             }
         }
-    }
-    Ok(folders)
+        Ok(())
+    })
+}
+
+/// [`walk_watched_folder`] looked at all the entries it may.
+#[cfg(target_os = "linux")]
+pub const TOO_MANY_ENTRIES: &str = "too many files and folders to look through";
+
+/// Tests: a moment in [`walk_watched_folder`], for a folder it goes through.
+#[cfg(all(test, target_os = "linux"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WalkStep {
+    /// Listed as a folder, about to be opened.
+    Opening,
+    /// Held open, about to be handed to `each`.
+    Opened,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    /// Tests: called on this thread at each [`WalkStep`].
+    #[allow(clippy::type_complexity)]
+    pub(crate) static WALK_STEP: std::cell::RefCell<Option<Box<dyn FnMut(WalkStep, &Path)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(test, target_os = "linux"))]
+fn walk_step(step: WalkStep, path: &Path) {
+    WALK_STEP.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook(step, path);
+        }
+    });
 }
 
 /// Fails once the current request's deadline has passed.
