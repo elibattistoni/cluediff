@@ -1847,7 +1847,8 @@ Ask why (a preview in 1.0):
   has an access control list or is on a network disk. The message gives the `chmod` that
   fixes it. ClueDiff reads who is in the group from the account files, so it doesn't see
   someone who has the group in another way an administrator set up: with the group's
-  password (`gpasswd`, only root can read it), from a login rule (`pam_group`), or in a
+  password (`gpasswd`, only root can read it), from a login rule (`pam_group`), from a
+  service that gives systemd accounts while it runs (`/run/systemd/userdb`), or in a
   program still running after they were taken out of the group.
 - An ask still running when ClueDiff quits isn't stopped: with no tools it only ends
   its answer, which nobody reads. The card closes when another file is opened or the

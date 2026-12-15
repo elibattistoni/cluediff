@@ -22,11 +22,12 @@ again.
 - **"Claude Code isn't signed in."** Run `claude` once in a terminal and sign in, then
   ask again.
 - **"Codex isn't signed in."** Run `codex login` in a terminal, then ask again.
-- **"…someone else on this computer could replace it"**: ClueDiff starts only a program
-  that no other user of the computer could swap for their own. The message names the file
-  or folder that isn't safe. If it gives a `chmod` command, run it in a terminal, then
-  ask again; it stops others from changing that file or folder. If you share the folder
-  with them on purpose, install the program somewhere only you can change instead.
+- **"…someone else on this computer could replace it"**: before it starts a program,
+  ClueDiff checks who owns it and the folders it's in, and who may change them, so that
+  another user can't swap it for their own. The message names the file or folder that
+  isn't safe. If it gives a `chmod` command, run it in a terminal, then ask again; it
+  stops others from changing that file or folder. If you share the folder with them on
+  purpose, install the program somewhere only you can change instead.
 - **The npm version of Codex**: ClueDiff can't start it. The panel **ClueDiff → Use with
   Claude Code / Codex…** says so in the Codex step, with another way to install it
   (`brew install --cask codex`); the card says so only when no other agent can be used.
