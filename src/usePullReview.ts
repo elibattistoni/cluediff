@@ -70,7 +70,7 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number): P
   const [closed, setClosed] = useState<ReadonlySet<string>>(ALL_OPEN);
 
   const commits = useAsync(
-    opened ? () => backend.pullCommits(repo, opened.github, opened.pull.number) : null,
+    opened ? () => backend.pullCommits(repo, opened.github, opened.pull.number, opened.pull.headCommit) : null,
     [backend, repo, opened],
     attempt,
   );

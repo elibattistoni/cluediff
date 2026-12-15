@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::git::pull::{self, Pulled, Remote};
+use std::sync::atomic::AtomicBool;
 
 /// The sample repository, and a server that has more: `main` one commit
 /// ahead (`newer`), and a pull request of two commits on top of the sample's
@@ -23,7 +24,10 @@ fn commit(dir: &Path, name: &str, content: &str) -> String {
 }
 
 fn server() -> Server {
-    let sample = sample();
+    server_of(sample())
+}
+
+fn server_of(sample: Sample) -> Server {
     let path = sample.repo.parent().unwrap().join("server");
     let root = sample.repo.parent().unwrap().to_path_buf();
     setup_git(&root, &["clone", "-q", &git_path(&sample.repo), "server"]);
@@ -47,8 +51,12 @@ impl Server {
     }
 
     fn open(&self) -> Result<Pulled, String> {
-        Pulled::open(&self.sample.repo, &self.remote(), &self.newer, &self.head)
+        open_pull(&self.sample.repo, &self.remote(), &self.newer, &self.head)
     }
+}
+
+fn open_pull(repo: &Path, from: &Remote, base: &str, head: &str) -> Result<Pulled, String> {
+    Pulled::open(repo, from, base, head, &AtomicBool::new(false))
 }
 
 fn paths(comparison: &Comparison) -> Vec<String> {
@@ -104,13 +112,32 @@ fn shows_a_pull_request_the_repository_doesnt_have() {
     assert_eq!(before, tree_state(&repo.join(".git")), "repository changed");
 }
 
+/// A pull request with a file the repository has already: that object comes
+/// with it, and the repository's own keeps its date (the view shares its
+/// file).
+#[test]
+fn the_download_leaves_objects_already_there_alone() {
+    let s = server();
+    let repo = &s.sample.repo;
+    let published = &s.sample.base;
+    setup_git(repo, &["update-ref", "refs/remotes/origin/main", published]);
+    write(&repo.join("mine.txt"), "new\n");
+    setup_git(repo, &["hash-object", "-w", "mine.txt"]);
+    let before = tree_state(&repo.join(".git"));
+    s.open().unwrap();
+    assert!(
+        before == tree_state(&repo.join(".git")),
+        "repository changed"
+    );
+}
+
 /// With every commit there, nothing is asked: there is no such server.
 #[test]
 fn downloads_nothing_it_has() {
     let s = sample();
     let nowhere = Remote::local(file_url(&s.repo.join("nowhere")));
     let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
-    let pulled = Pulled::open(&s.repo, &nowhere, &s.base, &feature).unwrap();
+    let pulled = open_pull(&s.repo, &nowhere, &s.base, &feature).unwrap();
     assert_eq!(pulled.total(), 1);
     assert!(!pulled.compare(&s.repo, None).unwrap().files().is_empty());
 }
@@ -153,6 +180,73 @@ fn the_download_never_reads_the_repositorys_config() {
     assert!(trap.opened());
 }
 
+/// The repository's multi-pack index names a file outside it: neither the
+/// download nor what reads the commits afterwards opens it.
+#[cfg(unix)]
+#[test]
+fn the_download_never_trusts_the_repositorys_pack_index() {
+    let s = server_of(packed_sample());
+    let repo = &s.sample.repo;
+    let root = repo.parent().unwrap().to_path_buf();
+    let name = misleading_pack_index(repo, &root);
+    let trap = Tripwire::new(root.join(&name));
+    // The private folders go in `root`: the name leads there from them too.
+    PRIVATE_DIR.with(|dir| *dir.borrow_mut() = Some(root.clone()));
+
+    // The trap works: a git that borrows from the view, with the index on.
+    let (_, view) = open(repo).unwrap();
+    setup_git(&root, &["init", "-q", "--bare", "borrower"]);
+    run_sanity(
+        plain_git(&root.join("borrower"))
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", view.objects_folder())
+            .args(["cat-file", "-p", &s.sample.base]),
+    );
+    assert!(trap.opened());
+    let trap = trap.rearm();
+
+    let files = s
+        .open()
+        .and_then(|pulled| pulled.compare(repo, None))
+        .map(|whole| paths(&whole));
+    PRIVATE_DIR.with(|dir| *dir.borrow_mut() = None);
+    assert_eq!(files.unwrap(), ["a.txt", "new.txt"]);
+    assert!(trap.untouched(), "git opened the file the index names");
+}
+
+/// The server hears which commits the repository has, to send only the
+/// others: those a remote has, not the user's unpublished ones.
+#[test]
+fn the_download_keeps_unpublished_commits_to_itself() {
+    let s = server();
+    let repo = &s.sample.repo;
+    let published = &s.sample.base;
+    setup_git(repo, &["update-ref", "refs/remotes/origin/main", published]);
+    setup_git(repo, &["checkout", "-q", "-b", "secret"]);
+    let secret = commit(repo, "secret.txt", "not yet\n");
+
+    let (_, view) = open(repo).unwrap();
+    let folder = TempDir::new("cluediff-test").unwrap();
+    let git_dir = crate::git::private_git_dir("sha1", folder.path(), "git").unwrap();
+    let deadline = Instant::now() + DEFAULT_TIMEOUT;
+    let said = folder.path().join("said");
+    let mut cmd = pull::command(&view, folder.path(), &git_dir, &s.remote(), deadline).unwrap();
+    cmd.env("GIT_TRACE_PACKET", &said)
+        .arg(format!("+{}:refs/cluediff/x", s.head));
+    run_sanity(&mut cmd);
+    let said = fs::read_to_string(said).unwrap();
+    assert!(said.contains(&format!("have {published}")), "{said}");
+    assert!(!said.contains(&secret), "{said}");
+}
+
+/// The app quits: the download ends, and its folder goes with it.
+#[test]
+fn a_download_can_be_stopped() {
+    let s = server();
+    let stop = AtomicBool::new(true);
+    let stopped = Pulled::open(&s.sample.repo, &s.remote(), &s.newer, &s.head, &stop);
+    assert_eq!(stopped.err().unwrap(), "git fetch was stopped.");
+}
+
 /// The base merged into the branch: its commits aren't the pull request's,
 /// and the merge is compared with its first parent.
 #[test]
@@ -161,7 +255,7 @@ fn a_merge_of_the_base_brings_no_commits_of_its_own() {
     setup_git(&s.path, &["checkout", "-q", "pr"]);
     setup_git(&s.path, &["merge", "-q", "-m", "Merge main", "main"]);
     let head = setup_git(&s.path, &["rev-parse", "HEAD"]);
-    let pulled = Pulled::open(&s.sample.repo, &s.remote(), &s.newer, &head).unwrap();
+    let pulled = open_pull(&s.sample.repo, &s.remote(), &s.newer, &head).unwrap();
     let ids: Vec<&str> = pulled.commits().iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, [&s.first, &s.head, &head]);
     assert_eq!(pulled.split_off(), s.newer);
@@ -180,22 +274,54 @@ fn a_shallow_clone_without_the_split_says_so() {
     setup_git(root, &["clone", "-q", "--depth=1", &url, "shallow"]);
     let shallow = root.join("shallow");
     let before = tree_state(&shallow.join(".git"));
-    let opened = Pulled::open(&shallow, &s.remote(), &s.newer, &s.head);
+    let opened = open_pull(&shallow, &s.remote(), &s.newer, &s.head);
     let error = opened.err().expect("no split to compare with");
     assert!(error.contains("git fetch --unshallow"), "{error}");
     assert_eq!(before, tree_state(&shallow.join(".git")));
+}
+
+/// The split is there, but the history of a branch merged into the pull
+/// request is cut: a commit would be missing from the list, and the one at
+/// the cut would look like a first commit, with every file added.
+#[test]
+fn a_shallow_clone_with_a_cut_branch_says_so() {
+    let s = server();
+    let root = s.sample.repo.parent().unwrap();
+    setup_git(&s.path, &["checkout", "-q", "-b", "side", &s.sample.base]);
+    commit(&s.path, "one.txt", "1\n");
+    commit(&s.path, "two.txt", "2\n");
+    setup_git(&s.path, &["checkout", "-q", "pr"]);
+    setup_git(&s.path, &["merge", "-q", "-m", "Merge side", "side"]);
+    let head = setup_git(&s.path, &["rev-parse", "HEAD"]);
+    let url = file_url(&s.path);
+    let clone = ["clone", "-q", "--depth=1", "--branch=side", &url, "shallow"];
+    setup_git(root, &clone);
+    let shallow = root.join("shallow");
+    setup_git(&shallow, &["fetch", "-q", "origin", "main", "pr"]);
+    let split = setup_git(&shallow, &["merge-base", &s.newer, &head]);
+    assert_eq!(split, s.sample.base, "sanity: the split is there");
+    let error = open_pull(&shallow, &s.remote(), &s.newer, &head).err();
+    let error = error.expect("a commit is missing");
+    assert!(error.contains("git fetch --unshallow"), "{error}");
+
+    // A cut before the split changes nothing.
+    let clone = ["clone", "-q", "--depth=2", "--branch=main", &url, "deeper"];
+    setup_git(root, &clone);
+    let deeper = root.join("deeper");
+    let pulled = open_pull(&deeper, &s.remote(), &s.newer, &s.head).unwrap();
+    assert_eq!((pulled.total(), pulled.split_off()), (2, &*s.sample.base));
 }
 
 #[test]
 fn says_when_the_commits_cant_be_had() {
     let s = server();
     let gone = "0123456789012345678901234567890123456789";
-    let error = Pulled::open(&s.sample.repo, &s.remote(), &s.newer, gone).err();
+    let error = open_pull(&s.sample.repo, &s.remote(), &s.newer, gone).err();
     let error = error.expect("there is no such commit");
     assert!(error.contains("no longer has these commits"), "{error}");
     // Never anything but a commit's id.
     for odd in ["main", "--upload-pack=x", "HEAD", ""] {
-        let error = Pulled::open(&s.sample.repo, &s.remote(), odd, &s.head).err();
+        let error = open_pull(&s.sample.repo, &s.remote(), odd, &s.head).err();
         assert!(error.unwrap().contains("unexpected commit id"), "{odd}");
     }
 }

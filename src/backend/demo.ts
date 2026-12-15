@@ -1040,9 +1040,10 @@ export function createDemoBackend(): Backend {
       pickedPath(repo);
       return { kind: "listed", github: DEMO_GITHUB, pulls: DEMO_PULLS, more: false };
     },
-    pullCommits: async (repo, github, number) => {
+    pullCommits: async (repo, github, number, head) => {
       pickedPath(repo);
-      if (github !== DEMO_GITHUB) throw new Error("press Refresh to list the pull requests first");
+      const listed = DEMO_PULLS.some((p) => p.number === number && p.headCommit === head);
+      if (github !== DEMO_GITHUB || !listed) throw new Error("press Refresh to list the pull requests first");
       await new Promise((resolve) => setTimeout(resolve, DEMO_DOWNLOAD_MS));
       const commits = DEMO_PULL_COMMITS.get(number);
       // Shows what a download that failed looks like.

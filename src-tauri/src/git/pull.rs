@@ -25,7 +25,8 @@
 //! - **ClueDiff never sees the sign-in.** For github.com, git asks the
 //!   user's own `gh` (`gh auth git-credential`), started by the path that
 //!   was checked;
-//! - a time limit, after which git and everything it started are killed.
+//! - a time limit, after which git and everything it started are killed, as
+//!   they are when the app quits.
 //!
 //! What was downloaded is a stranger's: it is read like the repository's own
 //! objects, by the hardened runner, and each file is hashed again before it
@@ -39,10 +40,13 @@ use super::{
     private_git_dir, request,
 };
 use crate::process::{Finished, finish};
+use std::collections::HashSet;
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 /// Most commits listed, the newest ones; [`Pulled::total`] counts them all.
@@ -51,6 +55,8 @@ const MOST_COMMITS: usize = 250;
 const MAX_MESSAGES: usize = 1024 * 1024;
 /// Most characters of a message of git shown to the user.
 const MAX_ERROR_CHARS: usize = 600;
+const SHALLOW: &str = "this repository is a shallow clone: it doesn't have all the history this \
+     pull request needs. Run `git fetch --unshallow` in it, then try again";
 /// The `PATH` of the download: the system's, as for `gh`.
 const PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -105,13 +111,27 @@ impl Pulled {
     /// The pull request that goes from `base` (a commit of the branch it is
     /// to be merged into) to `head`, in the repository that holds the folder
     /// `repo`; what is missing there comes from `from`. One request, with
-    /// [`Request::Download`]'s limit.
-    pub fn open(repo: &Path, from: &Remote, base: &str, head: &str) -> Result<Self, String> {
-        request::scoped(Request::Download, || Self::get(repo, from, base, head))
+    /// [`Request::Download`]'s limit; `stop` ends the download before.
+    pub fn open(
+        repo: &Path,
+        from: &Remote,
+        base: &str,
+        head: &str,
+        stop: &AtomicBool,
+    ) -> Result<Self, String> {
+        request::scoped(Request::Download, || {
+            Self::get(repo, from, base, head, stop)
+        })
     }
 
     /// [`open`](Self::open), inside its request.
-    fn get(repo: &Path, from: &Remote, base: &str, head: &str) -> Result<Self, String> {
+    fn get(
+        repo: &Path,
+        from: &Remote,
+        base: &str,
+        head: &str,
+        stop: &AtomicBool,
+    ) -> Result<Self, String> {
         ensure_supported_git()?;
         for id in [base, head] {
             if !is_oid(id) {
@@ -122,13 +142,14 @@ impl Pulled {
         let folder = TempDir::new_in(&private_dir()?, PULL_PREFIX)
             .map_err(|e| format!("temporary folder: {e}"))?;
         let git_dir = private_git_dir(view.object_format(), folder.path(), "git")?;
+        ignore_caches(&git_dir)?;
         // Where a shallow clone's history ends: without it git would take the
         // commits there for complete and fail on their parents.
         let shallow = view.copy_shallow(&git_dir)?;
 
         let missing = missing(&view, &[base, head])?;
         if !missing.is_empty() {
-            download(&view, folder.path(), &git_dir, from, &missing)?;
+            download(&view, folder.path(), &git_dir, from, &missing, stop)?;
         }
         let objects = git_dir.join("objects");
         let git = || {
@@ -144,13 +165,14 @@ impl Pulled {
         let split_off = output_line(&out);
         if !is_oid(&split_off) {
             return Err(if shallow {
-                "this repository is a shallow clone: it doesn't have the commit where this pull \
-                 request split off. Run `git fetch --unshallow` in it, then try again"
-                    .to_owned()
+                SHALLOW.to_owned()
             } else {
                 "this pull request has no commit in common with the branch it is to be merged into"
                     .to_owned()
             });
+        }
+        if shallow && is_cut(git(), &git_dir, base, head)? {
+            return Err(SHALLOW.to_owned());
         }
         // Like GitHub's list: without the commits a merge brought in from the
         // base branch.
@@ -235,6 +257,35 @@ impl Pulled {
     }
 }
 
+/// Turns off, for git in the private folder `git_dir`, the two files of the
+/// borrowed object store it would otherwise trust. The view's own config
+/// does so too (see `private_config` in [`super::view`]), but not for a git
+/// that only borrows its objects.
+fn ignore_caches(git_dir: &Path) -> Result<(), String> {
+    std::fs::File::options()
+        .append(true)
+        .open(git_dir.join("config"))
+        .and_then(|mut config| {
+            config.write_all(b"[core]\n\tmultiPackIndex = false\n\tcommitGraph = false\n")
+        })
+        .map_err(|e| format!("temporary file: {e}"))
+}
+
+/// Whether the history of `base` or `head`, after where they split, reaches
+/// a commit where a shallow clone cut it: there, commits are missing and
+/// others look like first commits.
+fn is_cut(git: Git, git_dir: &Path, base: &str, head: &str) -> Result<bool, String> {
+    let out = git
+        .args(["rev-list", "--max-parents=0", &format!("{base}...{head}")])
+        .run()?;
+    let cut = std::fs::read_to_string(git_dir.join("shallow"))
+        .map_err(|e| format!("temporary file: {e}"))?;
+    let cut: HashSet<&str> = cut.lines().collect();
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .any(|id| cut.contains(id)))
+}
+
 /// Which of the commits `ids` the repository doesn't have.
 fn missing<'a>(view: &View, ids: &[&'a str]) -> Result<Vec<&'a str>, String> {
     let input: String = ids.iter().map(|id| format!("{id}\n")).collect();
@@ -265,6 +316,7 @@ fn download(
     git_dir: &Path,
     from: &Remote,
     ids: &[&str],
+    stop: &AtomicBool,
 ) -> Result<(), String> {
     // Elsewhere the view lets git read the repository's own object folder,
     // and the download would read the config next to it.
@@ -278,7 +330,7 @@ fn download(
         cmd.arg(format!("+{id}:refs/cluediff/{id}"));
     }
     let limit = deadline.saturating_duration_since(Instant::now());
-    let finished = finish(&mut cmd, "git fetch", limit, MAX_MESSAGES)?;
+    let finished = finish(&mut cmd, "git fetch", limit, MAX_MESSAGES, stop)?;
     match finished.code {
         Some(0) => Ok(()),
         _ => Err(why(&finished)),
@@ -322,6 +374,14 @@ pub(super) fn command(
         .arg(hooks)
         .args(["-c", "core.fsmonitor=false"])
         .args(["-c", "http.followRedirects=false"])
+        // Kept as the one pack that comes. Git would unpack a small one, and
+        // give each object it finds already there a new date: a file the
+        // view shares with the repository (a hard link).
+        .args(["-c", "fetch.unpackLimit=1"])
+        // Git tells the server which commits it has, so that only the
+        // others travel: those a remote has already, never the ids of the
+        // user's unpublished ones.
+        .args(["-c", "core.alternateRefsPrefixes=refs/remotes/"])
         // An empty one first: no other helper is asked.
         .args(["-c", "credential.helper="]);
     if let Some(gh) = &from.gh {

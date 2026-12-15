@@ -193,12 +193,13 @@ export interface Backend {
   pullRequests(repo: RepoId): Promise<PullRequests>;
   /**
    * The commits of pull request `number` of `github` (as for
-   * `openPullRequest`), as the last list gave it. Those the repository
+   * `openPullRequest`) up to `head`, its `headCommit` in the list shown: a
+   * Refresh may have found newer ones since. Those the repository
    * doesn't have are downloaded from GitHub into a folder of ClueDiff's own,
    * never into the repository: call it only when the user opens the pull
    * request. Rejects when they can't be had, with what to do.
    */
-  pullCommits(repo: RepoId, github: string, number: number): Promise<PullCommits>;
+  pullCommits(repo: RepoId, github: string, number: number, head: string): Promise<PullCommits>;
   /**
    * The files an opened pull request changes, from where it split off to its
    * newest commit; or with `commit` (one of its commits) only that one's,
