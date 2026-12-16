@@ -12,14 +12,14 @@ import { BASE, FILES, HISTORY, STORY } from "./kit/project";
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
 const html = read("./index.html").replace(/<!--[\s\S]*?-->/g, "");
 
-/** A table's rows, as the text of their cells: "Yes" for a tick; without the small print and the "Coming next" tags. */
+/** A table's rows, as the text of their cells: "Yes" for a tick; without the small print. */
 function rows(id: string): string[][] {
   const table = new RegExp(`<table id="${id}">([\\s\\S]*?)</table>`).exec(html)?.[1] ?? "";
   const body = /<tbody>([\s\S]*?)<\/tbody>/.exec(table)?.[1] ?? "";
   return [...body.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(([, row]) =>
     [...row.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map(([, cell]) =>
       cell
-        .replace(/<small>[\s\S]*?<\/small>|<span class="next">[^<]*<\/span>/g, "")
+        .replace(/<small>[\s\S]*?<\/small>/g, "")
         .replace(/<svg[^>]*aria-label="([^"]+)"[\s\S]*?<\/svg>/g, "$1")
         .replace(/<[^>]+>/g, "")
         .trim(),

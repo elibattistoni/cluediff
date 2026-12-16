@@ -96,7 +96,7 @@
             <span>Show me</span>
             <button type="button" class="chip" data-show="deleted">a deleted file</button>
             <button type="button" class="chip" data-show="commit">one commit</button>
-            <button type="button" class="chip" data-show="pull">a pull request <span class="next">Coming next</span></button>
+            <button type="button" class="chip" data-show="pull">a pull request</button>
             <button type="button" class="chip" data-show="live">the agent still working</button>
             <button type="button" class="chip" data-show="why">why a line changed</button>
           </div>
@@ -124,7 +124,7 @@
             <p class="fine">Ask why is a preview: how it works may change in later versions.</p>
             <div class="switch needs-script" role="group" aria-label="Where you ask">
               <button type="button" data-where="files" aria-pressed="true">In your agent's files</button>
-              <button type="button" data-where="pulls" aria-pressed="false">In a pull request <span class="next">Coming next</span></button>
+              <button type="button" data-where="pulls" aria-pressed="false">In a pull request</button>
             </div>
           </div>
         </div>
@@ -147,7 +147,7 @@
               <li>The file, or the part around your lines if it's large</li>
               <li>The file's diff</li>
               <li class="is-either" data-for="files">B's commit message, if B is a branch or a commit</li>
-              <li class="is-either" data-for="pulls" hidden>For a whole pull request, its title and description <span class="next">Coming next</span></li>
+              <li class="is-either" data-for="pulls" hidden>For a whole pull request, its title and description</li>
             </ul>
             <div class="wire" aria-hidden="true"></div>
             <div class="receiver">
@@ -275,9 +275,10 @@ pause: 200,</pre>
             <h3>Nothing to sign up for</h3>
             <!-- Never less than what is sent: docs/site.md, "Wording". -->
             <p class="text" id="offline">
-              Works offline, and your code stays on your Mac. Two things go online, only when you use them: Ask why sends
-              <a href="#sent">the lines you select and what explains them</a> through your own Claude Code or Codex, and
-              Pull requests <span class="next">Coming next</span> come from GitHub through your own GitHub CLI.
+              Works offline, and your code stays on your Mac. Two things go online, only when you use them. Ask why sends your
+              question and the lines you select, with their file, its path, its diff and any commit message or pull request
+              title and description, through your own Claude Code or Codex (<a href="#sent">the full list</a>). Pull requests
+              come from GitHub, through your own GitHub CLI.
             </p>
           </div>
         </div>
@@ -294,7 +295,7 @@ pause: 200,</pre>
             </thead>
             <tbody>
               <tr><th scope="row">Ask why<small>Inside ClueDiff, with the agent installed and signed in</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
-              <tr><th scope="row">Ask why on a pull request <span class="next">Coming next</span><small>For repositories on GitHub, with the GitHub CLI signed in</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
+              <tr><th scope="row">Ask why on a pull request<small>For repositories on GitHub, with the GitHub CLI signed in</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">Refreshing on its own<small>With any tool that changes files</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">The <code>cluediff</code> command<small>In any terminal; in Codex CLI, <code>!cluediff .</code></small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">The Open in ClueDiff button<small>Above the prompt, in a terminal or in the Claude desktop app</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td>no</td></tr>
@@ -318,7 +319,7 @@ pause: 200,</pre>
               <tr><th scope="row">Ask why with Claude Code, Copy for agent</th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td>planned</td></tr>
               <tr><th scope="row">Ask why with Codex</th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td>no</td></tr>
               <tr><th scope="row">The <code>cluediff</code> command, and the setup from ClueDiff's menu</th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td>no</td></tr>
-              <tr><th scope="row">Pull requests</th><td>coming next</td><td>not decided</td></tr>
+              <tr><th scope="row">Pull requests</th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td>not decided</td></tr>
             </tbody>
           </table>
           <p class="fine">Windows may come later: there is no date.</p>

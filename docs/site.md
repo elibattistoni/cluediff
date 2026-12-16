@@ -385,7 +385,8 @@ How it works:
 - **Ask why is a preview**, said in words (Elisa, 14 Dec 2026). It asks "your own Claude Code
   or Codex", never "the agent that changed it": a fresh agent answers.
 - **Linux is "planned", never "available".** Windows has no date and no list.
-- **"Coming next"** (`.next`) marks pull requests until a released version has them.
+- **Pull requests aren't marked "Coming next"** (Elisa, 16 Dec 2026): the PR tab is in every
+  build since PR #123, so R1.0 has it.
 
 **Checked** on 16 Dec 2026, built with the real policy, in Chromium and WebKit at 375, 1440
 and 1680 px (the last with reduced motion): every button and step, the line with the mouse
@@ -412,7 +413,6 @@ the download becomes the main button in both places, with the line
   - The build's size (2.1 MB was measured on the R0.1 build).
   - The lowest macOS version, and whether it belongs in "requires".
   - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
-- **"Coming next"** on pull requests: remove it if R1.0 has them.
 - **The working copy of the app:** check that it still looks like the app.
 - **A real phone and a screen reader**, see "Checked" above.
 - **Not designed yet:** a link-preview image (`og:image`).

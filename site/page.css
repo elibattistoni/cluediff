@@ -125,18 +125,6 @@ code {
   background: var(--side-b-bg);
 }
 
-.next {
-  display: inline-block;
-  padding: 4px 6px;
-  color: var(--modified);
-  font: 500 12px/1 var(--font);
-  white-space: nowrap;
-  vertical-align: 0.1em;
-  background: var(--panel);
-  border: 1px solid currentColor;
-  border-radius: 4px;
-}
-
 .button {
   display: inline-flex;
   align-items: center;
