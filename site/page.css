@@ -687,11 +687,6 @@ h3,
   border-radius: var(--radius-small);
 }
 
-.sent .is-either {
-  background: var(--selected);
-  border-color: var(--accent);
-}
-
 .wire {
   position: relative;
   height: 2px;
@@ -1113,22 +1108,12 @@ h3,
     display: none !important;
   }
 
-  .ways [hidden],
-  .sent [hidden] {
+  .ways [hidden] {
     display: block !important;
   }
 
   .steps button {
     cursor: default;
-    pointer-events: none;
-  }
-
-  .steps button[aria-current] {
-    background: var(--panel);
-  }
-
-  .steps button[aria-current]::before {
-    display: none;
   }
 }
 

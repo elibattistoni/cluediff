@@ -130,10 +130,10 @@
         </div>
         <div class="full">
           <ol class="steps">
-            <li><button type="button" data-step="0"><b>Select lines</b><span>On either side of any diff.</span></button></li>
-            <li><button type="button" data-step="1"><b>Ask</b><span>Keep the question, or write yours.</span></button></li>
-            <li><button type="button" data-step="2" aria-current="step"><b>Read the answer</b><span>A likely reason, and what to check.</span></button></li>
-            <li><button type="button" data-step="3"><b>Copy for agent</b><span>Paste it, and your agent goes on from there.</span></button></li>
+            <li><button type="button" data-step="0" disabled><b>Select lines</b><span>On either side of any diff.</span></button></li>
+            <li><button type="button" data-step="1" disabled><b>Ask</b><span>Keep the question, or write yours.</span></button></li>
+            <li><button type="button" data-step="2" disabled><b>Read the answer</b><span>A likely reason, and what to check.</span></button></li>
+            <li><button type="button" data-step="3" disabled><b>Copy for agent</b><span>Paste it, and your agent goes on from there.</span></button></li>
           </ol>
           <div id="ask-window" class="needs-script"></div>
 
@@ -142,17 +142,17 @@
             <!-- Never less than the app sends: docs/guide/what-ask-why-sends.md. -->
             <ul>
               <li>Your question</li>
-              <li>The lines you selected</li>
-              <li>The file's path, and its old one if it was renamed</li>
+              <li>The lines you selected, with their side and line numbers</li>
+              <li>The file's path, its old one if it was renamed, and what happened to it, e.g. added or deleted</li>
               <li>The file, or the part around your lines if it's large</li>
               <li>The file's diff</li>
-              <li class="is-either" data-for="files">B's commit message, if B is a branch or a commit</li>
-              <li class="is-either" data-for="pulls" hidden>For a whole pull request, its title and description</li>
+              <li>B's commit message, if B is a branch or a commit, one of a pull request's too</li>
+              <li>For a whole pull request, its title and description instead</li>
             </ul>
             <div class="wire" aria-hidden="true"></div>
             <div class="receiver">
               <p><b>Your Claude Code or Codex</b></p>
-              <p>On your account, and so to Anthropic or OpenAI. Its tools are turned off, and there is no ClueDiff server in between.</p>
+              <p>On your account, and so to Anthropic or OpenAI. Its built-in tools are turned off, and there is no ClueDiff server in between.</p>
             </div>
           </div>
           <p class="fine">
@@ -173,7 +173,7 @@
           <div class="side-b">
             <span class="sign" aria-hidden="true">+</span>
             <h2 id="agent-title">One press, and you're in the right diff</h2>
-            <p class="text">ClueDiff opens on the worktree your agent is in, compared with the point where its branch split off.</p>
+            <p class="text">ClueDiff opens on the worktree your agent is in, compared with the point where its branch split off, or last synced.</p>
           </div>
         </div>
         <div class="full">
@@ -187,6 +187,8 @@
             <div>
               <p class="pair-head"><span class="badge badge-a">A</span><span id="place-name">your terminal</span></p>
               <div id="agent-window"></div>
+              <!-- The Review menu's icon (kit.css), loaded with the page, not at the first switch. -->
+              <img src="../src-tauri/icons/app-icon-16.svg" alt="" hidden />
             </div>
             <div id="result">
               <p class="pair-head"><span class="badge badge-b">B</span>ClueDiff</p>
@@ -278,7 +280,8 @@ pause: 200,</pre>
               Works offline, and your code stays on your Mac. Two things go online, only when you use them. Ask why sends your
               question and the lines you select, with their file, its path, its diff and any commit message or pull request
               title and description, through your own Claude Code or Codex (<a href="#sent">the full list</a>). Pull requests
-              come from GitHub, through your own GitHub CLI.
+              come from GitHub, through your own GitHub CLI: GitHub is told which repository, and which commits it already has
+              from its remotes, never your files (<a href="/guide/#pull-requests">more in the guide</a>).
             </p>
           </div>
         </div>
@@ -298,10 +301,10 @@ pause: 200,</pre>
               <tr><th scope="row">Ask why on a pull request<small>For repositories on GitHub, with the GitHub CLI signed in</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">Refreshing on its own<small>With any tool that changes files</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">The <code>cluediff</code> command<small>In any terminal; in Codex CLI, <code>!cluediff .</code></small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
-              <tr><th scope="row">The Open in ClueDiff button<small>Above the prompt, in a terminal or in the Claude desktop app</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td>no</td></tr>
-              <tr><th scope="row">"Open this in ClueDiff"<small>In a terminal, the Claude desktop app and the ChatGPT app</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
-              <tr><th scope="row">Open with → ClueDiff<small>On one changed file, in the ChatGPT app; turned on from ClueDiff, with Codex CLI installed</small></th><td>no</td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
-              <tr><th scope="row">The Environment action<small>The whole worktree of a chat, in the ChatGPT app</small></th><td>no</td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
+              <tr><th scope="row">The Open in ClueDiff button<small>Above the prompt, in a terminal or in the Claude desktop app; needs the plugin and the command</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td>no</td></tr>
+              <tr><th scope="row">"Open this in ClueDiff"<small>In a terminal, the Claude desktop app and the ChatGPT app; needs the plugin and the command</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
+              <tr><th scope="row">Open with → ClueDiff<small>On one changed file, in the ChatGPT app; turned on from ClueDiff, in Applications, with Codex CLI installed</small></th><td>no</td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
+              <tr><th scope="row">The Environment action<small>The whole worktree of a chat, in the ChatGPT app; needs the command, and a setup per project</small></th><td>no</td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">Setup from ClueDiff's menu<small>The command, each plugin and Open with</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">Copy for agent<small>Any agent: you paste the text</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
             </tbody>

@@ -357,14 +357,15 @@ How it works:
 
 - **All text is in the HTML**, tables included. `page.ts` only moves things and steers the
   windows. `.needs-script` marks what does nothing without JavaScript: CSS hides it there
-  (`scripting: none`), and shows all four ways to open ClueDiff and both kinds of reason
-  Ask why sends, of which one shows at a time otherwise.
+  (`scripting: none`), and shows all four ways to open ClueDiff, of which one
+  shows at a time otherwise. The step buttons are `disabled` until `page.ts` runs.
 - **The line between A and B** is a `separator` that takes the keyboard focus: the arrows move
   it, Home and End go to 18% and 50%, Enter or a double click back to 34%. `--cut` holds the
   share. Its handle runs down the whole page, so the full-width parts lie above it
   (`z-index`): otherwise it would take the clicks in the app's window.
 - **The windows' heights are reserved** in CSS, so nothing moves when the script draws them.
-- **Step 4 really copies**, as the card then says "Copied".
+- **Step 4 really copies**, as the card then says "Copied". The steps go on from the
+  visitor's own lines, question or answer; the example's are used only when there are none.
 - **Below 760 px** A goes above B, and the rail, the A and B bar and the line disappear.
   The tables keep every column: the small print sits under each name, not in a column.
 

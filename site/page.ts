@@ -5,7 +5,7 @@
  */
 import { mountAgent, type Place } from "./kit/agents";
 import { PULL_STORY, STORY } from "./kit/project";
-import { mountWindow, type WindowEvent } from "./kit/window";
+import { mountWindow } from "./kit/window";
 
 const byId = (id: string) => document.getElementById(id) as HTMLElement;
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
@@ -94,7 +94,18 @@ onClick("[data-show]", ({ dataset }) => {
 /* ---------- Ask why, step by step ---------- */
 
 let where = "files";
-const STEP: Partial<Record<WindowEvent, number>> = { view: 0, file: 0, select: 0, close: 0, open: 1, ask: 2, answer: 2, copy: 3 };
+const askWindow = byId("ask-window");
+const inCard = (selector: string) => askWindow.querySelector<HTMLElement>(selector);
+
+/** The step the window is at, from what its card shows. */
+const shownStep = () => (inCard(".kit-asked") ? 2 : inCard("textarea") ? 1 : 0);
+
+/** Presses a button of the window, if it is there. */
+function use(action: string): boolean {
+  const button = inCard(`[data-do="${action}"]`);
+  button?.click();
+  return button !== null;
+}
 
 function markStep(step: number) {
   for (const button of all("[data-step]")) {
@@ -103,15 +114,18 @@ function markStep(step: number) {
   }
 }
 
-const asking = mountWindow(byId("ask-window"), {
+const asking = mountWindow(askWindow, {
   label: "Ask why, a working example with made-up code",
-  onEvent(event) {
-    const step = STEP[event];
-    if (step !== undefined) markStep(step);
-  },
+  onEvent: (event) => markStep(event === "copy" ? 3 : shownStep()),
+});
+// Stop, Ask again and Refresh report nothing: after the window's own listener, look again.
+askWindow.addEventListener("click", (event) => {
+  const action = (event.target as Element).closest<HTMLElement>("[data-do]")?.dataset.do;
+  if (action && action !== "copy") markStep(shownStep());
 });
 
-function goTo(step: number) {
+/** Starts a step with the example's own lines and question. */
+function sample(step: number) {
   if (where === "files") {
     asking.show(files);
     asking.select(STORY.lines);
@@ -121,20 +135,37 @@ function goTo(step: number) {
   }
   if (step === 1) asking.card("question");
   if (step === 2) asking.ask();
-  if (step === 3) {
-    // Really copies, as the card then says so.
-    asking.card("answer");
-    byId("ask-window").querySelector<HTMLElement>('[data-do="copy"]')?.click();
-  }
-  markStep(step);
+  if (step === 3) asking.card("answer");
+  markStep(Math.min(step, 2));
+  // Really copies: the card says if it worked, and then step 4 is marked.
+  if (step === 3) use("copy");
 }
 
+/** Goes on from the visitor's own lines, question or answer, if there are any. */
+function goTo(step: number) {
+  const at = shownStep();
+  const focused = document.activeElement as HTMLElement | null;
+  if (step === 0 || (at === 0 && step > 1)) return sample(step);
+  if (at === 0) {
+    if (!use("open")) return sample(step);
+    focused?.focus({ preventScroll: true });
+  } else if (step === 1) {
+    if (at === 2 && !use("again")) use("stop");
+  } else if (at === 1) {
+    use("send");
+  } else if (step === 3) {
+    use("copy");
+  }
+  if (step < 3) markStep(step);
+}
+
+// Without this script they do nothing, so the HTML has them disabled.
+for (const button of all("[data-step]")) button.removeAttribute("disabled");
 onClick("[data-step]", ({ dataset }) => goTo(Number(dataset.step)));
 onClick("[data-where]", ({ dataset }) => {
   where = dataset.where as string;
   press("[data-where]", (button) => button.dataset.where === where);
-  for (const part of all("[data-for]")) part.hidden = part.dataset.for !== where;
-  goTo(1);
+  sample(1);
 });
 
 asking.select(STORY.lines);
