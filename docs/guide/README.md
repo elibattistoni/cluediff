@@ -30,6 +30,8 @@ how the guide is written. The sections themselves are written in CD-412.
 - **The `cluediff` command, said the same way everywhere:** a terminal command that opens
   ClueDiff on a folder or a file (`cluediff .`, `cluediff src/login.ts`). Claude Code and
   Codex run it for you, which is why their plugins need it first.
+- **One heading per problem** in `troubleshooting.md`: the message as the app shows it, in
+  quotes, or what happens. Its fix goes right under it.
 - **Facts only:** a feature that doesn't exist for an agent is said as a fact ("Codex has
   no button above the prompt"), with what to use instead.
 
