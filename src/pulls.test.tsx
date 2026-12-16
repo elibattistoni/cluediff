@@ -12,6 +12,7 @@ import {
   commitPlace,
   descriptionText,
   mergeNote,
+  newerPull,
   nextCommit,
   promptSide,
   pullSides,
@@ -333,6 +334,30 @@ describe("a side in \"Copy for agent\"", () => {
   });
 });
 
+describe("new commits of the opened pull request", () => {
+  const listed = (changes: Partial<PullRequest>, github = "octo/app"): PullRequests => ({
+    kind: "listed",
+    github,
+    pulls: [{ ...pull, ...changes }],
+    more: false,
+  });
+  const now = { github: "octo/app", pull };
+  const pushed = { ends: { ...pull.ends, head: "9".repeat(40) } };
+
+  it("are there when the list has another newest commit", () => {
+    expect(newerPull(listed(pushed), now)?.ends).toEqual(pushed.ends);
+  });
+
+  it("aren't when only its text or its base branch changed, or the list doesn't have it", () => {
+    expect(newerPull(listed({ body: "Edited." }), now)).toBeNull();
+    expect(newerPull(listed({ ends: { ...pull.ends, base: "9".repeat(40) } }), now)).toBeNull();
+    expect(newerPull(listed({ ...pushed, number: 8 }), now)).toBeNull();
+    expect(newerPull(listed(pushed, "other/app"), now)).toBeNull();
+    expect(newerPull(null, now)).toBeNull();
+    expect(newerPull(listed(pushed), null)).toBeNull();
+  });
+});
+
 describe("going through the commits", () => {
   it("goes from the whole pull request to its last commit, and back", () => {
     const ids: unknown[] = [];
@@ -366,6 +391,7 @@ describe("the opened pull request's panel", () => {
     const review = {
       opened: { github: "octo/app", pull, time: 1 },
       open: nothing,
+      openNewer: nothing,
       close: nothing,
       commits: ok(three),
       retry: nothing,

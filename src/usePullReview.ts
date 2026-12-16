@@ -31,6 +31,8 @@ const ALL_OPEN: ReadonlySet<string> = new Set();
 export interface PullReview {
   opened: OpenedPull | null;
   open: (github: string, pull: PullRequest) => void;
+  /** The same one with its new commits: all of it, and the same file when they still change it. */
+  openNewer: (pull: PullRequest) => void;
   /** Back to the list. */
   close: () => void;
   /** Its commits, downloaded when the repository doesn't have them. */
@@ -99,16 +101,20 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number): P
     comparison,
   );
 
-  const start = useCallback((next: Omit<OpenedPull, "time"> | null) => {
+  const start = useCallback((next: Omit<OpenedPull, "time"> | null, show = OVERVIEW) => {
     setOpened((before) => next && { ...next, time: (before?.time ?? 0) + 1 });
     setCommit(null);
-    setShown(OVERVIEW);
+    setShown(show);
     setClosed(ALL_OPEN);
   }, []);
   const selectedId = selected?.id ?? null;
   return {
     opened,
     open: useCallback((github: string, pull: PullRequest) => start({ github, pull }), [start]),
+    openNewer: (pull) => {
+      if (!opened) return;
+      start({ github: opened.github, pull }, shown.kind === "file" ? { kind: "file", id: selectedId ?? shown.id } : shown);
+    },
     close: useCallback(() => start(null), [start]),
     commits,
     retry: useCallback(() => setAttempt((n) => n + 1), []),

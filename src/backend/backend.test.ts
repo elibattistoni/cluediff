@@ -564,6 +564,22 @@ describe("the demo's pull requests", () => {
     return answer;
   };
 
+  it("finds a new commit on a refresh, and still opens the ones listed before", async () => {
+    const fresh = createBackend("demo");
+    const commitsOf = async () => {
+      const answer = await fresh.pullRequests(AGENT_REPO_ID, "open");
+      if (answer.kind !== "listed") throw new Error("not listed");
+      const { ends } = answer.pulls.find((p) => p.number === 41)!;
+      const opened = await fresh.pullCommits(AGENT_REPO_ID, answer.github, 41, ends);
+      expect(opened.head).toBe(ends.head);
+      return opened;
+    };
+    const [before, after] = [await commitsOf(), await commitsOf()];
+    expect(after.commits.slice(0, -1)).toEqual(before.commits);
+    expect(after.pull).not.toBe(before.pull);
+    await expect(fresh.pullFiles(AGENT_REPO_ID, before.pull, null)).resolves.toBeDefined();
+  });
+
   it("says what an ask sends: the pull request's text for the whole, a commit's message for one", async () => {
     const { github, pulls } = await listed();
     const { ends } = pulls.find((p) => p.number === 42)!;
@@ -578,6 +594,7 @@ describe("the demo's pull requests", () => {
   });
 
   it("opens one, whole and by commit", async () => {
+    await listed();
     const { github, pulls } = await listed();
     const long = pulls.find((p) => p.number === 41)!;
     const opened = await backend.pullCommits(AGENT_REPO_ID, github, 41, long.ends);

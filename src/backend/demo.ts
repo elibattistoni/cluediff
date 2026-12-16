@@ -871,6 +871,22 @@ const DEMO_PULL_COMMITS: ReadonlyMap<number, Commit[]> = new Map([
   [38, firstParents(LOGO_COMMIT, 1)],
 ]);
 
+/**
+ * The open ones the first time they are asked for: number 41 doesn't have
+ * its last commit yet, so a Refresh finds a new one.
+ */
+const DEMO_PULLS_BEFORE: PullRequest[] = DEMO_PULLS.map((pull) => {
+  if (pull.number !== 41) return pull;
+  const { id, date } = DEMO_PULL_COMMITS.get(41)!.slice(-2)[0];
+  return { ...pull, ends: { ...pull.ends, head: id }, updated: date };
+});
+
+/** The commits of pull request `number` up to `head`, as one of the lists gave it. */
+function pullCommitsTo(number: number, head: string): Commit[] | undefined {
+  const commits = DEMO_PULL_COMMITS.get(number);
+  return commits?.slice(0, commits.findIndex((c) => c.id === head) + 1);
+}
+
 /** Generated commit `n` and the ones before it, following first parents: `count` of them, oldest first. */
 function firstParents(n: number, count: number): Commit[] {
   const out: Commit[] = [];
@@ -918,6 +934,8 @@ export function createDemoBackend(): Backend {
   };
   /** The ask that is waiting for its answer, as in the desktop app: one at a time. */
   let asking: { ticket: number; stop: () => void } | null = null;
+  /** The open pull requests were listed before (see `DEMO_PULLS_BEFORE`). */
+  let openListed = false;
   /** The agent chosen in the card, for this page only: the demo keeps no settings. */
   let chosenAgent: AgentKind = "claude";
   return {
@@ -1086,21 +1104,23 @@ export function createDemoBackend(): Backend {
     },
     pullRequests: async (repo, which) => {
       pickedPath(repo);
-      const open = which === "open";
-      return { kind: "listed", github: DEMO_GITHUB, pulls: open ? DEMO_PULLS : DEMO_CLOSED, more: !open };
+      if (which === "closed") return { kind: "listed", github: DEMO_GITHUB, pulls: DEMO_CLOSED, more: true };
+      const pulls = openListed ? DEMO_PULLS : DEMO_PULLS_BEFORE;
+      openListed = true;
+      return { kind: "listed", github: DEMO_GITHUB, pulls, more: false };
     },
     pullCommits: async (repo, github, number, ends) => {
       pickedPath(repo);
-      const listed = [...DEMO_PULLS, ...DEMO_CLOSED].some(
+      const listed = [...DEMO_PULLS_BEFORE, ...DEMO_PULLS, ...DEMO_CLOSED].some(
         (p) => p.number === number && p.ends.base === ends.base && p.ends.head === ends.head,
       );
       if (github !== DEMO_GITHUB || !listed) throw new Error("press Refresh to list the pull requests first");
       await new Promise((resolve) => setTimeout(resolve, DEMO_DOWNLOAD_MS));
-      const commits = DEMO_PULL_COMMITS.get(number);
+      const commits = pullCommitsTo(number, ends.head);
       // Shows what a download that failed looks like.
       if (!commits) throw new Error("Couldn't reach GitHub. Check your connection, then try again.");
       return {
-        pull: `pull-${number}` as PullId,
+        pull: `pull-${number}-${ends.head}` as PullId,
         head: commits[commits.length - 1].id,
         splitOff: commits[0].parents[0],
         commits,
@@ -1109,7 +1129,8 @@ export function createDemoBackend(): Backend {
     },
     pullFiles: async (repo, pull, commit) => {
       pickedPath(repo);
-      const commits = DEMO_PULL_COMMITS.get(Number(pull.slice("pull-".length)));
+      const [, number, head] = pull.split("-");
+      const commits = pullCommitsTo(Number(number), head);
       if (!commits) throw new Error("this pull request is no longer open; open it again");
       const one = commits.find((c) => c.id === commit);
       if (commit !== null && !one) throw new Error(`"${commit}" is not a commit of this pull request`);

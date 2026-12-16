@@ -115,6 +115,17 @@ export function promptSide({ icon, name, id }: PullSide): PromptSide {
   return { label: icon === "branch" ? name : "commit", side: { kind: "rev", rev: id } };
 }
 
+/**
+ * The opened pull request as the list now has it, when that has other
+ * commits than the one opened: a Refresh found new ones. `null` when there
+ * is nothing new to show, or the list doesn't have it.
+ */
+export function newerPull(answer: PullRequests | null, opened: { github: string; pull: PullRequest } | null) {
+  if (!opened) return null;
+  const now = shownPull(answer, { github: opened.github, number: opened.pull.number });
+  return now && now.ends.head !== opened.pull.ends.head ? now : null;
+}
+
 /** A side in one line, e.g. "main 1f3a9c0": the diff's column titles. */
 export function sideText({ name, shortId }: PullSide): string {
   return shortId === null ? name : `${name} ${shortId}`;

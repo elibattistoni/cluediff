@@ -43,7 +43,7 @@ import { DiffView, FileView } from "./DiffView";
 import { FileList } from "./FileList";
 import { OpenedPull, PullSideLabel } from "./OpenedPull";
 import { PullOverview, PullsPanel } from "./PullsPanel";
-import { type PickedPull, promptSide, pullSides, shownPull, sideText } from "./pulls";
+import { type PickedPull, newerPull, promptSide, pullSides, shownPull, sideText } from "./pulls";
 import { usePullLists } from "./usePullLists";
 import { type PullReview, usePullReview } from "./usePullReview";
 import { UNFINISHED } from "./unfinished";
@@ -540,6 +540,12 @@ function RepoView({
     flushSync(() => review.chooseCommit(id));
     focusInPulls(".opened-pull");
   };
+  // What a Refresh found never changes the diff being read: the user asks for it.
+  const newer = newerPull(pullsListed, review.opened);
+  const showNewer = (pull: PullRequest) => {
+    flushSync(() => review.openNewer(pull));
+    focusInPulls(".opened-pull");
+  };
   const closePull = () => {
     flushSync(review.close);
     // No rows when a Refresh found none: then Open | Closed.
@@ -973,6 +979,12 @@ function RepoView({
             {sidebar.splitter}
             {showsPulls && (
               <section className="viewer" tabIndex={-1} aria-label="Pull request">
+                {newer && (
+                  <div className="notice stale-note" role="status">
+                    <span>This pull request has new commits.</span>
+                    <Button onClick={() => showNewer(newer)}>Show it</Button>
+                  </div>
+                )}
                 {review.opened && !review.showsOverview ? (
                   <PullDiff review={review} sides={pullAB} wrap={wrap} asker={pullAsker} />
                 ) : (
@@ -1149,9 +1161,12 @@ function PullDiff({
   wrap: boolean;
   asker: Asker | undefined;
 }) {
-  const { selected, files, contents } = review;
-  // Without a list, the panel says why.
-  if (!selected) return files.status === "loading" ? <p className="muted pad">Comparing…</p> : null;
+  const { selected, commits, files, contents } = review;
+  // Without a list, the panel says why. New commits are downloaded first ("Show it").
+  if (!selected) {
+    const loading = commits.status === "loading" || files.status === "loading";
+    return loading ? <p className="muted pad">Comparing…</p> : null;
+  }
   if (contents.status === "error") {
     return (
       <p className="error">
