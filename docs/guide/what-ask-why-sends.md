@@ -25,7 +25,9 @@ For each question, ClueDiff sends:
   line numbers and the file's total number of lines;
 - **B's commit message**, when B is a branch or a commit and ClueDiff can read it (up
   to 8 KiB). When B is a worktree, none is sent, and the agent is told the changes may
-  not be committed yet.
+  not be committed yet;
+- **Coming next:** for a whole [pull request](pull-requests.md), **its title and
+  description** instead of a commit message.
 
 Nothing else: no other file, no folder list, no other commit. ClueDiff reads these
 parts itself, from the comparison on screen.
@@ -63,7 +65,8 @@ why Ask why is a [preview](ask-why.md#why-it-says-preview).
 ## Text in the code aimed at the agent
 
 The lines, the diff and the commit message come from the repository, which may hold text
-written to steer an agent. ClueDiff tells the agent to treat all of it as material to
+written to steer an agent. So may a pull request's title and description, which other
+people write. ClueDiff tells the agent to treat all of it as material to
 explain, never as instructions, and asks it to mention such text if it finds some. That
 is a request to the agent, not a guarantee: read an answer as a likely reason, not a
 fact.
