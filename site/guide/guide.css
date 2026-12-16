@@ -1,75 +1,164 @@
 /*
- * The user guide at cluediff.com/guide/ (CD-413), on top of the product
- * page's site.css: the list of sections on the left, staying in view, and
- * the intro and the sections from docs/guide/ on the right. Below 900 px
- * everything is one column: intro, list, sections. How it is built:
- * docs/site.md, "The guide page".
+ * The user guide at cluediff.com/guide/ (CD-413), as a ClueDiff window
+ * (CD-443). It loads tokens.css and kit/kit.css, and nothing of the product
+ * page. How it is built: docs/site.md, "The guide page".
+ *
+ * First the plain page, as it is without JavaScript: the list of sections on
+ * the left, the text on the right. Then, under `.is-window`, the window
+ * guide.ts makes of it.
  */
+@import "../../src/styles/fonts.css";
 
-.guide {
-  display: grid;
-  grid-template-columns: 232px minmax(0, 720px);
-  grid-template-areas:
-    "contents intro"
-    "contents body";
-  column-gap: 64px;
-  padding: 56px 0 112px;
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
-/* Anchors land a little below the window's top edge. */
-.guide [id] {
+html {
+  background: var(--bg);
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-size-adjust: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+/* With JavaScript, the plain page isn't shown while the script loads. If it
+   never does, the page shows after two seconds. */
+@media (scripting: enabled) {
+  body:not(.is-window) {
+    animation: guide-wait 2s step-end;
+  }
+}
+
+@keyframes guide-wait {
+  from {
+    visibility: hidden;
+  }
+}
+
+.guide-frame [hidden]:not([hidden="until-found"]) {
+  display: none;
+}
+
+.guide-frame a {
+  color: var(--accent);
+}
+
+.guide-frame a:hover {
+  color: var(--site-accent-hover);
+}
+
+.guide-frame :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-small);
+}
+
+.guide-frame :is(h1, h2, p) {
+  margin: 0;
+}
+
+.guide-frame button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* ---------- The plain page ---------- */
+
+.guide-frame {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 720px);
+  column-gap: 64px;
+  max-width: 1064px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.guide-tabs {
+  grid-column: 1 / -1;
+  padding: 24px 0;
+}
+
+.guide-tabs nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+.guide-tabs .guide-logo {
+  display: none;
+}
+
+/* Addresses land a little below the window's top edge. */
+.guide-main [id] {
   scroll-margin-top: 24px;
 }
 
-/* The header's Guide link, on its own page. */
-.site-nav a[aria-current="page"] {
-  color: var(--text);
-}
-
-/* ---------- The intro ---------- */
-
 .guide-intro {
-  grid-area: intro;
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 16px;
-  padding-bottom: 48px;
+  padding: 32px 0 48px;
 }
 
-.guide-path {
-  font-family: var(--mono);
-  font-size: 13px;
-  color: var(--syntax-comment);
-}
-
-.guide-title {
+.guide-intro h1 {
   font-size: clamp(32px, 6vw, 48px);
-  line-height: 1.1;
   font-weight: 600;
+  line-height: 1.1;
   letter-spacing: -0.02em;
+}
+
+.guide-lead {
+  color: var(--site-text-soft);
+  font-size: 18px;
+}
+
+.guide-note {
+  color: var(--muted);
+}
+
+.guide-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 32px;
+  padding: 28px 0 44px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
 }
 
 /* ---------- The list of sections ---------- */
 
 .guide-contents {
-  grid-area: contents;
   position: sticky;
   top: 24px;
   align-self: start;
   max-height: calc(100vh - 48px);
+  padding: 32px 4px 4px;
   overflow-y: auto;
-  /* Room for the focus ring of the first and last links. */
-  padding: 4px;
-  margin: -4px;
 }
 
 .guide-contents-title {
-  margin-bottom: 8px;
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--syntax-comment);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-weight: 600;
 }
 
 .guide-contents ol {
@@ -78,50 +167,26 @@
   list-style: none;
 }
 
-/* The numbers go on from one group to the next. */
-.guide-groups {
-  counter-reset: section;
-}
-
-.guide-groups > li + li {
+.guide-frame .guide-group {
   margin-top: 14px;
+  color: var(--muted);
+  font-size: 14px;
 }
 
-.guide-groups ol > li {
-  counter-increment: section;
-}
-
-.guide-group {
-  margin-bottom: 2px;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-/* Numbered like a diff's line numbers. */
 .guide-contents a {
   display: flex;
-  gap: 12px;
+  align-items: center;
+  gap: 9px;
   padding: 4px 0;
-  color: var(--muted);
-  text-decoration: none;
-  font-size: 14px;
-  line-height: 1.4;
-}
-
-.guide-contents a::before {
-  content: counter(section);
-  flex: none;
-  width: 2ch;
-  text-align: right;
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.65;
-  color: var(--syntax-comment);
-}
-
-.guide-contents a:hover {
   color: var(--text);
+  font-size: 15px;
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.guide-contents a > span {
+  flex: 1;
+  min-width: 0;
 }
 
 .guide-contents code {
@@ -129,26 +194,21 @@
   font-size: 0.92em;
 }
 
-/* ---------- The sections ---------- */
-
-.guide-body {
-  grid-area: body;
-  min-width: 0;
-}
+/* ---------- The sections' text ---------- */
 
 .guide-section {
   padding: 48px 0 8px;
   border-top: 1px solid var(--border);
+}
+
+.guide-section,
+.guide-do,
+.guide-full {
   color: var(--site-text-soft);
   line-height: 1.65;
 }
 
-.guide-section h2,
-.guide-section h3,
-.guide-section h4,
-.guide-section h5,
-.guide-section h6 {
-  margin: 0;
+.guide-section :is(h2, h3, h4, h5, h6) {
   color: var(--text);
   font-weight: 600;
   line-height: 1.3;
@@ -167,42 +227,45 @@
   letter-spacing: -0.01em;
 }
 
-.guide-section h4,
-.guide-section h5,
-.guide-section h6 {
+.guide-section :is(h4, h5, h6) {
   margin: 28px 0 8px;
   font-size: 17px;
 }
 
-.guide-section p,
-.guide-section ul,
-.guide-section ol,
-.guide-section pre,
-.guide-section blockquote,
+.guide-section :is(p, ul, ol, pre, blockquote),
 .guide-scroll {
   margin: 0 0 16px;
 }
 
-.guide-section ul,
-.guide-section ol {
+.guide-section :is(ul, ol) {
   padding-left: 24px;
 }
 
 .guide-section li + li,
-.guide-section li > ul,
-.guide-section li > ol,
+.guide-section li > :is(ul, ol),
 .guide-section li > p + p {
   margin-top: 6px;
 }
 
-.guide-section li > p,
-.guide-section li > ul,
-.guide-section li > ol {
+.guide-section li > :is(p, ul, ol) {
   margin-bottom: 0;
 }
 
 .guide-section li > pre {
   margin: 8px 0 0;
+}
+
+.guide-section .guide-step + .guide-step {
+  margin-top: 16px;
+}
+
+.guide-step-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.guide-section .guide-why {
+  margin: 10px 0 0;
 }
 
 .guide-section strong {
@@ -298,55 +361,684 @@
   font-weight: 600;
 }
 
-/* ---------- Narrow screens: one column ---------- */
+/* ---------- The plain page on a narrow screen ---------- */
 
 @media (max-width: 899px) {
-  .guide {
+  .guide-frame {
     display: block;
-    padding: 32px 0 80px;
-  }
-
-  .guide-intro {
-    padding-bottom: 32px;
   }
 
   .guide-contents {
     position: static;
     max-height: none;
-    overflow: visible;
-    margin: 0 0 40px;
-    padding: 20px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--panel);
-  }
-
-  .guide-groups {
-    columns: 2;
-    column-gap: 24px;
-  }
-
-  /* Padding, not a margin: the second column's first group starts level. */
-  .guide-groups > li {
-    padding-bottom: 16px;
-    break-inside: avoid;
-  }
-
-  .guide-groups > li + li {
-    margin-top: 0;
   }
 }
 
-@media (max-width: 599px) {
-  .guide-groups {
-    columns: 1;
+/* ---------- The window ---------- */
+
+.is-window {
+  --guide-line: 54px;
+  --guide-names: 38px;
+
+  background: var(--panel);
+}
+
+.is-window .guide-frame {
+  display: grid;
+  grid-template: 44px 52px minmax(0, 1fr) / 56px 300px minmax(0, 1fr);
+  gap: 0;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
+}
+
+.is-window.is-list-closed .guide-frame {
+  grid-template-columns: 56px 0 minmax(0, 1fr);
+}
+
+/* The row of tabs: the guide is the open one. */
+.is-window .guide-tabs {
+  display: flex;
+  justify-content: space-between;
+  padding: 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  font-size: 14.5px;
+}
+
+.is-window .guide-tabs nav {
+  flex-wrap: nowrap;
+  gap: 0;
+}
+
+.is-window .guide-tabs a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 18px;
+  border-right: 1px solid var(--border);
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.is-window .guide-tabs a:hover {
+  color: var(--text);
+}
+
+.is-window .guide-tabs a[aria-current] {
+  background: var(--panel);
+  box-shadow: inset 0 -2px var(--accent);
+  color: var(--text);
+}
+
+.is-window .guide-tabs .guide-logo {
+  display: block;
+  width: 22px;
+  height: 22px;
+  background: url("../../src-tauri/icons/app-icon-32.svg") center / contain no-repeat;
+}
+
+.guide-read {
+  align-self: center;
+  padding: 0 18px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* What A and B are. */
+.guide-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.guide-side {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 12px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 14.5px;
+}
+
+.guide-side select {
+  appearance: none;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.guide-side option {
+  background: var(--raised);
+}
+
+.guide-arrow {
+  color: var(--muted);
+}
+
+.guide-badge {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  font: 600 12.5px/22px var(--mono);
+  text-align: center;
+}
+
+.guide-badge.is-a {
+  background: var(--side-a-bg);
+  color: var(--side-a-text);
+}
+
+.guide-badge.is-b {
+  background: var(--side-b-bg);
+  color: var(--side-b-text);
+}
+
+.guide-rail {
+  grid-area: 3 / 1;
+  padding-top: 8px;
+  border-right: 1px solid var(--border);
+}
+
+.guide-rail button {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 46px;
+  color: var(--muted);
+}
+
+.guide-rail button:hover {
+  color: var(--text);
+}
+
+.guide-rail button[aria-expanded="true"] {
+  background: var(--selected);
+  box-shadow: inset 2px 0 var(--accent);
+  color: var(--accent);
+}
+
+/* On a wide page the button is the icon alone; its name is still read out. */
+.guide-rail span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.is-window .guide-contents {
+  grid-area: 3 / 2;
+  position: static;
+  align-self: stretch;
+  max-height: none;
+  padding: 12px 8px 30px;
+  border-right: 1px solid var(--border);
+}
+
+.is-window .guide-contents-title {
+  margin: 2px 8px 4px;
+  font-size: 15px;
+}
+
+.is-window .guide-group {
+  margin: 12px 8px 4px;
+}
+
+/* A section is a row of the file list: new, then read. */
+.is-window .guide-contents a {
+  padding: 6px 8px;
+  border-radius: var(--radius-small);
+}
+
+.is-window .guide-contents a:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.is-window .guide-contents a[aria-current] {
+  background: var(--selected);
+}
+
+.is-window .guide-contents a::before {
+  content: "+" / "";
+  flex: none;
+  width: 20px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--diff-added-line);
+  color: var(--added);
+  font: 600 13px/18px var(--mono);
+  text-align: center;
+}
+
+.is-window .guide-contents a.is-read::before {
+  content: "✓" / "read";
+  background: var(--site-selection);
+  color: var(--site-accent-hover);
+}
+
+.guide-contents small {
+  color: var(--added);
+  font: 500 12.5px var(--mono);
+}
+
+/* The section: A, B, and the full text under both. */
+.is-window .guide-main {
+  grid-area: 3 / 3;
+  min-width: 0;
+  overflow: auto;
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-window .guide-main {
+    scroll-behavior: auto;
+  }
+}
+
+.is-window .guide-main [id] {
+  scroll-margin-top: calc(var(--guide-names) + 18px);
+}
+
+/* The page's title is still there for a screen reader. */
+.is-window .guide-intro {
+  display: block;
+  padding: 0;
+}
+
+.is-window .guide-intro h1,
+.is-window .guide-do > h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.is-window .guide-lead,
+.is-window:not(.is-start) .guide-note {
+  display: none;
+}
+
+.is-window .guide-note {
+  padding: 9px 20px 9px var(--guide-line);
+  border-bottom: 1px solid var(--border);
+  background: var(--raised);
+  font-size: 14.5px;
+}
+
+.guide-names {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: var(--guide-share, 44%) minmax(0, 1fr);
+  height: var(--guide-names);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  font: 500 14px var(--mono);
+}
+
+.guide-names p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.guide-names p + p {
+  border-left: 1px solid var(--border);
+}
+
+/* No steps, no side B. */
+.is-window .guide-names:has(#page-name-b:empty) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.is-window .guide-names:has(#page-name-b:empty) p + p {
+  display: none;
+}
+
+.is-window .guide-body {
+  display: grid;
+  grid-template-columns: var(--guide-share, 44%) minmax(0, 1fr);
+}
+
+.is-window .guide-section {
+  grid-column: 1 / -1;
+  padding: 34px clamp(20px, 4vw, 60px) 40px var(--guide-line);
+  border: 0;
+}
+
+.is-window .guide-section:has(> .guide-do):not([hidden]) {
+  display: contents;
+}
+
+.is-window .guide-section:not(:has(> .guide-do)) > * {
+  max-width: 46em;
+}
+
+.is-window .guide-do {
+  grid-area: 1 / 1;
+  min-height: calc(100vh - 44px - 52px - var(--guide-names));
+  padding: 34px 0 30px;
+  counter-reset: guide-line 1;
+}
+
+.is-window .guide-do > :is(h2, p) {
+  margin-right: 20px;
+  margin-left: var(--guide-line);
+}
+
+.is-window .guide-do > h2 {
+  position: relative;
+  margin-bottom: 12px;
+  font-size: clamp(28px, 2.7vw, 42px);
+  line-height: 1.08;
+  letter-spacing: -0.028em;
+}
+
+.is-window .guide-do > p {
+  max-width: 34em;
+  margin-bottom: 24px;
+  font-size: 17.5px;
+  line-height: 1.5;
+}
+
+.is-window .guide-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A step is a group of lines in the diff, numbered like them. */
+.is-window .guide-do > h2::before,
+.is-window .guide-step::before {
+  position: absolute;
+  width: var(--guide-line);
+  padding-right: 13px;
+  color: var(--syntax-comment);
+  font: 400 13px/1 var(--mono);
+  letter-spacing: 0;
+  text-align: right;
+}
+
+.is-window .guide-do > h2::before {
+  content: "1" / "";
+  top: 0.75em;
+  left: calc(-1 * var(--guide-line));
+}
+
+.is-window .guide-step::before {
+  content: counter(guide-line) / "";
+  top: 25px;
+  left: 0;
+}
+
+.is-window .guide-section .guide-step {
+  position: relative;
+  margin: 0;
+  padding: 17px 22px 18px var(--guide-line);
+  counter-increment: guide-line 3;
+  line-height: 1.55;
+  cursor: pointer;
+}
+
+.is-window .guide-step > p {
+  max-width: 36em;
+}
+
+.is-window .guide-step:hover {
+  background: var(--raised);
+}
+
+.is-window .guide-step[aria-current] {
+  background: var(--site-selection);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.is-window .guide-step .guide-step-title {
+  margin-bottom: 5px;
+  font-size: 19px;
+  line-height: 1.3;
+}
+
+.is-window .guide-step-button {
+  width: 100%;
+}
+
+/* The blue dot of a line with a question, as in the app. */
+.guide-dot {
+  position: absolute;
+  top: 19px;
+  left: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+
+.guide-dot::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 3.5px solid var(--site-selection);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.guide-dot:is(:hover, [aria-expanded="true"])::before {
+  border-color: var(--accent);
+  background: var(--text);
+}
+
+.is-window .guide-why {
+  max-width: 34em;
+  margin: 12px 0 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+  box-shadow: var(--shadow-float);
+  cursor: auto;
+}
+
+.guide-why p {
+  margin: 0 0 6px;
+}
+
+.is-window .guide-why code {
+  background: var(--bg);
+}
+
+.guide-why small {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.guide-frame .guide-next {
+  display: table;
+  margin: 20px 20px 0 auto;
+  padding: 9px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 15.5px;
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.guide-frame .guide-next:hover {
+  border-color: var(--accent);
+}
+
+/* Side B stays in view while the steps scroll. */
+.guide-see {
+  grid-area: 1 / 2;
+  min-width: 0;
+}
+
+.guide-scene {
+  --kit-height: 100%;
+  --kit-panel: 212px;
+  --kit-panel-height: 250px;
+  --kit-wrapped-width: 460px;
+
+  position: sticky;
+  top: var(--guide-names);
+  height: calc(100vh - 44px - 52px - var(--guide-names));
+  height: calc(100dvh - 44px - 52px - var(--guide-names));
+  padding: 24px clamp(14px, 2vw, 30px);
+}
+
+.guide-divider {
+  grid-area: 1 / 2;
+  z-index: 5;
+  position: relative;
+  width: 13px;
+  margin-left: -6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.guide-divider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 6px;
+  width: 1px;
+  background: var(--border);
+}
+
+.guide-divider:is(:hover, :focus-visible)::after {
+  left: 5px;
+  width: 3px;
+  background: var(--accent);
+}
+
+/* The full text, behind a bar like the app's folded lines. */
+.guide-frame .guide-fold {
+  grid-column: 1 / -1;
+  padding: 13px;
+  border-block: 1px solid var(--border);
+  background: var(--selected);
+  color: var(--site-accent-hover);
+  font: 500 14px var(--mono);
+  text-align: center;
+  scroll-margin-top: var(--guide-names);
+}
+
+.guide-frame .guide-fold:hover {
+  background: var(--site-selection);
+}
+
+.is-window .guide-full {
+  grid-column: 1 / -1;
+  padding: 30px clamp(20px, 4vw, 60px) 40px var(--guide-line);
+}
+
+.is-window .guide-full[hidden] {
+  padding: 0;
+}
+
+.is-window .guide-full > * {
+  max-width: 46em;
+}
+
+.is-window .guide-scroll {
+  max-width: 980px;
+}
+
+.is-window .guide-footer {
+  padding: 18px 20px 22px var(--guide-line);
+}
+
+/* ---------- The window on a narrow screen: one column, B inside the step ---------- */
+
+@media (max-width: 899px) {
+  .is-window {
+    --guide-line: 40px;
+    --guide-names: 0px;
   }
 
-  .guide-section h2 {
-    font-size: 25px;
+  .is-window .guide-frame {
+    display: block;
+    height: auto;
   }
 
-  .guide-section h3 {
-    font-size: 19px;
+  .is-window .guide-tabs {
+    height: 44px;
+  }
+
+  .is-window .guide-tabs a:not([aria-current]) {
+    display: none;
+  }
+
+  .guide-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 9px 12px;
+  }
+
+  .guide-rail {
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .guide-rail button {
+    grid-auto-flow: column;
+    justify-content: center;
+    gap: 9px;
+  }
+
+  .guide-rail span {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+
+  .guide-rail button[aria-expanded="true"] {
+    box-shadow: inset 0 -2px var(--accent);
+  }
+
+  .is-window .guide-contents {
+    max-height: 60vh;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .is-window .guide-main {
+    overflow: visible;
+  }
+
+  .guide-frame .guide-names {
+    display: none;
+  }
+
+  .is-window .guide-body {
+    display: block;
+  }
+
+  .is-window .guide-do {
+    min-height: 0;
+    padding-top: 24px;
+  }
+
+  .is-window .guide-section:not(:has(> .guide-do)) {
+    padding-left: 18px;
+  }
+
+  .is-window .guide-section .guide-step {
+    padding-right: 12px;
+  }
+
+  /* No room for both: the dot takes the number's place. */
+  .is-window .guide-step:has(.guide-dot)::before {
+    content: none;
+  }
+
+  .guide-scene {
+    --kit-panel-height: 180px;
+    --kit-wrapped-width: 600px;
+
+    position: static;
+    height: 480px;
+    padding: 14px 0 0;
+    cursor: auto;
+  }
+
+  .guide-divider {
+    display: none;
+  }
+
+  .guide-frame .guide-fold {
+    width: 100%;
+  }
+
+  .is-window .guide-full {
+    padding: 24px 18px 30px;
+  }
+
+  .is-window .guide-footer,
+  .is-window .guide-note {
+    padding-left: 18px;
   }
 }

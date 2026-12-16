@@ -6,9 +6,12 @@
     <!-- Preview until R1.0: keep it out of search engines (docs/site.md, "Before launch"). -->
     <meta name="robots" content="noindex, nofollow" />
     <!--
-      The user guide (CD-413). The sections come from docs/guide/ when the
-      site is built (site/guide/render.mjs): write them there, not here. The
-      app links to this address and to its sections' anchors (CD-414).
+      The user guide (CD-413), as a ClueDiff window (CD-443). The sections
+      come from docs/guide/ when the site is built (site/guide/render.mjs):
+      write them there, not here. The app links to this address and to its
+      sections' anchors (CD-414). All the text is here: guide.ts only
+      arranges it as a window, and without JavaScript it is a plain page.
+      What is `hidden` here works only with the script, which shows it.
     -->
     <title>The ClueDiff guide</title>
     <meta
@@ -18,57 +21,93 @@
     <meta name="theme-color" content="#0b0d12" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32" />
-    <link rel="stylesheet" href="../site.css" />
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../kit/kit.css" />
     <link rel="stylesheet" href="./guide.css" />
+    <script type="module" src="./guide.ts"></script>
   </head>
   <body>
-    <div class="page" id="top">
-      <header class="site-header">
-        <a class="brand" href="/">
-          <span class="brand-icon" aria-hidden="true"></span>
-          ClueDiff
-        </a>
-        <nav class="site-nav" aria-label="Site">
-          <a href="/guide/" aria-current="page">Guide</a>
+    <div class="guide-frame">
+      <header class="guide-tabs">
+        <nav aria-label="Site">
+          <a href="/guide/" aria-current="page"><span class="guide-logo" aria-hidden="true"></span>ClueDiff guide</a>
+          <a href="/">Product page</a>
+          <a href="/demo/">Demo</a>
           <a href="https://github.com/elibattistoni/cluediff">GitHub</a>
-          <a class="button button-secondary" href="/demo/">Try the demo</a>
         </nav>
+        <p class="guide-read" id="page-read" hidden></p>
       </header>
 
-      <main class="guide">
-        <div class="guide-intro">
-          <p class="guide-path">cluediff.com/guide/</p>
-          <h1 class="guide-title">The ClueDiff guide</h1>
-          <p class="lead">
-            How to use ClueDiff: compare two versions of a repository side by side, read what a
-            coding agent changed, and ask why.
-          </p>
-          <p class="muted">
-            ClueDiff isn't released yet: this guide describes its first release. You can
-            <a href="/demo/">try the online demo</a> now.
-          </p>
-        </div>
+      <div class="guide-bar" id="page-bar" hidden>
+        <span class="guide-side"><span class="guide-badge is-a">A</span>what you do</span>
+        <span class="guide-arrow" aria-hidden="true">→</span>
+        <label class="guide-side">
+          <span class="guide-badge is-b">B</span>
+          <select id="page-agent" aria-label="What you see, with">
+            <option value="claude">what you see, with Claude Code</option>
+            <option value="codex">what you see, with Codex</option>
+          </select>
+          <span class="guide-arrow" aria-hidden="true">▾</span>
+        </label>
+      </div>
 
-        <nav class="guide-contents" aria-labelledby="guide-contents-title">
-          <p class="guide-contents-title" id="guide-contents-title">Contents</p>
-          <!-- The groups, each with its sections. -->
-          <ol class="guide-groups">
-            <!-- guide:contents -->
-          </ol>
-        </nav>
+      <div class="guide-rail" id="page-rail" hidden>
+        <button type="button" id="page-show-sections" aria-controls="page-contents" aria-expanded="true" title="Sections"></button>
+      </div>
 
-        <div class="guide-body">
-          <!-- guide:sections -->
-        </div>
-      </main>
+      <nav class="guide-contents" id="page-contents" aria-labelledby="page-contents-title">
+        <p class="guide-contents-title" id="page-contents-title">Sections</p>
+        <!-- The groups, each with its sections. -->
+        <ol class="guide-groups">
+          <!-- guide:contents -->
+        </ol>
+      </nav>
 
-      <footer class="site-footer">
-        <span>© 2026 Elisa Battistoni · <a href="https://develysverse.com">develysverse.com</a></span>
-        <span>
-          Source-available under <a href="https://fsl.software">FSL-1.1-ALv2</a> ·
-          <a href="https://github.com/elibattistoni/cluediff">Source on GitHub</a>
-        </span>
-      </footer>
+      <div class="guide-main" id="page-main">
+        <main>
+          <div class="guide-intro">
+            <h1>The ClueDiff guide</h1>
+            <p class="guide-lead">
+              How to use ClueDiff: compare two versions of a repository side by side, read what a
+              coding agent changed, and ask why.
+            </p>
+            <p class="guide-note">
+              ClueDiff isn't released yet: this guide describes its first release. You can
+              <a href="/demo/">try the online demo</a> now.
+            </p>
+          </div>
+
+          <div class="guide-names" id="page-names" hidden>
+            <p><span class="guide-badge is-a">A</span><span id="page-name-a"></span></p>
+            <p><span class="guide-badge is-b">B</span><span id="page-name-b"></span></p>
+          </div>
+
+          <div class="guide-body" id="page-body">
+            <!-- guide:sections -->
+            <div class="guide-see" id="page-see" hidden><div class="guide-scene" id="page-scene"></div></div>
+            <div
+              class="guide-divider"
+              id="page-divider"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Line between A and B"
+              aria-valuemin="30"
+              aria-valuemax="64"
+              aria-valuenow="44"
+              tabindex="0"
+              hidden
+            ></div>
+          </div>
+        </main>
+
+        <footer class="guide-footer">
+          <span>© 2026 Elisa Battistoni · <a href="https://develysverse.com">develysverse.com</a></span>
+          <span>
+            Source-available under <a href="https://fsl.software">FSL-1.1-ALv2</a> ·
+            <a href="https://github.com/elibattistoni/cluediff">Source on GitHub</a>
+          </span>
+        </footer>
+      </div>
     </div>
   </body>
 </html>
