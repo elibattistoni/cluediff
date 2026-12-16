@@ -11,6 +11,7 @@ import type {
 } from "./backend";
 import { type FolderNode, type TreeRow, buildTree, filesInOrder, firstFile, toggleClosed, visibleRows } from "./fileTree";
 import { type CountsById, useLineCounts } from "./lineCounts";
+import { type ShownFile, sameFile } from "./pulls";
 import { type AsyncState, useAsync } from "./useAsync";
 
 /** The pull request opened in the PR tab, from which repository's list. */
@@ -22,7 +23,7 @@ interface OpenedPull {
 }
 
 /** What the right side shows: the description, or a file's diff (`null`: the first one). */
-type Shown = { kind: "overview" } | { kind: "file"; id: string | null };
+type Shown = { kind: "overview" } | { kind: "file"; file: ShownFile | null };
 
 const OVERVIEW: Shown = { kind: "overview" };
 const NO_FILES: ChangedFile[] = [];
@@ -92,7 +93,7 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number): P
   const { counts: lineCounts, counting } = useLineCounts(backend, comparison, `${pull}\0${commit}`, countOrder);
 
   const selected =
-    shown.kind === "overview" ? undefined : (fileList.find((f) => f.id === shown.id) ?? firstFile(tree));
+    shown.kind === "overview" ? undefined : (sameFile(fileList, shown.file) ?? firstFile(tree));
   const contents = useAsync(
     comparison !== null && selected
       ? () => backend.fileContents(comparison, selected.id).then((read) => ({ read, from: comparison }))
@@ -107,13 +108,14 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number): P
     setShown(show);
     setClosed(ALL_OPEN);
   }, []);
-  const selectedId = selected?.id ?? null;
+  // To find again in another list: also before this one is there.
+  const shownFile = selected ?? (shown.kind === "file" ? shown.file : null);
   return {
     opened,
     open: useCallback((github: string, pull: PullRequest) => start({ github, pull }), [start]),
     openNewer: (pull) => {
       if (!opened) return;
-      start({ github: opened.github, pull }, shown.kind === "file" ? { kind: "file", id: selectedId ?? shown.id } : shown);
+      start({ github: opened.github, pull }, shown.kind === "file" ? { kind: "file", file: shownFile } : shown);
     },
     close: useCallback(() => start(null), [start]),
     commits,
@@ -124,7 +126,7 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number): P
     chooseCommit: (id) => {
       setCommit(id);
       setClosed(ALL_OPEN);
-      setShown({ kind: "file", id: selectedId ?? (shown.kind === "file" ? shown.id : null) });
+      setShown({ kind: "file", file: shownFile });
     },
     files,
     rows,
@@ -133,7 +135,10 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number): P
     selected,
     showsOverview: shown.kind === "overview",
     showOverview: useCallback(() => setShown(OVERVIEW), []),
-    selectFile: useCallback((id: string) => setShown({ kind: "file", id }), []),
+    selectFile: useCallback(
+      (id: string) => setShown({ kind: "file", file: fileList.find((f) => f.id === id) ?? null }),
+      [fileList],
+    ),
     toggleFolder: useCallback(
       (folder: FolderNode, open: boolean) => setClosed((before) => toggleClosed(before, folder, open)),
       [],

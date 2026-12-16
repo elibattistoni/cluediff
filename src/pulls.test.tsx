@@ -5,7 +5,7 @@
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Commit, PullCommits, PullId, PullRequest, PullRequests, PullsWhich } from "./backend";
+import type { ChangedFile, Commit, FileId, PullCommits, PullId, PullRequest, PullRequests, PullsWhich } from "./backend";
 import { MarkdownText } from "./MarkdownText";
 import { OpenedPull } from "./OpenedPull";
 import {
@@ -16,6 +16,7 @@ import {
   nextCommit,
   promptSide,
   pullSides,
+  sameFile,
   shownPull,
   sideText,
 } from "./pulls";
@@ -356,6 +357,31 @@ describe("new commits of the opened pull request", () => {
     expect(newerPull(listed(pushed, "other/app"), now)).toBeNull();
     expect(newerPull(null, now)).toBeNull();
     expect(newerPull(listed(pushed), null)).toBeNull();
+  });
+});
+
+describe("the same file in another list", () => {
+  const file = (path: string, oldPath: string | null = null): ChangedFile => ({
+    kind: oldPath === null ? "modified" : "renamed",
+    id: (oldPath === null ? path : `${oldPath}\0${path}`) as FileId,
+    path,
+    oldPath,
+  });
+
+  it("is found by its path when it is renamed in only one of them", () => {
+    const [changed, renamed] = [file("z.ts"), file("z.ts", "old.ts")];
+    expect(sameFile([file("a.ts"), renamed], changed)).toBe(renamed);
+    expect(sameFile([file("a.ts"), changed], renamed)).toBe(changed);
+  });
+
+  it("is the one with its id first: two names that aren't UTF-8 can look the same", () => {
+    const [first, second] = ["1", "2"].map((id) => ({ ...file("a\\xFF"), id: id as FileId }));
+    expect(sameFile([first, second], second)).toBe(second);
+  });
+
+  it("is none when the list doesn't have it", () => {
+    expect(sameFile([file("a.ts")], file("z.ts"))).toBeUndefined();
+    expect(sameFile([file("a.ts")], null)).toBeUndefined();
   });
 });
 

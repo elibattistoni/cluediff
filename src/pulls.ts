@@ -1,5 +1,5 @@
 import type { PromptSide } from "./agentPrompt";
-import type { Commit, PullCommits, PullRequest, PullRequests } from "./backend";
+import type { ChangedFile, Commit, PullCommits, PullRequest, PullRequests } from "./backend";
 import { visibleText } from "./compare";
 import { NOTHING_LABEL } from "./history";
 
@@ -124,6 +124,19 @@ export function newerPull(answer: PullRequests | null, opened: { github: string;
   if (!opened) return null;
   const now = shownPull(answer, { github: opened.github, number: opened.pull.number });
   return now && now.ends.head !== opened.pull.ends.head ? now : null;
+}
+
+/** What finds a file again in another list of the same pull request. */
+export type ShownFile = Pick<ChangedFile, "id" | "path">;
+
+/**
+ * `file` in `files`, the files of another commit or of newer ones. By its
+ * path when the id isn't there: a renamed file's also has its old path, so
+ * the file is another id where it is only changed.
+ */
+export function sameFile(files: ChangedFile[], file: ShownFile | null): ChangedFile | undefined {
+  if (!file) return undefined;
+  return files.find((f) => f.id === file.id) ?? files.find((f) => f.path === file.path);
 }
 
 /** A side in one line, e.g. "main 1f3a9c0": the diff's column titles. */
