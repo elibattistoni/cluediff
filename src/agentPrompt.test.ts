@@ -27,7 +27,9 @@ describe("agentPrompt", () => {
     expect(text).toContain("- Pull request: #7 of octo/app on GitHub\n");
     expect(text).toContain(`- B (right): fix/login (${id})\n`);
     expect(text).toContain("its commits may not be in that folder");
-    expect(text).toContain("`gh pr diff 7 --repo octo/app`");
+    // It shows the whole pull request as it is now, not always the diff asked about.
+    expect(text).toContain("`gh pr diff 7 --repo octo/app` shows all it changes now, maybe with newer commits");
+    expect(text).toContain("go by those two commits");
     // The demo's is made up.
     expect(agentPrompt(inPull, lines, "Why?", "Because.", "example")).not.toContain("gh pr diff");
     expect(agentPrompt(place, lines, "Why?", "Because.", "claude")).not.toContain("ull request");

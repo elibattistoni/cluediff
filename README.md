@@ -1680,7 +1680,8 @@ Decisions:
     dropdown labels already have it), so a crafted file or branch name can't add
     lines of its own. In the PR tab it also names the pull request, gives a commit only by
     its id (never its message, a stranger's sentence), and says that the commits may not be
-    in that folder and that `gh pr diff` shows them. The
+    in that folder, and that `gh pr diff` shows the whole pull request as it is now, so the
+    lines go by the ids of A and B. The
     page's Clipboard API first (no Tauri plugin or permission), then the older copy
     command. The prompt always says the diff was read earlier and the files, branches
     or line numbers may have changed: the agent reads the files as they are, and a flag

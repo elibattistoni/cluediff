@@ -50,12 +50,14 @@ const READ_EARLIER =
 /**
  * For a pull request: ClueDiff downloads its commits into a folder of its
  * own, so the agent may not find them in the user's. A command that only
- * reads: fetching them is the user's call.
+ * reads: fetching them is the user's call. It shows the whole pull request as
+ * it is now, which needn't be the diff asked about.
  */
 function pullNote({ github, number }: { github: string; number: number }): string {
   return (
     "This is a pull request: its commits may not be in that folder, and the files there may be other versions. " +
-    `\`gh pr diff ${number} --repo ${visibleText(github)}\` shows what it changes.`
+    `\`gh pr diff ${number} --repo ${visibleText(github)}\` shows all it changes now, ` +
+    "maybe with newer commits: the selected lines are from the diff between A and B above, so go by those two commits."
   );
 }
 
