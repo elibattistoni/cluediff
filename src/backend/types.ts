@@ -173,7 +173,8 @@ export interface Backend {
    * sent, not the memory of the agent that wrote the change. The backend
    * sends the question, the file's path (and its old one), the selected lines
    * (at most 400), the file's diff, the file around the lines and B's commit
-   * message: all but the question read from the kept comparison, never an
+   * message, or the title and description of a pull request compared as a
+   * whole: all but the question read from the kept comparison, never an
    * ignored file. The agent runs with its tools off, outside the
    * repository, for 120 s at most. `ticket` is the caller's number for this
    * ask (see `stopAsk`); an ask still running is stopped. Rejects when the

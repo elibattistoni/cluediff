@@ -564,6 +564,19 @@ describe("the demo's pull requests", () => {
     return answer;
   };
 
+  it("says what an ask sends: the pull request's text for the whole, a commit's message for one", async () => {
+    const { github, pulls } = await listed();
+    const { ends } = pulls.find((p) => p.number === 42)!;
+    const { pull, commits } = await backend.pullCommits(AGENT_REPO_ID, github, 42, ends);
+    const answer = async (commit: string | null) => {
+      const { comparison, files } = await backend.pullFiles(AGENT_REPO_ID, pull, commit);
+      const lines = { side: "b" as const, firstLine: 1, lastLine: 1 };
+      return (await backend.askWhy(comparison, files[0].id, lines, "Why?", 1, "claude")).text;
+    };
+    expect(await answer(null)).toContain("and the pull request's title and description, and answers");
+    expect(await answer(commits[0].id)).toContain("when side B is a commit, its message, and answers");
+  });
+
   it("opens one, whole and by commit", async () => {
     const { github, pulls } = await listed();
     const long = pulls.find((p) => p.number === 41)!;

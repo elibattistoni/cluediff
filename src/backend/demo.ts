@@ -753,8 +753,11 @@ interface Kept {
   a: Snapshot;
   b: Snapshot;
   files: ChangedFile[];
-  /** For the PR tab: as in the desktop app, it never pushes out what Files shows, nor the other way round. */
-  ofPull: boolean;
+  /**
+   * For the PR tab, a whole pull request or one of its commits: as in the
+   * desktop app, it never pushes out what Files shows, nor the other way round.
+   */
+  ofPull: "whole" | "commit" | null;
 }
 
 /** How many comparisons are kept for each of the two, as in the desktop app. */
@@ -893,7 +896,7 @@ export function createDemoBackend(): Backend {
     if (!found) throw new Error("this comparison is out of date; press Refresh");
     return found;
   };
-  const compare = (a: Side, b: Side, ofPull: boolean): ChangedFiles => {
+  const compare = (a: Side, b: Side, ofPull: Kept["ofPull"]): ChangedFiles => {
     const [before, after] = [snapshotOf(a), snapshotOf(b)];
     const files = diffSnapshots(before, after);
     next += 1;
@@ -901,7 +904,7 @@ export function createDemoBackend(): Backend {
     // The kept list is the allowlist for previews: the caller gets copies,
     // so changing them can't unlock another file.
     kept.push({ id, a: before, b: after, files: files.map((f) => ({ ...f })), ofPull });
-    const same = kept.filter((k) => k.ofPull === ofPull);
+    const same = kept.filter((k) => (k.ofPull === null) === (ofPull === null));
     if (same.length > KEPT) kept.splice(kept.indexOf(same[0]), 1);
     return {
       comparison: id,
@@ -982,7 +985,7 @@ export function createDemoBackend(): Backend {
     },
     changedFiles: async (repo, a, b, options) => {
       pickedPath(repo);
-      const compared = compare(a, b, false);
+      const compared = compare(a, b, null);
       const showIgnored = options?.showIgnored === true;
       return showIgnored ? { ...compared, ignored: { a: ignoredOf(a), b: ignoredOf(b) } } : compared;
     },
@@ -1059,8 +1062,11 @@ export function createDemoBackend(): Backend {
             text:
               `This is the demo, so no agent was asked. In the desktop app, your own ${agentName(agent)} ` +
               `answers here. It gets your question, ${which} of ${listed.path} in side ${lines.side.toUpperCase()}, ` +
-              `the file's path and diff, the file around those lines and, when side B is a commit, ` +
-              `its message, and answers from that alone.`,
+              `the file's path and diff, the file around those lines and` +
+              (found.ofPull === "whole"
+                ? ` the pull request's title and description`
+                : `, when side B is a commit, its message`) +
+              `, and answers from that alone.`,
             cutShort: false,
           });
         }, DEMO_ANSWER_MS);
@@ -1108,7 +1114,7 @@ export function createDemoBackend(): Backend {
       const one = commits.find((c) => c.id === commit);
       if (commit !== null && !one) throw new Error(`"${commit}" is not a commit of this pull request`);
       const rev = (id: string): Side => ({ kind: "rev", rev: id });
-      return compare(rev((one ?? commits[0]).parents[0]), rev((one ?? commits[commits.length - 1]).id), true);
+      return compare(rev((one ?? commits[0]).parents[0]), rev((one ?? commits[commits.length - 1]).id), one ? "commit" : "whole");
     },
     openPullRequest: async () => {
       throw new Error("The demo's pull requests are made up: there is no page on GitHub to open.");

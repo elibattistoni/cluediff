@@ -34,6 +34,8 @@ export interface AskPlace {
   oldPath: string | null;
   a: PromptSide;
   b: PromptSide;
+  /** In the PR tab: the pull request, by its repository on GitHub (`owner/name`) and number. */
+  pull?: { github: string; number: number };
 }
 
 /**
@@ -44,6 +46,18 @@ export interface AskPlace {
  */
 const READ_EARLIER =
   "ClueDiff read this diff earlier: the files, branches or line numbers may have changed since, so check them before relying on them.";
+
+/**
+ * For a pull request: ClueDiff downloads its commits into a folder of its
+ * own, so the agent may not find them in the user's. A command that only
+ * reads: fetching them is the user's call.
+ */
+function pullNote({ github, number }: { github: string; number: number }): string {
+  return (
+    "This is a pull request: its commits may not be in that folder, and the files there may be other versions. " +
+    `\`gh pr diff ${number} --repo ${visibleText(github)}\` shows what it changes.`
+  );
+}
 
 /**
  * "main (refs/heads/main)", or "feat/x · wt: the worktree at /p, with its
@@ -87,6 +101,8 @@ export function agentPrompt(
   const example = by === "example";
   const notes = [
     READ_EARLIER,
+    // The demo's pull requests are made up: there is none to look up.
+    ...(place.pull && !example ? [pullNote(place.pull)] : []),
     ...(example ? ["These files are the made-up ones of ClueDiff's online demo: they aren't on this computer."] : []),
   ];
   const answered = example
@@ -96,6 +112,7 @@ export function agentPrompt(
     "I'm reviewing a change in ClueDiff, a diff viewer, and want to go further than its Ask why answer. Read the code yourself before answering.",
     "",
     `- Opened in ClueDiff: ${visibleText(place.opened)}`,
+    ...(place.pull ? [`- Pull request: #${place.pull.number} of ${visibleText(place.pull.github)} on GitHub`] : []),
     `- File (from the repository's top folder): ${visibleText(place.path)}${
       place.oldPath === null ? "" : ` (${visibleText(place.oldPath)} in A)`
     }`,

@@ -308,16 +308,23 @@ describe("the card's texts", () => {
   });
 
   it("says what is sent, where, and that nothing is sent before asking", () => {
-    expect(sentNote(true, "claude")).toBe(
+    expect(sentNote("commit", "claude")).toBe(
       "Sends your question, these lines, the file, its path, its diff and B's commit message " +
         "to Claude Code (Sonnet), on your account, only when you ask.",
     );
   });
 
   it("names no commit message when B is a worktree", () => {
-    expect(sentNote(false, "claude")).toBe(
+    expect(sentNote(null, "claude")).toBe(
       "Sends your question, these lines, the file, its path and its diff to Claude Code (Sonnet), " +
         "on your account, only when you ask.",
+    );
+  });
+
+  it("names the title and description for a whole pull request", () => {
+    expect(sentNote("pull", "claude")).toBe(
+      "Sends your question, these lines, the file, its path, its diff and the pull request's title and " +
+        "description to Claude Code (Sonnet), on your account, only when you ask.",
     );
   });
 
@@ -326,7 +333,7 @@ describe("the card's texts", () => {
     expect(agentName("codex")).toBe("Codex");
     expect(agentWithModel("claude")).toBe("Claude Code (Sonnet)");
     expect(agentWithModel("codex")).toBe("Codex (GPT-6.2-Sol)");
-    expect(sentNote(true, "codex")).toContain("to Codex (GPT-6.2-Sol), on your account");
+    expect(sentNote("commit", "codex")).toContain("to Codex (GPT-6.2-Sol), on your account");
   });
 
   it("refuses too many lines, no question and a too long one", () => {

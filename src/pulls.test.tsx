@@ -8,7 +8,16 @@ import { describe, expect, it } from "vitest";
 import type { Commit, PullCommits, PullId, PullRequest, PullRequests, PullsWhich } from "./backend";
 import { MarkdownText } from "./MarkdownText";
 import { OpenedPull } from "./OpenedPull";
-import { commitPlace, descriptionText, mergeNote, nextCommit, pullSides, shownPull, sideText } from "./pulls";
+import {
+  commitPlace,
+  descriptionText,
+  mergeNote,
+  nextCommit,
+  promptSide,
+  pullSides,
+  shownPull,
+  sideText,
+} from "./pulls";
 import { PullOverview, PullsPanel } from "./PullsPanel";
 import type { AsyncState } from "./useAsync";
 import { NOT_ASKED, askAgain, askFor } from "./usePullLists";
@@ -305,6 +314,22 @@ describe("what an opened pull request compares", () => {
     // Its parent isn't among those listed.
     const cut = opened([commit(7), commit(8)], 8);
     expect(sides(cut, commit(7).id)[0]).toBe("commit Commit 6666666");
+  });
+});
+
+describe("a side in \"Copy for agent\"", () => {
+  const named = (commits: PullCommits, one: string | null) => {
+    const { a, b } = pullSides(pull, commits, one);
+    return [promptSide(a), promptSide(b)];
+  };
+  const rev = (label: string, id: string) => ({ label, side: { kind: "rev", rev: id } });
+
+  it("has its full id, and never a commit's message", () => {
+    expect(named(three, null)).toEqual([rev("main", three.splitOff), rev("fix/login", three.head)]);
+    expect(named(three, commit(2).id)).toEqual([rev("commit", commit(1).id), rev("commit", commit(2).id)]);
+    expect(named(three, commit(1).id)[0]).toEqual(rev("main", three.splitOff));
+    const first = opened([commit(1, { parents: [] })]);
+    expect(named(first, commit(1).id)[0].side).toEqual({ kind: "empty" });
   });
 });
 

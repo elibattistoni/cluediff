@@ -3,6 +3,7 @@ import type {
   Backend,
   ChangedFile,
   ChangedFiles,
+  ComparisonId,
   FileContents,
   PullCommits,
   PullRequest,
@@ -49,7 +50,8 @@ export interface PullReview {
   showOverview: () => void;
   selectFile: (id: string) => void;
   toggleFolder: (folder: FolderNode, open: boolean) => void;
-  contents: AsyncState<FileContents>;
+  /** With the comparison it was read from: "ask why" asks about the diff on screen. */
+  contents: AsyncState<{ read: FileContents; from: ComparisonId }>;
 }
 
 /** The same, once a pull request is opened. */
@@ -90,7 +92,9 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number): P
   const selected =
     shown.kind === "overview" ? undefined : (fileList.find((f) => f.id === shown.id) ?? firstFile(tree));
   const contents = useAsync(
-    comparison !== null && selected ? () => backend.fileContents(comparison, selected.id) : null,
+    comparison !== null && selected
+      ? () => backend.fileContents(comparison, selected.id).then((read) => ({ read, from: comparison }))
+      : null,
     [backend, pull, commit, selected?.id],
     comparison,
   );

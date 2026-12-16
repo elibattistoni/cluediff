@@ -5,7 +5,7 @@
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { AskPhase } from "./ask";
+import type { AskPhase, AskReason } from "./ask";
 import { AskCard } from "./AskCard";
 import type { AskAgents, AskLines } from "./backend";
 
@@ -18,7 +18,7 @@ function card(
   phase: AskPhase,
   question = "Why was this changed?",
   asked = lines,
-  commitMessage = true,
+  reason: AskReason = "commit",
   agentPrompt?: string,
   agents: AskAgents | null = CLAUDE_ONLY,
 ): string {
@@ -27,7 +27,7 @@ function card(
       lines={asked}
       question={question}
       phase={phase}
-      commitMessage={commitMessage}
+      reason={reason}
       agents={agents}
       onAgent={nothing}
       agentPrompt={agentPrompt}
@@ -54,7 +54,7 @@ describe("AskCard", () => {
         lines={lines}
         question="Why?"
         phase={{ kind: "compose" }}
-        commitMessage
+        reason="pull"
         agents={CLAUDE_ONLY}
         onAgent={nothing}
         onQuestion={nothing}
@@ -66,6 +66,7 @@ describe("AskCard", () => {
       />,
     );
     expect(withLink).toContain('aria-label="Learn more about what Ask why sends, in the guide"');
+    expect(withLink).toContain("the pull request&#x27;s title and description");
     expect(card({ kind: "compose" })).not.toContain("Learn more");
   });
 
@@ -100,7 +101,7 @@ describe("AskCard", () => {
     // Said once, in the header's Preview tag, not again under the question.
     expect(markup.split("A preview: how it works may change in later versions.").length).toBe(2);
     // B a worktree: no commit message is sent, and the card doesn't say so.
-    const worktree = card({ kind: "compose" }, "Why?", lines, false);
+    const worktree = card({ kind: "compose" }, "Why?", lines, null);
     expect(worktree).not.toContain("commit message");
     expect(buttons(markup)).toEqual(["", "Ask Claude Code"]);
     expect(markup).not.toContain("disabled");
@@ -172,12 +173,12 @@ describe("AskCard", () => {
 
   it("offers Copy for agent with an answer and its prompt, and only then", () => {
     const answer: AskPhase = { kind: "answer", answer: { text: "Because.", cutShort: false }, agent: "claude" };
-    const markup = card(answer, "Why?", lines, true, "the prompt");
+    const markup = card(answer, "Why?", lines, "commit", "the prompt");
     expect(buttons(markup)).toEqual(["", "Copy for agent", "Ask again"]);
     // The status is on the page before anything is copied, so it is announced.
     expect(markup).toContain('<span class="ask-card-copied muted" role="status"></span>');
     // An example answer in the demo can be copied too.
-    expect(buttons(card({ ...answer, example: true } as AskPhase, "Why?", lines, true, "p"))).toContain(
+    expect(buttons(card({ ...answer, example: true } as AskPhase, "Why?", lines, "commit", "p"))).toContain(
       "Copy for agent",
     );
     // Without a prompt (no place for it), or before an answer: no button.
@@ -187,20 +188,20 @@ describe("AskCard", () => {
       { kind: "asking", ticket: 1, agent: "claude" },
       { kind: "error", error: "No." },
     ] as AskPhase[]) {
-      expect(buttons(card(phase, "Why?", lines, true, "the prompt"))).not.toContain("Copy for agent");
+      expect(buttons(card(phase, "Why?", lines, "commit", "the prompt"))).not.toContain("Copy for agent");
     }
   });
 
   it("offers both agents when both are installed, and asks the one chosen", () => {
     const both: AskAgents = { available: ["claude", "codex"], chosen: "codex", refused: [] };
-    const markup = card({ kind: "compose" }, "Why?", lines, true, undefined, both);
+    const markup = card({ kind: "compose" }, "Why?", lines, "commit", undefined, both);
     expect(markup).toContain('role="radiogroup" aria-label="Agent to ask"');
     expect(markup).toMatch(/aria-checked="true"[^>]*>Codex</);
     expect(buttons(markup)).toEqual(["", "Claude Code", "Codex", "Ask Codex"]);
     expect(markup).toContain("B&#x27;s commit message to Codex (GPT-6.2-Sol), on your account");
     // One installed: no choice to make.
     const codexOnly: AskAgents = { available: ["codex"], chosen: "codex", refused: [] };
-    const one = card({ kind: "compose" }, "Why?", lines, true, undefined, codexOnly);
+    const one = card({ kind: "compose" }, "Why?", lines, "commit", undefined, codexOnly);
     expect(one).not.toContain("radiogroup");
     expect(buttons(one)).toEqual(["", "Ask Codex"]);
   });
@@ -221,13 +222,13 @@ describe("AskCard", () => {
       chosen: null,
       refused: ["ClueDiff doesn't start the Codex at /x/codex: someone else could replace it."],
     };
-    const markup = card({ kind: "compose" }, "Why?", lines, true, undefined, none);
+    const markup = card({ kind: "compose" }, "Why?", lines, "commit", undefined, none);
     expect(markup).toContain("Ask why needs Claude Code or Codex. Install one of them and sign in");
     expect(markup).toContain("ClueDiff doesn&#x27;t start the Codex at /x/codex");
     expect(markup).not.toContain("Sends lines");
     expect(markup).toMatch(/<button[^>]*disabled[^>]*>Ask</);
     // While the agents are looked up: nothing said yet, and no ask.
-    const looking = card({ kind: "compose" }, "Why?", lines, true, undefined, null);
+    const looking = card({ kind: "compose" }, "Why?", lines, "commit", undefined, null);
     expect(looking).not.toContain("Ask why needs");
     expect(looking).toMatch(/<button[^>]*disabled[^>]*>Ask</);
   });

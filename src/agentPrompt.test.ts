@@ -15,6 +15,24 @@ const place: AskPlace = {
 const lines: AskLines = { side: "b", firstLine: 12, lastLine: 18 };
 
 describe("agentPrompt", () => {
+  it("names the pull request, whose commits may not be in the folder", () => {
+    const id = "4f2a9c1".padEnd(40, "0");
+    const inPull: AskPlace = {
+      ...place,
+      a: { label: "main", side: { kind: "rev", rev: "1".repeat(40) } },
+      b: { label: "fix/login", side: { kind: "rev", rev: id } },
+      pull: { github: "octo/app", number: 7 },
+    };
+    const text = agentPrompt(inPull, lines, "Why?", "Because.", "claude");
+    expect(text).toContain("- Pull request: #7 of octo/app on GitHub\n");
+    expect(text).toContain(`- B (right): fix/login (${id})\n`);
+    expect(text).toContain("its commits may not be in that folder");
+    expect(text).toContain("`gh pr diff 7 --repo octo/app`");
+    // The demo's is made up.
+    expect(agentPrompt(inPull, lines, "Why?", "Because.", "example")).not.toContain("gh pr diff");
+    expect(agentPrompt(place, lines, "Why?", "Because.", "claude")).not.toContain("ull request");
+  });
+
   it("says where the lines are, the question and the answer, and leaves room for a follow-up", () => {
     expect(agentPrompt(place, lines, "Why was this changed?", "To round once.\n\nSee `total`.", "claude")).toBe(
       [

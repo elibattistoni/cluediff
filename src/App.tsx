@@ -14,6 +14,7 @@ import type {
   Backend,
   ChangedFile,
   Commit,
+  ComparisonId,
   FileContent,
   FileId,
   FolderId,
@@ -42,7 +43,7 @@ import { DiffView, FileView } from "./DiffView";
 import { FileList } from "./FileList";
 import { OpenedPull, PullSideLabel } from "./OpenedPull";
 import { PullOverview, PullsPanel } from "./PullsPanel";
-import { type PickedPull, pullSides, shownPull, sideText } from "./pulls";
+import { type PickedPull, promptSide, pullSides, shownPull, sideText } from "./pulls";
 import { usePullLists } from "./usePullLists";
 import { type PullReview, usePullReview } from "./usePullReview";
 import { UNFINISHED } from "./unfinished";
@@ -615,25 +616,13 @@ function RepoView({
   const bIsCommit = b?.kind === "rev";
   const asker = useMemo<Asker | undefined>(
     () =>
-      shownFrom && shownFile
+      shownFrom && shownFile && shownPath !== undefined
         ? {
-            ask: (lines, question, ticket, agent) =>
-              backend.askWhy(shownFrom, shownFile, lines, question, ticket, agent),
-            agents: () => backend.askAgents(),
-            chooseAgent: (agent) => backend.chooseAskAgent(agent),
-            // Nothing to show if the browser can't be started: the guide is also on the website.
-            openGuide: () => void backend.openGuide("what-ask-why-sends").catch(() => {}),
-            // Nothing to do if it fails: the ask ends at its time limit.
-            stop: (ticket) => void backend.stopAsk(ticket).catch(() => {}),
-            commitMessage: bIsCommit,
-            // The online demo's prepared examples for this file (T220).
-            examples:
-              backend.kind === "demo"
-                ? DEMO_ASK_EXAMPLES.filter((example) => example.path === shownPath)
-                : undefined,
+            ...askerFor(backend, shownFrom, shownFile, shownPath),
+            reason: bIsCommit ? "commit" : null,
             // For "Copy for agent" (CD-390).
             place:
-              shownPath !== undefined && optionA && optionB
+              optionA && optionB
                 ? {
                     opened: picked.path,
                     path: shownPath,
@@ -646,6 +635,24 @@ function RepoView({
         : undefined,
     [backend, shownFrom, shownFile, shownPath, shownOldPath, bIsCommit, picked.path, optionA, optionB],
   );
+  // The same in the PR tab, for its own diff.
+  const pullAsker = useMemo<Asker | undefined>(() => {
+    const { opened, commits, commit, selected: file, contents: diff } = review;
+    if (!opened || !file || commits.status !== "ok" || diff.status !== "ok") return undefined;
+    const sides = pullSides(opened.pull, commits.data, commit);
+    return {
+      ...askerFor(backend, diff.data.from, file.id, file.path),
+      reason: commit === null ? "pull" : "commit",
+      place: {
+        opened: picked.path,
+        path: file.path,
+        oldPath: file.oldPath,
+        a: promptSide(sides.a),
+        b: promptSide(sides.b),
+        pull: { github: opened.github, number: opened.pull.number },
+      },
+    };
+  }, [backend, picked.path, review.opened, review.commits, review.commit, review.selected, review.contents]);
   const stale = heldNow ? staleness(heldNow.viewed, viewedNow(true)) : null;
   const note = stale ? staleNote(stale) : null;
   useEffect(() => {
@@ -967,7 +974,7 @@ function RepoView({
             {showsPulls && (
               <section className="viewer" tabIndex={-1} aria-label="Pull request">
                 {review.opened && !review.showsOverview ? (
-                  <PullDiff review={review} sides={pullAB} wrap={wrap} />
+                  <PullDiff review={review} sides={pullAB} wrap={wrap} asker={pullAsker} />
                 ) : (
                   (review.opened || pullsToPick) && (
                     <PullOverview
@@ -1115,15 +1122,32 @@ function SidePicker({
   );
 }
 
+/** "Ask why" about the file `id` of the comparison `from`: what the Files and PR tabs share. */
+function askerFor(backend: Backend, from: ComparisonId, id: FileId, path: string): Omit<Asker, "reason" | "place"> {
+  return {
+    ask: (lines, question, ticket, agent) => backend.askWhy(from, id, lines, question, ticket, agent),
+    agents: () => backend.askAgents(),
+    chooseAgent: (agent) => backend.chooseAskAgent(agent),
+    // Nothing to show if the browser can't be started: the guide is also on the website.
+    openGuide: () => void backend.openGuide("what-ask-why-sends").catch(() => {}),
+    // Nothing to do if it fails: the ask ends at its time limit.
+    stop: (ticket) => void backend.stopAsk(ticket).catch(() => {}),
+    // The online demo's prepared examples for this file (T220).
+    examples: backend.kind === "demo" ? DEMO_ASK_EXAMPLES.filter((example) => example.path === path) : undefined,
+  };
+}
+
 /** The right side of the PR tab with a file selected: its diff in the pull request, or in one of its commits. */
 function PullDiff({
   review,
   sides,
   wrap,
+  asker,
 }: {
   review: PullReview;
   sides: ReturnType<typeof pullSides> | null;
   wrap: boolean;
+  asker: Asker | undefined;
 }) {
   const { selected, files, contents } = review;
   // Without a list, the panel says why.
@@ -1139,9 +1163,10 @@ function PullDiff({
   return (
     <DiffView
       file={selected}
-      contents={contents.data}
+      contents={contents.data.read}
       sideNames={{ a: sides ? sideText(sides.a) : undefined, b: sides ? sideText(sides.b) : undefined }}
       wrap={wrap}
+      asker={asker}
     />
   );
 }

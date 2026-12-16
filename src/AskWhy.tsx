@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import {
   type AskExample,
   type AskPhase,
+  type AskReason,
   afterChoices,
   askedLines,
   buttonLines,
@@ -38,8 +39,8 @@ export interface Asker {
   agents: () => Promise<AskAgents>;
   /** Keeps the user's choice of agent (see `Backend.chooseAskAgent`). */
   chooseAgent: (agent: AgentKind) => Promise<void>;
-  /** Whether an ask sends B's commit message: B is a commit, not a worktree. */
-  commitMessage: boolean;
+  /** What an ask sends besides the file: B's commit message, say (see `AskReason`). */
+  reason: AskReason;
   /** Prepared examples for the file shown: the online demo's (see `AskExample`). */
   examples?: readonly AskExample[];
   /** Where the file shown is, for "Copy for agent" (CD-390); without it, no such button. */
@@ -618,7 +619,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           lines={card.lines}
           question={card.question}
           phase={card.phase}
-          commitMessage={asker.commitMessage}
+          reason={asker.reason}
           agents={agents}
           onAgent={chooseAgent}
           style={{
