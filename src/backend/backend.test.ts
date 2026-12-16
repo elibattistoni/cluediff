@@ -487,7 +487,7 @@ describe("demo backend: askWhy", () => {
     await vi.advanceTimersByTimeAsync(DEMO_ANSWER_MS);
     const answer = await asked;
     expect(answer.cutShort).toBe(false);
-    expect(answer.text).toContain("lines 1 to 2 of src/routes.ts in side B");
+    expect(answer.text).toContain("It gets your question, lines 1 to 2 of src/routes.ts in side B, the file's path and diff");
     expect(answer.text).toContain("no agent was asked");
     expect(answer.text).toContain("your own Claude Code answers here");
   });

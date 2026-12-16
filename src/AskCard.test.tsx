@@ -94,8 +94,8 @@ describe("AskCard", () => {
     expect(markup).toContain('aria-label="Your question"');
     expect(markup).toContain(">Why was this changed?</textarea>");
     expect(markup).toContain(
-      "Sends these lines, the file, its diff and B&#x27;s commit message to Claude Code (Sonnet), " +
-        "on your account, only when you ask.",
+      "Sends your question, these lines, the file, its path, its diff and B&#x27;s commit message " +
+        "to Claude Code (Sonnet), on your account, only when you ask.",
     );
     // Said once, in the header's Preview tag, not again under the question.
     expect(markup.split("A preview: how it works may change in later versions.").length).toBe(2);

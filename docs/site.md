@@ -291,9 +291,10 @@ runs between them down the page. Top to bottom:
    why follows the comparison screen. Copy for agent shows here only: CD-393 doesn't show
    it again.
 8. **The facts:** five added lines on the right side only, each with a key in monospace:
-   offline (with the Ask why exception: the selected lines, the file's diff, the file
-   itself or, for a large one, the part around them, and any commit message go through the
-   user's own Claude Code to Anthropic, T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255, then the demand test
+   offline (with the Ask why exception: the question, the selected lines, the file's path
+   and diff, the file itself or, for a large one, the part around them, and any commit
+   message go through the user's own Claude Code to Anthropic or Codex to OpenAI,
+   T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255, then the demand test
    for Pro: "Pro is coming: watch releases on GitHub.", linking to the repo's releases).
    Left: filler. Every row of the page keeps the two sides
    (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
@@ -357,9 +358,9 @@ Ask why drawing with it (same file, same lines).
 
 The Ask why card, drawn in HTML and CSS like the window (CD-402), from the app's
 `src/AskCard.tsx`, `src/ask.ts` and `src/App.css`: its texts are the app's own ("Sends
-these lines, the file and its diff to Claude Code (Sonnet), on your account, only when you
-ask.", the "likely reason, not a fact" note, "Copy for agent", "Copied: paste it into your
-agent."). B is a worktree, so the note names no commit message. Lines 13–19 of
+your question, these lines, the file, its path and its diff to Claude Code (Sonnet), on your
+account, only when you ask.", the "likely reason, not a fact" note, "Copy for agent",
+"Copied: paste it into your agent."). B is a worktree, so the note names no commit message. Lines 13–19 of
 `retry.ts`, the same as the window's B side; the asked lines carry the app's accent line.
 The answer is made up: the caption says so, and the card has no "Example" tag, because the
 app shows that tag only with the demo's own note (Elisa, 14 Dec 2026).

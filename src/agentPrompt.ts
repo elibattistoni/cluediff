@@ -91,7 +91,7 @@ export function agentPrompt(
   ];
   const answered = example
     ? "ClueDiff's online demo shows this example answer (written for the demo, not by an agent):"
-    : `ClueDiff's Ask why answered (${agentWithModel(by)}, working from the diff only: a likely reason, not a fact):`;
+    : `ClueDiff's Ask why answered (${agentWithModel(by)}, working only from what ClueDiff sent it: a likely reason, not a fact):`;
   return [
     "I'm reviewing a change in ClueDiff, a diff viewer, and want to go further than its Ask why answer. Read the code yourself before answering.",
     "",
