@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { GUIDE_SECTIONS } from "../../src/guide";
 // @ts-expect-error a JavaScript module without types
 import { loadGuide, readOutline, renderGuide, slug } from "./render.mjs";
+import { sceneProblems } from "./scenes";
 
 type Guide = { contents: string; sections: string; ids: string[]; steps: Record<string, string[]> };
 const build = renderGuide as (readme: string, files: Record<string, string>, images?: unknown) => Guide;
@@ -300,12 +301,17 @@ describe("a section's steps", () => {
   const one = readme([["about", "What it does"]]);
   const steps = (list: string) => build(one, { "about.md": `# What it does\n\nIntro.\n\n## Steps\n\n${list}\n\n## More\n\nText.\n` });
 
-  it("are known by their titles, as a reader sees them", () => {
+  it("come first, apart from the full text, with the reason of a step", () => {
     const guide = steps(
       "1. **Look at `A`.** It has [more](#more).\n2. **Opened by an agent?** Then B.\n\n   > **Why not `main`?** It is often behind.",
     );
     expect(guide.steps).toEqual({ about: ["Look at A", "Opened by an agent?"] });
     expect(guide.ids).toEqual(["about", "about-steps", "about-more"]);
+    const [side, full] = guide.sections.split('<div class="guide-full">');
+    expect(side).toContain("<p>Intro.</p>");
+    expect(side).toContain('data-step="Look at A">\n<p class="guide-step-title">Look at <code>A</code></p>\n<p>It has <a href="#about-more">more</a>.</p>');
+    expect(side).toContain('<blockquote class="guide-why"><p><strong>Why not <code>main</code>?</strong></p><p>It is often behind.</p></blockquote>');
+    expect(full).toContain('<h3 id="about-more">More</h3>');
   });
 
   it("are a numbered list right under a first ## Steps", () => {
@@ -323,8 +329,17 @@ describe("a section's steps", () => {
     ["a reason that isn't a question", "1. **Press it.** Now.\n\n   > **Because.** It works.", "step 1 can only have one quote"],
     ["a picture", "1. **Press it.** Now ![the button](images/x.png).", "step 1 has a picture"],
     ["two equal titles", "1. **Press it.** Once.\n2. **Press it.** Twice.", 'two steps "Press it"'],
+    ["raw HTML", "1. **Press it.** <b>Now</b>.", "raw HTML (<b>)"],
   ])("stop the build with %s", (_name, list, message) => {
     expect(() => steps(list)).toThrow(message);
+  });
+
+  it("and their scenes must match, both ways", () => {
+    const scenes = { about: { Look: { show: {} }, Gone: { show: {} } } };
+    expect(sceneProblems({ about: ["Look", "Press"] }, scenes)).toEqual([
+      'about.md: the step "Press" has no scene in site/guide/scenes.ts',
+      'site/guide/scenes.ts: about.md has no step "Gone"',
+    ]);
   });
 });
 
@@ -344,6 +359,10 @@ describe("the guide in docs/guide/", () => {
 
   it("has every section the app links to", () => {
     for (const section of GUIDE_SECTIONS) expect(guide.ids).toContain(section);
+  });
+
+  it("has a scene for every step", () => {
+    expect(sceneProblems(guide.steps)).toEqual([]);
   });
 
   it("links within the page only to its own addresses", () => {

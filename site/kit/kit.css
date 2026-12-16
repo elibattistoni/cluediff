@@ -6,6 +6,8 @@
  *
  * A window is as tall as `--kit-height` says, and its panel as wide as
  * `--kit-panel`: the page sets both on the element it mounts the window in.
+ * Below 760 px it can also set `--kit-panel-height`, and how narrow a diff
+ * with wrapped lines may get (`--kit-wrapped-width`).
  */
 .kit {
   --kit-line: #313850;
@@ -1044,7 +1046,7 @@
 
   /* Each side keeps a width its code can be read at. */
   .is-wrapped .kit-lines {
-    min-width: 600px;
+    min-width: var(--kit-wrapped-width, 600px);
   }
 
   .kit-bar {
@@ -1057,9 +1059,10 @@
     padding: 0 7px;
   }
 
-  /* A's name is short: B's is cut first. */
+  /* A's name is mostly short: B's is cut first, but keeps some room next to a long one. */
   .kit-side:first-child {
     flex-shrink: 0;
+    max-width: 46%;
   }
 }
 

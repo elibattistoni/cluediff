@@ -37,6 +37,8 @@ export interface WindowState {
   file: string;
   /** The commit picked in History, by its short id. */
   commit: string | null;
+  /** A is where the branch split off, as when an agent opened the folder; otherwise A is the branch. */
+  split: boolean;
   pullList: "open" | "closed";
   /** The opened pull request, its open file (`null`: the Overview) and its picked commit (`null`: all). */
   pull: number | null;
@@ -52,6 +54,7 @@ const START: WindowState = {
   view: "files",
   file: STORY.file,
   commit: null,
+  split: false,
   pullList: "open",
   pull: null,
   pullFile: null,
@@ -104,7 +107,10 @@ export interface WindowOptions {
 }
 
 export interface AppWindow {
-  /** Shows something else, as it was before `agentSaves`. Closes the card and clears the selection. */
+  /**
+   * Shows something else, as it was before `agentSaves`, with its lines folded and its folders open.
+   * Closes the card and clears the selection.
+   */
   show(state: Partial<WindowState>): void;
   /** Selects lines of the open file, as dragging over them does. */
   select(lines: { side: SideName; from: number; to: number }): void;
@@ -307,7 +313,8 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       ];
     }
     return [
-      { icon: "branch", name: BASE.branch },
+      // Named as in the app (src/compare.ts).
+      state.split ? { icon: "commit", name: `${BASE.id} split off from ${BASE.branch}` } : { icon: "branch", name: BASE.branch },
       { icon: "worktree", name: `${WORKTREE.branch} · ${WORKTREE.folder}` },
     ];
   }
@@ -395,7 +402,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       return `<button type="button" class="kit-commit${c.own ? " is-own" : ""}${c.merge ? " is-merge" : ""}${c.split ? " is-split" : ""}${state.commit === c.id ? " is-on" : ""}" data-row data-do="commit" data-value="${c.id}"${c.split ? ' data-part="split"' : ""}${state.commit === c.id ? ' aria-current="true"' : ""}>${graph}<span class="kit-two"><span class="kit-cut">${escape(c.title)}</span><small class="kit-cut">${c.id} · ${escape(c.author)} · ${c.age}${c.split ? ` · branched from ${BASE.branch}` : ""}</small></span></button>`;
     });
     const back = state.commit
-      ? `<div class="kit-back"><button type="button" class="kit-button" data-do="back" data-part="back">${icon("back", 14)}Back to ${BASE.branch} → ${WORKTREE.branch}</button></div>${head("Files", files().length)}${tree()}`
+      ? `<div class="kit-back"><button type="button" class="kit-button" data-do="back" data-part="back">${icon("back", 14)}Back to ${state.split ? BASE.id : BASE.branch} → ${WORKTREE.branch}</button></div>${head("Files", files().length)}${tree()}`
       : "";
     return `${head("History")}<p class="kit-info">Branched from ${BASE.branch} · ${own} only here</p><div data-part="history">${rows.join("")}</div>${back}`;
   }
@@ -470,9 +477,8 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     showInPanel(row);
   }
 
-  /** Scrolls the panel to one of its controls, without moving the page (`scrollIntoView` would). */
-  function showInPanel(control: HTMLElement) {
-    const panel = area("panel");
+  /** Scrolls the panel (or the diff) to one of its controls, without moving the page (`scrollIntoView` would). */
+  function showInPanel(control: HTMLElement, panel = area("panel")) {
     const { top, bottom } = control.getBoundingClientRect();
     const box = panel.getBoundingClientRect();
     if (bottom > box.bottom) panel.scrollTop += bottom - box.bottom + 8;
@@ -1015,8 +1021,12 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     show(next) {
       clearAsk();
       saved = held = false;
+      openedFolds.clear();
+      closedFolders.clear();
       Object.assign(state, next);
       if (next.pull !== undefined) looked = next.pull;
+      // From its start again, also when the same file is shown.
+      shownDiff = "";
       draw();
     },
     select({ side, from, to }) {
@@ -1054,6 +1064,9 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     point(next) {
       pointed = next;
       drawPoint();
+      const row = next && part(next);
+      const box = row?.parentElement?.closest<HTMLElement>('.kit-panel, [data-part="diff"]');
+      if (row && box && row.offsetHeight < box.clientHeight) showInPanel(row, box);
     },
   };
 }

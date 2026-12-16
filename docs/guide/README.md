@@ -86,10 +86,10 @@ how the guide is written. The sections themselves are written in CD-412.
     returns nothing installed. So nobody's own setup is on screen.
   - **Linked as plain Markdown images** (`![…](images/<name>.png)`): they show on
     GitHub as they are, and the website's build copies `docs/guide/images/` with the page.
-- **No script** on the guide page (the same check as the product page,
-  `site/check-pages.mjs`): the Markdown becomes HTML when the site is built, with the
-  `marked` package (CD-413). A change to `docs/guide/` redeploys the page
-  (`.github/workflows/site.yml`).
+- **All the text is in the page's HTML:** the Markdown becomes HTML when the site is built,
+  with the `marked` package (CD-413), and can be read without JavaScript. With it, the page is
+  a ClueDiff window (CD-443): the steps on the left, what they look like on the right. A change
+  to `docs/guide/` redeploys the page (`.github/workflows/site.yml`).
 - **See it as on the website:** `npm run site:dev`, then http://localhost:1430/guide/; it
   reloads on every change to a file here. `npx vitest run site` builds the guide and
   stops on the problems above. How the page is built: `docs/site.md`, "The guide page".
@@ -107,7 +107,12 @@ The full text under them holds the rest.
 - **The steps and the full text agree:** a change to a feature updates both, in the same pull
   request.
 - **They work on paper too:** they name what's in the app, not what's next to them on the page.
-- The build stops on a step written another way, and on two steps of a section with the same title.
+- **Each step has a scene**, what side B of the page shows for it: in `site/guide/scenes.ts`, found
+  by the step's title. Add, rename or remove a step, and change its scene too. Some scenes take a
+  command or a table from the full text by its heading: `npx vitest run site` says which one is
+  missing after a heading changed (`docs/site.md`, "The guide page").
+- The build stops on a step written another way, on two steps of a section with the same title, and
+  on a step without a scene or a scene without its step.
   `npx vitest run site` also fails on a section without steps.
 
 ### Anchors never change
