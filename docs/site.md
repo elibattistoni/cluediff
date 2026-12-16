@@ -265,8 +265,8 @@ the app and runs none of its code: the app itself, with CodeMirror, is the demo'
   agent reads them here.
 - **It says it's an example** (Codex's review, 16 Dec 2026): every step of the card has
   "An example: nothing is sent from this page.", as the rest copies the app's wording.
-- **Ask why in a pull request** is in the app since 16 Dec 2026 (T320). Until R1.0 is out, a
-  page that shows it says "Coming next".
+- **Ask why in a pull request** is in the app since 16 Dec 2026 (T320). The product page
+  shows it as there (see "Wording"); the guide says "Coming next" until R1.0 is out.
 - **Like the app:** the icons, the folds, the card's wording and the models. `kit.test.ts`
   compares the icons with `src/ui/icons.tsx` and the agents with `src/ask.ts`; the rest is
   by hand, so a change to the app's look may need one here.
@@ -409,7 +409,8 @@ the download becomes the main button in both places, with the line
 - **Download target and size line**, see "Download button".
 - **Facts to verify:**
   - "Works offline, and your code stays on your Mac. Two things go online…": check that the
-    R1.0 app makes no other network request, an update check included.
+    R1.0 app makes no other network request, an update check included (Ask why's goes through
+    the user's own Claude Code or Codex, Pull requests' through their own GitHub CLI and git).
   - The build's size (2.1 MB was measured on the R0.1 build).
   - The lowest macOS version, and whether it belongs in "requires".
   - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
