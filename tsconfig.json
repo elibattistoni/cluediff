@@ -20,6 +20,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "site/kit"],
+  "include": ["src", "site/kit", "site/page.ts", "site/page.test.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

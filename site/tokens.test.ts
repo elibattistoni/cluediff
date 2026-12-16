@@ -22,6 +22,7 @@ const darkStart = app.indexOf("@media (prefers-color-scheme: dark)");
 const appDark = { ...parse(app.slice(0, darkStart)), ...parse(app.slice(darkStart)) };
 const site = parse(read("./tokens.css"));
 const siteCss = read("./site.css");
+const pageCss = read("./page.css");
 const guideCss = read("./guide/guide.css");
 const kitCss = read("./kit/kit.css");
 
@@ -53,6 +54,7 @@ describe("site tokens", () => {
   // Otherwise deleting a token from tokens.css would also delete its check.
   it.each([
     ["site.css", siteCss],
+    ["page.css", pageCss],
     ["guide/guide.css", guideCss],
     ["kit/kit.css", kitCss],
   ])("every token %s uses is defined", (_name, css) => {
