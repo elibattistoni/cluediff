@@ -414,14 +414,23 @@ mod tests {
             error.starts_with("Codex didn't answer within 1 s."),
             "{error}"
         );
-        // Stopped, not left behind.
+        // Stopped, not left behind. It's reaped in the background, so its
+        // pid may still be there for a moment.
         let pid = seen(dir.path());
-        let alive = Command::new("/bin/kill")
-            .args(["-0", pid.trim()])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(!pid.trim().is_empty() && !alive.success(), "{pid}");
+        assert!(!pid.trim().is_empty());
+        let alive = || {
+            Command::new("/bin/kill")
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive() {
+            assert!(Instant::now() < deadline, "{pid} is still running");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
