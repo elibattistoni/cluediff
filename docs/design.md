@@ -1005,9 +1005,9 @@ already in code has its own "In code" section.
   one column, the commits below the description.
 - **Ask why** works on both kinds of diff. On one commit it sends that commit's message, as
   today. On the whole pull request it sends its title and description instead: the newest
-  commit's message would explain only a part. The card says so: "Sends these lines, the file,
-  its diff and the pull request's title and description to …". It is a stranger's text, like
-  the diff.
+  commit's message would explain only a part. The card says so: "Sends your question, these
+  lines, the file, its path, its diff and the pull request's title and description to …".
+  It is a stranger's text, like the diff.
 - **While the commits download:** the overview can be read at once; in the panel, under the
   Overview row, "Downloading the commits…" with the small spinner. Failed: the reason and "Try
   again" in the same place.

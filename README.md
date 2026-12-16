@@ -6,9 +6,10 @@ ClueDiff never writes to a repository: no edit, stage, commit, checkout or merge
 even the index. Files come from git objects (`git cat-file`) or from the worktree on disk.
 
 Nothing leaves the computer, with one exception the user starts: **Ask why** sends the
-user's question and the selected lines of a diff, with that file's path and diff, the file
-(or, if it's large, the part around them) and, when B is a commit, its commit message, to the user's own Claude Code
-(and so to Anthropic) or Codex (and so to OpenAI), whichever the user chose in the card.
+user's question and the selected lines of a diff, with that file's path (and its
+old path, if it was renamed) and diff, the file (or, if it's large, the part around them)
+and, when B is a commit, its commit message, to the user's own Claude Code (and so to
+Anthropic) or Codex (and so to OpenAI), whichever the user chose in the card.
 ClueDiff asks Claude Code for Sonnet with no tools, and Codex with its tools turned off,
 inside a macOS sandbox that keeps it away from the user's files, and stopped at any tool call.
 Ask why is a preview in 1.0 (see "Ask why" under "Architecture").
