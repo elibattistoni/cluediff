@@ -370,8 +370,9 @@ export function AgentSection({
                 <li>
                   <strong>A button above the prompt</strong>, e.g.{" "}
                   <code>Open in ClueDiff: feat/login · 3 files</code>, for the worktree Claude last
-                  changed. To press it: <kbd>Ctrl+X</kbd>, then <kbd>Tab</kbd>, then{" "}
-                  <kbd>Enter</kbd> (a click works only in <code>/tui fullscreen</code>).
+                  changed. To press it in a terminal: <kbd>Ctrl+X</kbd>, then <kbd>Tab</kbd>, then{" "}
+                  <kbd>Enter</kbd> (a click works there only in <code>/tui fullscreen</code>). In the
+                  Claude desktop app, click it.
                 </li>
                 <li>
                   <strong>Ask Claude</strong> to “open this in ClueDiff”, or “show me the diff of
