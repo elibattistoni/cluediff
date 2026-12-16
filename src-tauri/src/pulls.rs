@@ -27,15 +27,16 @@
 //!   an output cap.
 //!
 //! Titles, names and descriptions are other people's text: the page shows
-//! them as text only.
+//! them as text only. "Ask why" about a whole pull request sends its title and
+//! description, from what is kept here (see [`OpenedPull::compare`]).
 
-use crate::git::Commit;
 use crate::git::{ASK_PREFIX, Pulled, Remote, TempDir, private_dir};
+use crate::git::{Commit, Comparison, PullText};
 use crate::process::{Finished, finish};
 use crate::program::{Found, look};
 use crate::repos::RepoId;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -334,7 +335,8 @@ pub struct PullCommits {
 /// commits, from every answer: the page may still show an earlier one.
 struct Known {
     github: GitHubRepo,
-    pulls: HashSet<(u32, Ends)>,
+    /// With the title and description of the last answer, for "ask why".
+    pulls: HashMap<(u32, Ends), PullText>,
 }
 
 /// The GitHub repositories each open tab has listed. Usually one; another
@@ -375,6 +377,28 @@ struct Open {
     repo: RepoId,
     ends: Ends,
     pulled: Arc<Pulled>,
+    /// Its title and description when it was last asked for, as the page
+    /// shows them.
+    text: PullText,
+}
+
+/// A pull request the page has opened (see [`Pulls::opened_as`]).
+pub struct OpenedPull {
+    pulled: Arc<Pulled>,
+    text: PullText,
+}
+
+impl OpenedPull {
+    /// What it changes, or only its commit `commit` (see
+    /// [`Pulled::compare`]). An ask about the whole of it sends its title and
+    /// description: kept here, so the page can't put other text in their place.
+    pub fn compare(&self, repo: &Path, commit: Option<&str>) -> Result<Comparison, String> {
+        let comparison = self.pulled.compare(repo, commit)?;
+        Ok(match commit {
+            None => comparison.of_pull(self.text.clone()),
+            Some(_) => comparison,
+        })
+    }
 }
 
 impl Opened {
@@ -418,7 +442,10 @@ impl Pulls {
     }
 
     fn remember(&self, repo: RepoId, github: GitHubRepo, pulls: &[PullRequest]) {
-        let pulls = pulls.iter().map(|p| (p.number, p.ends.clone()));
+        let pulls = pulls.iter().map(|p| {
+            let text = PullText::new(&p.title, &p.body);
+            ((p.number, p.ends.clone()), text)
+        });
         let mut listed = self.lock();
         let listed = listed.entry(repo).or_default();
         match listed.iter_mut().find(|known| known.github == github) {
@@ -447,15 +474,15 @@ impl Pulls {
     ) -> Result<PullCommits, String> {
         // Until its folder is kept or deleted.
         let _running = self.run()?;
-        let from = self.listed_in(&repo, github, number, &ends)?;
+        let (from, text) = self.listed_in(&repo, github, number, &ends)?;
         let ticket = self.start();
         // Opened before, with no new commits since: nothing to ask again.
-        if let Some(commits) = self.opened_before(ticket, &repo, &ends) {
+        if let Some(commits) = self.opened_before(ticket, &repo, &ends, &text) {
             return Ok(commits);
         }
         let remote = Remote::github(&from.owner, &from.name, find()?);
         let pulled = Pulled::open(path, &remote, &ends.base, &ends.head, &self.quitting)?;
-        self.keep(ticket, repo, ends, pulled, open)
+        self.keep(ticket, repo, ends, pulled, text, open)
     }
 
     /// Counts a request as running, unless the app is quitting. Counted
@@ -477,8 +504,15 @@ impl Pulls {
     }
 
     /// The pull request the tab `repo` has kept for `ends`, now its last
-    /// opened one.
-    fn opened_before(&self, ticket: u64, repo: &RepoId, ends: &Ends) -> Option<PullCommits> {
+    /// opened one, with the title and description `text`: they can change
+    /// while the commits stay, and another pull request can have the same.
+    fn opened_before(
+        &self,
+        ticket: u64,
+        repo: &RepoId,
+        ends: &Ends,
+        text: &PullText,
+    ) -> Option<PullCommits> {
         let mut opened = self.opened();
         let at = opened
             .kept
@@ -486,27 +520,32 @@ impl Pulls {
             .position(|o| o.repo == *repo && o.ends == *ends && !o.pulled.is_gone())?;
         let mut found = opened.kept.remove(at)?;
         let commits = found.commits();
-        // A later request may have been here first.
-        found.ticket = found.ticket.max(ticket);
+        // A later request may have been here first: its text stays.
+        if ticket >= found.ticket {
+            found.ticket = ticket;
+            found.text = text.clone();
+        }
         opened.insert(found);
         Some(commits)
     }
 
     /// The repository `github`, if a list of the tab `repo` gave its pull
-    /// request `number` with `ends`.
+    /// request `number` with `ends`, and that one's title and description.
     fn listed_in(
         &self,
         repo: &RepoId,
         github: &str,
         number: u32,
         ends: &Ends,
-    ) -> Result<GitHubRepo, String> {
+    ) -> Result<(GitHubRepo, PullText), String> {
         let listed = self.lock();
         listed
             .get(repo)
             .and_then(|listed| listed.iter().find(|known| known.github.label() == github))
-            .filter(|known| known.pulls.contains(&(number, ends.clone())))
-            .map(|known| known.github.clone())
+            .and_then(|known| {
+                let text = known.pulls.get(&(number, ends.clone()))?;
+                Some((known.github.clone(), text.clone()))
+            })
             .ok_or_else(|| NOT_LISTED.to_owned())
     }
 
@@ -521,6 +560,7 @@ impl Pulls {
         repo: RepoId,
         ends: Ends,
         pulled: Pulled,
+        text: PullText,
         open: impl FnOnce(&RepoId) -> bool,
     ) -> Result<PullCommits, String> {
         // Dropped (and its folder deleted) after the lock is free.
@@ -539,6 +579,7 @@ impl Pulls {
             repo: repo.clone(),
             ends,
             pulled: Arc::new(pulled),
+            text,
         };
         let answer = kept.commits();
         opened.insert(kept);
@@ -553,12 +594,15 @@ impl Pulls {
     }
 
     /// The pull request the tab `repo` opened as `pull`.
-    pub fn opened_as(&self, repo: &RepoId, pull: &PullId) -> Result<Arc<Pulled>, String> {
+    pub fn opened_as(&self, repo: &RepoId, pull: &PullId) -> Result<OpenedPull, String> {
         self.opened()
             .kept
             .iter()
             .find(|open| open.id == *pull && open.repo == *repo)
-            .map(|open| Arc::clone(&open.pulled))
+            .map(|open| OpenedPull {
+                pulled: Arc::clone(&open.pulled),
+                text: open.text.clone(),
+            })
             .ok_or_else(|| "this pull request is no longer open; open it again".to_owned())
     }
 
@@ -771,6 +815,7 @@ pub(crate) fn shortened(text: &str, most: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::{AskSide, CommitNote, Selection};
     use crate::testing::write_script;
 
     fn repo(owner: &str, name: &str) -> GitHubRepo {
@@ -1139,7 +1184,7 @@ mod tests {
         assert!(pulls.listed_in(&id, "octo/app", 7, &first).is_err());
         pulls.remember(id.clone(), github.clone(), &listed(ONE));
         let from = pulls.listed_in(&id, "octo/app", 7, &first).unwrap();
-        assert_eq!(from, github);
+        assert_eq!(from, (github.clone(), PullText::new("Fix login", "Why.")));
         // New commits, and another branch to be merged into.
         let pushed = Ends {
             head: "a".repeat(40),
@@ -1231,11 +1276,11 @@ mod tests {
         println!("{} commits in {:?}", opened.total, started.elapsed());
         // Again: the same one, not downloaded a second time.
         assert_eq!(open().unwrap().pull, opened.pull);
-        let pulled = pulls.opened_as(&id, &opened.pull).unwrap();
-        let whole = pulled.compare(&folder, None).unwrap();
+        let opened = pulls.opened_as(&id, &opened.pull).unwrap();
+        let whole = opened.compare(&folder, None).unwrap();
         println!("{} files", whole.files().len());
-        for commit in pulled.commits() {
-            let files = pulled.compare(&folder, Some(&commit.id)).unwrap();
+        for commit in opened.pulled.commits() {
+            let files = opened.compare(&folder, Some(&commit.id)).unwrap();
             println!(
                 "{} {}: {} files",
                 commit.short_id,
@@ -1245,20 +1290,22 @@ mod tests {
         }
     }
 
+    fn git(folder: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(folder)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t.test"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
     /// A repository with one commit, as a pull request that needs no
     /// download.
     fn pulled(folder: &Path) -> Pulled {
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .current_dir(folder)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .args(["-c", "user.name=t", "-c", "user.email=t@t.test"])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{out:?}");
-            String::from_utf8(out.stdout).unwrap().trim().to_owned()
-        };
+        let git = |args: &[&str]| git(folder, args);
         if !folder.join(".git").exists() {
             git(&["init", "-q"]);
             git(&["commit", "-q", "--allow-empty", "-m", "One"]);
@@ -1266,6 +1313,65 @@ mod tests {
         let id = git(&["rev-parse", "HEAD"]);
         let nowhere = Remote::github("octo", "app", PathBuf::from("/nowhere/gh"));
         Pulled::open(folder, &nowhere, &id, &id, &AtomicBool::new(false)).unwrap()
+    }
+
+    fn text(body: &str) -> PullText {
+        PullText::new("Title", body)
+    }
+
+    /// An ask about a whole pull request sends its title and description as
+    /// the list gave them, the latest ones once it is opened again; about one
+    /// of its commits, that commit's message.
+    #[test]
+    fn an_ask_about_the_whole_sends_the_title_and_description() {
+        let dir = TempDir::new("cluediff-pulls-").unwrap();
+        let folder = dir.path();
+        let git = |args: &[&str]| git(folder, args);
+        git(&["init", "-q"]);
+        std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&["commit", "-q", "-m", "One"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        std::fs::write(folder.join("a.txt"), "two\n").unwrap();
+        git(&["commit", "-q", "-a", "-m", "Two"]);
+        let head = git(&["rev-parse", "HEAD"]);
+
+        let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
+        let pulls = Pulls::default();
+        let ends = Ends { base, head };
+        let nowhere = Remote::github("octo", "app", PathBuf::from("/nowhere/gh"));
+        let stop = AtomicBool::new(false);
+        let pulled = Pulled::open(folder, &nowhere, &ends.base, &ends.head, &stop).unwrap();
+        let ticket = pulls.start();
+        let pull = pulls
+            .keep(
+                ticket,
+                id.clone(),
+                ends.clone(),
+                pulled,
+                text("Why."),
+                |_| true,
+            )
+            .unwrap()
+            .pull;
+        let sent = |commit: Option<&str>| {
+            let opened = pulls.opened_as(&id, &pull).unwrap();
+            let comparison = opened.compare(folder, commit).unwrap();
+            let line = Selection {
+                side: AskSide::B,
+                first: 1,
+                last: 1,
+            };
+            comparison.ask_context("a.txt", line).unwrap().commit
+        };
+        assert_eq!(sent(None), CommitNote::Pull(text("Why.")));
+        assert_eq!(
+            sent(Some(&ends.head)),
+            CommitNote::Message("Two".to_owned())
+        );
+        // Edited on GitHub, with the same commits.
+        pulls.opened_before(pulls.start(), &id, &ends, &text("Edited."));
+        assert_eq!(sent(None), CommitNote::Pull(text("Edited.")));
     }
 
     fn ends(head: &str) -> Ends {
@@ -1285,7 +1391,7 @@ mod tests {
         let keep = |n: usize| {
             let head = ends(&n.to_string());
             let pulled = pulled(dir.path());
-            pulls.keep(tickets[n], id.clone(), head, pulled, |_| true)
+            pulls.keep(tickets[n], id.clone(), head, pulled, text(""), |_| true)
         };
         let last = keep(3).unwrap().pull;
         let first = keep(0).unwrap().pull;
@@ -1295,19 +1401,31 @@ mod tests {
         assert!(pulls.opened_as(&id, &last).is_ok());
         assert!(pulls.opened_as(&id, &first).is_err());
         // Asked for again, number 1 is the newest: number 2 goes first.
-        let again = pulls.opened_before(pulls.start(), &id, &ends("1")).unwrap();
+        let again = pulls
+            .opened_before(pulls.start(), &id, &ends("1"), &text(""))
+            .unwrap();
         let pulled = pulled(dir.path());
-        let newer = pulls.keep(pulls.start(), id.clone(), ends("5"), pulled, |_| true);
+        let newer = pulls.keep(
+            pulls.start(),
+            id.clone(),
+            ends("5"),
+            pulled,
+            text(""),
+            |_| true,
+        );
         assert!(newer.is_ok());
         assert!(pulls.opened_as(&id, &again.pull).is_ok());
-        assert!(pulls.opened_before(9, &id, &ends("2")).is_none());
+        assert!(pulls.opened_before(9, &id, &ends("2"), &text("")).is_none());
         // Two requests for number 1 at once, and the older one ends last: it
         // still counts as the newest.
         let (older, newer) = (pulls.start(), pulls.start());
-        for ticket in [newer, older] {
-            assert!(pulls.opened_before(ticket, &id, &ends("1")).is_some());
+        for (ticket, said) in [(newer, "newer"), (older, "older")] {
+            let found = pulls.opened_before(ticket, &id, &ends("1"), &text(said));
+            assert!(found.is_some());
         }
-        assert_eq!(pulls.opened().kept.back().unwrap().ticket, newer);
+        let opened = pulls.opened();
+        let last = opened.kept.back().unwrap();
+        assert_eq!((last.ticket, &last.text), (newer, &text("newer")));
     }
 
     /// Quitting stops what runs, and waits until its folder is gone.
@@ -1350,7 +1468,7 @@ mod tests {
         let opened = pulls.open_commits(dir.path(), id.clone(), "octo/app", 7, ends("1"), |_| true);
         assert_eq!(opened.err(), quitting.err());
         assert_eq!(pulls.running.load(Ordering::SeqCst), 0);
-        let kept = pulls.keep(pulls.start(), id, ends("1"), late, |_| true);
+        let kept = pulls.keep(pulls.start(), id, ends("1"), late, text(""), |_| true);
         assert_eq!(kept.err().as_deref(), Some(QUITTING));
         assert!(pulls.opened().kept.is_empty());
     }

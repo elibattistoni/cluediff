@@ -1,5 +1,6 @@
 //! What "ask why" may say about selected lines of a changed file (T330):
-//! the lines, the file's diff, the file around them and B's commit message.
+//! the lines, the file's diff, the file around them and B's commit message,
+//! or a whole pull request's title and description (T320).
 //!
 //! The page names the lines by comparison, file id, side and line numbers;
 //! everything else is read here, from the kept comparison, the same way a
@@ -35,6 +36,9 @@ pub const MAX_FILE_BYTES: usize = 32 * 1024;
 const WINDOW_LINES: usize = 150;
 /// Most bytes of B's commit message.
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024;
+/// Most bytes of a pull request's title, and of its description.
+const MAX_TITLE_BYTES: usize = 1024;
+pub const MAX_DESCRIPTION_BYTES: usize = 8 * 1024;
 /// Most bytes git may answer with for a commit message, before the cut.
 const MAX_MESSAGE_OUTPUT: usize = 1024 * 1024;
 
@@ -109,9 +113,68 @@ pub enum CommitNote {
     Uncommitted,
     /// B names no commit, or its message can't be read.
     Unknown,
+    /// B is the newest commit of a pull request shown as a whole: what the
+    /// pull request says, as that commit's message explains only a part.
+    Pull(PullText),
+}
+
+/// What a pull request says about itself, as an ask sends it. Anyone can
+/// have written it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullText {
+    /// At most [`MAX_TITLE_BYTES`].
+    pub title: String,
+    /// At most [`MAX_DESCRIPTION_BYTES`], empty without one.
+    pub description: Excerpt,
+}
+
+#[cfg_attr(not(unfinished), allow(dead_code))]
+impl PullText {
+    /// Without the description's HTML comments: the page doesn't show them
+    /// (`MarkdownText`), so text for the agent could hide there.
+    pub fn new(title: &str, body: &str) -> Self {
+        let body = without_comments(body);
+        let body = body.trim();
+        let description = cut(body, MAX_DESCRIPTION_BYTES);
+        Self {
+            title: cut(title.trim(), MAX_TITLE_BYTES).to_owned(),
+            description: Excerpt {
+                text: description.to_owned(),
+                whole: description.len() == body.len(),
+            },
+        }
+    }
+}
+
+/// `text` without its HTML comments, wherever they are; one that never
+/// closes stays. As `withoutComments` in `src/pulls.ts`, which decides what
+/// the page hides: never less than that goes.
+#[cfg_attr(not(unfinished), allow(dead_code))]
+fn without_comments(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("<!--") {
+        let Some(close) = rest[open + 4..].find("-->") else {
+            break;
+        };
+        kept.push_str(&rest[..open]);
+        rest = &rest[open + 4 + close + 3..];
+    }
+    kept.push_str(rest);
+    kept
 }
 
 impl Comparison {
+    /// This comparison as the whole of a pull request: an ask sends `text`
+    /// instead of B's commit message.
+    #[cfg_attr(not(unfinished), allow(dead_code))]
+    pub fn of_pull(self, text: PullText) -> Self {
+        Self {
+            pull: Some(text),
+            ..self
+        }
+    }
+
     /// What an ask about `selection` in the file of [`files`](Self::files)
     /// with this id may send. Any other id is refused, like a preview's; so
     /// are lines the selected side doesn't have, a side that isn't text, and
@@ -173,7 +236,10 @@ impl Comparison {
             selected,
             diff,
             file: around(&lines, first, last, MAX_FILE_BYTES),
-            commit: self.commit_note()?,
+            commit: match &self.pull {
+                Some(text) => CommitNote::Pull(text.clone()),
+                None => self.commit_note()?,
+            },
         })
     }
 
@@ -460,6 +526,35 @@ mod tests {
             first,
             last,
         }
+    }
+
+    /// What the page hides must not reach the agent unseen: as
+    /// `withoutComments` in `src/pulls.ts`.
+    #[test]
+    fn a_description_is_sent_without_its_comments() {
+        for (body, sent) in [
+            (
+                "<!-- Describe\nyour change -->\r\nFixes it.<!-- x -->\r\n",
+                "Fixes it.",
+            ),
+            ("a <!-- b --> c <!-- d -->e", "a  c e"),
+            ("<!-- only a hint -->\n", ""),
+            ("kept <!-- never closed", "kept <!-- never closed"),
+            ("<!--> still inside --> é", "é"),
+            ("", ""),
+        ] {
+            let text = PullText::new(" Title\n", body);
+            assert_eq!(text.title, "Title");
+            assert_eq!(text.description.text, sent, "{body:?}");
+            assert!(text.description.whole);
+        }
+        let long = PullText::new(
+            &"é".repeat(MAX_TITLE_BYTES),
+            &"é".repeat(MAX_DESCRIPTION_BYTES),
+        );
+        assert_eq!(long.title.len(), MAX_TITLE_BYTES);
+        assert_eq!(long.description.text.len(), MAX_DESCRIPTION_BYTES);
+        assert!(!long.description.whole);
     }
 
     /// The page counts lines as CodeMirror does: these must agree, or an

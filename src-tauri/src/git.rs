@@ -40,9 +40,9 @@ mod view;
 mod which;
 
 pub use browse::FolderListing;
-pub use context::{AskContext, AskSide, CommitNote, Selection};
+pub use context::{AskContext, AskSide, CommitNote, PullText, Selection};
 #[cfg(test)]
-pub use context::{Excerpt, FileExcerpt};
+pub use context::{Excerpt, FileExcerpt, MAX_DESCRIPTION_BYTES};
 pub use lineage::{BranchBase, MergedBranch, branch_base, merged_branches};
 #[cfg(unfinished)]
 pub use pull::{Pulled, Remote};
@@ -1274,6 +1274,8 @@ pub struct Comparison {
     /// What B is, as the page asked for it: an ask reads B's commit message
     /// (see [`context`]).
     b_side: Side,
+    /// Of a whole pull request: what an ask says instead of B's message.
+    pull: Option<PullText>,
     alternates: Option<OsString>,
     files: Vec<ChangedFile>,
     /// The private git folder the file list came from (see
@@ -1392,6 +1394,7 @@ fn compare_in(
         a,
         b,
         b_side,
+        pull: None,
         alternates,
         files,
         trees,
