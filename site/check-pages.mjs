@@ -4,14 +4,16 @@
  * under /guide/ and the online demo under /demo/. Run by `npm run pages:build`; the deploy stops if it
  * fails. How it is built: docs/site.md, "The online demo".
  *
- * It reads Vite's output with patterns, not an HTML parser: the build
- * writes that output, in a known shape. A change to the build that the
+ * It reads the pages and styles with patterns, not an HTML parser: the
+ * build writes that output, in a known shape. Scripts are read by Vite's
+ * parser (page-parts.mjs). A change to the build that the
  * patterns no longer match makes the check fail, not pass.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadGuide } from "./guide/render.mjs";
+import { addsInlineStyle, importsOf, tagsOf } from "./page-parts.mjs";
 
 const dist = fileURLToPath(new URL("dist", import.meta.url));
 const SITE = "https://cluediff.com";
@@ -29,6 +31,7 @@ const POLICIES = {
     "style-src": ["'self'"],
     "font-src": ["'self'"],
     "img-src": ["'self'"],
+    "worker-src": ["'none'"],
     "base-uri": ["'none'"],
     "form-action": ["'none'"],
   },
@@ -39,6 +42,7 @@ const POLICIES = {
     "style-src": ["'self'"],
     "font-src": ["'self'"],
     "img-src": ["'self'"],
+    "worker-src": ["'none'"],
     "base-uri": ["'none'"],
     "form-action": ["'none'"],
   },
@@ -124,17 +128,10 @@ function checkUrl(url, from, where, folder) {
 
 const checkDemoUrl = (url, from, where) => checkUrl(url, from, where, "/demo/");
 
-/** The .js files a script imports exist, under `folder`. `path` is the script's, in site/dist. */
+/** The files a script imports exist, under `folder`. `path` is the script's, in site/dist. */
 function checkImports(code, path, folder) {
-  // Imports as Vite writes them: `from"./x.js"`, `import"./x.js"`,
-  // import(`./x.js`), relative to the script. Only import syntax with a .js
-  // or .mjs file, as Vite names its chunks: the fake code the demo and the
-  // pages show (e.g. `from "./login"`) is text. A fake sample importing a
-  // .js file would still be checked, and fail with its name. A full address
-  // counts too: it would be another site's.
-  const imports = /\b(?:from|import)\s*\(?\s*(["'`])((?:\.{1,2}\/|https?:|\/)[^"'`]+\.m?js(?:\?[^"'`]*)?)\1/g;
-  for (const [, , url] of code.matchAll(imports)) {
-    checkUrl(url, `${SITE}/${path.split("\\").join("/")}`, path, folder);
+  for (const url of importsOf(code)) {
+    if (url !== null) checkUrl(url, `${SITE}/${path.split("\\").join("/")}`, path, folder);
   }
 }
 
@@ -146,25 +143,25 @@ function checkImports(code, path, folder) {
  */
 function checkPageScripts(path, html) {
   const from = `${SITE}/${path}`;
-  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
-  if (scripts.length !== [...html.matchAll(/<script\b/gi)].length) {
-    problems.push(`${path} has a <script> tag that isn't closed`);
-  }
-  for (const [tag, attributes, inside] of scripts) {
-    const src = /\ssrc="([^"]*)"/i.exec(attributes);
-    if (!src || inside.trim() !== "") {
-      problems.push(`${path} has an inline script: ${tag.slice(0, 60)}`);
-      continue;
+  for (const { name, attributes, text, end } of tagsOf(html)) {
+    const shown = text.slice(0, 60);
+    if (name === "script") {
+      const src = attributes.get("src");
+      const inside = /^([\s\S]*?)<\/script/i.exec(html.slice(end));
+      if (!inside) problems.push(`${path} has a <script> tag that isn't closed`);
+      else if (!src || inside[1].trim() !== "") problems.push(`${path} has an inline script: ${shown}`);
+      else {
+        if (attributes.get("type")?.toLowerCase() !== "module") problems.push(`${path}: ${src} is not a module`);
+        checkUrl(src, from, path, "/assets/");
+      }
     }
-    if (!/\stype="module"/i.test(attributes)) problems.push(`${path}: ${src[1]} is not a module`);
-    checkUrl(src[1], from, path, "/assets/");
-  }
-  for (const [tag] of html.matchAll(/<link\b[^>]*\srel="modulepreload"[^>]*>/gi)) {
-    checkUrl(/\shref="([^"]*)"/i.exec(tag)?.[1] ?? "", from, path, "/assets/");
-  }
-  if (/<style\b/i.test(html)) problems.push(`${path} has a <style> tag: styles go in a CSS file`);
-  for (const [tag, name] of html.matchAll(/<[a-z][^>]*?\s(on[a-z]+|style)\s*=[^>]*>/gi)) {
-    problems.push(`${path} has an inline ${name}: ${tag.slice(0, 60)}`);
+    if (name === "link" && /(^|\s)modulepreload(\s|$)/i.test(attributes.get("rel") ?? "")) {
+      checkUrl(attributes.get("href") ?? "", from, path, "/assets/");
+    }
+    if (name === "style") problems.push(`${path} has a <style> tag: styles go in a CSS file`);
+    for (const attribute of attributes.keys()) {
+      if (/^(on.+|style)$/.test(attribute)) problems.push(`${path} has an inline ${attribute}: ${shown}`);
+    }
   }
 }
 
@@ -192,7 +189,7 @@ const pageScripts = filesUnder("assets").filter((p) => /\.(m?js)$/.test(p));
 for (const script of pageScripts) {
   const code = readFileSync(join(dist, script), "utf8");
   checkImports(code, script, "/assets/");
-  if (/\sstyle=\\?["']/.test(code)) problems.push(`${script} adds HTML with an inline style`);
+  if (addsInlineStyle(code)) problems.push(`${script} adds HTML with an inline style`);
 }
 
 // The guide: every address its files make, the section anchors the app
