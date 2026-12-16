@@ -1736,7 +1736,7 @@ The systems:
   is too old). It shares the Unix code paths, and their security checks, with macOS. It has
   the whole viewer and Ask why with Claude Code; not Codex (no system sandbox for it yet,
   see "Ask why" under "Architecture"), the `cluediff` command or the "Use with Claude Code /
-  Codex" panel.
+  Codex" panel. Whether it gets pull requests isn't decided yet (16 Dec 2026).
 - **Windows: paused** (10 Dec 2026). Every security check in the git core needs its own
   Windows version, and the remaining Windows work (temp folder owner check, ClueDiff's own
   folder picker, installer, signing, checks by hand on a Windows machine) is waiting for

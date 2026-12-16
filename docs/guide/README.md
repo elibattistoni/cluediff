@@ -171,7 +171,7 @@ it can be renamed. "From" says where the facts are today.
 | 19 | `updating` | Updating | Look things up | Updating the app. The plugins don't update with the app: how to update each, until the app does it (CD-408). | README "Open from Claude Code", "Open from Codex" |
 | 20 | `uninstalling` | Uninstalling | Look things up | Removing the command (**Remove command**), each plugin (the commands the panel shows), the Open with entry, the app, and its settings folder. | the panel (CD-418), README |
 | 21 | `troubleshooting` | When something doesn't work | Look things up | From the app's own messages: git not found or too old, a repository that can't be read, an agent not found or not signed in (`codex login`), the command or a plugin that won't install, Open with not in the ChatGPT app's menu yet, folders that can't be watched. | the panel, the card, the start screen |
-| 22 | `features-by-system` | Features by system | Look things up | Which features macOS has and which are planned for Linux, in one table; Windows has no date. Linux is "planned", never "available". The same facts as the README's "Platforms", which doesn't say yet whether Linux gets pull requests. | README "Platforms" |
+| 22 | `features-by-system` | Features by system | Look things up | Which features macOS has and which are planned for Linux, in one table; Windows has no date. Linux is "planned", never "available". The same facts as the README's "Platforms". | README "Platforms" |
 | 23 | `limits` | Limits | Look things up | macOS only (Linux is next). Ask why is a preview. Pull requests are coming later. Very large repositories and long histories are slower. | README "Platforms", "Known limits" |
 
 ### Links from the app
