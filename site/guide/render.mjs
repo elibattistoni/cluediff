@@ -102,13 +102,15 @@ function anchorCell(cell, where) {
 }
 
 /**
- * The outline README gives: the sections in order (anchor and title as
- * written), and the old anchors with the section that now holds each.
+ * The outline README gives: the sections in order (anchor, title as written
+ * and the group it is listed under), and the old anchors with the section
+ * that now holds each.
  */
 export function readOutline(readme) {
   const sections = tableRows(readme, "## The sections").map((cells) => ({
     anchor: anchorCell(cells[1], "The sections"),
     title: cells[2],
+    group: cells[3],
   }));
   if (sections.length === 0) throw new Error('docs/guide/README.md: "The sections" lists no section');
   const oldAnchors = tableRows(readme, "### Old anchors").map((cells) => ({
@@ -138,6 +140,14 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
     else ids.set(id, where);
   };
 
+  // A group is listed once, with all its sections: they follow each other.
+  sections.forEach(({ anchor, group }, i) => {
+    if (!group) problems.push(`README's table gives the section ${anchor} no group`);
+    else if (group !== sections[i - 1]?.group && sections.slice(0, i).some((s) => s.group === group)) {
+      problems.push(`README's table: ${anchor} is apart from the other sections of "${group}"`);
+    }
+  });
+
   const listed = new Set(sections.map((s) => `${s.anchor}.md`));
   for (const name of Object.keys(files)) {
     if (!listed.has(name)) problems.push(`${name} is not in README's table "The sections"`);
@@ -147,7 +157,7 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
   // a part of a section further down.
   const lexer = new Marked({ gfm: true });
   const parsed = [];
-  for (const { anchor, title } of sections) {
+  for (const { anchor, title, group } of sections) {
     const file = `${anchor}.md`;
     if (!(file in files)) {
       problems.push(`${file} is missing: README's table lists the section ${anchor}`);
@@ -199,7 +209,7 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
       parts.set(part, id);
       headings.set(token, id);
     }
-    parsed.push({ anchor, file, tokens, first, titleSlug, parts, headings });
+    parsed.push({ anchor, group, file, tokens, first, titleSlug, parts, headings });
   }
   const byFile = new Map(parsed.map((p) => [p.file, p]));
   for (const { old, now } of oldAnchors) {
@@ -227,9 +237,9 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
   };
 
   // Second pass: the HTML.
-  const contents = [];
+  const contents = []; // one per group: its name and its sections' links
   const html = [];
-  for (const { anchor, file, tokens, first, headings } of parsed) {
+  for (const { anchor, group, file, tokens, first, headings } of parsed) {
     const oldHere = oldAnchors.filter((o) => o.now === anchor).map((o) => `<span id="${o.old}"></span>`);
     const titleText = plainText(first.tokens);
     const renderer = {
@@ -281,11 +291,15 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
     const marked = new Marked({ gfm: true }).use({ renderer });
     const body = marked.parser(tokens);
     html.push(`<section class="guide-section" id="${anchor}">\n${oldHere.join("")}${body}</section>`);
-    contents.push(`<li><a href="#${anchor}"><span>${marked.parseInline(first.text)}</span></a></li>`);
+    if (contents.at(-1)?.group !== group) contents.push({ group, links: [] });
+    contents.at(-1).links.push(`<li><a href="#${anchor}"><span>${marked.parseInline(first.text)}</span></a></li>`);
   }
 
   if (problems.length > 0) throw new Error(`The guide (docs/guide/) can't be built:\n- ${problems.join("\n- ")}`);
-  return { contents: contents.join("\n"), sections: html.join("\n\n"), ids: [...ids.keys()] };
+  const list = contents.map(
+    ({ group, links }) => `<li>\n<p class="guide-group">${escapeHtml(group)}</p>\n<ol>\n${links.join("\n")}\n</ol>\n</li>`,
+  );
+  return { contents: list.join("\n"), sections: html.join("\n\n"), ids: [...ids.keys()] };
 }
 
 /** A PNG's size in pixels, from its header; null when it has none. */

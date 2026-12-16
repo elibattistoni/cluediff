@@ -76,18 +76,33 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* The numbers go on from one group to the next. */
+.guide-groups {
   counter-reset: section;
 }
 
-.guide-contents li {
+.guide-groups > li + li {
+  margin-top: 14px;
+}
+
+.guide-groups ol > li {
   counter-increment: section;
+}
+
+.guide-group {
+  margin-bottom: 2px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 /* Numbered like a diff's line numbers. */
 .guide-contents a {
   display: flex;
   gap: 12px;
-  padding: 5px 0;
+  padding: 4px 0;
   color: var(--muted);
   text-decoration: none;
   font-size: 14px;
@@ -306,18 +321,24 @@
     background: var(--panel);
   }
 
-  .guide-contents ol {
+  .guide-groups {
     columns: 2;
     column-gap: 24px;
   }
 
-  .guide-contents li {
+  /* Padding, not a margin: the second column's first group starts level. */
+  .guide-groups > li {
+    padding-bottom: 16px;
     break-inside: avoid;
+  }
+
+  .guide-groups > li + li {
+    margin-top: 0;
   }
 }
 
 @media (max-width: 599px) {
-  .guide-contents ol {
+  .guide-groups {
     columns: 1;
   }
 
