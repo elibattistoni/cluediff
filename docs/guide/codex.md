@@ -3,6 +3,24 @@
 Four ways to open Codex's work in ClueDiff. [**Ask why**](ask-why.md) needs none of them: it
 only needs Codex installed and signed in.
 
+## Steps
+
+1. **Ask Codex.** If you use `CODEX_HOME`, [install the plugin this way](#with-codex_home). In **Use
+   with Claude Code / Codex…**, install the command in step 1 and the plugin in step 3, and start a
+   new session. Then write "open this in ClueDiff", in Codex CLI or the ChatGPT app.
+
+   > **Why is there no button above the prompt?** Codex doesn't offer a way for a plugin to add one.
+
+2. **Run the command in Codex CLI.** With the [`cluediff` command](terminal-command.md) installed,
+   type `!cluediff .` and press Enter. The `!` runs it directly, without asking the model, and `.` is
+   the folder the session started in.
+3. **Open one file, in the ChatGPT app.** First turn it on in the panel's Codex step, and reopen the
+   ChatGPT app. Then, in **Review**, right-click a changed file that still exists and choose **Open
+   with → ClueDiff**.
+4. **Open a chat's whole worktree.** With the [`cluediff` command](terminal-command.md)
+   installed, add an action that runs `cluediff "$PWD"` to the project's **Environment**, in the
+   ChatGPT app. Then run it from the same menu.
+
 ## Which way do I need?
 
 | To open | Use | Set up once |

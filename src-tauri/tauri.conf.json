@@ -29,6 +29,7 @@
     "active": true,
     "targets": "all",
     "resources": {
+      "../LICENSE": "resources/LICENSE.txt",
       "resources/THIRD-PARTY-NOTICES.txt": "resources/THIRD-PARTY-NOTICES.txt",
       "../scripts/cluediff": "cluediff"
     },

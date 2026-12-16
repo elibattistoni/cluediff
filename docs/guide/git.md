@@ -3,6 +3,17 @@
 ClueDiff reads your repositories with git, and needs **git 2.45 or newer**. The start
 screen shows the git it uses, with its version, small in the bottom-right corner.
 
+## Steps
+
+1. **Look at the bottom right of the start screen.** It shows the git ClueDiff uses, with its
+   version.
+
+   > **Why can it differ from my terminal's?** ClueDiff takes the first git it finds that is 2.45 or
+   > newer and that no other user of the Mac could replace.
+
+2. **Pick another one.** Press **Change git…** there. In the file picker, ⌘⇧G lets you type a folder,
+   such as `/opt/homebrew/bin`. **Use automatic** goes back.
+
 ## How it finds one
 
 If you chose a git (below), ClueDiff uses that one. Otherwise it takes the first usable

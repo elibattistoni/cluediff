@@ -22,7 +22,7 @@ are already there, never a file or an unpublished commit (see "GitHub through th
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
 build (see "Build the macOS app"). Linux is next; Windows is paused (see "Platforms").
 
-Licence: [FSL-1.1-ALv2](LICENSE.md), source-available (see "Licence").
+Licence: [GPL-3.0-or-later](LICENSE), open source (see "Licence").
 
 How to use ClueDiff, for its users: the [user guide](docs/guide/), one file per
 section. This README is for developers: setup, architecture and edge cases.
@@ -401,6 +401,9 @@ linker adds. A build made on your own Mac opens normally. A copy downloaded or s
 another Mac is blocked the first time, and since macOS 15 right-click → **Open** no
 longer gets past that: try to open the app once, then go to System Settings → Privacy &
 Security and click **Open Anyway** (only for a copy you trust).
+
+**The app's own licence.** `LICENSE` is copied into the app as `LICENSE.txt`, next to the notices
+below: whoever gets a copy of a GPL program must get the licence with it.
 
 **Licence notices.** The app ships `THIRD-PARTY-NOTICES.txt` (inside `ClueDiff.app` at
 `Contents/Resources/resources/`), because MIT, ISC and OFL ask for their notice to go
@@ -1736,7 +1739,7 @@ The systems:
   is too old). It shares the Unix code paths, and their security checks, with macOS. It has
   the whole viewer and Ask why with Claude Code; not Codex (no system sandbox for it yet,
   see "Ask why" under "Architecture"), the `cluediff` command or the "Use with Claude Code /
-  Codex" panel.
+  Codex" panel. Whether it gets pull requests isn't decided yet (16 Dec 2026).
 - **Windows: paused** (10 Dec 2026). Every security check in the git core needs its own
   Windows version, and the remaining Windows work (temp folder owner check, ClueDiff's own
   folder picker, installer, signing, checks by hand on a Windows machine) is waiting for
@@ -1993,11 +1996,11 @@ Ask why (a preview in 1.0):
 
 ## Licence
 
-ClueDiff is licensed under the [Functional Source License, Version 1.1, ALv2 Future
-License](LICENSE.md) (FSL-1.1-ALv2), from [fsl.software](https://fsl.software). You may
-use, copy, change and share it for any purpose except a Competing Use: offering it, or
-something with the same or very similar features, in a commercial product or service.
-Using it at work to review your own code is allowed. Two years after each version is
-released, that version is also available under the Apache License 2.0.
+ClueDiff is free and open source, under the [GNU General Public License](LICENSE),
+version 3 or any later version (`GPL-3.0-or-later`). You may use, copy, change, share and
+sell it, also at work. If you give others a copy, changed or not, or a program that contains
+ClueDiff's code, it must be under the same licence and come with its source code. Changes
+that you use only yourself, or only inside your company, don't have to be published.
+ClueDiff comes without any warranty. The licence's text is what counts, not this summary.
 
 Copyright 2026 Elisa Battistoni.

@@ -45,6 +45,9 @@ how the guide is written. The sections themselves are written in CD-412.
 - **Each file starts with one `#` heading**, the section's title, then `##` and lower for
   its parts. On the website the sections are one page, in the order of the table below;
   the build moves every heading one level down.
+- **Then its steps:** after a short introduction, the file's first part is `## Steps`, what to do
+  in a few words (see "Steps" below). The full text follows, under headings of its own; a
+  picture can come before them.
 - **Links between sections** point to the file: `[Ask why](ask-why.md)`, or a part of it:
   `[the card](ask-why.md#the-card)`. They work on GitHub as they are; the build turns
   them into links within the page.
@@ -90,6 +93,22 @@ how the guide is written. The sections themselves are written in CD-412.
 - **See it as on the website:** `npm run site:dev`, then http://localhost:1430/guide/; it
   reloads on every change to a file here. `npx vitest run site` builds the guide and
   stops on the problems above. How the page is built: `docs/site.md`, "The guide page".
+
+### Steps
+
+Every section starts with its steps (CD-443): what you do, short enough to read next to the app.
+The full text under them holds the rest.
+
+- **A numbered list** right under `## Steps`, two to six steps for most sections. Each is
+  `**Title.** Text`: the title says what to do, the text adds one to three short sentences.
+- **A reason**, for a step that needs one: a quote at the end of the step,
+  `> **Why …?** The answer.`, with the question in bold. A step can hold nothing else: no list,
+  code block or picture. Those go in the full text.
+- **The steps and the full text agree:** a change to a feature updates both, in the same pull
+  request.
+- **They work on paper too:** they name what's in the app, not what's next to them on the page.
+- The build stops on a step written another way, and on two steps of a section with the same title.
+  `npx vitest run site` also fails on a section without steps.
 
 ### Anchors never change
 
@@ -152,7 +171,8 @@ it can be renamed. "From" says where the facts are today.
 | 19 | `updating` | Updating | Look things up | Updating the app. The plugins don't update with the app: how to update each, until the app does it (CD-408). | README "Open from Claude Code", "Open from Codex" |
 | 20 | `uninstalling` | Uninstalling | Look things up | Removing the command (**Remove command**), each plugin (the commands the panel shows), the Open with entry, the app, and its settings folder. | the panel (CD-418), README |
 | 21 | `troubleshooting` | When something doesn't work | Look things up | From the app's own messages: git not found or too old, a repository that can't be read, an agent not found or not signed in (`codex login`), the command or a plugin that won't install, Open with not in the ChatGPT app's menu yet, folders that can't be watched. | the panel, the card, the start screen |
-| 22 | `limits` | Limits | Look things up | macOS only (Linux is next). Ask why is a preview. Pull requests are coming later. Very large repositories and long histories are slower. | README "Platforms", "Known limits" |
+| 22 | `features-by-system` | Features by system | Look things up | Which features macOS has and which are planned for Linux, in one table; Windows has no date. Linux is "planned", never "available". The same facts as the README's "Platforms". | README "Platforms" |
+| 23 | `limits` | Limits | Look things up | macOS only (Linux is next). Ask why is a preview. Pull requests are coming later. Very large repositories and long histories are slower. | README "Platforms", "Known limits" |
 
 ### Links from the app
 

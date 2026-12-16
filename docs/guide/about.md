@@ -4,6 +4,23 @@ ClueDiff shows two versions of a git repository side by side, so you can review 
 coding agent changed. One version is **A** (usually where you started, such as `main`),
 the other is **B** (usually the worktree or branch the agent works in).
 
+## Steps
+
+1. **Think of A as before.** Usually your `main` branch, or the point where the work started.
+2. **Think of B as after.** Usually the worktree your agent works in, with the files it hasn't
+   committed yet.
+3. **Leave it open.** ClueDiff only reads: it can't edit, stage, commit, check out or merge. So it
+   can sit next to a running agent.
+
+   > **Why can't it edit?** A tool for checking work shouldn't be a way to change it by accident.
+   > Your agent or your editor does the changing.
+
+4. **Know what uses the network.** Comparing and History work offline. Ask why, and installing or
+   updating the plugins, connect only when you start them. **Coming next:** the Pull requests view
+   asks GitHub, only when you use it.
+
+## What A and B can be
+
 A and B can each be:
 
 - a worktree, with its uncommitted and new files;

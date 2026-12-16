@@ -3,7 +3,7 @@ name = "cluediff"
 version = "0.1.0"
 description = "Read-only desktop app to review what coding agents change in git repos"
 authors = ["Elisa Battistoni"]
-license = "FSL-1.1-ALv2"
+license = "GPL-3.0-or-later"
 publish = false
 edition = "2024"
 

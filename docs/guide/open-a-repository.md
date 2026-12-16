@@ -3,6 +3,21 @@
 Press **Open repository…** on the start screen, or **+** after the last tab, and pick a
 folder: the repository's main folder or any of its worktrees.
 
+## Steps
+
+1. **Pick a folder.** Press **Open repository…**, or **+** after the last tab, and choose the
+   repository's main folder or one of its worktrees.
+2. **Keep a tab for each worktree.** While ClueDiff is open, each tab keeps its own A and B, open
+   file and scroll position.
+
+   > **Why a tab for each?** Agents often work in several worktrees at once. This way every
+   > comparison stays where you left it.
+
+3. **Move between tabs.** ⌘1 to ⌘8 show the tab at that position, and ⌘9 the last one. ⌘W closes
+   the one you're on.
+
+## What opens
+
 The folder opens in a **tab** of its own, in the row at the top of the window. If it is
 already open, ClueDiff shows its tab.
 

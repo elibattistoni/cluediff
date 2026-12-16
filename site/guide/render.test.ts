@@ -16,7 +16,7 @@ import { GUIDE_SECTIONS } from "../../src/guide";
 // @ts-expect-error a JavaScript module without types
 import { loadGuide, readOutline, renderGuide, slug } from "./render.mjs";
 
-type Guide = { contents: string; sections: string; ids: string[] };
+type Guide = { contents: string; sections: string; ids: string[]; steps: Record<string, string[]> };
 const build = renderGuide as (readme: string, files: Record<string, string>, images?: unknown) => Guide;
 
 /** A README with the given sections (anchor, title, and a group unless it is "Start") and old anchors. */
@@ -154,18 +154,18 @@ describe("renderGuide", () => {
 
   it("numbers a second equal heading as GitHub does", () => {
     const guide = build(readme([["about", "What it does"]]), {
-      "about.md": "# What it does\n\n## Steps\n\n## Steps\n\n[second](#steps-1)\n",
+      "about.md": "# What it does\n\n## Parts\n\n## Parts\n\n[second](#parts-1)\n",
     });
-    expect(guide.ids).toEqual(["about", "about-steps", "about-steps-1"]);
-    expect(guide.sections).toContain('<a href="#about-steps-1">second</a>');
+    expect(guide.ids).toEqual(["about", "about-parts", "about-parts-1"]);
+    expect(guide.sections).toContain('<a href="#about-parts-1">second</a>');
   });
 
   it("skips an address a heading already took, as GitHub does", () => {
     const guide = build(readme([["about", "What it does"]]), {
-      "about.md": "# What it does\n\n## Steps\n\n## Steps-1\n\n## Steps\n\n[third](#steps-2)\n",
+      "about.md": "# What it does\n\n## Parts\n\n## Parts-1\n\n## Parts\n\n[third](#parts-2)\n",
     });
-    expect(guide.ids).toEqual(["about", "about-steps", "about-steps-1", "about-steps-2"]);
-    expect(guide.sections).toContain('<a href="#about-steps-2">third</a>');
+    expect(guide.ids).toEqual(["about", "about-parts", "about-parts-1", "about-parts-2"]);
+    expect(guide.sections).toContain('<a href="#about-parts-2">third</a>');
   });
 
   it("gives a heading inside a quote or a list its address", () => {
@@ -296,14 +296,50 @@ describe("renderGuide", () => {
   });
 });
 
+describe("a section's steps", () => {
+  const one = readme([["about", "What it does"]]);
+  const steps = (list: string) => build(one, { "about.md": `# What it does\n\nIntro.\n\n## Steps\n\n${list}\n\n## More\n\nText.\n` });
+
+  it("are known by their titles, as a reader sees them", () => {
+    const guide = steps(
+      "1. **Look at `A`.** It has [more](#more).\n2. **Opened by an agent?** Then B.\n\n   > **Why not `main`?** It is often behind.",
+    );
+    expect(guide.steps).toEqual({ about: ["Look at A", "Opened by an agent?"] });
+    expect(guide.ids).toEqual(["about", "about-steps", "about-more"]);
+  });
+
+  it("are a numbered list right under a first ## Steps", () => {
+    const misplaced = "## Steps is the file's first part, with a numbered list right under it";
+    expect(() => steps("- **Press it.** Now.")).toThrow(misplaced);
+    expect(() => build(one, { "about.md": "# What it does\n\n## More\n\n## Steps\n\n1. **Press it.** Now.\n" })).toThrow(misplaced);
+    expect(build(one, { "about.md": "# What it does\n\n## More\n\nText.\n" }).steps).toEqual({ about: [] });
+  });
+
+  it.each([
+    ["no title", "1. Press it.", "step 1 isn't written as **Title.** Text"],
+    ["no text", "1. **Press it.**", "step 1 isn't written as **Title.** Text"],
+    ["a list inside", "1. **Press it.** Then:\n   - this", "step 1 can only have one quote"],
+    ["a quote without a question", "1. **Press it.** Now.\n\n   > Because.", "step 1 can only have one quote"],
+    ["a reason that isn't a question", "1. **Press it.** Now.\n\n   > **Because.** It works.", "step 1 can only have one quote"],
+    ["a picture", "1. **Press it.** Now ![the button](images/x.png).", "step 1 has a picture"],
+    ["two equal titles", "1. **Press it.** Once.\n2. **Press it.** Twice.", 'two steps "Press it"'],
+  ])("stop the build with %s", (_name, list, message) => {
+    expect(() => steps(list)).toThrow(message);
+  });
+});
+
 describe("the guide in docs/guide/", () => {
   const dir = fileURLToPath(new URL("../../docs/guide/", import.meta.url));
   const guide = (loadGuide as (dir: string) => Guide)(dir);
 
   it("builds, with every section of README's table", () => {
     const { sections } = readOutline(readFileSync(`${dir}README.md`, "utf8"));
-    expect(sections).toHaveLength(22);
+    expect(sections).toHaveLength(23);
     for (const { anchor } of sections) expect(guide.ids).toContain(anchor);
+  });
+
+  it("starts every section with its steps", () => {
+    expect(Object.entries(guide.steps).filter(([, titles]) => titles.length === 0)).toEqual([]);
   });
 
   it("has every section the app links to", () => {

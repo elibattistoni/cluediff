@@ -2,6 +2,8 @@
 
 Your first review, from the download to the first question about a change.
 
+## Steps
+
 1. **Install ClueDiff.** Download it from [cluediff.com](https://cluediff.com), and drag it to
    the **Applications** folder before you open it. More in
    [Install and first launch](install.md).

@@ -3,6 +3,24 @@
 While you compare, your code stays on your Mac. [**Ask why**](ask-why.md) is the one
 feature that sends some of it out, and only when you start it.
 
+## Steps
+
+1. **Nothing leaves until you ask.** Opening the card, typing and choosing the agent send nothing.
+   **Ask Claude Code**, **Ask Codex** or Enter in the question does.
+2. **See what always goes.** Your question; the lines, with their side and line numbers; the file's
+   path (and its old one, if it was renamed) and what happened to it; its diff, with text from A and
+   B; and the file, or the part around your lines when it's long, with its line numbers.
+3. **See what depends on B.** A branch or a commit adds its commit message. A worktree adds none.
+   **Coming next:** a whole pull request adds its title and description instead.
+4. **See what never goes.** No other file, no list of folders, no other commit.
+
+   > **Can the agent look for more?** ClueDiff starts it in an empty folder, with its known tools
+   > turned off. These limits depend on each agent's own options, which is part of why Ask why is a
+   > preview. If your organization manages your Claude Code, its hooks can still run.
+
+5. **Know who gets it.** Claude Code sends it to Anthropic, Codex to OpenAI, with your own sign-in.
+   There is no ClueDiff server in between.
+
 ## When
 
 **Nothing leaves before you press Ask Claude Code or Ask Codex** (or Enter in the

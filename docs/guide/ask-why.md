@@ -3,6 +3,23 @@
 **Ask why** lets you ask your own Claude Code or Codex why some lines changed, without
 leaving the diff.
 
+## Steps
+
+1. **Select the lines.** In a diff, drag over the lines you want to ask about, on A's side or B's:
+   400 at most. Then press **Ask why**.
+2. **Keep the question, or type yours.** It starts as **Why was this changed?** See
+   [what is sent](what-ask-why-sends.md), then press **Ask Claude Code** or **Ask Codex**.
+
+   > **Why can I choose the agent?** You may have both. ClueDiff asks the one you pick, with your
+   > own sign-in, and remembers your choice.
+
+3. **Read the answer as a likely reason.** The agent you ask didn't write the change. It works the
+   reason out from what ClueDiff sends, mainly the diff.
+4. **Copy it for your agent.** **Copy for agent** copies where the lines are, your question and the
+   answer. Paste it into any coding agent to go on from there.
+5. **Do the same on a pull request.** **Coming next:** for a whole pull request, its title and
+   description are sent instead of a commit message.
+
 ![The Ask why card open under four selected lines of B, in the desktop app. Its header says Ask why, Preview and lines 1–4 of B. Below are the question box with Why was this changed? in it, a note saying what is sent and to which agent, the Claude Code | Codex choice, and the Ask Claude Code button.](images/ask-why-card.png)
 
 ## Ask about some lines

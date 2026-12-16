@@ -1,5 +1,17 @@
 # Refreshing
 
+## Steps
+
+1. **Keep reading while your agent works.** The list of files updates on its own: about 1.5 seconds
+   after the changes stop, and at least every 10 seconds while they go on.
+2. **Press Reload when you're ready.** When the open file changes, a note above it says so. What
+   you're reading stays as it is until you press **Reload**.
+
+   > **Why doesn't the file update too?** The text would move under you while you read it. The list
+   > can change without losing your place.
+
+3. **Or refresh everything.** Press the **Refresh** icon in the toolbar, or ⌘R.
+
 ## By hand
 
 **Refresh** in the toolbar, or ⌘R, reloads the branches, the file list and the open

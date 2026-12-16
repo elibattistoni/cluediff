@@ -27,7 +27,7 @@ From T210, the Project brief and the code as it is on `main`:
   (`src-tauri/tauri.conf.json`): a `<style>` tag added by a script is blocked unless it
   carries the page's nonce (CodeMirror gets it through `src/cspNonce.ts`).
 - It takes the **design tokens** (colours, light and dark).
-- A new package needs a clean registry check and a licence that fits FSL-1.1-ALv2 (MIT,
+- A new package needs a clean registry check and a licence that fits GPL-3.0 (MIT,
   Apache-2.0 and BSD do).
 
 ## Candidates
@@ -36,7 +36,7 @@ Registry facts of 6 Dec 2026 (`npm view`, the download counts API, the GitHub AP
 
 | | `commit-graph` 2.4.0 | `@tomplum/react-git-log` 3.5.1 | Our own layout |
 | --- | --- | --- | --- |
-| Licence | MIT in `package.json`; Apache-2.0 in its LICENSE file and repository | Apache-2.0 | ours (FSL-1.1-ALv2) |
+| Licence | MIT in `package.json`; Apache-2.0 in its LICENSE file and repository | Apache-2.0 | ours (GPL-3.0-or-later) |
 | First published | 28 Jun 2023 | 20 Mar 2025 | – |
 | Registry entry last changed | 29 Mar 2026 | 7 Feb 2026 | – |
 | Downloads, last week | 4,128 | 556 | – |
