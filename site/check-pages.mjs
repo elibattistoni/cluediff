@@ -4,14 +4,16 @@
  * under /guide/ and the online demo under /demo/. Run by `npm run pages:build`; the deploy stops if it
  * fails. How it is built: docs/site.md, "The online demo".
  *
- * It reads Vite's output with patterns, not an HTML parser: the build
- * writes that output, in a known shape. A change to the build that the
+ * It reads the pages and styles with patterns, not an HTML parser: the
+ * build writes that output, in a known shape. Scripts are read by Vite's
+ * parser (page-parts.mjs). A change to the build that the
  * patterns no longer match makes the check fail, not pass.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadGuide } from "./guide/render.mjs";
+import { addsInlineStyle, importsOf, tagsOf, withoutComments } from "./page-parts.mjs";
 
 const dist = fileURLToPath(new URL("dist", import.meta.url));
 const SITE = "https://cluediff.com";
@@ -25,18 +27,22 @@ const problems = [];
 const POLICIES = {
   "index.html": {
     "default-src": ["'none'"],
+    "script-src": ["'self'"],
     "style-src": ["'self'"],
     "font-src": ["'self'"],
     "img-src": ["'self'"],
+    "worker-src": ["'none'"],
     "base-uri": ["'none'"],
     "form-action": ["'none'"],
   },
   // The user guide (CD-413): the product page's policy.
   "guide/index.html": {
     "default-src": ["'none'"],
+    "script-src": ["'self'"],
     "style-src": ["'self'"],
     "font-src": ["'self'"],
     "img-src": ["'self'"],
+    "worker-src": ["'none'"],
     "base-uri": ["'none'"],
     "form-action": ["'none'"],
   },
@@ -58,7 +64,7 @@ const POLICIES = {
  */
 function page(path) {
   const file = join(dist, path);
-  if (existsSync(file)) return readFileSync(file, "utf8").replace(/<!--[\s\S]*?-->/g, "");
+  if (existsSync(file)) return withoutComments(readFileSync(file, "utf8"));
   problems.push(`${path} is missing`);
   return null;
 }
@@ -101,10 +107,10 @@ function checkPolicy(path, html) {
 }
 
 /**
- * A URL the demo loads: on the site, under /demo/, and a file in the
- * output. `from` is the URL of the file that refers to it.
+ * A URL a page or a script loads: on the site, under `folder`, and a file in
+ * the output. `from` is the URL of the file that refers to it.
  */
-function checkDemoUrl(url, from, where) {
+function checkUrl(url, from, where, folder) {
   let target;
   try {
     target = new URL(url, from);
@@ -112,12 +118,57 @@ function checkDemoUrl(url, from, where) {
     problems.push(`${where} refers to ${url}, not a URL`);
     return;
   }
-  if (target.origin !== SITE || !target.pathname.startsWith("/demo/")) {
-    problems.push(`${where} loads ${url}, outside /demo/`);
+  if (target.origin !== SITE || !target.pathname.startsWith(folder)) {
+    problems.push(`${where} loads ${url}, outside ${folder}`);
     return;
   }
   const file = join(dist, decodeURIComponent(target.pathname));
   if (!existsSync(file) || !statSync(file).isFile()) problems.push(`${where} loads ${url}, which is not in site/dist`);
+}
+
+const checkDemoUrl = (url, from, where) => checkUrl(url, from, where, "/demo/");
+
+/** The files a script imports exist, under `folder`. `path` is the script's, in site/dist. */
+function checkImports(code, path, folder) {
+  for (const url of importsOf(code)) {
+    if (url !== null) checkUrl(url, `${SITE}/${path.split("\\").join("/")}`, path, folder);
+  }
+}
+
+/**
+ * The scripts of a page whose policy allows only the site's own files
+ * (CD-442): each `<script>` is a module with a `src` under /assets/ and
+ * nothing inside, and each preloaded one is there too. Nothing inline: the
+ * policy would refuse it, silently for a visitor. `&#…;` isn't decoded, so a
+ * tag that loads something can't have one.
+ */
+function checkPageScripts(path, html) {
+  const from = `${SITE}/${path}`;
+  for (const { name, attributes, text, end } of tagsOf(html)) {
+    const shown = text.slice(0, 60);
+    if (name === "script") {
+      const src = attributes.get("src");
+      const inside = /^([\s\S]*?)<\/script/i.exec(html.slice(end));
+      if (!inside) problems.push(`${path} has a <script> tag that isn't closed`);
+      else if (!src || inside[1].trim() !== "") problems.push(`${path} has an inline script: ${shown}`);
+      else {
+        if (attributes.get("type")?.toLowerCase() !== "module") problems.push(`${path}: ${src} is not a module`);
+        checkUrl(src, from, path, "/assets/");
+      }
+    }
+    if (/^(script|link)$/.test(name) && ["src", "href", "rel", "as", "type"].some((a) => attributes.get(a)?.includes("&"))) {
+      problems.push(`${path} has a character code in ${shown}`);
+    }
+    const rel = (attributes.get("rel") ?? "").toLowerCase().split(/\s+/);
+    const preload = rel.includes("preload") && attributes.get("as")?.toLowerCase() === "script";
+    if (name === "link" && (rel.includes("modulepreload") || preload)) {
+      checkUrl(attributes.get("href") ?? "", from, path, "/assets/");
+    }
+    if (name === "style") problems.push(`${path} has a <style> tag: styles go in a CSS file`);
+    for (const attribute of attributes.keys()) {
+      if (/^(on.+|style)$/.test(attribute)) problems.push(`${path} has an inline ${attribute}: ${shown}`);
+    }
+  }
 }
 
 /** Every file under `dir` (relative to site/dist), in all its folders. */
@@ -129,14 +180,22 @@ function filesUnder(dir) {
     .filter((path) => statSync(join(dist, path)).isFile());
 }
 
-// The product page and the user guide: their policy, and no scripts at all.
+// The product page and the user guide: their policy, and no inline code.
 const pages = {};
 for (const path of ["index.html", "guide/index.html"]) {
   const html = page(path);
   if (html === null) continue;
   pages[path] = html;
   checkPolicy(path, html);
-  if (/<script[\s>]/i.test(html)) problems.push(`${path} has a <script> tag: the page has no scripts`);
+  checkPageScripts(path, html);
+}
+// Their scripts: the files they import, and no `style="…"` in the HTML they
+// add, which the policy refuses without stopping the script.
+const pageScripts = filesUnder("assets").filter((p) => /\.(m?js)$/.test(p));
+for (const script of pageScripts) {
+  const code = readFileSync(join(dist, script), "utf8");
+  checkImports(code, script, "/assets/");
+  if (addsInlineStyle(code)) problems.push(`${script} adds HTML with an inline style`);
 }
 
 // The guide: every address its files make, the section anchors the app
@@ -192,15 +251,8 @@ const scripts = demoFiles.filter((p) => /\.(m?js)$/.test(p));
 if (scripts.length === 0) problems.push("demo/ has no scripts");
 for (const script of scripts) {
   const code = readFileSync(join(dist, script), "utf8");
-  const from = `${SITE}/${script.split("\\").join("/")}`;
-  // Imports as Vite writes them: `from"./x.js"`, `import"./x.js"`,
-  // import(`./x.js`), relative to the script; and its preload list
-  // (`m.f=["assets/x.js",…]`), relative to the base. Only import syntax with
-  // a .js or .mjs file, as Vite names its chunks: the fake code the demo
-  // shows (e.g. `from "./login"`) is text. A fake sample importing a .js
-  // file would still be checked, and fail with its name.
-  const imports = /\b(?:from|import)\s*\(?\s*(["'`])(\.{1,2}\/[^"'`]+\.m?js(?:\?[^"'`]*)?)\1/g;
-  for (const [, , url] of code.matchAll(imports)) checkDemoUrl(url, from, script);
+  checkImports(code, script, "/demo/");
+  // Vite's preload list (`m.f=["assets/x.js",…]`), relative to the base.
   for (const [, list] of code.matchAll(/__vite__mapDeps[\s\S]*?m\.f=\[([^\]]*)\]/g)) {
     for (const [, url] of list.matchAll(/["']([^"']+)["']/g)) checkDemoUrl(url, demoBase, script);
   }
@@ -214,5 +266,5 @@ if (problems.length > 0) {
   process.exit(1);
 }
 console.log(
-  `site/dist: the product page, the guide and the demo (${scripts.length} scripts) are ready to publish.`,
+  `site/dist: the product page and the guide (${pageScripts.length} scripts), and the demo (${scripts.length} scripts) are ready to publish.`,
 );

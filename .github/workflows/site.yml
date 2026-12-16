@@ -71,8 +71,12 @@ jobs:
       - name: Tests
         run: npx vitest run
 
-      # The page, then the demo into site/dist/demo, then checks both (no
-      # scripts on the page; the demo's policy and paths, no Tauri code).
+      # Vite builds without checking types, and ci.yml skips site/ changes.
+      - name: Type check
+        run: npx tsc --noEmit
+
+      # The page, then the demo into site/dist/demo, then checks both (only
+      # the site's own scripts; the demo's policy and paths, no Tauri code).
       - name: Build
         run: npm run pages:build
 

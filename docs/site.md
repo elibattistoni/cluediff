@@ -54,21 +54,31 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   - each page has exactly one policy (HTML comments don't count), as the first element of
     its head, so it is in force before anything loads, with exactly the expected directives (a second copy of them lives in the script on purpose: changing
     a policy means changing both);
-  - the product page has no `<script>` tag;
+  - the product page and the guide may load scripts, but only the site's own files (CD-442,
+    see "Stack"): each `<script>` is a module with a `src` under `/assets/` and nothing
+    inside, and it and the files it imports are in the output. No `<style>`, no `style="…"`
+    or `onclick="…"` in their HTML, nor a `style="…"` in HTML a script adds (found by its
+    spelling in the script's text, so not one a script puts together from pieces);
   - every file the demo loads (its page's `src`, `href` and each `srcset` candidate, its
-    CSS's `url()`, its scripts' `.js` imports and Vite's preload list) is on the site, under
-    `/demo/`, and in the output. Only import syntax naming a `.js` file counts, so the fake
-    code the demo shows (`from "./login"`) is not taken for an import;
+    CSS's `url()`, its scripts' imports and Vite's preload list) is on the site, under
+    `/demo/`, and in the output. Imports are read by Vite's own parser
+    (`site/page-parts.mjs`), so the fake code the demo shows (`from "./login"`) is not
+    taken for one. An `import()` whose file name is put together while the script runs can't
+    be checked (there is none today);
   - no demo script, in any folder, holds the Tauri bridge (`__TAURI_INTERNALS__`,
     `ipc.localhost`, `pick_repo`).
 
-  It matches Vite's output with patterns, not an HTML parser; a build whose output it no
+  It matches the pages and styles with patterns, not an HTML parser; a build whose output it no
   longer recognises fails. Tested on 8 Dec 2026 against 13 broken copies of the output (an
   extra or doubled directive, `'unsafe-eval'`, the policy after a stylesheet, only in a
   comment, or not first in the head, a script on the page, a file outside `/demo/`, a
   missing chunk, dynamic import or font, a bad `srcset` candidate, the bridge in a nested
   `.mjs`): it failed on each. Two valid copies passed (a `srcset` of two present files, a
-  `./x.js` path in plain text).
+  `./x.js` path in plain text). The pages' script checks were tested on 16 Dec 2026 the
+  same way: 25 broken copies refused (inline scripts, styles and handlers, however they are
+  quoted; a script, a preload or an import from another site; a missing script or import;
+  `'unsafe-inline'`, a `connect-src`, no `worker-src`), and 2 valid ones passed. Codex's
+  two reviews of PR #119 found the spellings the first versions missed.
 - **Only imported files:** `publicDir: false`, so a root `public/` folder (none today),
   which the workflow's path filters don't watch, can't slip into the demo.
 - **The story:** a coding agent fixed the login of notes-app, a small made-up app, in its own
@@ -168,7 +178,7 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   its section, for screen readers.
 - **Checks:** `site/guide/render.test.ts` (addresses as on GitHub, links, each problem
   that stops the build, the real `docs/guide/`); `check-pages.mjs` gives the page the
-  product page's checks (the same CSP, no scripts) and checks that every address the
+  product page's checks (the same CSP, only the site's own scripts) and checks that every address the
   guide makes, and every section `src/guide.ts` links to, is on the built page once,
   and that every `#` link on it leads somewhere. `site/tokens.test.ts` checks the
   tokens `guide.css` uses.
@@ -203,8 +213,14 @@ cluediff.com is registered at Namecheap and points to GitHub Pages since 5 Dec 2
 
 ## Stack
 
-- **Plain HTML and CSS, no JavaScript.** One `site/index.html`, one `site/site.css`
-  (plus the guide page, see "The guide page").
+- **Plain HTML and CSS.** One `site/index.html`, one `site/site.css` (plus the guide page,
+  see "The guide page"). Neither page runs a script yet.
+- **JavaScript is allowed since 16 Dec 2026 (CD-442), only from the site's own files**, for
+  the working copy of the app (see below). The text of a page stays in its HTML, readable
+  without JavaScript. The policy has no `connect-src`, so a script can't use `fetch`, a
+  socket or a beacon; it can still load the site's own files and follow a link.
+  `worker-src 'none'`: workers would otherwise follow `script-src`. `style-src 'self'` stays: a `style="…"` is refused, also in HTML a script
+  adds; setting one from a script (`element.style.top = …`) works.
 - **Vite** builds it, because the repo already has it (no new packages). It lets the page
   use the app's files from one source: `src/styles/fonts.css` with the bundled Geist and
   Geist Mono, and `src-tauri/icons/app-icon-32.svg` for the logo. The build gives these
@@ -213,12 +229,62 @@ cluediff.com is registered at Namecheap and points to GitHub Pages since 5 Dec 2
   and under any sub-path (e.g. `site:preview`, or `/cluediff/` before the domain).
 - **No third-party requests.** Fonts and icon are served by the site itself, so there are
   no cookies and no cookie banner. The build adds a Content Security Policy meta tag that
-  allows only the page's own styles, fonts and images, and no scripts. It is added only to
+  allows only the site's own scripts, styles, fonts and images. It is added only to
   the build, because the dev server injects its own script. Vite's inlining of small files
   as `data:` URLs is off (`assetsInlineLimit: 0`), as the CSP needs.
 - **An `<img>` can't reach outside `site/` in dev.** Vite rewrites a `url()` in CSS to a
   file outside `site/` in both dev and build, but an `<img src="../…">` only in the build.
   So the logo is a CSS background.
+
+## The working copy of the app (site/kit/)
+
+A small copy of ClueDiff's window that works in the page: files, History, pull requests and
+Ask why, on a made-up project. The product page and the guide share it (CD-442). It imitates
+the app and runs none of its code: the app itself, with CodeMirror, is the demo's job.
+
+| File | What it holds |
+| --- | --- |
+| `window.ts` | `mountWindow(element, options)`: the window, and methods to show a state (`show`, `select`, `card`, `ask`, `agentSaves`, `point`). |
+| `agents.ts` | `mountAgent(element, place, options)`: where ClueDiff is opened from: Claude Code in a terminal and in the Claude desktop app, Codex in the ChatGPT app, the `cluediff` command. |
+| `project.ts` | The made-up project, and `STORY` and `PULL_STORY`: the files and lines a page points at. |
+| `text.ts`, `icons.ts` | Escaping and code colours; the icons. |
+| `kit.css` | Every rule under `.kit`. The page loads `tokens.css` and the fonts, and sets `--kit-height` and `--kit-panel`. |
+| `index.html`, `try.ts`, `try.css` | A page to try every state: http://localhost:1430/kit/ with `npm run site:dev`. Never published. |
+
+- **The story** (Elisa, 16 Dec 2026): notes-app, as in the demo, with another change: the
+  agent made a failed sync try again. Ask why warns that a note could be saved twice.
+- **The code is written as diffs** in `project.ts`; line numbers, counts and folds are
+  worked out from them, as the app folds (3 lines kept, 6 or more folded). `¦` marks changed
+  words. The sample `retry` really works: a test runs it.
+- **Answers** use only what the app sends: the file and its diff, plus B's commit message for
+  a commit, or the pull request's title and description. They say so when the diff doesn't
+  give the reason. Lines without a prepared answer, or another question, get a note that no
+  agent reads them here.
+- **It says it's an example** (Codex's review, 16 Dec 2026): every step of the card has
+  "An example: nothing is sent from this page.", as the rest copies the app's wording.
+- **Ask why in a pull request** is ahead of the app: `docs/design.md` plans it, and the app
+  has it off for now. A page that shows it says "Coming next" until it ships.
+- **Like the app:** the icons, the folds, the card's wording and the models. `kit.test.ts`
+  compares the icons with `src/ui/icons.tsx` and the agents with `src/ask.ts`; the rest is
+  by hand, so a change to the app's look may need one here.
+- **No fake buttons:** what does nothing here (Changed / All, the side menus, Open in GitHub)
+  is drawn, not a button.
+- **Narrow windows** (below 760 px, the window's own width): the panel goes above the diff.
+  A finger selects lines from their numbers; on the code it scrolls.
+- **Long lines:** at every width, each side is at least as wide as its longest line (the
+  `--longest-…` properties). Where both don't fit, the diff scrolls sideways and starts at
+  side B. **Wrap lines** (wide windows) wraps them instead.
+- **Keyboard and screen readers:** as in the app, one Tab stop in the list, then the arrows;
+  Enter asks; Esc closes. The blue dots are buttons, so an example needs no mouse. In the
+  card, the focus goes to each step's main control. One hidden status line, always in the
+  page, says what changed: a new one wouldn't be read out. A page's own calls never take
+  the focus.
+- **Type check:** `site/kit` is in the root `tsconfig.json`, and `site.yml` runs `tsc`.
+- **Checked** on 16 Dec 2026 in Chromium and WebKit (Playwright), built with the real policy,
+  at 375, 1440 and 1680 px (the last with reduced motion): no console errors, no policy
+  violations, no request after loading, no sideways scroll, every line readable to its end
+  (also at 320, 768 and 1024 px). A finger's drag only in Chromium's phone mode. Not on a
+  real phone, nor with a screen reader.
 
 ## Icons
 
@@ -249,7 +315,7 @@ down to 16–32 px the full icon's lines blur. See `docs/design.md`, "App icon".
 The site is dark only. `src/styles/tokens.css` switches to dark only when the system is
 dark, so the site can't import it as it is. `site/tokens.css` holds the dark values the
 page uses. `site/tokens.test.ts` fails if any of them differs from the app's dark value. It
-also checks that every token `site/site.css` uses is defined, and that the page's text
+also checks that every token the site's CSS files use is defined, and that the page's text
 colours reach 4.5 : 1 on the backgrounds they sit on, buttons and badges included. The drawn
 app window is left out: it is one image for screen readers. Values
 only the site uses start with `--site-`:
@@ -258,7 +324,7 @@ only the site uses start with `--site-`:
 | --- | --- | --- |
 | `--site-text-soft` | `#C9CEDA` | Body text under a heading in a diff row |
 | `--site-accent-hover` | `#A9C1FF` | A hovered link |
-| `--site-selection` | `#1F3459` | Selected lines in the Ask why drawing (step 1) |
+| `--site-selection` | `#1F3459` | Selected lines, in the Ask why drawing (step 1) and the working copy of the app |
 
 `--shadow-float` is the app's own token (its dark value), for the drawn Ask why card.
 

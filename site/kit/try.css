@@ -1,0 +1,19 @@
+/* The development page for site/kit/ only (index.html here): not published. */
+@import "../../src/styles/fonts.css";
+
+body {
+  margin: 0;
+  padding: 24px clamp(12px, 3vw, 48px);
+  color: var(--text);
+  font: 16px/1.5 var(--font);
+  background: var(--bg);
+}
+
+#window {
+  --kit-height: min(760px, 82vh);
+}
+
+#agent {
+  --kit-height: 480px;
+  max-width: 560px;
+}

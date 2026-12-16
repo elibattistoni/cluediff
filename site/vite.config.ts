@@ -9,13 +9,18 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { loadGuide } from "./guide/render.mjs";
 
-// Only the page's own files: no scripts, no third-party requests. Added at
-// build time only, because the dev server injects its own script.
+// Only the page's own files: no inline scripts or styles, no third-party
+// requests. Scripts may run (CD-442) but not use fetch() or the like: there
+// is no connect-src, so default-src's 'none' applies. Workers would follow
+// script-src: no page needs one. Added at build time only, because the dev
+// server injects its own script.
 const csp = [
   "default-src 'none'",
+  "script-src 'self'",
   "style-src 'self'",
   "font-src 'self'",
   "img-src 'self'",
+  "worker-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
 ].join("; ");
@@ -78,6 +83,9 @@ export default defineConfig({
     emptyOutDir: true,
     // Fonts and icons stay files (no data: URLs), which the CSP needs.
     assetsInlineLimit: 0,
+    // No preload helper in the pages' scripts: it calls fetch(), which the
+    // CSP refuses, and only browsers without modulepreload would use it.
+    modulePreload: { polyfill: false },
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL("index.html", import.meta.url)),
