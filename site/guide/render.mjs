@@ -107,11 +107,12 @@ function anchorCell(cell, where) {
  * that now holds each.
  */
 export function readOutline(readme) {
-  const sections = tableRows(readme, "## The sections").map((cells) => ({
-    anchor: anchorCell(cells[1], "The sections"),
-    title: cells[2],
-    group: cells[3],
-  }));
+  const sections = tableRows(readme, "## The sections").map((cells) => {
+    const anchor = anchorCell(cells[1], "The sections");
+    // With a cell missing, the text of the next one would be the group.
+    if (cells.length !== 6) throw new Error(`docs/guide/README.md, The sections: ${anchor}'s row has ${cells.length} cells, not 6`);
+    return { anchor, title: cells[2], group: cells[3] };
+  });
   if (sections.length === 0) throw new Error('docs/guide/README.md: "The sections" lists no section');
   const oldAnchors = tableRows(readme, "### Old anchors").map((cells) => ({
     old: anchorCell(cells[0], "Old anchors"),

@@ -105,6 +105,13 @@ describe("renderGuide", () => {
     ]);
   });
 
+  it("stops on a row of the table with a cell missing", () => {
+    const noGroup = twoSections.replace("| What it does | Start |", "| What it does |");
+    expect(() => readOutline(noGroup)).toThrow("about's row has 5 cells, not 6");
+    const cut = twoSections.replace(/(\| What it does \|).*/, "$1");
+    expect(() => readOutline(cut)).toThrow("about's row has 3 cells, not 6");
+  });
+
   it("stops on a section without a group, or apart from its group", () => {
     const none = readme([["about", "What it does", ""]]);
     expect(() => build(none, { "about.md": "# What it does\n" })).toThrow("gives the section about no group");

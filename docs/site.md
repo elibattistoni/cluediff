@@ -145,7 +145,8 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   page; a link to a file's title goes to its section. Old anchors (README's table)
   become empty `<span id>`s at the start of the section that holds them now.
 - **The build stops** (`render.mjs` throws, with every problem it found) on: a file
-  missing from README's table or a row without its file, a section without a group or
+  missing from README's table or a row without its file, a row of that table with a cell
+  missing (alone: it stops before the other checks), a section without a group or
   apart from the others of its group, a title unlike the table's,
   a file not starting with one `#` heading, a link in a title (the list of sections
   links to it), a heading deeper than `#####`, two equal addresses, a link to a missing
