@@ -17,9 +17,8 @@ The plugins for Claude Code and Codex don't update with the app: each stays at t
 release it was installed from. To move one to the new release, check where it comes
 from, remove it and its source, then install it again from the new ClueDiff.
 
-Run every command below in the same settings folder the plugin was installed in. The
-panel installs into each agent's default folder; if you installed it with
-`CLAUDE_CONFIG_DIR` or `CODEX_HOME` set, set it the same way in the terminal.
+Did you install one with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set? Read
+[With your own settings folder](#with-your-own-settings-folder) first.
 
 ### Claude Code
 
@@ -44,11 +43,8 @@ panel installs into each agent's default folder; if you installed it with
    Keep `--scope user`: that's where the panel installs it, and without it Claude Code
    removes the `cluediff` source everywhere you have it.
 
-3. Install it again from the new ClueDiff:
-   - **Default settings folder:** open **ClueDiff → Use with Claude Code / Codex…**
-     and press **Install plugin** in step **2 · Claude Code**.
-   - **Custom folder:** run the two commands from that step's **What it installs** in
-     the terminal, with your setting.
+3. Install it again from the new ClueDiff: open **ClueDiff → Use with Claude Code /
+   Codex…** and press **Install plugin** in step **2 · Claude Code**.
 
 4. Start a new Claude Code session.
 
@@ -70,13 +66,20 @@ panel installs into each agent's default folder; if you installed it with
    codex plugin marketplace remove cluediff
    ```
 
-3. Install it again from the new ClueDiff:
-   - **Default settings folder:** press **Install plugin** in step **3 · Codex**.
-   - **Custom folder:** run the two commands from that step's **What it installs** in
-     the terminal, with your setting.
+3. Install it again from the new ClueDiff: open **ClueDiff → Use with Claude Code /
+   Codex…** and press **Install plugin** in step **3 · Codex**.
 
 4. Start a new Codex session.
 
 ### Open with → ClueDiff
 
 **Open with → ClueDiff** in the ChatGPT app needs nothing: it points into the app.
+
+### With your own settings folder
+
+The panel installs into each agent's default settings folder. If you installed a plugin with
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` set:
+
+- set it the same way in the terminal before you run the commands above;
+- in step 3, instead of pressing **Install plugin**, run the two commands from that step's
+  **What it installs** in the same terminal.

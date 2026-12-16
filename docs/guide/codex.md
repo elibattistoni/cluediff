@@ -1,8 +1,16 @@
 # Use with Codex
 
-Three ways to open Codex's work in ClueDiff: ask Codex, open one changed file from the
-ChatGPT app, or add an action that opens the whole worktree. [Ask why](ask-why.md) needs
-none of them: it only needs Codex installed and signed in.
+Four ways to open Codex's work in ClueDiff. [**Ask why**](ask-why.md) needs none of them: it
+only needs Codex installed and signed in.
+
+## Which way do I need?
+
+| To open | Use | Set up once |
+| --- | --- | --- |
+| What Codex is working on, by asking | [Ask Codex](#ask-codex), in Codex CLI or the ChatGPT app | The command and the plugin |
+| The folder of a Codex CLI session | [`!cluediff .`](#run-the-command-yourself-in-codex-cli) | The command |
+| One changed file, in the ChatGPT app | [**Open with → ClueDiff**](#open-with--cluediff-in-the-chatgpt-app) | **Turn on**, in ClueDiff's panel |
+| A chat's whole worktree, in the ChatGPT app | [An Environment action](#open-the-whole-worktree-from-a-chat-in-the-chatgpt-app) | The command, and the action in each project |
 
 Codex has no button above the prompt: it doesn't offer a way for a plugin to add one.
 
@@ -27,12 +35,6 @@ Open in ClueDiff in Codex's plugin settings.
 
 When it isn't clear which worktree or file you mean, Codex asks. A deleted file can't be
 opened by its path: Codex opens its worktree. A branch opens only through its worktree.
-
-**What it installs** shows the commands ClueDiff runs with your Codex and the command
-that removes the plugin; **Read the skill**, inside it, shows the skill's text. When
-ClueDiff installs the plugin, it picks its own release; an installed plugin stays as it
-is when you update ClueDiff (see [Updating](updating.md)).
-Using `CODEX_HOME`? Run the commands in a terminal yourself, with it set.
 
 ## Run the command yourself in Codex CLI
 
@@ -97,3 +99,15 @@ The command is in **What it installs**:
 ```sh
 codex plugin remove open-in-cluediff@cluediff
 ```
+
+## What the plugin installs
+
+In the panel, **What it installs** shows the commands ClueDiff runs with your Codex and the
+command that removes the plugin; **Read the skill**, inside it, shows the skill's text. When
+ClueDiff installs the plugin, it picks its own release; an installed plugin stays as it is
+when you update ClueDiff (see [Updating](updating.md)).
+
+## With `CODEX_HOME`
+
+The panel installs into Codex's default settings folder. If you use another one, run the
+commands from **What it installs** in a terminal yourself, with `CODEX_HOME` set.
