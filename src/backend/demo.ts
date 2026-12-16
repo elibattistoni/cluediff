@@ -1055,9 +1055,9 @@ export function createDemoBackend(): Backend {
           resolve({
             text:
               `This is the demo, so no agent was asked. In the desktop app, your own ${agentName(agent)} ` +
-              `answers here. It gets ${which} of ${listed.path} in side ${lines.side.toUpperCase()}, ` +
-              `the file's diff, the file around those lines and, when side B is a commit, its ` +
-              `message, and answers from that alone.`,
+              `answers here. It gets your question, ${which} of ${listed.path} in side ${lines.side.toUpperCase()}, ` +
+              `the file's path and diff, the file around those lines and, when side B is a commit, ` +
+              `its message, and answers from that alone.`,
             cutShort: false,
           });
         }, DEMO_ANSWER_MS);
