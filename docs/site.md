@@ -392,7 +392,8 @@ How it works:
 **Checked** on 16 Dec 2026, built with the real policy, in Chromium and WebKit at 375, 1440
 and 1680 px (the last with reduced motion): every button and step, the line with the mouse
 and the keyboard, no sideways scroll (also at 768 px), no console message, no request outside
-the site; and without JavaScript. Not on a real phone, nor with a screen reader.
+the site; and without JavaScript. Elisa tried it on a real phone, over Wi-Fi. Not checked with a
+screen reader.
 
 ## Download button
 
@@ -416,5 +417,5 @@ the download becomes the main button in both places, with the line
   - The lowest macOS version, and whether it belongs in "requires".
   - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
 - **The working copy of the app:** check that it still looks like the app.
-- **A real phone and a screen reader**, see "Checked" above.
+- **A screen reader**, see "Checked" above.
 - **Not designed yet:** a link-preview image (`og:image`).
