@@ -295,7 +295,7 @@ describe("the guide in docs/guide/", () => {
 
   it("builds, with every section of README's table", () => {
     const { sections } = readOutline(readFileSync(`${dir}README.md`, "utf8"));
-    expect(sections).toHaveLength(20);
+    expect(sections).toHaveLength(21);
     for (const { anchor } of sections) expect(guide.ids).toContain(anchor);
   });
 
