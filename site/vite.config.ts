@@ -8,6 +8,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { loadGuide } from "./guide/render.mjs";
+import { sceneProblems } from "./guide/scenes.ts";
 
 // Only the page's own files: no inline scripts or styles, no third-party
 // requests. Scripts may run (CD-442) but not use fetch() or the like: there
@@ -58,6 +59,8 @@ const guidePage: Plugin = {
         // build's relative paths).
         src: (path: string) => (ctx.server ? `/@fs${guideDir}${path}` : `../../docs/guide/${path}`),
       });
+      const problems = sceneProblems(guide.steps);
+      if (problems.length > 0) throw new Error(`The guide's steps and scenes differ:\n- ${problems.join("\n- ")}`);
       return fill(fill(html, "contents", guide.contents), "sections", guide.sections);
     },
   },

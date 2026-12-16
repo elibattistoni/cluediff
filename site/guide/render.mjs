@@ -10,6 +10,8 @@
  * - A section's address is its anchor; a part's is the anchor, a dash and
  *   the heading's address on GitHub (`claude-code.md#install` becomes
  *   `#claude-code-install`). Every heading moves one level down.
+ * - A section's `## Steps` (README, "Steps") come first on the page, apart
+ *   from the full text: the page's script shows them as side A.
  * - Links between files become links within the page. A link to a part
  *   that doesn't exist, two equal addresses, raw HTML, a link outside the
  *   guide that isn't https, or a picture without alt text stop the build.
@@ -329,8 +331,21 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
       },
     };
     const marked = new Marked({ gfm: true }).use({ renderer });
-    const body = marked.parser(tokens);
-    stepTitles[anchor] = readSteps(tokens, file, problems)?.steps.map((step) => step.title) ?? [];
+    const steps = readSteps(tokens, file, problems);
+    stepTitles[anchor] = steps?.steps.map((step) => step.title) ?? [];
+    let body;
+    if (steps) {
+      const inline = (part) => marked.Parser.parseInline(part, marked.defaults).trim();
+      const items = steps.steps.map(({ title, bold, rest, why }) => {
+        const reason = why
+          ? `<blockquote class="guide-why"><p><strong>${inline(why.bold.tokens)}</strong></p><p>${inline(why.rest)}</p></blockquote>\n`
+          : "";
+        return `<li class="guide-step" data-step="${escapeHtml(title)}">\n<p class="guide-step-title">${inline(bold.tokens).replace(/\.$/, "")}</p>\n<p>${inline(rest)}</p>\n${reason}</li>`;
+      });
+      body =
+        `<div class="guide-do">\n${marked.parser(tokens.slice(0, steps.list))}<ol class="guide-steps">\n${items.join("\n")}\n</ol>\n</div>\n` +
+        `<div class="guide-full">\n${marked.parser(tokens.slice(steps.list + 1))}</div>\n`;
+    } else body = marked.parser(tokens);
     html.push(`<section class="guide-section" id="${anchor}">\n${oldHere.join("")}${body}</section>`);
     if (contents.at(-1)?.group !== group) contents.push({ group, links: [] });
     contents.at(-1).links.push(`<li><a href="#${anchor}"><span>${marked.parseInline(first.text)}</span></a></li>`);
