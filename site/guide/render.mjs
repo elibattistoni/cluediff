@@ -69,6 +69,39 @@ function plainText(tokens) {
   );
 }
 
+/**
+ * A file's steps (README, "Steps"): the numbered list right under `## Steps`,
+ * the file's first part. `null` without one. Each item is `**Title.** Text`,
+ * and may end with a quote, `> **Question?** Answer`: the reason for the step.
+ */
+function readSteps(tokens, file, problems) {
+  const heading = tokens.findIndex((t) => t.type === "heading" && t.depth > 1);
+  if (heading < 0 || tokens[heading].depth !== 2 || tokens[heading].text !== "Steps") return null;
+  const list = tokens.findIndex((t, i) => i > heading && t.type !== "space");
+  if (tokens[list]?.type !== "list" || !tokens[list].ordered) return null;
+  /** `**Bold.** Rest` as its two halves, or null. */
+  const halves = (block) => {
+    const [bold, ...rest] = block?.tokens ?? [];
+    return /^(text|paragraph)$/.test(block?.type) && bold?.type === "strong" && rawText(rest).trim() ? { bold, rest } : null;
+  };
+  const steps = tokens[list].items.map((item, i) => {
+    const [text, quote, ...more] = item.tokens.filter((t) => t.type !== "space");
+    const step = halves(text);
+    const inside = quote?.type === "blockquote" ? quote.tokens.filter((t) => t.type !== "space") : [];
+    const why = inside.length === 1 ? halves(inside[0]) : null;
+    if (!step) problems.push(`${file}: step ${i + 1} isn't written as **Title.** Text`);
+    if (more.length > 0 || (quote && !why)) {
+      problems.push(`${file}: after its text, step ${i + 1} can only have one quote, > **Question?** Answer`);
+    }
+    return step && { title: plainText(step.bold.tokens).replace(/\.$/, ""), ...step, why };
+  });
+  const titles = steps.map((step) => step?.title);
+  titles.forEach((title, i) => {
+    if (title && titles.indexOf(title) !== i) problems.push(`${file} has two steps "${title}"`);
+  });
+  return { heading, list, steps: steps.filter(Boolean) };
+}
+
 /** A table's rows under `heading` in README: each row's cells, trimmed. */
 function tableRows(readme, heading) {
   const start = readme.indexOf(`\n${heading}\n`);
@@ -129,7 +162,8 @@ export function readOutline(readme) {
  * (`images/x.png`).
  *
  * Returns the list of sections (`contents`, for the page's navigation),
- * their HTML (`sections`) and every address on the page (`ids`). Throws
+ * their HTML (`sections`), every address on the page (`ids`) and the titles
+ * of each section's steps (`steps`, by anchor). Throws
  * with every problem found, not only the first.
  */
 export function renderGuide(readme, files, { src = (path) => path, exists = () => true, size = () => null } = {}) {
@@ -240,6 +274,7 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
   // Second pass: the HTML.
   const contents = []; // one per group: its name and its sections' links
   const html = [];
+  const stepTitles = {};
   for (const { anchor, group, file, tokens, first, headings } of parsed) {
     const oldHere = oldAnchors.filter((o) => o.now === anchor).map((o) => `<span id="${o.old}"></span>`);
     const titleText = plainText(first.tokens);
@@ -291,6 +326,7 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
     };
     const marked = new Marked({ gfm: true }).use({ renderer });
     const body = marked.parser(tokens);
+    stepTitles[anchor] = readSteps(tokens, file, problems)?.steps.map((step) => step.title) ?? [];
     html.push(`<section class="guide-section" id="${anchor}">\n${oldHere.join("")}${body}</section>`);
     if (contents.at(-1)?.group !== group) contents.push({ group, links: [] });
     contents.at(-1).links.push(`<li><a href="#${anchor}"><span>${marked.parseInline(first.text)}</span></a></li>`);
@@ -300,7 +336,7 @@ export function renderGuide(readme, files, { src = (path) => path, exists = () =
   const list = contents.map(
     ({ group, links }) => `<li>\n<p class="guide-group">${escapeHtml(group)}</p>\n<ol>\n${links.join("\n")}\n</ol>\n</li>`,
   );
-  return { contents: list.join("\n"), sections: html.join("\n\n"), ids: [...ids.keys()] };
+  return { contents: list.join("\n"), sections: html.join("\n\n"), ids: [...ids.keys()], steps: stepTitles };
 }
 
 /** A PNG's size in pixels, from its header; null when it has none. */

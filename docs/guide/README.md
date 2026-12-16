@@ -45,6 +45,9 @@ how the guide is written. The sections themselves are written in CD-412.
 - **Each file starts with one `#` heading**, the section's title, then `##` and lower for
   its parts. On the website the sections are one page, in the order of the table below;
   the build moves every heading one level down.
+- **Then its steps:** after a short introduction, the file's first part is `## Steps`, what to do
+  in a few words (see "Steps" below). The full text follows, under headings of its own; a
+  picture can come before them.
 - **Links between sections** point to the file: `[Ask why](ask-why.md)`, or a part of it:
   `[the card](ask-why.md#the-card)`. They work on GitHub as they are; the build turns
   them into links within the page.
@@ -90,6 +93,22 @@ how the guide is written. The sections themselves are written in CD-412.
 - **See it as on the website:** `npm run site:dev`, then http://localhost:1430/guide/; it
   reloads on every change to a file here. `npx vitest run site` builds the guide and
   stops on the problems above. How the page is built: `docs/site.md`, "The guide page".
+
+### Steps
+
+Every section starts with its steps (CD-443): what you do, short enough to read next to the app.
+The full text under them holds the rest.
+
+- **A numbered list** right under `## Steps`, two to six steps for most sections. Each is
+  `**Title.** Text`: the title says what to do, the text adds one to three short sentences.
+- **A reason**, for a step that needs one: a quote at the end of the step,
+  `> **Why …?** The answer.`, with the question in bold. A step can hold nothing else: no list,
+  code block or picture. Those go in the full text.
+- **The steps and the full text agree:** a change to a feature updates both, in the same pull
+  request.
+- **They work on paper too:** they name what's in the app, not what's next to them on the page.
+- The build stops on a step written another way, and on two steps of a section with the same title.
+  `npx vitest run site` also fails on a section without steps.
 
 ### Anchors never change
 
