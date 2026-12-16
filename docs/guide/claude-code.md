@@ -4,6 +4,21 @@ The ClueDiff plugin for Claude Code adds two ways to open Claude Code's work in 
 a button above the prompt, and a skill you ask in words. [**Ask why**](ask-why.md) needs
 neither: it only needs Claude Code installed and signed in.
 
+## Steps
+
+1. **Install the plugin.** In **Use with Claude Code / Codex…**, install the command in step 1, then
+   press **Install plugin** in step 2. Then start a new session, or run `/reload-plugins`. If you use
+   `CLAUDE_CONFIG_DIR`, [do this instead](#with-claude_config_dir).
+
+   > **Why does it need the command first?** The button and the skill both run `cluediff` to open
+   > the app.
+
+2. **Press the button, in a terminal.** Ctrl+X, then Tab, then Enter. It shows above the prompt when
+   there are changes, with the branch and the number of files.
+3. **Click it, in the Claude desktop app.** It's the same button, in the Code tab.
+4. **Or just ask.** Write "open this in ClueDiff". Claude Code finds the worktree or the file it's
+   working on, and opens it.
+
 ## Install
 
 Do you use `CLAUDE_CONFIG_DIR`? Don't press **Install plugin**: follow

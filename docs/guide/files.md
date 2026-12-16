@@ -3,6 +3,17 @@
 The **Files** view on the left lists what changed between A and B. Click a file to see
 its [diff](diff.md).
 
+## Steps
+
+1. **Read the symbols.** They say what happened to each file: added, deleted, modified, renamed or
+   type changed. Hold the pointer over one to see its name.
+2. **Look at what's gone.** A deleted file is easy to miss in an agent's summary. Here it has a
+   symbol of its own, and you can still read it on A's side.
+3. **Walk down with the arrow keys.** Up and Down move through the list, and a file opens when you
+   reach it.
+4. **Turn on All for the rest.** **All** adds B's unchanged files. **Ignored** adds the names git
+   ignores.
+
 ![The Files view: Changed is selected, next to All and Ignored. The changed files are grouped by folder, each with a symbol for the kind of change and its added and removed line counts, for example login.ts +4 −2.](images/files-view.png)
 
 ## **Changed** | **All**

@@ -2,6 +2,19 @@
 
 ClueDiff runs on macOS, on Macs with Apple Silicon (M1 or later).
 
+## Steps
+
+1. **Download it, and open the disk image.** Get ClueDiff from [cluediff.com](https://cluediff.com).
+2. **Drag it to Applications.** Do this before you use it.
+
+   > **Why does the folder matter?** The `cluediff` command can only be installed from the app in
+   > Applications. Claude Code and Codex use that command to open ClueDiff for you.
+
+3. **Open it, and choose Open.** The first time, macOS asks whether you want to open an app
+   downloaded from the internet.
+4. **Check git, at the bottom right.** The start screen shows the git it uses. ClueDiff needs 2.45
+   or newer: if yours is older, install a newer one, for example with Homebrew.
+
 ## Download and install
 
 1. Download ClueDiff from [cluediff.com](https://cluediff.com).

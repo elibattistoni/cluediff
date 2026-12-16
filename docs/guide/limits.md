@@ -1,5 +1,16 @@
 # Limits
 
+## Steps
+
+1. **Check your system.** ClueDiff runs on macOS, on Apple Silicon. Linux is next:
+   [Features by system](features-by-system.md) says what it will have.
+2. **Expect big files to be skipped.** Files over 5 MiB and binary files aren't shown as text. Line
+   counts show for the first 300 changed files at most.
+3. **Give a huge repository a moment.** On one the size of Rust's, the first comparison took 2.6 to
+   4.4 seconds on an Apple M3, with its files already read once by macOS.
+
+## All the limits
+
 - **macOS only,** on Apple Silicon. Linux is next: see
   [Features by system](features-by-system.md).
 - **Ask why is a preview:** how it works may change in later versions. See

@@ -3,6 +3,18 @@
 The bar above the diff has two dropdowns: **A** on the left, **B** on the right. The
 diff shows what changed from A to B.
 
+## Steps
+
+1. **Read the bar from left to right.** A usually starts at your local `main`. B starts at the
+   folder you opened, as it is on disk.
+2. **Pick another worktree or branch.** Either side can be any worktree or branch, local or
+   remote. A worktree comes with its uncommitted and new files.
+3. **Opened by an agent? A is the split.** When the `cluediff` command, Claude Code or Codex
+   opens the folder, A is the commit where the branch split off from its base.
+
+   > **Why not `main`?** Your `main` is often behind the one the agent started from. What others
+   > merged in between would look like the agent's changes.
+
 ![The ClueDiff window comparing two versions of a sample app: A is the main branch, B the agent/fix-login worktree. The Files list is on the left, and src/login.ts is shown side by side, with A's removed lines in red and B's added lines in green.](images/compare-window.png)
 
 ## What they start with

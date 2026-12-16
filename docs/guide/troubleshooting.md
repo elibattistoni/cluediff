@@ -2,6 +2,11 @@
 
 Find the message you see, or what happens, in the list below. Each one has its fix.
 
+## Steps
+
+1. **Find your message.** Each heading is a message as ClueDiff shows it, or what happens, with the
+   fix right under it.
+
 ## Git and repositories
 
 ### "git not found"

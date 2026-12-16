@@ -1,5 +1,16 @@
 # Updating
 
+## Steps
+
+1. **Replace the app.** Download the new version, quit ClueDiff, and drag the new one to
+   Applications over the old one. Your tabs and settings stay.
+2. **Check where each plugin comes from.** The plugins don't update with the app. Before you remove
+   one, make sure it's the one ClueDiff installed: step 1 for [Claude Code](#claude-code) and for
+   [Codex](#codex) says how. If you use `CLAUDE_CONFIG_DIR` or `CODEX_HOME`,
+   [read this first](#with-your-own-settings-folder).
+3. **Remove it, then install it again.** Remove the plugin and its source, press **Install plugin**
+   in the new ClueDiff, and start a new session.
+
 ## The app
 
 ClueDiff doesn't update itself yet. To update it:

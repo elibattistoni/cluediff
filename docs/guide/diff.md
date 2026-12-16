@@ -3,6 +3,16 @@
 Pick a file in [the files](files.md): A is on the left, B on the right, with the
 changed lines lined up and coloured. Code has syntax colours.
 
+## Steps
+
+1. **Compare the two sides.** Removed lines are coloured on A, added ones on B. When a whole file
+   is new or deleted, the side without it is narrow and hatched.
+2. **Open the folded lines.** Long runs of unchanged lines are folded into a bar. Click it to show
+   them.
+3. **Make room for one side.** Drag the line between A and B. Double-click it to put it back where
+   it started.
+4. **Wrap long lines.** Press **Wrap lines** in the toolbar. ClueDiff remembers the choice.
+
 ## Unchanged lines
 
 Long runs of unchanged lines are folded into a bar. Click the bar to show them.

@@ -2,6 +2,15 @@
 
 What works with which agent, where, and what it needs.
 
+## Steps
+
+1. **Find your agent's column.** Most features work with both. Only Claude Code has the button above
+   the prompt, and only the ChatGPT app has **Open with** and the Environment action.
+2. **Using another agent?** Comparing, History and refreshing work with any tool that changes files.
+   What **Copy for agent** copies can be pasted into any agent.
+
+## Feature by feature
+
 | Feature | Claude Code | Codex | Where, and what it needs |
 | --- | --- | --- | --- |
 | [**Ask why**](ask-why.md) | Yes (Sonnet) | Yes (GPT-6.2-Sol) | Inside ClueDiff. Needs the agent installed and signed in; with both, you choose in the card. |

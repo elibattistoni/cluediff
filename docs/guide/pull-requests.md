@@ -6,6 +6,21 @@ of the left panel, under **History**.
 
 It only reads: to comment, approve or merge, use GitHub.
 
+## Steps
+
+1. **Sign in to GitHub once.** Install the GitHub CLI and run `gh auth login` in a terminal.
+   ClueDiff asks GitHub through it, and has no sign-in of its own.
+2. **Pick one from the list.** **Open** and **Closed** choose which ones you see. Click one to open
+   it.
+3. **Read the Overview first.** It shows who wants to merge which branch into which, the description
+   and the commits.
+
+   > **Why first?** The description is where people write the reason. Ask why sends it too, when you
+   > ask about the whole pull request.
+
+4. **Then the files, or one commit.** Click a file to read its diff. The dropdown above the files
+   picks one commit, and the arrows next to it step through them.
+
 ## What it needs
 
 - **A repository on GitHub:** one with a remote on github.com. Other sites, such as GitLab,
