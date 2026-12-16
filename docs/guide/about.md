@@ -34,7 +34,7 @@ These use the network, and only when you start them:
 
 ## What it costs
 
-The diff viewer is free.
+ClueDiff is free, all of it. **Ask why** uses your own Claude Code or Codex plan.
 
 ## This guide, from the app
 
