@@ -558,7 +558,13 @@ async fn pull_requests(
 ) -> Result<pulls::PullRequests, String> {
     use tauri::Manager;
     let path = app.state::<Repos>().path(&repo)?;
-    blocking(move || app.state::<pulls::Pulls>().list(repo, &path, which)).await
+    blocking(move || {
+        app.state::<pulls::Pulls>()
+            .list(repo, &path, which, |repo| {
+                app.state::<Repos>().path(repo).is_ok()
+            })
+    })
+    .await
 }
 
 /// Opens the pull request `pull` of `github` in the PR tab, as the list the
