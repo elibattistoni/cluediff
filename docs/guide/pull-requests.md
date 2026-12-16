@@ -19,6 +19,10 @@ It only reads: to comment, approve or merge, use GitHub.
   gh auth login
   ```
 
+- **The repository's whole history,** to open a pull request. In a shallow clone (one
+  downloaded without its older commits) you can read the list, and ClueDiff says to run
+  `git fetch --unshallow` first.
+
 ## Pick one
 
 - **Open** lists the open ones, drafts included: the newest 100 at most.
@@ -27,8 +31,8 @@ It only reads: to comment, approve or merge, use GitHub.
 Up and Down move through the list, and the right side shows the description of the one
 selected. To open one, click it, or press Enter or the Right arrow.
 
-**Pull requests**, at the top of the panel, takes you back to the list, and so does Esc. The
-GitHub icon next to it, **Open in GitHub**, opens the pull request in your browser.
+**Pull requests**, at the top of the panel, takes you back to the list, and so does Esc
+in the left panel. The GitHub icon next to it, **Open in GitHub**, opens the pull request in your browser.
 
 ## Overview
 
@@ -42,9 +46,12 @@ picture shows as its name.
 
 Under **Overview** are the files the pull request changes. Click one to read its diff.
 
-The dropdown above the files starts at **All commits** together. Pick a commit to see only
-what it changed, or step through them, oldest first, with the two arrows next to the
-dropdown. **All commits** takes you back to the whole pull request.
+The dropdown above the files starts at all of them, for example **All 4 commits**. Pick a
+commit to see only what it changed, or step through them, oldest first, with the two arrows
+next to the dropdown. **All commits**, under it, takes you back to the whole pull request. The
+dropdown holds the newest 250 commits at most.
+
+A pull request with a single commit has no dropdown: you always see the whole of it.
 
 **A and B are labels here,** not dropdowns:
 
@@ -70,6 +77,11 @@ line above the diff says so, with **Show it**.
 
 - **For the list:** when you open this view, when you switch between **Open** and
   **Closed**, and when you press **Refresh** (⌘R) while the view shows. Never on its own.
-- **For the commits:** when you open a pull request, ClueDiff downloads the commits your
-  repository doesn't have, into a folder of its own that it deletes later. It writes nothing
-  to your repository.
+- **For the commits:** when you open a pull request, and when you press **Try again** after a
+  download that failed. Git downloads the commits your repository doesn't have, with GitHub
+  CLI's sign-in, into a folder of ClueDiff's own that it deletes later. It writes nothing to
+  your repository.
+
+  So that only those commits travel, git tells GitHub the ids of commits your repository
+  already has from its remotes, whichever site they're on. It never sends your files, or the
+  ids of commits you haven't pushed.

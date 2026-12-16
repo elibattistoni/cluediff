@@ -26,7 +26,7 @@ and ⌘R for itself.
 | **History** | Enter, Space | Show the focused commit, when no commit is shown yet |
 | **Pull requests** | Up, Down | **Coming next:** move through the list, and show each description |
 | **Pull requests** | Enter, Right | **Coming next:** open the selected one |
-| **Pull requests** | Esc | **Coming next:** go back to the list |
+| **Pull requests** | Esc | **Coming next:** go back to the list, from the left panel |
 | Files panel edge, line between A and B | Left, Right | Move it (with Shift, more) |
 | Line between History and the files | Up, Down | Move it (with Shift, more) |
 | Any of these three lines | Home, End | Move it as far as it goes |
