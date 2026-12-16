@@ -470,9 +470,8 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     showInPanel(row);
   }
 
-  /** Scrolls the panel to one of its controls, without moving the page (`scrollIntoView` would). */
-  function showInPanel(control: HTMLElement) {
-    const panel = area("panel");
+  /** Scrolls the panel (or the diff) to one of its controls, without moving the page (`scrollIntoView` would). */
+  function showInPanel(control: HTMLElement, panel = area("panel")) {
     const { top, bottom } = control.getBoundingClientRect();
     const box = panel.getBoundingClientRect();
     if (bottom > box.bottom) panel.scrollTop += bottom - box.bottom + 8;
@@ -1057,7 +1056,8 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       pointed = next;
       drawPoint();
       const row = next && part(next);
-      if (row && row.closest(".kit-panel") && row.offsetHeight < area("panel").clientHeight) showInPanel(row);
+      const box = row?.parentElement?.closest<HTMLElement>('.kit-panel, [data-part="diff"]');
+      if (row && box && row.offsetHeight < box.clientHeight) showInPanel(row, box);
     },
   };
 }
