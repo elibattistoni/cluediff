@@ -273,6 +273,17 @@ export function cardTop(
 }
 
 /**
+ * The left of the card (or its button), in px of the scrolling area: at
+ * `start`, the start of the side's text, moved left only as far as its own
+ * `width` needs to end `gap` px before the area's right edge (`room`). So
+ * with a narrow side B the card reaches over A, and its small button stays
+ * under the lines (CD-446).
+ */
+export function placeLeft(start: number, width: number, room: number, gap: number): number {
+  return Math.max(gap, Math.min(start, room - width - gap));
+}
+
+/**
  * How far to scroll the scrolling area down so that what is placed at `top`,
  * `height` px tall, ends in view (CD-369): 0 when it already does. Under the
  * last line of a selection that ends at the bottom edge of the view, the

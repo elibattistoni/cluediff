@@ -17,6 +17,7 @@ import {
   linesLabel,
   nextPick,
   nextTicket,
+  placeLeft,
   saveChoice,
   scrollToShow,
   selectedLines,
@@ -118,8 +119,10 @@ interface Place {
   end: number;
   /** The scroll position when it was placed: the top of what is in view. */
   visibleTop: number;
-  left: number;
-  width: number;
+  /** The start of the side's text: the left of what is placed, if it fits there (see `placeLeft`). */
+  start: number;
+  /** The width of the scrolling area. */
+  room: number;
 }
 
 /**
@@ -147,8 +150,6 @@ function placeUnder(
   const area = scroller.getBoundingClientRect();
   const side = editor.scrollDOM.getBoundingClientRect();
   const gutters = editor.dom.querySelector(".cm-gutters")?.getBoundingClientRect().width ?? 0;
-  const room = scroller.clientWidth;
-  const width = Math.max(0, Math.min(CARD_WIDTH, room - 2 * GAP));
   const start = side.left - area.left + scroller.scrollLeft + gutters + GAP;
   const diffEnd = merge.dom.getBoundingClientRect().bottom - area.top + scroller.scrollTop;
   // The row before `end` when it falls where a line wraps: the one it ends.
@@ -159,15 +160,16 @@ function placeUnder(
     over: Math.round(editor.documentTop + first.top - area.top + scroller.scrollTop - GAP / 2),
     end: Math.round(Math.max(diffEnd, scroller.clientHeight)),
     visibleTop: Math.round(scroller.scrollTop),
-    left: Math.round(Math.max(GAP, Math.min(start, room - width - GAP))),
-    width: Math.round(width),
+    start: Math.round(start),
+    room: scroller.clientWidth,
   };
 }
 
-/** What `usePlaced` measured: where the card or the button goes, and its height. */
+/** What `usePlaced` measured: where the card or the button goes, and its size. */
 interface Placed {
   place: Place;
   height: number;
+  width: number;
   /** The element placed there, once it is drawn. */
   element: HTMLElement | null;
 }
@@ -175,10 +177,11 @@ interface Placed {
 /**
  * Where the card or the button (`className`) goes for `lines`, measured
  * before the paint and again when the layout changes or the lines do (with
- * the scroll position then); and its height, measured again when it changes
+ * the scroll position then); and its size, measured again when it changes
  * (the answer arrives): near the end of the file, it goes above the lines
- * (see `cardTop`). `null` without lines, or until measured for these lines.
- * `end`: see `placeUnder`.
+ * (see `cardTop`), and near the right edge, further left (see `placeLeft`).
+ * `null` without lines, or until measured for these lines. `end`: see
+ * `placeUnder`.
  */
 function usePlaced(
   merge: MergeView,
@@ -196,6 +199,7 @@ function usePlaced(
   }, [merge, scroller, host, layout, key]);
 
   const [height, setHeight] = useState(0);
+  const [width, setWidth] = useState(0);
   const [element, setElement] = useState<HTMLElement | null>(null);
   // Measured again for each new element: a card for other lines is drawn anew.
   const isPlaced = place !== null && place.for === key;
@@ -204,16 +208,20 @@ function usePlaced(
     setElement(drawn);
     if (!drawn) {
       setHeight(0);
+      setWidth(0);
       return;
     }
-    const measure = () => setHeight(drawn.offsetHeight);
+    const measure = () => {
+      setHeight(drawn.offsetHeight);
+      setWidth(drawn.offsetWidth);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(drawn);
     return () => observer.disconnect();
   }, [host, isPlaced, className]);
 
-  return place && place.for === key ? { place, height, element } : null;
+  return place && place.for === key ? { place, height, width, element } : null;
 }
 
 /**
@@ -233,9 +241,17 @@ function isOutsideClick(event: PointerEvent, target: Element, host: HTMLElement)
   return !onVertical && !onHorizontal;
 }
 
-/** Where `placed` goes: its top and left in the scrolling area. */
-function styleOf({ place, height }: Placed): CSSProperties {
-  return { top: cardTop(place.top, place.over, height, place.end, place.visibleTop), left: place.left };
+/** The card's width: `CARD_WIDTH`, or less when the scrolling area is narrower. */
+function cardWidth({ room }: Place): number {
+  return Math.max(0, Math.min(CARD_WIDTH, room - 2 * GAP));
+}
+
+/** Where `placed` goes when `width` px wide: its top and left in the scrolling area. */
+function styleOf({ place, height }: Placed, width: number): CSSProperties {
+  return {
+    top: cardTop(place.top, place.over, height, place.end, place.visibleTop),
+    left: placeLeft(place.start, width, place.room, GAP),
+  };
 }
 
 interface Props {
@@ -605,7 +621,10 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           commitMessage={asker.commitMessage}
           agents={agents}
           onAgent={chooseAgent}
-          style={{ ...styleOf(cardPlaced), width: cardPlaced.place.width }}
+          style={{
+            ...styleOf(cardPlaced, cardWidth(cardPlaced.place)),
+            width: cardWidth(cardPlaced.place),
+          }}
           onQuestion={(question) => setCard({ ...card, question })}
           onAsk={ask}
           onStop={() => {
@@ -632,7 +651,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
       {forButton && buttonPlaced ? (
         <Button
           className="ask-button"
-          style={styleOf(buttonPlaced)}
+          style={styleOf(buttonPlaced, buttonPlaced.width)}
           title={`Ask why about ${linesLabel(forButton)}`}
           onClick={() => {
             // A new card in place of the open one: its ask, if still running, stops.

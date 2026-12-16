@@ -820,8 +820,10 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   (CD-382): a click in the other side's text (also on its unchanged-lines bar, which
   puts its cursor there) or a key there clears this side's selection and hides its
   button, without scrolling. Its tooltip names the lines ("Ask why about lines 12–18
-  of B").
-- **The card** (`.ask-card`, `AskCard.tsx`) takes the button's place: at most 520 px
+  of B"). With a narrow side B it stays under the lines: it moves left only if it doesn't
+  fit itself, not because the card wouldn't (CD-446).
+- **The card** (`.ask-card`, `AskCard.tsx`) takes the button's place, or further left,
+  over A, when it doesn't fit there: at most 520 px
   wide, `raised` background, 1 px `border`, `radius`, the floating shadow of
   "Elevation". It sits in the scrolling area, so it moves with the lines, below them
   (above them when it would reach past the end of the diff and fits above: near the
