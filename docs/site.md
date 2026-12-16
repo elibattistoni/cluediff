@@ -133,11 +133,38 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
 "Links from the app" in `docs/guide/README.md`), CD-414. How the guide is written:
 `docs/guide/README.md`.
 
-- **One page:** the sections in the order of README's table "The sections", with a
-  numbered list of them on the left that stays in view (above the sections below
-  900 px), under the groups the table's "Group" column gives (CD-439). Plain HTML and CSS like the product page, same header and footer, the
-  product page's styles plus `site/guide/guide.css`. The product page links to it from
-  its header (**Guide**) and footer (**User guide**).
+- **A ClueDiff window** (CD-443, chosen by Elisa on 15 Dec 2026): one section at a time. Side A
+  has its steps, side B shows what the chosen step looks like in the app, and the section's full
+  text is folded under both. Below 900 px it's one column, with side B inside the step. The
+  bar on the left has the sections (in the order of README's table "The sections", under its
+  groups), **First ten minutes** (the quick start's steps, each with the section that goes on
+  from it) and **Problems** (every `###` heading of `troubleshooting.md`). The product page links
+  to the guide from its header (**Guide**) and footer (**User guide**).
+- **Without JavaScript** the page is a plain one: every section with its steps and its full text,
+  one after the other. `guide.ts` only shows and hides what `render.mjs` wrote, so nothing can be
+  read only with a script. The full text is folded with `hidden="until-found"`: the browser's own
+  search finds its words and unfolds it, where the browser supports that.
+
+  | File in `site/guide/` | What it does |
+  | --- | --- |
+  | `index.html` | The frame, with the window's controls hidden until `guide.ts` runs. |
+  | `render.mjs` | Markdown to HTML, and the checks that stop the build. |
+  | `guide.ts` | The window: addresses, steps, panels, search, what the browser remembers. |
+  | `scenes.ts` | What side B shows for each step, found by the step's title. |
+  | `drawings.ts`, `drawings.css` | The scenes that aren't in the app's window: the disk image, the start screen, a command, a table. |
+  | `guide.css` | The page, plain and as a window. |
+
+- **Scenes:** the working copy of the app (below) in a given state, one of the places ClueDiff is
+  opened from (`site/kit/agents.ts`), or a drawing. Commands, tables, shortcuts and problems are
+  copied from the page itself, so they can't differ from the guide. A step without a scene, or a
+  scene without its step, stops the build (`sceneProblems`). The panel and the disk image are
+  drawings: they install nothing, and say so.
+- **Search** looks through all the text, also the folded one. Every word must be in the section;
+  `/` goes to the field, Enter opens the first section found.
+- **What the browser remembers:** the chosen agent, the sections read to their last step and the
+  problems marked as solved, in `localStorage` under `cluediff-guide`. It stays on the reader's
+  computer, nothing is sent; with storage off, the guide works the same and forgets.
+- **Up and Down** change step only while a step has the focus: anywhere else they scroll.
 - **Built, not written:** `site/guide/index.html` is the frame. Its markers
   `<!-- guide:contents -->` and `<!-- guide:sections -->` are filled when the site is
   built, and on every load in `npm run site:dev`, by a plugin in `site/vite.config.ts`
@@ -147,7 +174,8 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   its own; checked on 14 Dec 2026: since 2011, about 150 million downloads a week, MIT,
   no install scripts; 18.4.0 rather than the 6-day-old 18.4.1). GitHub-flavoured
   Markdown, so tables work.
-- **Addresses:** a section's is its anchor; a part's is the section's anchor, a dash, and
+- **Addresses:** each opens its section. A part's also unfolds the full text, and a problem's shows
+  that problem on side B. A section's is its anchor; a part's is the section's anchor, a dash, and
   GitHub's address for the heading (`slug()` in `render.mjs`, the rules of
   github-slugger: `-1` for a second equal heading, and an address a heading already
   took is skipped). Headings inside a list or a quote get one too. Links between files
@@ -178,17 +206,18 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   takes the keyboard focus (`tabindex="0"`), and a table's box is a region named after
   its section, for screen readers.
 - **Checks:** `site/guide/render.test.ts` (addresses as on GitHub, links, each problem
-  that stops the build, the real `docs/guide/`); `check-pages.mjs` gives the page the
+  that stops the build, the real `docs/guide/`); `site/guide/scenes.test.ts` (what the scenes take
+  from the guide is there, and the numbers they repeat are the guide's); `check-pages.mjs` gives the page the
   product page's checks (the same CSP, only the site's own scripts) and checks that every address the
   guide makes, and every section `src/guide.ts` links to, is on the built page once,
   and that every `#` link on it leads somewhere. `site/tokens.test.ts` checks the
   tokens `guide.css` uses.
-- **Checked** on 14 Dec 2026 in Chromium and WebKit (Playwright), at 320, 360, 375, 414,
-  599, 600, 768, 899, 900, 1024, 1240 and 1440 px: no sideways scroll, no console
-  errors, no request outside the site. The app's four anchors and two part anchors
-  land at the top of the window; the list's links work and it stays in view. Playwright's
-  screenshots make WebKit log a refused stylesheet (its own injected style, on the
-  product page too); without a screenshot, nothing is logged.
+- **Checked** on 16 Dec 2026 in Chromium and WebKit (Playwright), on a build with the real policy,
+  at 375, 1440 and 1680 px with reduced motion: all 79 scenes, the 138 addresses the guide had
+  before the window, the three panels, search, the keyboard alone, and the page without
+  JavaScript. No console errors, no request outside the site, no sideways scroll. Playwright's
+  screenshots make WebKit log a refused stylesheet (its own injected style, on the product page
+  too); without a screenshot, nothing is logged. Not on a real phone, nor with a screen reader.
 - **The address and the section anchors never change:** installed apps link to them.
 
 ## Domain
@@ -215,7 +244,7 @@ cluediff.com is registered at Namecheap and points to GitHub Pages since 5 Dec 2
 ## Stack
 
 - **Plain HTML and CSS.** One `site/index.html`, one `site/site.css` (plus the guide page,
-  see "The guide page"). Neither page runs a script yet.
+  see "The guide page").
 - **JavaScript is allowed since 16 Dec 2026 (CD-442), only from the site's own files**, for
   the working copy of the app (see below). The text of a page stays in its HTML, readable
   without JavaScript. The policy has no `connect-src`, so a script can't use `fetch`, a
