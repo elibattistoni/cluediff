@@ -71,14 +71,17 @@ function plainText(tokens) {
 
 /**
  * A file's steps (README, "Steps"): the numbered list right under `## Steps`,
- * the file's first part. `null` without one. Each item is `**Title.** Text`,
+ * the file's first part. `null` without the heading. Each item is `**Title.** Text`,
  * and may end with a quote, `> **Question?** Answer`: the reason for the step.
  */
 function readSteps(tokens, file, problems) {
   const heading = tokens.findIndex((t) => t.type === "heading" && t.depth > 1);
-  if (heading < 0 || tokens[heading].depth !== 2 || tokens[heading].text !== "Steps") return null;
   const list = tokens.findIndex((t, i) => i > heading && t.type !== "space");
-  if (tokens[list]?.type !== "list" || !tokens[list].ordered) return null;
+  const named = (t) => t?.type === "heading" && t.depth === 2 && t.text === "Steps";
+  if (!named(tokens[heading]) || tokens[list]?.type !== "list" || !tokens[list].ordered) {
+    if (tokens.some(named)) problems.push(`${file}: ## Steps is the file's first part, with a numbered list right under it`);
+    return null;
+  }
   /** `**Bold.** Rest` as its two halves, or null. */
   const halves = (block) => {
     const [bold, ...rest] = block?.tokens ?? [];
@@ -90,7 +93,8 @@ function readSteps(tokens, file, problems) {
     const inside = quote?.type === "blockquote" ? quote.tokens.filter((t) => t.type !== "space") : [];
     const why = inside.length === 1 ? halves(inside[0]) : null;
     if (!step) problems.push(`${file}: step ${i + 1} isn't written as **Title.** Text`);
-    if (more.length > 0 || (quote && !why)) {
+    if (item.tokens.some((t) => /!\[/.test(t.raw))) problems.push(`${file}: step ${i + 1} has a picture: put it in the full text`);
+    if (more.length > 0 || (quote && !(why && /\?$/.test(rawText(why.bold.tokens))))) {
       problems.push(`${file}: after its text, step ${i + 1} can only have one quote, > **Question?** Answer`);
     }
     return step && { title: plainText(step.bold.tokens).replace(/\.$/, ""), ...step, why };

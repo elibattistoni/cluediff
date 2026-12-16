@@ -154,18 +154,18 @@ describe("renderGuide", () => {
 
   it("numbers a second equal heading as GitHub does", () => {
     const guide = build(readme([["about", "What it does"]]), {
-      "about.md": "# What it does\n\n## Steps\n\n## Steps\n\n[second](#steps-1)\n",
+      "about.md": "# What it does\n\n## Parts\n\n## Parts\n\n[second](#parts-1)\n",
     });
-    expect(guide.ids).toEqual(["about", "about-steps", "about-steps-1"]);
-    expect(guide.sections).toContain('<a href="#about-steps-1">second</a>');
+    expect(guide.ids).toEqual(["about", "about-parts", "about-parts-1"]);
+    expect(guide.sections).toContain('<a href="#about-parts-1">second</a>');
   });
 
   it("skips an address a heading already took, as GitHub does", () => {
     const guide = build(readme([["about", "What it does"]]), {
-      "about.md": "# What it does\n\n## Steps\n\n## Steps-1\n\n## Steps\n\n[third](#steps-2)\n",
+      "about.md": "# What it does\n\n## Parts\n\n## Parts-1\n\n## Parts\n\n[third](#parts-2)\n",
     });
-    expect(guide.ids).toEqual(["about", "about-steps", "about-steps-1", "about-steps-2"]);
-    expect(guide.sections).toContain('<a href="#about-steps-2">third</a>');
+    expect(guide.ids).toEqual(["about", "about-parts", "about-parts-1", "about-parts-2"]);
+    expect(guide.sections).toContain('<a href="#about-parts-2">third</a>');
   });
 
   it("gives a heading inside a quote or a list its address", () => {
@@ -308,9 +308,11 @@ describe("a section's steps", () => {
     expect(guide.ids).toEqual(["about", "about-steps", "about-more"]);
   });
 
-  it("are only a numbered list under a first ## Steps", () => {
-    expect(steps("Text.").steps).toEqual({ about: [] });
-    expect(build(one, { "about.md": "# What it does\n\n## More\n\n## Steps\n\n1. Text.\n" }).steps).toEqual({ about: [] });
+  it("are a numbered list right under a first ## Steps", () => {
+    const misplaced = "## Steps is the file's first part, with a numbered list right under it";
+    expect(() => steps("- **Press it.** Now.")).toThrow(misplaced);
+    expect(() => build(one, { "about.md": "# What it does\n\n## More\n\n## Steps\n\n1. **Press it.** Now.\n" })).toThrow(misplaced);
+    expect(build(one, { "about.md": "# What it does\n\n## More\n\nText.\n" }).steps).toEqual({ about: [] });
   });
 
   it.each([
@@ -318,6 +320,8 @@ describe("a section's steps", () => {
     ["no text", "1. **Press it.**", "step 1 isn't written as **Title.** Text"],
     ["a list inside", "1. **Press it.** Then:\n   - this", "step 1 can only have one quote"],
     ["a quote without a question", "1. **Press it.** Now.\n\n   > Because.", "step 1 can only have one quote"],
+    ["a reason that isn't a question", "1. **Press it.** Now.\n\n   > **Because.** It works.", "step 1 can only have one quote"],
+    ["a picture", "1. **Press it.** Now ![the button](images/x.png).", "step 1 has a picture"],
     ["two equal titles", "1. **Press it.** Once.\n2. **Press it.** Twice.", 'two steps "Press it"'],
   ])("stop the build with %s", (_name, list, message) => {
     expect(() => steps(list)).toThrow(message);
