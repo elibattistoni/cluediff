@@ -18,6 +18,7 @@ import {
   MAX_QUESTION_CHARS,
   nextPick,
   nextTicket,
+  placeLeft,
   sameLines,
   saveChoice,
   scrollToShow,
@@ -195,6 +196,29 @@ describe("where the card goes", () => {
     expect(cardTop(1000, 230, 26, 1000, 600)).toBe(1000);
     // Starting just in view, it goes above.
     expect(cardTop(1000, 640, 26, 1000, 600)).toBe(614);
+  });
+});
+
+describe("placeLeft", () => {
+  // A scrolling area 900 px wide, whose narrow side B has its text at 700.
+  const left = (start: number, width: number) => placeLeft(start, width, 900, 8);
+
+  it("is the start of the side's text when it fits there", () => {
+    expect(left(60, 520)).toBe(60);
+    expect(left(60, 80)).toBe(60);
+  });
+
+  it("moves the card left over A, but not its button (CD-446)", () => {
+    expect(left(700, 520)).toBe(372);
+    expect(left(700, 80)).toBe(700);
+  });
+
+  it("moves the button only by what is missing", () => {
+    expect(left(830, 80)).toBe(812);
+  });
+
+  it("never starts before the left edge", () => {
+    expect(placeLeft(60, 520, 400, 8)).toBe(8);
   });
 });
 
