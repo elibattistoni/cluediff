@@ -463,12 +463,17 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     if (stop) stopAt(stop);
   }
 
-  /** Makes a row the list's Tab stop and scrolls it into view, without moving the page (`scrollIntoView` would). */
+  /** Makes a row the list's Tab stop, in view. */
   function stopAt(row: HTMLElement) {
-    const panel = area("panel");
-    for (const other of panel.querySelectorAll<HTMLElement>('[data-row][tabindex="0"]')) other.tabIndex = -1;
+    for (const other of area("panel").querySelectorAll<HTMLElement>('[data-row][tabindex="0"]')) other.tabIndex = -1;
     row.tabIndex = 0;
-    const { top, bottom } = row.getBoundingClientRect();
+    showInPanel(row);
+  }
+
+  /** Scrolls the panel to one of its controls, without moving the page (`scrollIntoView` would). */
+  function showInPanel(control: HTMLElement) {
+    const panel = area("panel");
+    const { top, bottom } = control.getBoundingClientRect();
     const box = panel.getBoundingClientRect();
     if (bottom > box.bottom) panel.scrollTop += bottom - box.bottom + 8;
     else if (top < box.top) panel.scrollTop += top - box.top - 8;
@@ -595,6 +600,16 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     const row = end.closest(".kit-line") as HTMLElement;
     const top = row.offsetTop + row.offsetHeight;
     const left = end.offsetLeft;
+    /** Puts the button or the card under the lines, where it can be seen: the diff can be wider and longer than its box. */
+    const place = (element: HTMLElement, x: number, y: number, room: number) => {
+      const most = diff.scrollLeft + diff.clientWidth - element.offsetWidth - 12;
+      element.style.top = `${y}px`;
+      element.style.left = `${Math.max(diff.scrollLeft + 12, Math.min(x, most))}px`;
+      const below = y + element.offsetHeight + room - diff.clientHeight;
+      if (below > diff.scrollTop) {
+        diff.scrollTo({ top: Math.min(below, Math.max(0, row.offsetTop - 60)), behavior: calm() ? "instant" : "smooth" });
+      }
+    };
     if (!card) {
       // Not while dragging: the button would lie over the next lines.
       if (drag) return;
@@ -602,9 +617,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
         "beforeend",
         '<button type="button" class="kit-button kit-ask" data-do="open">Ask why</button>',
       );
-      const button = find(".kit-ask") as HTMLElement;
-      button.style.top = `${top + 6}px`;
-      button.style.left = `${left + 8}px`;
+      place(find(".kit-ask") as HTMLElement, left + 8, top + 6, 6);
       return;
     }
     lines.insertAdjacentHTML(
@@ -614,15 +627,8 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     const element = part("card") as HTMLElement;
     // Set from here, as the diff can be wider than its box.
     element.style.width = `${Math.min(440, diff.clientWidth - 24)}px`;
-    element.style.top = `${top + 8}px`;
     drawCard();
-    const inView = (x: number) =>
-      Math.max(diff.scrollLeft + 12, Math.min(x, diff.scrollLeft + diff.clientWidth - element.offsetWidth - 12));
-    element.style.left = `${inView(left)}px`;
-    const below = top + element.offsetHeight + 20 - diff.clientHeight;
-    if (below > diff.scrollTop) {
-      diff.scrollTo({ top: Math.min(below, Math.max(0, row.offsetTop - 60)), behavior: calm() ? "instant" : "smooth" });
-    }
+    place(element, left, top + 8, 12);
   }
 
   function drawCard() {
@@ -704,6 +710,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       (inPanel ? find('.kit-panel [data-row][tabindex="0"]') : null) ??
       part("diff");
     if (next?.matches("[data-row]")) stopAt(next);
+    else if (next?.closest(".kit-panel")) showInPanel(next);
     next?.focus({ preventScroll: true });
   }
 
@@ -888,10 +895,13 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     stop() {
       clearTimeout(answering);
       if (card) card.step = "question";
+      say("");
       keepFocus(drawCard);
     },
     again() {
-      if (card) card.step = "question";
+      // A new card, so a copy that ends late doesn't report on the next answer.
+      if (card) card = { ...card, step: "question", copy: "none" };
+      say("");
       keepFocus(drawCard);
     },
     copy() {
@@ -1033,12 +1043,11 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       ask();
     },
     agentSaves() {
+      if (saved) return;
       clearAsk();
-      if (!saved) {
-        saved = true;
-        held = onWorktree() && state.file === STORY.file;
-        if (held) say("This file changed since it was shown.");
-      }
+      saved = true;
+      held = onWorktree() && state.file === STORY.file;
+      if (held) say("This file changed since it was shown.");
       draw();
       find('[data-part="refresh"]')?.classList.add("is-spinning");
     },

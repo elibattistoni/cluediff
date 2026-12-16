@@ -19,10 +19,7 @@ const steps: Record<string, () => void> = {
   commit: () => app.show({ view: "history", commit: STORY.commit, file: STORY.commitFile }),
   pulls: () => app.show({ ...pull, pull: null }),
   "one pull": () => app.show(pull),
-  "agent saves": () => {
-    app.show(files);
-    app.agentSaves();
-  },
+  "agent saves": () => app.agentSaves(),
   select: () => {
     app.show(files);
     app.select(STORY.lines);
