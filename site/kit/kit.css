@@ -1059,9 +1059,10 @@
     padding: 0 7px;
   }
 
-  /* A's name is short: B's is cut first. */
+  /* A's name is mostly short: B's is cut first, but keeps some room next to a long one. */
   .kit-side:first-child {
     flex-shrink: 0;
+    max-width: 46%;
   }
 }
 
