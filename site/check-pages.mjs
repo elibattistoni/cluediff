@@ -25,6 +25,7 @@ const problems = [];
 const POLICIES = {
   "index.html": {
     "default-src": ["'none'"],
+    "script-src": ["'self'"],
     "style-src": ["'self'"],
     "font-src": ["'self'"],
     "img-src": ["'self'"],
@@ -34,6 +35,7 @@ const POLICIES = {
   // The user guide (CD-413): the product page's policy.
   "guide/index.html": {
     "default-src": ["'none'"],
+    "script-src": ["'self'"],
     "style-src": ["'self'"],
     "font-src": ["'self'"],
     "img-src": ["'self'"],
@@ -101,10 +103,10 @@ function checkPolicy(path, html) {
 }
 
 /**
- * A URL the demo loads: on the site, under /demo/, and a file in the
- * output. `from` is the URL of the file that refers to it.
+ * A URL a page or a script loads: on the site, under `folder`, and a file in
+ * the output. `from` is the URL of the file that refers to it.
  */
-function checkDemoUrl(url, from, where) {
+function checkUrl(url, from, where, folder) {
   let target;
   try {
     target = new URL(url, from);
@@ -112,12 +114,58 @@ function checkDemoUrl(url, from, where) {
     problems.push(`${where} refers to ${url}, not a URL`);
     return;
   }
-  if (target.origin !== SITE || !target.pathname.startsWith("/demo/")) {
-    problems.push(`${where} loads ${url}, outside /demo/`);
+  if (target.origin !== SITE || !target.pathname.startsWith(folder)) {
+    problems.push(`${where} loads ${url}, outside ${folder}`);
     return;
   }
   const file = join(dist, decodeURIComponent(target.pathname));
   if (!existsSync(file) || !statSync(file).isFile()) problems.push(`${where} loads ${url}, which is not in site/dist`);
+}
+
+const checkDemoUrl = (url, from, where) => checkUrl(url, from, where, "/demo/");
+
+/** The .js files a script imports exist, under `folder`. `path` is the script's, in site/dist. */
+function checkImports(code, path, folder) {
+  // Imports as Vite writes them: `from"./x.js"`, `import"./x.js"`,
+  // import(`./x.js`), relative to the script. Only import syntax with a .js
+  // or .mjs file, as Vite names its chunks: the fake code the demo and the
+  // pages show (e.g. `from "./login"`) is text. A fake sample importing a
+  // .js file would still be checked, and fail with its name. A full address
+  // counts too: it would be another site's.
+  const imports = /\b(?:from|import)\s*\(?\s*(["'`])((?:\.{1,2}\/|https?:|\/)[^"'`]+\.m?js(?:\?[^"'`]*)?)\1/g;
+  for (const [, , url] of code.matchAll(imports)) {
+    checkUrl(url, `${SITE}/${path.split("\\").join("/")}`, path, folder);
+  }
+}
+
+/**
+ * The scripts of a page whose policy allows only the site's own files
+ * (CD-442): each `<script>` is a module with a `src` under /assets/ and
+ * nothing inside, and each preloaded one is there too. Nothing inline: the
+ * policy would refuse it, silently for a visitor.
+ */
+function checkPageScripts(path, html) {
+  const from = `${SITE}/${path}`;
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
+  if (scripts.length !== [...html.matchAll(/<script\b/gi)].length) {
+    problems.push(`${path} has a <script> tag that isn't closed`);
+  }
+  for (const [tag, attributes, inside] of scripts) {
+    const src = /\ssrc="([^"]*)"/i.exec(attributes);
+    if (!src || inside.trim() !== "") {
+      problems.push(`${path} has an inline script: ${tag.slice(0, 60)}`);
+      continue;
+    }
+    if (!/\stype="module"/i.test(attributes)) problems.push(`${path}: ${src[1]} is not a module`);
+    checkUrl(src[1], from, path, "/assets/");
+  }
+  for (const [tag] of html.matchAll(/<link\b[^>]*\srel="modulepreload"[^>]*>/gi)) {
+    checkUrl(/\shref="([^"]*)"/i.exec(tag)?.[1] ?? "", from, path, "/assets/");
+  }
+  if (/<style\b/i.test(html)) problems.push(`${path} has a <style> tag: styles go in a CSS file`);
+  for (const [tag, name] of html.matchAll(/<[a-z][^>]*?\s(on[a-z]+|style)\s*=[^>]*>/gi)) {
+    problems.push(`${path} has an inline ${name}: ${tag.slice(0, 60)}`);
+  }
 }
 
 /** Every file under `dir` (relative to site/dist), in all its folders. */
@@ -129,14 +177,22 @@ function filesUnder(dir) {
     .filter((path) => statSync(join(dist, path)).isFile());
 }
 
-// The product page and the user guide: their policy, and no scripts at all.
+// The product page and the user guide: their policy, and no inline code.
 const pages = {};
 for (const path of ["index.html", "guide/index.html"]) {
   const html = page(path);
   if (html === null) continue;
   pages[path] = html;
   checkPolicy(path, html);
-  if (/<script[\s>]/i.test(html)) problems.push(`${path} has a <script> tag: the page has no scripts`);
+  checkPageScripts(path, html);
+}
+// Their scripts: the files they import, and no `style="…"` in the HTML they
+// add, which the policy refuses without stopping the script.
+const pageScripts = filesUnder("assets").filter((p) => /\.(m?js)$/.test(p));
+for (const script of pageScripts) {
+  const code = readFileSync(join(dist, script), "utf8");
+  checkImports(code, script, "/assets/");
+  if (/\sstyle=\\?["']/.test(code)) problems.push(`${script} adds HTML with an inline style`);
 }
 
 // The guide: every address its files make, the section anchors the app
@@ -192,15 +248,8 @@ const scripts = demoFiles.filter((p) => /\.(m?js)$/.test(p));
 if (scripts.length === 0) problems.push("demo/ has no scripts");
 for (const script of scripts) {
   const code = readFileSync(join(dist, script), "utf8");
-  const from = `${SITE}/${script.split("\\").join("/")}`;
-  // Imports as Vite writes them: `from"./x.js"`, `import"./x.js"`,
-  // import(`./x.js`), relative to the script; and its preload list
-  // (`m.f=["assets/x.js",…]`), relative to the base. Only import syntax with
-  // a .js or .mjs file, as Vite names its chunks: the fake code the demo
-  // shows (e.g. `from "./login"`) is text. A fake sample importing a .js
-  // file would still be checked, and fail with its name.
-  const imports = /\b(?:from|import)\s*\(?\s*(["'`])(\.{1,2}\/[^"'`]+\.m?js(?:\?[^"'`]*)?)\1/g;
-  for (const [, , url] of code.matchAll(imports)) checkDemoUrl(url, from, script);
+  checkImports(code, script, "/demo/");
+  // Vite's preload list (`m.f=["assets/x.js",…]`), relative to the base.
   for (const [, list] of code.matchAll(/__vite__mapDeps[\s\S]*?m\.f=\[([^\]]*)\]/g)) {
     for (const [, url] of list.matchAll(/["']([^"']+)["']/g)) checkDemoUrl(url, demoBase, script);
   }
@@ -214,5 +263,5 @@ if (problems.length > 0) {
   process.exit(1);
 }
 console.log(
-  `site/dist: the product page, the guide and the demo (${scripts.length} scripts) are ready to publish.`,
+  `site/dist: the product page and the guide (${pageScripts.length} scripts), and the demo (${scripts.length} scripts) are ready to publish.`,
 );
