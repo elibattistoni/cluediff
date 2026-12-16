@@ -29,7 +29,6 @@ Each changed file has a symbol for what happened to it:
 | − | deleted |
 | ● | modified |
 | → | renamed |
-| ⧉ | copied from another file |
 | ⇄ | type changed, for example a file that became a link |
 
 Hold the pointer over a symbol to see its name.
