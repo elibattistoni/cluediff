@@ -564,14 +564,47 @@ describe("the demo's pull requests", () => {
     return answer;
   };
 
+  it("finds a new commit on a refresh, and still opens the ones listed before", async () => {
+    const fresh = createBackend("demo");
+    const commitsOf = async () => {
+      const answer = await fresh.pullRequests(AGENT_REPO_ID, "open");
+      if (answer.kind !== "listed") throw new Error("not listed");
+      const listed = answer.pulls.find((p) => p.number === 41)!;
+      const opened = await fresh.pullCommits(AGENT_REPO_ID, answer.github, listed);
+      expect(opened.head).toBe(listed.ends.head);
+      return opened;
+    };
+    const [before, after] = [await commitsOf(), await commitsOf()];
+    expect(after.commits.slice(0, -1)).toEqual(before.commits);
+    expect(after.pull).not.toBe(before.pull);
+    await expect(fresh.pullFiles(AGENT_REPO_ID, before.pull, null)).resolves.toBeDefined();
+  });
+
+  it("says what an ask sends: the pull request's text for the whole, a commit's message for one", async () => {
+    const { github, pulls } = await listed();
+    const { pull, commits } = await backend.pullCommits(AGENT_REPO_ID, github, pulls.find((p) => p.number === 42)!);
+    const answer = async (commit: string | null) => {
+      const { comparison, files } = await backend.pullFiles(AGENT_REPO_ID, pull, commit);
+      const lines = { side: "b" as const, firstLine: 1, lastLine: 1 };
+      return (await backend.askWhy(comparison, files[0].id, lines, "Why?", 1, "claude")).text;
+    };
+    expect(await answer(null)).toContain("and the pull request's title and description, and answers");
+    expect(await answer(commits[0].id)).toContain("when side B is a commit, its message, and answers");
+  });
+
   it("opens one, whole and by commit", async () => {
+    await listed();
     const { github, pulls } = await listed();
     const long = pulls.find((p) => p.number === 41)!;
-    const opened = await backend.pullCommits(AGENT_REPO_ID, github, 41, long.ends);
+    const opened = await backend.pullCommits(AGENT_REPO_ID, github, long);
     // Only as listed.
-    for (const other of [{ head: "0".repeat(40) }, { base: "0".repeat(40) }]) {
-      const ends = { ...long.ends, ...other };
-      await expect(backend.pullCommits(AGENT_REPO_ID, github, 41, ends)).rejects.toThrow("press Refresh");
+    for (const other of [
+      { ends: { ...long.ends, head: "0".repeat(40) } },
+      { ends: { ...long.ends, base: "0".repeat(40) } },
+      { version: 1 },
+    ]) {
+      const unlisted = { ...long, ...other };
+      await expect(backend.pullCommits(AGENT_REPO_ID, github, unlisted)).rejects.toThrow("press Refresh");
     }
     expect(opened.head).toBe(long.ends.head);
     expect(opened.commits).toHaveLength(5);
@@ -593,8 +626,8 @@ describe("the demo's pull requests", () => {
     expect((await listed()).pulls.every((p) => p.state === "open")).toBe(true);
     const { github, pulls } = await listed("closed");
     expect(pulls.map((p) => p.state)).toEqual(["merged", "closed"]);
-    for (const { number, ends } of pulls) {
-      const { pull, commits } = await backend.pullCommits(AGENT_REPO_ID, github, number, ends);
+    for (const listed of pulls) {
+      const { pull, commits } = await backend.pullCommits(AGENT_REPO_ID, github, listed);
       for (const c of commits) {
         expect((await backend.pullFiles(AGENT_REPO_ID, pull, c.id)).files.length).toBeGreaterThan(0);
       }
@@ -603,16 +636,15 @@ describe("the demo's pull requests", () => {
 
   it("shows a download that fails", async () => {
     const { github, pulls } = await listed();
-    const { ends } = pulls.find((p) => p.number === 40)!;
-    await expect(backend.pullCommits(AGENT_REPO_ID, github, 40, ends)).rejects.toThrow("Couldn't reach GitHub");
+    const failing = pulls.find((p) => p.number === 40)!;
+    await expect(backend.pullCommits(AGENT_REPO_ID, github, failing)).rejects.toThrow("Couldn't reach GitHub");
   });
 
   it("keeps the Files tab's comparison while going through the commits", async () => {
     const side = (rev: string): Side => ({ kind: "rev", rev });
     const inFiles = await backend.changedFiles(AGENT_REPO_ID, side("main"), side("agent/fix-login"));
     const { github, pulls } = await listed();
-    const { ends } = pulls.find((p) => p.number === 41)!;
-    const { pull, commits } = await backend.pullCommits(AGENT_REPO_ID, github, 41, ends);
+    const { pull, commits } = await backend.pullCommits(AGENT_REPO_ID, github, pulls.find((p) => p.number === 41)!);
     for (const c of commits) await backend.pullFiles(AGENT_REPO_ID, pull, c.id);
     await expect(backend.fileContents(inFiles.comparison, inFiles.files[0].id)).resolves.toBeDefined();
   });

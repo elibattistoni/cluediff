@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   type AskPhase,
+  type AskReason,
   agentName,
   agentWithModel,
   cannotAsk,
@@ -32,8 +33,8 @@ interface Props {
   lines: AskLines;
   question: string;
   phase: AskPhase;
-  /** Whether an ask sends B's commit message: B is a commit, not a worktree. */
-  commitMessage: boolean;
+  /** What an ask sends besides the file: B's commit message, say (see `AskReason`). */
+  reason: AskReason;
   /**
    * The agents installed and the one to ask (`chosen`); `null` until the
    * backend has said. With both installed, the card offers the choice.
@@ -76,7 +77,7 @@ export function AskCard({
   lines,
   question,
   phase,
-  commitMessage,
+  reason,
   agents,
   onAgent,
   style,
@@ -182,7 +183,7 @@ export function AskCard({
           />
           {agent && (
             <p className="ask-card-note muted">
-              {sentNote(commitMessage, agent)}
+              {sentNote(reason, agent)}
               {onLearnMore && (
                 <>
                   {" "}

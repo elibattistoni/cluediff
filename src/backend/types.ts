@@ -173,7 +173,8 @@ export interface Backend {
    * sent, not the memory of the agent that wrote the change. The backend
    * sends the question, the file's path (and its old one), the selected lines
    * (at most 400), the file's diff, the file around the lines and B's commit
-   * message: all but the question read from the kept comparison, never an
+   * message, or the title and description of a pull request compared as a
+   * whole: all but the question read from the kept comparison, never an
    * ignored file. The agent runs with its tools off, outside the
    * repository, for 120 s at most. `ticket` is the caller's number for this
    * ask (see `stopAsk`); an ask still running is stopped. Rejects when the
@@ -198,14 +199,14 @@ export interface Backend {
    */
   pullRequests(repo: RepoId, which: PullsWhich): Promise<PullRequests>;
   /**
-   * The commits of pull request `number` of `github` (as for
-   * `openPullRequest`) between `ends`, its own in the list shown: a Refresh
-   * may have found others since. Those the repository
+   * The commits of the pull request `pull` of `github` (as for
+   * `openPullRequest`), as the list shown gave it: a Refresh may have found
+   * other commits or another description since. Those the repository
    * doesn't have are downloaded from GitHub into a folder of ClueDiff's own,
    * never into the repository: call it only when the user opens the pull
    * request. Rejects when they can't be had, with what to do.
    */
-  pullCommits(repo: RepoId, github: string, number: number, ends: PullEnds): Promise<PullCommits>;
+  pullCommits(repo: RepoId, github: string, pull: ListedPull): Promise<PullCommits>;
   /**
    * The files an opened pull request changes, from where it split off to its
    * newest commit; or with `commit` (one of its commits) only that one's,
@@ -629,12 +630,17 @@ export interface PullRequest {
   /** The branch it comes from. */
   head: string;
   ends: PullEnds;
+  /** Which of the titles and descriptions listed with these commits this one has: "ask why" sends it. */
+  version: number;
   fromFork: boolean;
   /** When it last changed, ISO 8601. */
   updated: string;
   /** The description, in Markdown. */
   body: string;
 }
+
+/** What names a pull request of a list (Rust `ListedPull`): never its text. */
+export type ListedPull = Pick<PullRequest, "number" | "ends" | "version">;
 
 export interface FileContents {
   old: FileContent;

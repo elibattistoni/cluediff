@@ -1,4 +1,5 @@
-import type { Commit, PullCommits, PullRequest, PullRequests } from "./backend";
+import type { PromptSide } from "./agentPrompt";
+import type { ChangedFile, Commit, PullCommits, PullRequest, PullRequests } from "./backend";
 import { visibleText } from "./compare";
 import { NOTHING_LABEL } from "./history";
 
@@ -66,6 +67,8 @@ export interface PullSide {
   name: string;
   /** `null` while it isn't known: where a pull request split off is found when it is opened. */
   shortId: string | null;
+  /** The full id; `null` while it isn't known, and for nothing (before a first commit). */
+  id: string | null;
 }
 
 /** As short as git writes an id in a small repository, for a commit known only by its full one. */
@@ -82,23 +85,58 @@ export function pullSides(
   commit: string | null,
 ): { a: PullSide; b: PullSide } {
   const one = commits?.commits.find((c) => c.id === commit);
+  const head = commits?.head ?? pull.ends.head;
   if (!commits || !one) {
     return {
-      a: { icon: "branch", name: visibleText(pull.base), shortId: commits && short(commits.splitOff) },
-      b: { icon: "branch", name: visibleText(pull.head), shortId: short(commits?.head ?? pull.ends.head) },
+      a: { icon: "branch", name: visibleText(pull.base), shortId: commits && short(commits.splitOff), id: commits && commits.splitOff },
+      b: { icon: "branch", name: visibleText(pull.head), shortId: short(head), id: head },
     };
   }
   const parentId = one.parents[0];
   const parent = commits.commits.find((c) => c.id === parentId);
   const before: PullSide =
     parentId === undefined
-      ? { icon: "commit", name: NOTHING_LABEL, shortId: null }
+      ? { icon: "commit", name: NOTHING_LABEL, shortId: null, id: null }
       : parent
-        ? { icon: "commit", name: visibleText(parent.summary), shortId: parent.shortId }
+        ? { icon: "commit", name: visibleText(parent.summary), shortId: parent.shortId, id: parentId }
         : parentId === commits.splitOff
-          ? { icon: "branch", name: visibleText(pull.base), shortId: short(parentId) }
-          : { icon: "commit", name: "Commit", shortId: short(parentId) };
-  return { a: before, b: { icon: "commit", name: visibleText(one.summary), shortId: one.shortId } };
+          ? { icon: "branch", name: visibleText(pull.base), shortId: short(parentId), id: parentId }
+          : { icon: "commit", name: "Commit", shortId: short(parentId), id: parentId };
+  return { a: before, b: { icon: "commit", name: visibleText(one.summary), shortId: one.shortId, id: one.id } };
+}
+
+/**
+ * A side as "Copy for agent" names it: its branch, or just "commit", with
+ * the full id. Not the commit's message, a stranger's sentence that the
+ * prompt would hold among its own words.
+ */
+export function promptSide({ icon, name, id }: PullSide): PromptSide {
+  if (id === null) return { label: name, side: { kind: "empty" } };
+  return { label: icon === "branch" ? name : "commit", side: { kind: "rev", rev: id } };
+}
+
+/**
+ * The opened pull request as the list now has it, when that has other
+ * commits than the one opened: a Refresh found new ones. `null` when there
+ * is nothing new to show, or the list doesn't have it.
+ */
+export function newerPull(answer: PullRequests | null, opened: { github: string; pull: PullRequest } | null) {
+  if (!opened) return null;
+  const now = shownPull(answer, { github: opened.github, number: opened.pull.number });
+  return now && now.ends.head !== opened.pull.ends.head ? now : null;
+}
+
+/** What finds a file again in another list of the same pull request. */
+export type ShownFile = Pick<ChangedFile, "id" | "path">;
+
+/**
+ * `file` in `files`, the files of another commit or of newer ones. By its
+ * path when the id isn't there: a renamed file's also has its old path, so
+ * the file is another id where it is only changed.
+ */
+export function sameFile(files: ChangedFile[], file: ShownFile | null): ChangedFile | undefined {
+  if (!file) return undefined;
+  return files.find((f) => f.id === file.id) ?? files.find((f) => f.path === file.path);
 }
 
 /** A side in one line, e.g. "main 1f3a9c0": the diff's column titles. */

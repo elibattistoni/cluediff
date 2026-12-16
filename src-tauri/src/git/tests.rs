@@ -1878,6 +1878,7 @@ fn never_fetches_missing_objects() {
         a,
         b,
         b_side: rev("main"),
+        pull: None,
         alternates: None,
         files: vec![ChangedFile {
             kind: ChangeKind::Modified,

@@ -564,8 +564,8 @@ async fn pull_requests(
     blocking(move || app.state::<pulls::Pulls>().list(repo, &path, which)).await
 }
 
-/// Opens pull request `number` of `github` in the PR tab: its commits up to
-/// `head`, the newest one in the list the page shows,
+/// Opens the pull request `pull` of `github` in the PR tab, as the list the
+/// page shows gave it: its commits,
 /// downloaded from GitHub when the repository doesn't have them (see
 /// `git/pull.rs`). Only a pull request this tab has listed, with the commits
 /// that list gave.
@@ -575,14 +575,13 @@ async fn pull_commits(
     app: tauri::AppHandle,
     repo: RepoId,
     github: String,
-    number: u32,
-    ends: pulls::Ends,
+    pull: pulls::ListedPull,
 ) -> Result<pulls::PullCommits, String> {
     use tauri::Manager;
     let path = app.state::<Repos>().path(&repo)?;
     request(Request::Download, move || {
         app.state::<pulls::Pulls>()
-            .open_commits(&path, repo, &github, number, ends, |repo| {
+            .open_commits(&path, repo, &github, pull, |repo| {
                 app.state::<Repos>().path(repo).is_ok()
             })
     })

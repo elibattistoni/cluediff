@@ -3,7 +3,8 @@
  * what the card says about them, and the mark on the asked lines.
  *
  * The page sends only the side and the line numbers: the backend reads the
- * lines, the file's diff and the commit message itself (see `Backend.askWhy`).
+ * lines, the file's diff and the commit message (or the pull request's title
+ * and description) itself (see `Backend.askWhy`).
  */
 import {
   EditorSelection,
@@ -178,17 +179,26 @@ export function linesLabel(lines: AskLines): string {
 }
 
 /**
+ * Where the reason for the change may be written, which an ask sends too:
+ * B's commit message, a whole pull request's title and description (its
+ * newest commit's message explains only a part), or nowhere: a worktree has
+ * none.
+ */
+export type AskReason = "commit" | "pull" | null;
+
+const REASONS = { commit: "B's commit message", pull: "the pull request's title and description" };
+
+/**
  * What an ask sends and where, said before it is sent, in few words: the
- * card's header names the lines and says it is a preview. B's commit message
- * goes only when B is a commit (`commitMessage`): a worktree has none. Of a
+ * card's header names the lines and says it is a preview. Of a
  * large file only the part around the lines goes (see the README): "the
  * file" says more, never less. The path is named because it can hold private
  * names the code doesn't (CD-420); a renamed file's old path goes too, which
  * the guide says ("Learn more").
  */
-export function sentNote(commitMessage: boolean, agent: AgentKind): string {
-  const what = commitMessage
-    ? "your question, these lines, the file, its path, its diff and B's commit message"
+export function sentNote(reason: AskReason, agent: AgentKind): string {
+  const what = reason
+    ? `your question, these lines, the file, its path, its diff and ${REASONS[reason]}`
     : "your question, these lines, the file, its path and its diff";
   return `Sends ${what} to ${agentWithModel(agent)}, on your account, only when you ask.`;
 }

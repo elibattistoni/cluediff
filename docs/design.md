@@ -668,9 +668,9 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
 
 Behind the switch for unfinished features (README, "Unfinished features"): in a release
 build and in the online demo the tab is still disabled, "coming later". Built so far: the
-lists of open and closed ones, the description with the commits beside it, and what one
-changes, whole or a commit at a time. Still to come, from "The PR tab's design" below: Ask
-why, the line about new commits, the guide.
+lists of open and closed ones, the description with the commits beside it, what one
+changes, whole or a commit at a time, Ask why on both, and the line about new commits.
+Still to come: the switch goes on, with the texts that say what uses the network.
 
 - **List** (`PullsPanel`, `src/PullsPanel.tsx`), in the place of the Files part: the header
   "Pull requests" and its count, the switch Open | Closed, the GitHub repository's name under
@@ -708,9 +708,11 @@ why, the line about new commits, the guide.
   when the pull request is closed for newer ones (3 kept per tab), with the tab, or on quit.
   Nothing is written to the repository. It is the one git command allowed on the network:
   https to github.com only, no redirects, 180 s at most, the address built by ClueDiff and
-  the ids taken from GitHub's list. The page sends the pull request's number and these two
-  ids, as in the list it shows: after a Refresh found newer commits or another base branch, a
-  click still opens the ones its title and description go with. `gh` gives git the sign-in;
+  the ids taken from GitHub's list. The page sends the pull request's number, these two
+  ids and which version of its title and description they came with (`version`), as in the
+  list it shows: after a Refresh found newer commits, another base branch or an edited
+  description, a click still opens what is on screen. An edited description alone downloads
+  nothing again. `gh` gives git the sign-in;
   ClueDiff never reads it. The download borrows objects from ClueDiff's private view, never
   from the repository: git runs a command in the folder it borrows from, which would read
   the repository's own configuration.
@@ -718,8 +720,18 @@ why, the line about new commits, the guide.
   branch and its newest commit) to its newest commit, as on GitHub; a commit with its first
   parent. At most the newest 250 commits are in the menu; a line says so. These comparisons
   have their own 4 places in memory, so they never push out the Files tab's.
-- **A and B in the bar** (`PullSideLabel`) are labels, not menus. Ask why is off in this tab
-  for now: it would send the newest commit's message for the whole pull request.
+- **A and B in the bar** (`PullSideLabel`) are labels, not menus.
+- **Ask why** (`pullAsker` in `src/App.tsx`): the same button and card as in Files. The card
+  names what goes with the lines (`AskReason`): the commit's message for one commit, the
+  title and description for the whole pull request, also when it has a single commit. They
+  are the ones of the overview, without the HTML comments it hides. "Copy for agent" names
+  the pull request too.
+- **New commits** (`newerPull`, `src/pulls.ts`): after a Refresh, when the list has another
+  newest commit for the one opened, a row like "Reload"'s above the diff or the overview:
+  "This pull request has new commits." and "Show it". It opens the whole of the new version, on
+  the same file if it still changes it. No number: GitHub's list doesn't say how many, and
+  after a force-push the commits are others, not more. Nothing shows when the list no
+  longer has it (merged meanwhile), or when only its text or base branch changed.
 - **"Open in GitHub"** is GitHub's mark in an icon button, the name in its tooltip (Elisa's
   choice of 15 Dec 2026). GitHub's logo rules allow the mark for a link to GitHub, unchanged
   and in black or white, hence its own token `--github-mark`.
@@ -846,7 +858,7 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   - Question: a two-row text field with "Why was this changed?" selected, so typing
     replaces it. Enter asks, Shift+Enter starts a new line. Under it, in `text-label`
     and `muted`, what will be sent and where (B's commit message only when B is a
-    commit) and to which agent, then "A preview: how it works may change in later
+    commit; a whole pull request's title and description instead) and to which agent, then "A preview: how it works may change in later
     versions."; a problem (too many lines, no question) in `error`, with the primary
     button "Ask Claude Code" (or "Ask Codex") disabled. With both agents installed, a
     segmented switch "Claude Code | Codex" sits at the left of the button (CD-403); with
@@ -1014,7 +1026,8 @@ already in code has its own "In code" section.
   Overview row, "Downloading the commits…" with the small spinner. Failed: the reason and "Try
   again" in the same place.
 - **New commits** found by a Refresh never change the diff being read: a line above it says
-  "This pull request has 1 new commit." with "Show it", like the "Reload" line.
+  "This pull request has new commits." with "Show it", like the "Reload" line. (First "1 new
+  commit": without the number since 16 Dec 2026, Elisa's choice, see "In code".)
 
 ## Not decided here
 

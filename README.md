@@ -697,7 +697,7 @@ src/                  React + TypeScript UI (Vite)
   OpenedPull.tsx      PR tab: the pull request opened from the list, with its commits and files (tested as HTML)
   usePullLists.ts     PR tab: the two lists, and when GitHub is asked for each
   usePullReview.ts    PR tab: what is opened and selected there, apart from the Files tab's A, B and file
-  pulls.ts            PR tab: a description made ready to show, what A and B are, the commits' order (no React; tested)
+  pulls.ts            PR tab: a description made ready to show, what A and B are, the commits' order, whether there are new ones (no React; tested)
   FormattedText.tsx   Other people's text with code, bold and italic, never HTML: an agent's answer, a description
   unfinished.ts       Whether this build has the unfinished features (see "Unfinished features")
   history.ts          History tab: what a commit compares, picker options, pages, dates, merged notes (no React; tested)
@@ -715,7 +715,7 @@ src/                  React + TypeScript UI (Vite)
 src-tauri/            Tauri 2 app (Rust)
   src/git.rs          Read-only git access: listing, comparison, safe file reads
   src/git/browse.rs   B's folders and unchanged files of a kept comparison (the Files tab's "All")
-  src/git/context.rs  What an "ask why" may send: the lines, the file's diff, the file around them, B's commit message
+  src/git/context.rs  What an "ask why" may send: the lines, the file's diff, the file around them, B's commit message or the pull request's text
   src/git/lineage.rs  Where a branch split off from its base, and which branches are merged (History)
   src/git/pull.rs     PR tab (unfinished): downloads a pull request's commits into a private folder (the only git that may use the network)
   src/git/request.rs  One time limit per request (comparison, preview, listing)
@@ -1468,6 +1468,13 @@ Decisions:
     the lines (the whole file up to 32 KiB, else about 150 lines each way) and B's
     commit message (at most 8 KiB; only when B is a commit and still the one the
     comparison read; for a worktree the agent is told the changes may be uncommitted).
+    For a whole pull request (T320), its title (at most 1 KiB) and description (at most
+    8 KiB) go instead of that message: its newest commit's would explain only a part.
+    `pulls.rs` keeps every version GitHub's lists gave, with a number the page sends back
+    to open the pull request; opened, it keeps that version, the one on screen, also when
+    the description is edited meanwhile. HTML comments are left out, as on the page: a stranger could hide text for the
+    agent there. (A code block's language and a link's title, which the page doesn't show
+    either, do go.)
     The page sends only the comparison, the file id, the side and the line numbers, so
     it can't make the backend send another file, and an ignored file is never part of a
     comparison's changed files. The Rust line split mirrors CodeMirror's (`\r\n`, `\r`,
@@ -1588,8 +1595,8 @@ Decisions:
   - **The prompt marks the repository's text as data** (`ask.rs`): each piece is between
     `BEGIN DATA <nonce>` and `END DATA <nonce>` lines, with a 128-bit random nonce per
     ask that the repository can't guess; the user's question comes last, outside the
-    blocks. This lowers the chance that text in a file or a commit message is taken as
-    an order (in two trials it was reported, not obeyed); the protection that holds is
+    blocks. A pull request's title and description are marked the same way. This lowers the
+    chance that text in a file or a commit message is taken as an order (in two trials it was reported, not obeyed); the protection that holds is
     the missing tools.
   - **Finding the program without a shell:** an app started from Finder has only the
     system `PATH`, so `Agent::find` looks in `~/.local/bin`, `~/.claude/local`,
@@ -1671,7 +1678,10 @@ Decisions:
     gets it can edit files and run commands; the question and answer are quoted line
     by line, and every name shows its invisible characters (`visibleText`, once: the
     dropdown labels already have it), so a crafted file or branch name can't add
-    lines of its own. The
+    lines of its own. In the PR tab it also names the pull request, gives a commit only by
+    its id (never its message, a stranger's sentence), and says that the commits may not be
+    in that folder, and that `gh pr diff` shows the whole pull request as it is now, so the
+    lines go by the ids of A and B. The
     page's Clipboard API first (no Tauri plugin or permission), then the older copy
     command. The prompt always says the diff was read earlier and the files, branches
     or line numbers may have changed: the agent reads the files as they are, and a flag
@@ -1941,11 +1951,12 @@ Ask why (a preview in 1.0):
   other Markdown (a heading, a list, a link, a table) shows as typed.
 - The 80 words asked of the agent are an instruction, not a limit ClueDiff enforces: an
   answer can still come out longer (up to 64 KiB, then it is cut short).
-- The agent sees one file: the selected lines, that file's diff and B's commit message.
+- The agent sees one file: the selected lines, that file's diff and B's commit message (or
+  a whole pull request's title and description).
   It doesn't see the other changed files, the earlier commits or the session that made
   the change, so "why" is its best reading of that.
 - The card names B's commit message among what is sent only when B is a commit: a
-  worktree has none (`Asker.commitMessage`, from B's side in `App.tsx`).
+  worktree has none (`Asker.reason`, set in `App.tsx`).
 - ClueDiff looks for `git` first, and for `claude` after the usual install folders, in
   the `PATH` it was started with. A `PATH` folder inside a checkout the user owns (an activated
   `.venv/bin`, say) is the user's own, so a program an agent put there would be

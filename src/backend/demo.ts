@@ -753,8 +753,11 @@ interface Kept {
   a: Snapshot;
   b: Snapshot;
   files: ChangedFile[];
-  /** For the PR tab: as in the desktop app, it never pushes out what Files shows, nor the other way round. */
-  ofPull: boolean;
+  /**
+   * For the PR tab, a whole pull request or one of its commits: as in the
+   * desktop app, it never pushes out what Files shows, nor the other way round.
+   */
+  ofPull: "whole" | "commit" | null;
 }
 
 /** How many comparisons are kept for each of the two, as in the desktop app. */
@@ -782,6 +785,7 @@ const DEMO_PULLS: PullRequest[] = [
     base: "main",
     head: "agent/fix-login",
     ends: { base: COMMITS.base.id, head: COMMITS.agent.id },
+    version: 0,
     fromFork: false,
     updated: COMMITS.agent.date,
     body:
@@ -804,6 +808,7 @@ const DEMO_PULLS: PullRequest[] = [
     base: "main",
     head: "docs/notes",
     ends: { base: COMMITS.base.id, head: HISTORY[NOTES_COMMIT - 1].id },
+    version: 0,
     fromFork: false,
     updated: HISTORY[NOTES_COMMIT - 1].date,
     body: "How notes are stored, for whoever works on it next.\n",
@@ -817,6 +822,7 @@ const DEMO_PULLS: PullRequest[] = [
     base: "main",
     head: "search-titles",
     ends: { base: COMMITS.base.id, head: "40".repeat(20) },
+    version: 0,
     fromFork: true,
     updated: COMMITS.base.date,
     body: "",
@@ -834,6 +840,7 @@ const DEMO_CLOSED: PullRequest[] = [
     base: "main",
     head: "archive",
     ends: { base: COMMITS.base.id, head: HISTORY[ARCHIVE_COMMIT - 1].id },
+    version: 0,
     fromFork: false,
     updated: HISTORY[ARCHIVE_COMMIT - 1].date,
     body: "Old notes move to `notes/archive/`, so the list stays short.\n",
@@ -847,6 +854,7 @@ const DEMO_CLOSED: PullRequest[] = [
     base: "main",
     head: "logo",
     ends: { base: COMMITS.base.id, head: HISTORY[LOGO_COMMIT - 1].id },
+    version: 0,
     fromFork: true,
     updated: HISTORY[LOGO_COMMIT - 1].date,
     body: "",
@@ -867,6 +875,22 @@ const DEMO_PULL_COMMITS: ReadonlyMap<number, Commit[]> = new Map([
   [39, firstParents(ARCHIVE_COMMIT, 4)],
   [38, firstParents(LOGO_COMMIT, 1)],
 ]);
+
+/**
+ * The open ones the first time they are asked for: number 41 doesn't have
+ * its last commit yet, so a Refresh finds a new one.
+ */
+const DEMO_PULLS_BEFORE: PullRequest[] = DEMO_PULLS.map((pull) => {
+  if (pull.number !== 41) return pull;
+  const { id, date } = DEMO_PULL_COMMITS.get(41)!.slice(-2)[0];
+  return { ...pull, ends: { ...pull.ends, head: id }, updated: date };
+});
+
+/** The commits of pull request `number` up to `head`, as one of the lists gave it. */
+function pullCommitsTo(number: number, head: string): Commit[] | undefined {
+  const commits = DEMO_PULL_COMMITS.get(number);
+  return commits?.slice(0, commits.findIndex((c) => c.id === head) + 1);
+}
 
 /** Generated commit `n` and the ones before it, following first parents: `count` of them, oldest first. */
 function firstParents(n: number, count: number): Commit[] {
@@ -893,7 +917,7 @@ export function createDemoBackend(): Backend {
     if (!found) throw new Error("this comparison is out of date; press Refresh");
     return found;
   };
-  const compare = (a: Side, b: Side, ofPull: boolean): ChangedFiles => {
+  const compare = (a: Side, b: Side, ofPull: Kept["ofPull"]): ChangedFiles => {
     const [before, after] = [snapshotOf(a), snapshotOf(b)];
     const files = diffSnapshots(before, after);
     next += 1;
@@ -901,7 +925,7 @@ export function createDemoBackend(): Backend {
     // The kept list is the allowlist for previews: the caller gets copies,
     // so changing them can't unlock another file.
     kept.push({ id, a: before, b: after, files: files.map((f) => ({ ...f })), ofPull });
-    const same = kept.filter((k) => k.ofPull === ofPull);
+    const same = kept.filter((k) => (k.ofPull === null) === (ofPull === null));
     if (same.length > KEPT) kept.splice(kept.indexOf(same[0]), 1);
     return {
       comparison: id,
@@ -915,6 +939,8 @@ export function createDemoBackend(): Backend {
   };
   /** The ask that is waiting for its answer, as in the desktop app: one at a time. */
   let asking: { ticket: number; stop: () => void } | null = null;
+  /** The open pull requests were listed before (see `DEMO_PULLS_BEFORE`). */
+  let openListed = false;
   /** The agent chosen in the card, for this page only: the demo keeps no settings. */
   let chosenAgent: AgentKind = "claude";
   return {
@@ -982,7 +1008,7 @@ export function createDemoBackend(): Backend {
     },
     changedFiles: async (repo, a, b, options) => {
       pickedPath(repo);
-      const compared = compare(a, b, false);
+      const compared = compare(a, b, null);
       const showIgnored = options?.showIgnored === true;
       return showIgnored ? { ...compared, ignored: { a: ignoredOf(a), b: ignoredOf(b) } } : compared;
     },
@@ -1059,8 +1085,11 @@ export function createDemoBackend(): Backend {
             text:
               `This is the demo, so no agent was asked. In the desktop app, your own ${agentName(agent)} ` +
               `answers here. It gets your question, ${which} of ${listed.path} in side ${lines.side.toUpperCase()}, ` +
-              `the file's path and diff, the file around those lines and, when side B is a commit, ` +
-              `its message, and answers from that alone.`,
+              `the file's path and diff, the file around those lines and` +
+              (found.ofPull === "whole"
+                ? ` the pull request's title and description`
+                : `, when side B is a commit, its message`) +
+              `, and answers from that alone.`,
             cutShort: false,
           });
         }, DEMO_ANSWER_MS);
@@ -1080,21 +1109,24 @@ export function createDemoBackend(): Backend {
     },
     pullRequests: async (repo, which) => {
       pickedPath(repo);
-      const open = which === "open";
-      return { kind: "listed", github: DEMO_GITHUB, pulls: open ? DEMO_PULLS : DEMO_CLOSED, more: !open };
+      if (which === "closed") return { kind: "listed", github: DEMO_GITHUB, pulls: DEMO_CLOSED, more: true };
+      const pulls = openListed ? DEMO_PULLS : DEMO_PULLS_BEFORE;
+      openListed = true;
+      return { kind: "listed", github: DEMO_GITHUB, pulls, more: false };
     },
-    pullCommits: async (repo, github, number, ends) => {
+    pullCommits: async (repo, github, { number, ends, version }) => {
       pickedPath(repo);
-      const listed = [...DEMO_PULLS, ...DEMO_CLOSED].some(
-        (p) => p.number === number && p.ends.base === ends.base && p.ends.head === ends.head,
+      const listed = [...DEMO_PULLS_BEFORE, ...DEMO_PULLS, ...DEMO_CLOSED].some(
+        (p) =>
+          p.number === number && p.ends.base === ends.base && p.ends.head === ends.head && p.version === version,
       );
       if (github !== DEMO_GITHUB || !listed) throw new Error("press Refresh to list the pull requests first");
       await new Promise((resolve) => setTimeout(resolve, DEMO_DOWNLOAD_MS));
-      const commits = DEMO_PULL_COMMITS.get(number);
+      const commits = pullCommitsTo(number, ends.head);
       // Shows what a download that failed looks like.
       if (!commits) throw new Error("Couldn't reach GitHub. Check your connection, then try again.");
       return {
-        pull: `pull-${number}` as PullId,
+        pull: `pull-${number}-${ends.head}` as PullId,
         head: commits[commits.length - 1].id,
         splitOff: commits[0].parents[0],
         commits,
@@ -1103,12 +1135,13 @@ export function createDemoBackend(): Backend {
     },
     pullFiles: async (repo, pull, commit) => {
       pickedPath(repo);
-      const commits = DEMO_PULL_COMMITS.get(Number(pull.slice("pull-".length)));
+      const [, number, head] = pull.split("-");
+      const commits = pullCommitsTo(Number(number), head);
       if (!commits) throw new Error("this pull request is no longer open; open it again");
       const one = commits.find((c) => c.id === commit);
       if (commit !== null && !one) throw new Error(`"${commit}" is not a commit of this pull request`);
       const rev = (id: string): Side => ({ kind: "rev", rev: id });
-      return compare(rev((one ?? commits[0]).parents[0]), rev((one ?? commits[commits.length - 1]).id), true);
+      return compare(rev((one ?? commits[0]).parents[0]), rev((one ?? commits[commits.length - 1]).id), one ? "commit" : "whole");
     },
     openPullRequest: async () => {
       throw new Error("The demo's pull requests are made up: there is no page on GitHub to open.");

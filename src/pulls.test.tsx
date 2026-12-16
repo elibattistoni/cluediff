@@ -5,10 +5,21 @@
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Commit, PullCommits, PullId, PullRequest, PullRequests, PullsWhich } from "./backend";
+import type { ChangedFile, Commit, FileId, PullCommits, PullId, PullRequest, PullRequests, PullsWhich } from "./backend";
 import { MarkdownText } from "./MarkdownText";
 import { OpenedPull } from "./OpenedPull";
-import { commitPlace, descriptionText, mergeNote, nextCommit, pullSides, shownPull, sideText } from "./pulls";
+import {
+  commitPlace,
+  descriptionText,
+  mergeNote,
+  newerPull,
+  nextCommit,
+  promptSide,
+  pullSides,
+  sameFile,
+  shownPull,
+  sideText,
+} from "./pulls";
 import { PullOverview, PullsPanel } from "./PullsPanel";
 import type { AsyncState } from "./useAsync";
 import { NOT_ASKED, askAgain, askFor } from "./usePullLists";
@@ -23,6 +34,7 @@ const pull: PullRequest = {
   base: "main",
   head: "fix/login",
   ends: { base: "1".repeat(40), head: "0".repeat(40) },
+  version: 0,
   fromFork: false,
   updated: "2026-12-14T20:56:37Z",
   body: "Why.",
@@ -308,6 +320,71 @@ describe("what an opened pull request compares", () => {
   });
 });
 
+describe("a side in \"Copy for agent\"", () => {
+  const named = (commits: PullCommits, one: string | null) => {
+    const { a, b } = pullSides(pull, commits, one);
+    return [promptSide(a), promptSide(b)];
+  };
+  const rev = (label: string, id: string) => ({ label, side: { kind: "rev", rev: id } });
+
+  it("has its full id, and never a commit's message", () => {
+    expect(named(three, null)).toEqual([rev("main", three.splitOff), rev("fix/login", three.head)]);
+    expect(named(three, commit(2).id)).toEqual([rev("commit", commit(1).id), rev("commit", commit(2).id)]);
+    expect(named(three, commit(1).id)[0]).toEqual(rev("main", three.splitOff));
+    const first = opened([commit(1, { parents: [] })]);
+    expect(named(first, commit(1).id)[0].side).toEqual({ kind: "empty" });
+  });
+});
+
+describe("new commits of the opened pull request", () => {
+  const listed = (changes: Partial<PullRequest>, github = "octo/app"): PullRequests => ({
+    kind: "listed",
+    github,
+    pulls: [{ ...pull, ...changes }],
+    more: false,
+  });
+  const now = { github: "octo/app", pull };
+  const pushed = { ends: { ...pull.ends, head: "9".repeat(40) } };
+
+  it("are there when the list has another newest commit", () => {
+    expect(newerPull(listed(pushed), now)?.ends).toEqual(pushed.ends);
+  });
+
+  it("aren't when only its text or its base branch changed, or the list doesn't have it", () => {
+    expect(newerPull(listed({ body: "Edited." }), now)).toBeNull();
+    expect(newerPull(listed({ ends: { ...pull.ends, base: "9".repeat(40) } }), now)).toBeNull();
+    expect(newerPull(listed({ ...pushed, number: 8 }), now)).toBeNull();
+    expect(newerPull(listed(pushed, "other/app"), now)).toBeNull();
+    expect(newerPull(null, now)).toBeNull();
+    expect(newerPull(listed(pushed), null)).toBeNull();
+  });
+});
+
+describe("the same file in another list", () => {
+  const file = (path: string, oldPath: string | null = null): ChangedFile => ({
+    kind: oldPath === null ? "modified" : "renamed",
+    id: (oldPath === null ? path : `${oldPath}\0${path}`) as FileId,
+    path,
+    oldPath,
+  });
+
+  it("is found by its path when it is renamed in only one of them", () => {
+    const [changed, renamed] = [file("z.ts"), file("z.ts", "old.ts")];
+    expect(sameFile([file("a.ts"), renamed], changed)).toBe(renamed);
+    expect(sameFile([file("a.ts"), changed], renamed)).toBe(changed);
+  });
+
+  it("is the one with its id first: two names that aren't UTF-8 can look the same", () => {
+    const [first, second] = ["1", "2"].map((id) => ({ ...file("a\\xFF"), id: id as FileId }));
+    expect(sameFile([first, second], second)).toBe(second);
+  });
+
+  it("is none when the list doesn't have it", () => {
+    expect(sameFile([file("a.ts")], file("z.ts"))).toBeUndefined();
+    expect(sameFile([file("a.ts")], null)).toBeUndefined();
+  });
+});
+
 describe("going through the commits", () => {
   it("goes from the whole pull request to its last commit, and back", () => {
     const ids: unknown[] = [];
@@ -341,6 +418,7 @@ describe("the opened pull request's panel", () => {
     const review = {
       opened: { github: "octo/app", pull, time: 1 },
       open: nothing,
+      openNewer: nothing,
       close: nothing,
       commits: ok(three),
       retry: nothing,
