@@ -14,6 +14,7 @@
   --raised: #171b24;
   --border: #232838;
   --text: #e8eaf0;
+  --github-mark: #ffffff;
   --muted: #9aa1b3;
   --accent: #7aa2ff;
   --accent-text: #0b0d12;
@@ -44,6 +45,10 @@
   --syntax-type: #ffb38a;
   --syntax-comment: #9aa1b5;
 
+  /* History's lines */
+  --graph-1: #5fc4c4;
+  --graph-2: #b39cf0;
+
   /* Type */
   --font: "Geist", system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
@@ -60,7 +65,8 @@
   /* Site only: body text under a heading, and a hovered link. */
   --site-text-soft: #c9ceda;
   --site-accent-hover: #a9c1ff;
-  /* Site only: selected lines in the Ask why drawing (its step 1). */
+  /* Site only: selected lines, in the Ask why drawing (its step 1) and in the
+     working copy of the app (site/kit/). */
   --site-selection: #1f3459;
 
   color-scheme: dark;

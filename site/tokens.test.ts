@@ -23,6 +23,7 @@ const appDark = { ...parse(app.slice(0, darkStart)), ...parse(app.slice(darkStar
 const site = parse(read("./tokens.css"));
 const siteCss = read("./site.css");
 const guideCss = read("./guide/guide.css");
+const kitCss = read("./kit/kit.css");
 
 /** A token's colour as RGB 0–1, following `var(--other)` references. */
 function color(name: string): number[] {
@@ -53,9 +54,10 @@ describe("site tokens", () => {
   it.each([
     ["site.css", siteCss],
     ["guide/guide.css", guideCss],
+    ["kit/kit.css", kitCss],
   ])("every token %s uses is defined", (_name, css) => {
     const defined = new Set([...Object.keys(site), ...Object.keys(parse(siteCss)), ...Object.keys(parse(css))]);
-    const used = new Set([...css.matchAll(/var\(--([\w-]+)/g)].map(([, name]) => name));
+    const used = new Set([...css.matchAll(/var\(--([\w-]+)\)/g)].map(([, name]) => name));
     expect([...used].filter((name) => !defined.has(name))).toEqual([]);
   });
 
@@ -100,6 +102,19 @@ describe("site tokens", () => {
     ["side-b-text", "side-b-bg"],
     // The Ask why drawing's line numbers on its selected lines (step 1).
     ["muted", "site-selection"],
+    // The working copy of the app: its code, a selected line included, and
+    // its muted text and links on a raised or selected background.
+    ["text", "site-selection"],
+    ...["keyword", "string", "function", "type", "comment"].flatMap((name) =>
+      ["panel", "diff-added-line", "diff-deleted-line", "site-selection"].map((bg) => [`syntax-${name}`, bg]),
+    ),
+    ["muted", "raised"],
+    ["muted", "selected"],
+    ["site-accent-hover", "selected"],
+    ["added", "diff-added-line"],
+    ["deleted", "diff-deleted-line"],
+    ["added", "selected"],
+    ["deleted", "selected"],
     // The guide: inline code in a link (plain inline code is text on raised).
     ["accent", "raised"],
   ])("--%s on --%s reaches 4.5 : 1", (fg, bg) => {

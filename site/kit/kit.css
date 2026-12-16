@@ -1,0 +1,1304 @@
+/*
+ * The small working copy of the app (window.ts) and the agents' windows
+ * (agents.ts). Colours, fonts and corners come from site/tokens.css, which
+ * the page that uses this must load, with the fonts. Every rule is under
+ * `.kit`, so it can't change the page around it.
+ *
+ * A window is as tall as `--kit-height` says, and its panel as wide as
+ * `--kit-panel`: the page sets both on the element it mounts the window in.
+ */
+.kit {
+  --kit-line: #313850;
+  container-type: inline-size;
+  color: var(--text);
+  font: 13px/1.45 var(--font);
+  text-align: left;
+}
+
+.kit *,
+.kit *::before,
+.kit *::after {
+  box-sizing: border-box;
+}
+
+.kit :is(p, small) {
+  margin: 0;
+}
+
+.kit button {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.kit :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-mark);
+}
+
+.kit-icon {
+  flex: none;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.kit-github {
+  display: block;
+  fill: var(--github-mark);
+}
+
+.kit-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.kit-cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kit-space {
+  flex: 1;
+}
+
+.kit-muted,
+.kit-small,
+.kit-info,
+.kit-id {
+  color: var(--muted);
+}
+
+.kit-small {
+  font-size: 12px;
+}
+
+.kit-plus {
+  color: var(--added);
+}
+
+.kit-minus {
+  color: var(--deleted);
+}
+
+/* ---------- The window and its bars ---------- */
+
+.kit-window {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: var(--kit-height, 600px);
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+}
+
+.kit-tabs {
+  flex: none;
+  display: flex;
+  height: 36px;
+  padding-left: 12px;
+  overflow: hidden;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.kit-lights {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 14px;
+}
+
+.kit-lights i {
+  width: 11px;
+  height: 11px;
+  background: var(--kit-line);
+  border-radius: 50%;
+}
+
+.kit-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  border-right: 1px solid var(--border);
+}
+
+.kit-tab.is-on {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.kit-tab.is-on::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--accent);
+}
+
+.kit-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.kit-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.kit-side.is-label {
+  padding: 0 2px;
+  background: none;
+  border-color: transparent;
+}
+
+.kit-id {
+  font: 12px var(--mono);
+}
+
+.kit-badge {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 18px;
+  font: 600 11px/1 var(--mono);
+  border-radius: var(--radius-mark);
+}
+
+.kit-badge.kit-a {
+  color: var(--side-a-text);
+  background: var(--side-a-bg);
+}
+
+.kit-badge.kit-b {
+  color: var(--side-b-text);
+  background: var(--side-b-bg);
+}
+
+.kit .kit-quiet {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 9px;
+  color: var(--site-text-soft);
+  white-space: nowrap;
+  border-radius: var(--radius-small);
+}
+
+.kit .kit-quiet:hover {
+  background: var(--raised);
+}
+
+.kit .kit-quiet[aria-pressed="true"] {
+  color: var(--site-accent-hover);
+  background: var(--selected);
+}
+
+.kit .kit-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--raised);
+  border: 1px solid var(--kit-line);
+  border-radius: var(--radius-small);
+}
+
+.kit .kit-button:hover {
+  border-color: var(--accent);
+}
+
+.kit .kit-button.is-main {
+  color: var(--accent-text);
+  font-weight: 600;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.kit .kit-button.is-main:hover {
+  background: var(--site-accent-hover);
+}
+
+.kit .kit-link {
+  color: var(--accent);
+}
+
+.kit .kit-link:hover {
+  color: var(--site-accent-hover);
+}
+
+.kit-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.kit-switch > :is(button, span) {
+  padding: 3px 9px;
+  color: var(--muted);
+  white-space: nowrap;
+  border-radius: 4px;
+}
+
+.kit-switch > :is([aria-pressed="true"], .is-on) {
+  color: var(--text);
+  background: var(--selected);
+}
+
+.kit-tag {
+  flex: none;
+  padding: 3px 6px;
+  color: var(--muted);
+  font: 500 11px/1 var(--font);
+  border: 1px solid var(--kit-line);
+  border-radius: 4px;
+}
+
+.kit-pill {
+  flex: none;
+  padding: 3px 6px;
+  color: var(--muted);
+  font: 500 11px/1 var(--mono);
+  background: var(--raised);
+  border-radius: 9px;
+}
+
+/* Shown as in the app, but nothing happens here: not a button. */
+.kit-drawn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+/* ---------- The panel ---------- */
+
+.kit-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 40px var(--kit-panel, 272px) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.kit-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  border-right: 1px solid var(--border);
+}
+
+.kit-rail button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 38px;
+  color: var(--muted);
+}
+
+.kit-rail button:hover {
+  color: var(--text);
+}
+
+.kit-rail button[aria-pressed="true"] {
+  color: var(--site-accent-hover);
+  background: var(--selected);
+}
+
+.kit-rail button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--accent);
+}
+
+.kit-panel {
+  min-width: 0;
+  padding-bottom: 8px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--kit-line) transparent;
+  border-right: 1px solid var(--border);
+}
+
+.kit-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  font-weight: 600;
+}
+
+.kit-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px 10px;
+}
+
+.kit-info {
+  padding: 0 12px 8px;
+  font-size: 12px;
+}
+
+.kit .kit-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 30px;
+  padding: 0 12px 0 10px;
+}
+
+.kit-row > .kit-cut {
+  flex: 1;
+}
+
+.kit .kit-row.is-inside {
+  padding-left: 30px;
+}
+
+.kit .kit-folder {
+  color: var(--site-text-soft);
+}
+
+.kit-folder[aria-expanded="false"] .kit-icon-chevron,
+.kit-menu .kit-icon-chevron,
+.kit-step.is-after .kit-icon {
+  transform: rotate(-90deg);
+}
+
+.kit-step.is-before .kit-icon {
+  transform: rotate(90deg);
+}
+
+.kit :is(.kit-row, .kit-commit, .kit-pull, .kit-aside button):hover {
+  background: var(--raised);
+}
+
+.kit :is(.kit-row, .kit-commit).is-on {
+  background: var(--selected);
+}
+
+.kit-file.is-new {
+  animation: kit-new 2.4s;
+}
+
+@keyframes kit-new {
+  0%,
+  60% {
+    background: var(--diff-added-word);
+  }
+}
+
+.kit-kind {
+  --kind: var(--modified);
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 18px;
+  color: var(--kind);
+  background: var(--raised);
+  background: color-mix(in srgb, var(--kind) 12%, transparent);
+  border-radius: var(--radius-mark);
+}
+
+.kit-kind .kit-icon {
+  stroke-width: 3;
+}
+
+.kit-kind-added {
+  --kind: var(--added);
+}
+
+.kit-kind-deleted {
+  --kind: var(--deleted);
+}
+
+.kit-counts {
+  flex: none;
+  font: 500 11px/1 var(--mono);
+}
+
+/* History */
+
+.kit .kit-commit {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  width: 100%;
+  height: 48px;
+  padding: 0 12px 0 34px;
+}
+
+.kit-graph {
+  position: absolute;
+  top: 0;
+  left: 0;
+  fill: none;
+  stroke: var(--graph-1);
+  stroke-width: 2;
+}
+
+.kit-node {
+  fill: var(--graph-1);
+}
+
+.kit-commit.is-merge .kit-node {
+  fill: var(--panel);
+}
+
+.kit-lane-2 {
+  stroke: var(--graph-2);
+}
+
+.kit-commit.is-own .kit-graph {
+  stroke: var(--accent);
+}
+
+.kit-commit.is-own .kit-node {
+  fill: var(--accent);
+}
+
+.kit-commit.is-own::after {
+  content: "";
+  position: absolute;
+  inset: 8px 0 8px auto;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+.kit .kit-commit.is-split {
+  border-top: 1px dashed var(--kit-line);
+}
+
+.kit-two {
+  display: grid;
+  min-width: 0;
+}
+
+.kit-two small,
+.kit-aside small {
+  color: var(--muted);
+  font: 11px/1.5 var(--mono);
+}
+
+.kit-back {
+  padding: 10px 12px;
+}
+
+/* Pull requests */
+
+.kit .kit-pull {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 48px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.kit-pull-bar {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px 6px;
+}
+
+.kit-pull-name {
+  padding: 4px 12px 8px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.kit-pull-name .kit-muted,
+.kit-pull-title .kit-muted {
+  font-weight: 400;
+}
+
+.kit-commits {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+}
+
+.kit-commits select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  color: var(--text);
+  font: 13px var(--font);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.kit .kit-step {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.kit .kit-step:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.kit-place {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.kit-row + .kit-info {
+  padding-top: 8px;
+}
+
+.kit-overview-text {
+  display: grid;
+  gap: 24px;
+  align-content: start;
+  padding: 22px 24px;
+  overflow: auto;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.kit-overview-text > div:first-child {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  max-width: 80ch;
+}
+
+.kit-pull-title {
+  font: 600 20px/1.3 var(--font);
+}
+
+.kit-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.kit :is(.kit-overview-text, .kit-answer) code {
+  padding: 1px 5px;
+  font: 12px var(--mono);
+  background: var(--bg);
+  border-radius: 4px;
+}
+
+.kit-aside {
+  display: grid;
+  align-content: start;
+}
+
+.kit-aside-title {
+  padding: 0 0 6px;
+  font-weight: 600;
+}
+
+.kit-aside button {
+  display: grid;
+  width: 100%;
+  padding: 7px 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* ---------- The diff ---------- */
+
+.kit-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.kit-note {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  background: var(--raised);
+  background: color-mix(in srgb, var(--modified) 12%, var(--panel));
+  border-bottom: 1px solid var(--border);
+}
+
+.kit-diff {
+  /* Side A's share of the width: window.ts sets it. */
+  --share: 50%;
+  position: relative;
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--kit-line) transparent;
+}
+
+.kit-lines {
+  position: relative;
+  font: 12.5px/20px var(--mono);
+  tab-size: 2;
+}
+
+.kit-names {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: var(--share) minmax(0, 1fr);
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.kit-names > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
+/* The file's name matters more than the side's: that one is cut first. */
+.kit-names .kit-cut:last-child {
+  flex-shrink: 0;
+  max-width: calc(100% - 28px);
+}
+
+.kit-names > div + div,
+.kit-number-b {
+  border-left: 1px solid var(--border);
+}
+
+.kit-line {
+  display: grid;
+  grid-template-columns: 48px calc(var(--share) - 48px) 48px minmax(0, 1fr);
+}
+
+.kit-number {
+  position: relative;
+  padding-right: 8px;
+  color: var(--muted);
+  text-align: right;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.kit-code {
+  min-width: 0;
+  padding: 0 8px 0 18px;
+  overflow: hidden;
+  white-space: pre;
+  cursor: text;
+}
+
+.is-wrapped .kit-code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The app's sign beside a changed line, so it never shows by colour alone. */
+.kit-code:is(.is-added, .is-removed) {
+  position: relative;
+}
+
+.kit-code:is(.is-added, .is-removed)::before {
+  position: absolute;
+  left: 4px;
+}
+
+.kit-code.is-added::before {
+  content: "+";
+  color: var(--added);
+}
+
+.kit-code.is-removed::before {
+  content: "−";
+  color: var(--deleted);
+}
+
+.kit .is-added {
+  background: var(--diff-added-line);
+}
+
+.kit .is-removed {
+  background: var(--diff-deleted-line);
+}
+
+.kit mark {
+  color: inherit;
+  border-radius: 2px;
+}
+
+.kit .is-added mark {
+  background: var(--diff-added-word);
+}
+
+.kit .is-removed mark {
+  background: var(--diff-deleted-word);
+}
+
+/* The side with no such line. */
+.kit .is-empty {
+  cursor: default;
+  background: repeating-linear-gradient(135deg, transparent 0 5px, var(--raised) 5px 6px);
+}
+
+.kit .is-selected {
+  background: var(--site-selection);
+}
+
+.kit-number.is-selected::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent);
+}
+
+.kit .kit-fold {
+  display: block;
+  width: 100%;
+  height: 30px;
+  color: var(--muted);
+  font: 12px/30px var(--font);
+  text-align: center;
+  background: var(--panel);
+  border-block: 1px solid var(--border);
+}
+
+/* In view, also where the diff is wider than its box. */
+.kit-fold span {
+  position: sticky;
+  left: 12px;
+  right: 12px;
+  display: inline-block;
+}
+
+.kit .kit-fold:hover {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.kit-keyword {
+  color: var(--syntax-keyword);
+}
+
+.kit-string {
+  color: var(--syntax-string);
+}
+
+.kit-function {
+  color: var(--syntax-function);
+}
+
+.kit-type {
+  color: var(--syntax-type);
+}
+
+.kit-comment {
+  color: var(--syntax-comment);
+}
+
+/* ---------- Ask why ---------- */
+
+.kit .kit-dot {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  width: 10px;
+  height: 10px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px rgb(122 162 255 / 0.22);
+}
+
+/* Easier to hit than its 10 px. */
+.kit-dot::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+.kit .kit-dot:hover {
+  background: var(--site-accent-hover);
+}
+
+.kit .kit-dot:focus-visible {
+  outline-offset: 3px;
+  border-radius: 50%;
+}
+
+.kit .kit-ask {
+  position: absolute;
+  z-index: 4;
+  font-family: var(--font);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-float);
+}
+
+.kit-card {
+  position: absolute;
+  z-index: 4;
+  font: 13px/1.5 var(--font);
+  background: var(--raised);
+  border: 1px solid var(--kit-line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+}
+
+.kit-card-top b {
+  white-space: nowrap;
+}
+
+.kit-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.kit-card-body {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px 14px;
+}
+
+.kit-card textarea {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  padding: 7px 9px;
+  color: var(--text);
+  font: inherit;
+  background: var(--bg);
+  border: 1px solid var(--kit-line);
+  border-radius: var(--radius-small);
+  resize: vertical;
+}
+
+.kit-asked {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.kit-answer {
+  display: grid;
+  gap: 8px;
+}
+
+.kit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kit-wait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.kit-wait::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--kit-line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: kit-spin 0.8s linear infinite;
+}
+
+.kit .is-spinning .kit-icon {
+  animation: kit-spin 0.8s linear;
+}
+
+@keyframes kit-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* What the guide points at. */
+.kit .is-pointed {
+  position: relative;
+  z-index: 5;
+  outline: 2px solid var(--modified);
+  outline-offset: -2px;
+  border-radius: var(--radius-small);
+}
+
+.kit .kit-card.is-pointed {
+  position: absolute;
+}
+
+/* ---------- Narrow windows: the panel above the diff, the diff scrolls sideways ---------- */
+
+@container (max-width: 760px) {
+  .kit-body {
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .kit-rail {
+    grid-row: 1 / 3;
+  }
+
+  .kit-panel {
+    max-height: var(--kit-panel-height, 180px);
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .kit .kit-wide-only,
+  .kit-side > :is(.kit-icon-chevron, .kit-id),
+  .kit-names .kit-muted,
+  .kit-tab:not(.is-on) {
+    display: none;
+  }
+
+  /* Each side keeps a width its code can be read at. */
+  .kit-lines {
+    min-width: 720px;
+  }
+
+  .kit-bar {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .kit-side {
+    gap: 6px;
+    padding: 0 7px;
+  }
+
+  /* A's name is short: B's is cut first. */
+  .kit-side:first-child {
+    flex-shrink: 0;
+  }
+}
+
+@container (min-width: 1180px) {
+  .kit-overview-text:has(.kit-aside) {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+}
+
+/* ---------- The agents' windows ---------- */
+
+.kit-title {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.kit-terminal {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+  padding: 16px 18px;
+  overflow: auto;
+  font: 13px/1.6 var(--mono);
+  background: var(--bg);
+}
+
+.kit-terminal p {
+  overflow-wrap: anywhere;
+}
+
+.kit .kit-terminal-button {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: 2px 6px;
+  color: var(--site-accent-hover);
+  font-weight: 600;
+  background: var(--selected);
+  border-radius: 4px;
+}
+
+.kit :is(.kit-terminal-button, .kit-chat-button, .kit-menu button):hover {
+  color: var(--accent-text);
+  background: var(--accent);
+}
+
+.kit-prompt:not(.is-bare) {
+  padding: 8px 12px;
+  color: var(--muted);
+  border: 1px solid var(--kit-line);
+  border-radius: var(--radius-small);
+}
+
+.kit-prompt.is-bare {
+  margin-top: auto;
+}
+
+.kit-caret {
+  display: inline-block;
+  width: 8px;
+  height: 1.1em;
+  vertical-align: -3px;
+  background: var(--accent);
+}
+
+.kit-keys {
+  color: var(--muted);
+  font: 12px/2 var(--font);
+}
+
+.kit kbd {
+  padding: 3px 6px;
+  color: var(--site-text-soft);
+  font: 500 11px/1 var(--mono);
+  background: var(--raised);
+  border: 1px solid var(--kit-line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+}
+
+.kit .kit-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  width: 100%;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.kit .kit-command:hover {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+
+.kit-command small {
+  color: var(--muted);
+  font: 13px var(--font);
+}
+
+.kit-desktop {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.kit-chats {
+  display: grid;
+  align-content: start;
+  padding: 12px 8px;
+  color: var(--muted);
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+}
+
+.kit-chats span {
+  padding: 6px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--radius-small);
+}
+
+.kit-chats .is-on {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.kit-chat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+}
+
+.kit-mine {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 12px;
+  background: var(--raised);
+  border-radius: var(--radius-large);
+}
+
+.kit-tool {
+  padding: 7px 10px;
+  color: var(--muted);
+  font: 12px/1.5 var(--mono);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.kit .kit-chat-button {
+  margin-top: auto;
+  padding: 7px 12px;
+  color: var(--site-accent-hover);
+  font-weight: 600;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-small);
+}
+
+.kit-reply {
+  width: 100%;
+  margin-top: auto;
+  padding: 12px 14px;
+  color: var(--muted);
+  border: 1px solid var(--kit-line);
+  border-radius: var(--radius-large);
+}
+
+.kit-chat-button + .kit-reply {
+  margin-top: 0;
+}
+
+.kit-review {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  font: 12.5px var(--mono);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.kit-review.is-on {
+  background: var(--raised);
+  border-color: var(--kit-line);
+}
+
+.kit-review .kit-cut {
+  flex: 1;
+}
+
+.kit-menu {
+  width: min(230px, 100%);
+  margin-left: 24px;
+  padding: 5px;
+  background: var(--raised);
+  border: 1px solid var(--kit-line);
+  border-radius: var(--radius-small);
+  box-shadow: var(--shadow-float);
+}
+
+.kit .kit-menu > * {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  color: var(--site-text-soft);
+  border-radius: 4px;
+}
+
+.kit .kit-menu > button {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--selected);
+}
+
+.kit .kit-menu > button:hover {
+  color: var(--accent-text);
+}
+
+/* The app icon's drawing for small sizes (docs/site.md, "Icons"). */
+.kit-logo {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: url("../../src-tauri/icons/app-icon-16.svg") center / 16px no-repeat;
+}
+
+@container (max-width: 460px) {
+  .kit-desktop {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kit-chats {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kit *,
+  .kit *::before,
+  .kit *::after {
+    animation: none !important;
+  }
+}
