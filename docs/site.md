@@ -63,7 +63,8 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
     CSS's `url()`, its scripts' imports and Vite's preload list) is on the site, under
     `/demo/`, and in the output. Imports are read by Vite's own parser
     (`site/page-parts.mjs`), so the fake code the demo shows (`from "./login"`) is not
-    taken for one;
+    taken for one. An `import()` whose file name is put together while the script runs can't
+    be checked (there is none today);
   - no demo script, in any folder, holds the Tauri bridge (`__TAURI_INTERNALS__`,
     `ipc.localhost`, `pick_repo`).
 
@@ -74,10 +75,10 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   missing chunk, dynamic import or font, a bad `srcset` candidate, the bridge in a nested
   `.mjs`): it failed on each. Two valid copies passed (a `srcset` of two present files, a
   `./x.js` path in plain text). The pages' script checks were tested on 16 Dec 2026 the
-  same way: 22 broken copies refused (inline scripts, styles and handlers, however they are
+  same way: 25 broken copies refused (inline scripts, styles and handlers, however they are
   quoted; a script, a preload or an import from another site; a missing script or import;
   `'unsafe-inline'`, a `connect-src`, no `worker-src`), and 2 valid ones passed. Codex's
-  review of PR #119 found the spellings the first version missed.
+  two reviews of PR #119 found the spellings the first versions missed.
 - **Only imported files:** `publicDir: false`, so a root `public/` folder (none today),
   which the workflow's path filters don't watch, can't slip into the demo.
 - **The story:** a coding agent fixed the login of notes-app, a small made-up app, in its own

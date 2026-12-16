@@ -13,7 +13,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadGuide } from "./guide/render.mjs";
-import { addsInlineStyle, importsOf, tagsOf } from "./page-parts.mjs";
+import { addsInlineStyle, importsOf, tagsOf, withoutComments } from "./page-parts.mjs";
 
 const dist = fileURLToPath(new URL("dist", import.meta.url));
 const SITE = "https://cluediff.com";
@@ -64,7 +64,7 @@ const POLICIES = {
  */
 function page(path) {
   const file = join(dist, path);
-  if (existsSync(file)) return readFileSync(file, "utf8").replace(/<!--[\s\S]*?-->/g, "");
+  if (existsSync(file)) return withoutComments(readFileSync(file, "utf8"));
   problems.push(`${path} is missing`);
   return null;
 }
@@ -139,7 +139,8 @@ function checkImports(code, path, folder) {
  * The scripts of a page whose policy allows only the site's own files
  * (CD-442): each `<script>` is a module with a `src` under /assets/ and
  * nothing inside, and each preloaded one is there too. Nothing inline: the
- * policy would refuse it, silently for a visitor.
+ * policy would refuse it, silently for a visitor. `&#…;` isn't decoded, so a
+ * tag that loads something can't have one.
  */
 function checkPageScripts(path, html) {
   const from = `${SITE}/${path}`;
@@ -155,7 +156,12 @@ function checkPageScripts(path, html) {
         checkUrl(src, from, path, "/assets/");
       }
     }
-    if (name === "link" && /(^|\s)modulepreload(\s|$)/i.test(attributes.get("rel") ?? "")) {
+    if (/^(script|link)$/.test(name) && ["src", "href", "rel", "as", "type"].some((a) => attributes.get(a)?.includes("&"))) {
+      problems.push(`${path} has a character code in ${shown}`);
+    }
+    const rel = (attributes.get("rel") ?? "").toLowerCase().split(/\s+/);
+    const preload = rel.includes("preload") && attributes.get("as")?.toLowerCase() === "script";
+    if (name === "link" && (rel.includes("modulepreload") || preload)) {
       checkUrl(attributes.get("href") ?? "", from, path, "/assets/");
     }
     if (name === "style") problems.push(`${path} has a <style> tag: styles go in a CSS file`);

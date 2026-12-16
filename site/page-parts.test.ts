@@ -1,7 +1,7 @@
 /** What site/check-pages.mjs reads from the built pages (CD-442). */
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a JavaScript module without types
-import { addsInlineStyle, importsOf, tagsOf } from "./page-parts.mjs";
+import { addsInlineStyle, importsOf, tagsOf, withoutComments } from "./page-parts.mjs";
 
 type Tag = { name: string; attributes: Map<string, string>; text: string; end: number };
 const tags = tagsOf as (html: string) => Tag[];
@@ -34,6 +34,11 @@ describe("the tags of a page", () => {
     const [link] = tags("<LINK REL='modulepreload' href=/a.js href=/b.js crossorigin>");
     expect(link.name).toBe("link");
     expect([...link.attributes]).toEqual([["rel", "modulepreload"], ["href", "/a.js"], ["crossorigin", ""]]);
+  });
+
+  it("comment marks in quotes don't hide the tags between them", () => {
+    const shown = `<i title="<!--"></i><button onclick="go()">x</button><i title='-->'></i>`;
+    expect(withoutComments(`a<!-- <script> -->b${shown}`)).toBe(`ab${shown}`);
   });
 
   it("finds a style in the HTML a script adds, however it's written", () => {

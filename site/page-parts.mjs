@@ -28,7 +28,12 @@ export function importsOf(code) {
 }
 
 const TAG = /<([a-z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+const COMMENT_OR_TAG = new RegExp(`<!--[\\s\\S]*?-->|${TAG.source}`, "gi");
 const ATTRIBUTE = /([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+
+/** The page without its comments. Comment marks in a tag's quoted text are text. */
+export const withoutComments = (html) =>
+  html.replace(COMMENT_OR_TAG, (found) => (found.startsWith("<!--") ? "" : found));
 
 /**
  * The opening tags of a page without its comments: name, attributes (in
