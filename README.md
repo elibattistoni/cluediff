@@ -5,14 +5,19 @@ Read-only desktop app to review what coding agents change in git repos, and ask 
 ClueDiff never writes to a repository: no edit, stage, commit, checkout or merge, and not
 even the index. Files come from git objects (`git cat-file`) or from the worktree on disk.
 
-Nothing leaves the computer, with one exception the user starts: **Ask why** sends the
+Nothing leaves the computer, with two exceptions the user starts. **Ask why** sends the
 user's question and the selected lines of a diff, with that file's path (and its
 old path, if it was renamed) and diff, the file (or, if it's large, the part around them)
-and, when B is a commit, its commit message, to the user's own Claude Code (and so to
-Anthropic) or Codex (and so to OpenAI), whichever the user chose in the card.
-ClueDiff asks Claude Code for Sonnet with no tools, and Codex with its tools turned off,
+and, when B is a commit, its commit message (for a whole pull request, its title and
+description instead), to the user's own Claude Code (and so to Anthropic) or Codex (and so
+to OpenAI), whichever the user chose in the card. ClueDiff asks Claude Code for Sonnet with no tools, and Codex with its tools turned off,
 inside a macOS sandbox that keeps it away from the user's files, and stopped at any tool call.
 Ask why is a preview in 1.0 (see "Ask why" under "Architecture").
+**Pull requests** asks GitHub for a repository's pull requests, through the user's own GitHub
+CLI, when the user opens or refreshes that tab, and downloads the commits of the one opened
+into a private folder. For that download GitHub hears which commits of the repository's remotes
+are already there, never a file or an unpublished commit (see "GitHub through the user's own
+`gh`" under "Architecture").
 
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
 build (see "Build the macOS app"). Linux is next; Windows is paused (see "Platforms").
@@ -521,14 +526,17 @@ differ: `npm run tauri dev -- --release` (the page has the feature, its calls fa
 Off means it can't be opened or called, not only hidden: the page has no screen for it
 (`UNFINISHED` in `src/unfinished.ts`, set by `vite.config.ts`), the Rust code isn't compiled
 (`#[cfg(unfinished)]`, set by `src-tauri/build.rs`), and its commands are neither registered
-nor granted to the window (`src-tauri/capabilities/unfinished.json` is left out). What stays
+nor granted to the window (they go in a capability file of their own,
+`src-tauri/capabilities/unfinished.json`, which is left out). What stays
 does nothing: the commands' names, in the page's adapter and in the list of permissions
 Tauri generates, the feature's styles, a small script file nothing loads (`MarkdownText`) and
-the demo's made-up data. CI checks a build with
-the switch off, and that a release build has it off by default. A finished feature drops its `UNFINISHED` and `cfg`, and its
+the demo's made-up data. CI checks the commands granted
+with the switch off, and that a release build has it off by default. A new feature also adds
+a check that the release page has none of its texts (as `ci.yml` had for the PR tab until
+Dec 2026). A finished feature drops its `UNFINISHED` and `cfg`, and its
 permissions move to `capabilities/default.json`.
 
-Behind the switch now: the PR tab (T320).
+Behind the switch now: nothing. The PR tab (T320) was, until it was finished.
 
 ## Test
 
@@ -546,7 +554,7 @@ Behind the switch now: the PR tab (T320).
 
 CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the
 Rust tests (not the advisory scans), then checks that a build with the unfinished features
-off has none of them (see "Unfinished features"), on macOS and Linux with each runner's own
+off grants none of their commands (see "Unfinished features"), on macOS and Linux with each runner's own
 git, plus once on Ubuntu 24.04 with git 2.45.4, the latest patch of 2.45, the oldest
 series ClueDiff supports, built from kernel.org's source (checked by sha256, then cached). When
 `MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs` changes, change that run's version and
@@ -693,7 +701,7 @@ src/                  React + TypeScript UI (Vite)
   HistoryPanel.tsx    History tab: its branch picker, where the branch split off, the commit list with its git graph, 200 commits a page
   graph/              Git graph of the History tab: the lane layout (no React; tested) and one row's SVG, see docs/git-graph.md
   FileList.tsx        The changed files as a tree, in the Files tab and in an opened pull request
-  PullsPanel.tsx      PR tab (unfinished): the open or closed pull requests, and the description and commits of the one picked (tested as HTML)
+  PullsPanel.tsx      PR tab: the open or closed pull requests, and the description and commits of the one picked (tested as HTML)
   OpenedPull.tsx      PR tab: the pull request opened from the list, with its commits and files (tested as HTML)
   usePullLists.ts     PR tab: the two lists, and when GitHub is asked for each
   usePullReview.ts    PR tab: what is opened and selected there, apart from the Files tab's A, B and file
@@ -717,7 +725,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/git/browse.rs   B's folders and unchanged files of a kept comparison (the Files tab's "All")
   src/git/context.rs  What an "ask why" may send: the lines, the file's diff, the file around them, B's commit message or the pull request's text
   src/git/lineage.rs  Where a branch split off from its base, and which branches are merged (History)
-  src/git/pull.rs     PR tab (unfinished): downloads a pull request's commits into a private folder (the only git that may use the network)
+  src/git/pull.rs     PR tab: downloads a pull request's commits into a private folder (the only git that may use the network)
   src/git/request.rs  One time limit per request (comparison, preview, listing)
   src/git/runner.rs   The hardened git runner (every git call goes through it, except the download in pull.rs)
   src/git/submodule.rs A worktree submodule's checked-out commit, read without git
@@ -727,7 +735,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/ask.rs          "Ask why": the prompt, its data blocks, one ask at a time
   src/ask/agent.rs    Finds and starts Claude Code or Codex, outside the repository (the only place that starts them)
   src/ask/codex.rs    Codex's fixed options (tools off), its sandbox rules, the check of its events, its answer
-  src/pulls.rs        PR tab (unfinished): finds the GitHub repository, asks the user's GitHub CLI for its open or closed pull requests
+  src/pulls.rs        PR tab: finds the GitHub repository, asks the user's GitHub CLI for its open or closed pull requests
   src/process.rs      Waiting for, killing and reading a child process (git's and the agent's)
   src/program.rs      Whether a program may run: nobody else on the computer could replace it
   src/private_group.rs  Linux: whether a group is the user's own private one, for program.rs
@@ -757,8 +765,7 @@ Decisions:
 - **Inspected repositories are untrusted.** An agent or a stranger may have prepared the
   repository's config, hooks, metadata and file names. The code is written and tested
   against that.
-- **GitHub through the user's own `gh`** (the PR tab, T320; unfinished, see "Unfinished
-  features"). ClueDiff has no sign-in of its own: the GitHub CLI makes the request with the
+- **GitHub through the user's own `gh`** (the PR tab, T320). ClueDiff has no sign-in of its own: the GitHub CLI makes the request with the
   token it keeps, which ClueDiff never reads. Asked only when the user opens the tab, switches
   between open and closed ones or refreshes it there, never by an automatic refresh. From the repository's config comes only
   an owner and a name on github.com (the remote `upstream`, else `origin`, else the first
@@ -768,7 +775,7 @@ Decisions:
   a number: `pulls.rs` builds the address "Open in GitHub" opens, only for a repository that
   tab has listed. A title or a description is a stranger's text, shown as
   text: no HTML, links or pictures, so reading one contacts nobody.
-- **One git command may use the network** (`git/pull.rs`; the PR tab, unfinished): the
+- **One git command may use the network** (`git/pull.rs`; the PR tab): the
   download of an opened pull request's commits, when the repository doesn't have them. It
   runs apart from the runner below, in a private folder, never in the repository, which
   nothing is written to. Only `https`, only to `https://github.com/<owner>/<name>`, built
@@ -1752,7 +1759,7 @@ The git core is a prototype:
 - Each comparison reads and hashes every file of a worktree side, where `git status`
   trusts the times its index records (which an agent can fake): about 2.7 s for
   `rust-lang/rust` on an M3 (see "Speed on a large repository").
-- The PR tab (unfinished) finds only a GitHub sign-in in `gh`'s usual settings folder
+- The PR tab finds only a GitHub sign-in in `gh`'s usual settings folder
   (`~/.config/gh`), not one made with `GH_CONFIG_DIR` or `XDG_CONFIG_HOME` set: an app opened
   from the Finder doesn't get those variables. Run `gh auth login` without them.
 - The Files tree groups files by their display label, so two folders whose labels match

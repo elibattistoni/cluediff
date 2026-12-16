@@ -30,7 +30,6 @@ mod context;
 mod disk;
 mod ignore;
 mod lineage;
-#[cfg(unfinished)]
 mod pull;
 mod request;
 mod runner;
@@ -44,7 +43,6 @@ pub use context::{AskContext, AskSide, CommitNote, PullText, Selection};
 #[cfg(test)]
 pub use context::{Excerpt, FileExcerpt, MAX_DESCRIPTION_BYTES};
 pub use lineage::{BranchBase, MergedBranch, branch_base, merged_branches};
-#[cfg(unfinished)]
 pub use pull::{Pulled, Remote};
 pub use request::{Request, detached};
 pub use temp::remove_stale_snapshots;
@@ -621,7 +619,6 @@ fn locate(dir: &Path) -> Result<(Repo, Instant), String> {
 /// The remotes of the repository that holds the folder `repo`: each name
 /// and the address it fetches from. Text from an untrusted config: only
 /// [`crate::pulls`] reads it, and takes a GitHub owner and name from it.
-#[cfg(unfinished)]
 pub fn remotes(repo: &Path) -> Result<Vec<(String, String)>, String> {
     request::scoped(Request::Listing, || {
         ensure_supported_git()?;

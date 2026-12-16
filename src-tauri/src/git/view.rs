@@ -1079,7 +1079,6 @@ fn parse_config(folder: &MetaFolder, name: &str, deadline: Instant) -> Result<Ve
 /// The remotes of the repository at `location`, by name, each with the
 /// address git fetches from (the first `url`), in the config's order. Only
 /// the repository's own config, as for [`Settings`]: no include is followed.
-#[cfg(unfinished)]
 pub(crate) fn remotes(
     location: &Location,
     deadline: Instant,
@@ -1259,7 +1258,6 @@ impl View {
     /// downloaded commits (see [`super::pull`]). Only for a view whose sides
     /// are all commits: a worktree side's snapshot takes the same place. An
     /// error if the folder is gone.
-    #[cfg(unfinished)]
     pub(crate) fn also_read(
         &mut self,
         objects: &Path,
@@ -1273,14 +1271,12 @@ impl View {
     /// The private object folder, for another private git folder to borrow
     /// from. On Unix its git folder is the view's own, with the config
     /// ClueDiff wrote.
-    #[cfg(unfinished)]
     pub(crate) fn objects_folder(&self) -> PathBuf {
         self.common.join("objects")
     }
 
     /// Whether the repository is a shallow clone, as git tells: by its
     /// `shallow` file, which the view copied.
-    #[cfg(unfinished)]
     pub(crate) fn is_shallow(&self) -> bool {
         self.common.join("shallow").exists()
     }

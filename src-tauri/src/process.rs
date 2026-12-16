@@ -102,7 +102,6 @@ pub(crate) fn read_capped_in_thread<R: Read + Send + 'static>(
 }
 
 /// How a program [`finish`] ran ended, and what it wrote.
-#[cfg(unfinished)]
 #[derive(Debug)]
 pub(crate) struct Finished {
     /// `None` when a signal ended it.
@@ -116,7 +115,6 @@ pub(crate) struct Finished {
 /// the limit it is killed with every process it started; whatever it left
 /// behind ends with it. The same as soon as `stop` is true; it isn't started
 /// if that is so already. `name` is the program's, for the errors.
-#[cfg(unfinished)]
 pub(crate) fn finish(
     cmd: &mut Command,
     name: &str,
@@ -339,7 +337,7 @@ mod windows {
     }
 }
 
-#[cfg(all(test, unix, unfinished))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::sync::Arc;

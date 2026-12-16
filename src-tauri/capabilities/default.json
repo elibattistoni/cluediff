@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window: only the app's own commands that the UI uses: the read-only git ones, the folder picker and the open tabs, hearing what another program asks to open, the choice of git (a file picker), and ask why (which starts the user's Claude Code or Codex with its tools off, and keeps the user's choice of the two), the \"Use with Claude Code / Codex\" panel (installing the cluediff command, the agent plugins and the Codex file handler, each only from its button), opening the user guide in the browser (a section of it, never another address); of the core permissions only closing the window (⌘W with no repo tab open). Add individual core permissions when the UI needs them.",
+  "description": "Capability for the main window: only the app's own commands that the UI uses: the read-only git ones, the folder picker and the open tabs, hearing what another program asks to open, the choice of git (a file picker), and ask why (which starts the user's Claude Code or Codex with its tools off, and keeps the user's choice of the two), the \"Use with Claude Code / Codex\" panel (installing the cluediff command, the agent plugins and the Codex file handler, each only from its button), opening the user guide in the browser (a section of it, never another address), and the PR tab: the pull requests of a repository on GitHub, asked through the user's own GitHub CLI, the commits of one of them (by its number; the missing ones are downloaded from github.com into a private folder) and the files they change, and opening one in the browser (by its number, never an address); of the core permissions only closing the window (⌘W with no repo tab open). Add individual core permissions when the UI needs them.",
   "windows": [
     "main"
   ],
@@ -37,6 +37,10 @@
     "allow-remove-command",
     "allow-install-plugin",
     "allow-enable-codex-handler",
+    "allow-pull-requests",
+    "allow-pull-commits",
+    "allow-pull-files",
+    "allow-open-pull-request",
     "core:window:allow-close"
   ]
 }

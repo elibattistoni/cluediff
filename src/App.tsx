@@ -46,7 +46,6 @@ import { PullOverview, PullsPanel } from "./PullsPanel";
 import { type PickedPull, newerPull, promptSide, pullSides, shownPull, sideText } from "./pulls";
 import { usePullLists } from "./usePullLists";
 import { type PullReview, usePullReview } from "./usePullReview";
-import { UNFINISHED } from "./unfinished";
 import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
 import { HistoryPanel } from "./HistoryPanel";
 import {
@@ -502,7 +501,7 @@ function RepoView({
   const parentMissing =
     files.status === "error" && commitShown?.shallow === true && optionA?.key === commitA?.key;
   const chooseView = (id: string) => {
-    if (id !== "files" && id !== "history" && !(UNFINISHED && id === "prs")) return;
+    if (id !== "files" && id !== "history" && id !== "prs") return;
     setView(id);
     if (id === "history") setHistoryShown(true);
     if (id === "prs" && view !== "prs") askPulls();
@@ -510,7 +509,7 @@ function RepoView({
   const pulls = pullLists.list;
   const pullsListed = pulls.status === "ok" && pulls.data.kind === "listed" ? pulls.data : null;
   const pullShown = shownPull(pullsListed, pickedPull);
-  const showsPulls = UNFINISHED && view === "prs";
+  const showsPulls = view === "prs";
   // The one opened from the list: its own commits, files and diff, apart from A and B.
   const review = usePullReview(backend, repo, pullLists.asked);
   const pullsToPick = pullsListed !== null && pullsListed.pulls.length > 0;
@@ -1229,13 +1228,7 @@ type View = "files" | "history" | "prs";
 const VIEWS = [
   { id: "files", icon: <FilesIcon size={20} />, name: "Files" },
   { id: "history", icon: <HistoryIcon size={20} />, name: "History" },
-  {
-    id: "prs",
-    icon: <PullRequestIcon size={20} />,
-    name: "Pull requests",
-    disabled: !UNFINISHED,
-    disabledNote: "coming later",
-  },
+  { id: "prs", icon: <PullRequestIcon size={20} />, name: "Pull requests" },
 ];
 
 /** The Files tab's "Changed | All" switch. */

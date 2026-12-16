@@ -3,9 +3,9 @@
 - **macOS only,** on Apple Silicon. Linux is next.
 - **Ask why is a preview:** how it works may change in later versions. See
   [Ask why](ask-why.md#why-it-says-preview).
-- **Coming next:** [Pull requests](pull-requests.md). Until then, their icon in the left
-  panel is greyed out. They will work with GitHub only, without comments, approving or
-  merging, and list the newest 100 open ones and the 30 closed ones updated last.
+- **Coming next:** [Pull requests](pull-requests.md) work with GitHub only, without comments,
+  approving or merging. The list holds the newest 100 open ones and the 30 closed ones
+  updated last.
 - **Very large repositories and long histories are slower.** Each comparison reads every
   file of a worktree side. Measured on an Apple M3 with a repository the size of Rust's,
   its files already read once by macOS: 2.6 to 4.4 seconds for the first comparison,
