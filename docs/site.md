@@ -125,7 +125,7 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
 
 - **One page:** the sections in the order of README's table "The sections", with a
   numbered list of them on the left that stays in view (above the sections below
-  900 px). Plain HTML and CSS like the product page, same header and footer, the
+  900 px), under the groups the table's "Group" column gives (CD-439). Plain HTML and CSS like the product page, same header and footer, the
   product page's styles plus `site/guide/guide.css`. The product page links to it from
   its header (**Guide**) and footer (**User guide**).
 - **Built, not written:** `site/guide/index.html` is the frame. Its markers
@@ -145,7 +145,9 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   page; a link to a file's title goes to its section. Old anchors (README's table)
   become empty `<span id>`s at the start of the section that holds them now.
 - **The build stops** (`render.mjs` throws, with every problem it found) on: a file
-  missing from README's table or a row without its file, a title unlike the table's,
+  missing from README's table or a row without its file, a row of that table with a cell
+  missing (alone: it stops before the other checks), a section without a group or
+  apart from the others of its group, a title unlike the table's,
   a file not starting with one `#` heading, a link in a title (the list of sections
   links to it), a heading deeper than `#####`, two equal addresses, a link to a missing
   file or part, a link that is neither a valid `https://` address nor within the guide,

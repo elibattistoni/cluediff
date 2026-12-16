@@ -46,6 +46,9 @@ commit changed. For the very first commit, A is **Nothing (first commit)**.
 A **Back to …** button, such as **Back to main → agent/fix-login**, brings back the A and
 B you had before.
 
+**Coming next:** to read a colleague's commits from GitHub, see
+[Pull requests](pull-requests.md).
+
 ## Sizes
 
 The commit list sits above the files. Drag the line between them to give one more room,

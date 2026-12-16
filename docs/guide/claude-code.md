@@ -6,6 +6,9 @@ neither: it only needs Claude Code installed and signed in.
 
 ## Install
 
+Do you use `CLAUDE_CONFIG_DIR`? Don't press **Install plugin**: follow
+[With `CLAUDE_CONFIG_DIR`](#with-claude_config_dir) instead.
+
 1. Install the [`cluediff` command](terminal-command.md) first: the plugin uses it.
 2. In **Use with Claude Code / Codex…** (**ClueDiff** menu), step **2 · Claude Code**,
    press **Install plugin**. The step shows this button when ClueDiff finds Claude Code
@@ -13,19 +16,10 @@ neither: it only needs Claude Code installed and signed in.
    button is greyed out, with **Needs the terminal command**.
 3. Start a new Claude Code session, or run `/reload-plugins` in an open one.
 
-**What it installs** shows the commands ClueDiff runs with your Claude Code and the
-command that removes the plugin; **Read the skill**, inside it, shows the skill's text.
-When ClueDiff installs the plugin, it picks its own release; an installed plugin stays as
-it is when you update ClueDiff (see [Updating](updating.md)).
-
-Using `CLAUDE_CONFIG_DIR`? Run the commands from **What it installs** in a terminal
-yourself, with it set.
-
-The label next to the step says **Checking…** until Claude Code answers, or **Unknown**
-if it doesn't answer within 10 seconds: ClueDiff checks again when you come back to the
-panel. It says **Installed** when it's done. **Turned off** means the
-plugin is installed but off: turn it on in `/plugin`, or with the command the panel
-shows.
+The label next to the step says **Checking…** until Claude Code answers, or **Unknown** if it
+doesn't answer within 10 seconds: ClueDiff checks again when you come back to the panel. It
+says **Installed** when it's done. **Turned off** means the plugin is installed but off: turn
+it on in `/plugin`, or with the command the panel shows.
 
 ## The **Open in ClueDiff** button
 
@@ -37,27 +31,8 @@ When there are changes, a button shows above the prompt, for example
 - **With the mouse:** a click works in the Claude desktop app; in a terminal, only in
   Claude Code's fullscreen view (`/tui fullscreen`).
 
-**One button per session**, not one per worktree. Which worktree it shows:
-
-- **At first,** the session's own folder, so the button can show as soon as a session
-  starts in a folder with changes.
-- **Then,** the worktree of the last file Claude Code edited, or a new worktree in the
-  session's repository that a command of Claude Code just made and names (for example
-  `git worktree add ../app-fix origin/main`). A command that only
-  changes files in another worktree doesn't move it: it only updates the number.
-- **If that worktree is removed,** it goes back to the session's folder.
-- **A resumed session** keeps the worktree it was showing.
-
-When a session works in two or three worktrees, the button shows only one of them. To
-open the others, ask Claude Code (below) or run `cluediff <path>`.
-
-**When it hides:** when the worktree it shows has no changes, even if another worktree
-of the session has some.
-
-**The number of files** counts those changed since the branch split off from `main` or
-`master` (yours or `origin`'s), with uncommitted and new files; on `main` or `master`
-itself, or when no split is found, those changed since the last commit. ClueDiff may compare
-against another branch, so its count can differ.
+There is one button per session, for the worktree Claude Code last worked in. When it isn't
+the one you expect, see [Which worktree the button shows](#which-worktree-the-button-shows).
 
 ## Ask Claude Code
 
@@ -81,3 +56,43 @@ The command is in **What it installs**:
 ```sh
 claude plugin uninstall open-in-cluediff@cluediff --scope user
 ```
+
+## What the plugin installs
+
+In the panel, **What it installs** shows the commands ClueDiff runs with your Claude Code
+and the command that removes the plugin; **Read the skill**, inside it, shows the skill's
+text. When ClueDiff installs the plugin, it picks its own release; an installed plugin
+stays as it is when you update ClueDiff (see [Updating](updating.md)).
+
+## Which worktree the button shows
+
+There is one button per session, not one per worktree. It shows:
+
+- **At first,** the session's own folder, so the button can show as soon as a session
+  starts in a folder with changes.
+- **Then,** the worktree of the last file Claude Code edited, or a new worktree in the
+  session's repository that a command of Claude Code just made and names (for example
+  `git worktree add ../app-fix origin/main`). A command that only changes files in another
+  worktree doesn't move it: it only updates the number.
+- **If that worktree is removed,** it goes back to the session's folder.
+- **A resumed session** keeps the worktree it was showing.
+
+When a session works in two or three worktrees, the button shows only one of them. To
+open the others, [ask Claude Code](#ask-claude-code) or run `cluediff <path>`.
+
+## When the button hides
+
+When the worktree it shows has no changes, even if another worktree of the session has
+some.
+
+## The number on the button
+
+It counts the files changed since the branch split off from `main` or `master` (yours or
+`origin`'s), with uncommitted and new files; on `main` or `master` itself, or when no split
+is found, those changed since the last commit. ClueDiff may compare against another branch,
+so its count can differ.
+
+## With `CLAUDE_CONFIG_DIR`
+
+The panel installs into Claude Code's default settings folder. If you use another one, run
+the commands from **What it installs** in a terminal yourself, with `CLAUDE_CONFIG_DIR` set.

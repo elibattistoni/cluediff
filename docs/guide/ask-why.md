@@ -33,6 +33,11 @@ A question can be about at most 400 lines, and can be up to 2,000 characters lon
   outside closes it too, but only while nothing would be lost: while the question box
   shows **Why was this changed?** unchanged.
 
+## On a pull request
+
+**Coming next:** Ask why works the same way in [Pull requests](pull-requests.md). For a whole
+pull request, its title and description are sent instead of a commit message.
+
 ## Which agent and model
 
 ClueDiff asks your own Claude Code or Codex, with your own sign-in. You need at least one

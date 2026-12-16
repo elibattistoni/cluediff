@@ -19,16 +19,16 @@ import { loadGuide, readOutline, renderGuide, slug } from "./render.mjs";
 type Guide = { contents: string; sections: string; ids: string[] };
 const build = renderGuide as (readme: string, files: Record<string, string>, images?: unknown) => Guide;
 
-/** A README with the given sections (anchor and title) and old anchors. */
-function readme(sections: [string, string][], old: [string, string][] = []): string {
+/** A README with the given sections (anchor, title, and a group unless it is "Start") and old anchors. */
+function readme(sections: [string, string, string?][], old: [string, string][] = []): string {
   return [
     "# Guide",
     "",
     "## The sections",
     "",
-    "| # | Anchor | Title | What it covers | From |",
-    "| --- | --- | --- | --- | --- |",
-    ...sections.map(([anchor, title], i) => `| ${i + 1} | \`${anchor}\` | ${title} | Things \\| more | README |`),
+    "| # | Anchor | Title | Group | What it covers | From |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...sections.map(([anchor, title, group = "Start"], i) => `| ${i + 1} | \`${anchor}\` | ${title} | ${group} | Things \\| more | README |`),
     "",
     "### Old anchors",
     "",
@@ -62,7 +62,7 @@ describe("readOutline", () => {
   it("reads the sections and the old anchors from README's tables", () => {
     const outline = readOutline(readme([["about", "What it does"]], [["old-about", "about"]]));
     expect(outline).toEqual({
-      sections: [{ anchor: "about", title: "What it does" }],
+      sections: [{ anchor: "about", title: "What it does", group: "Start" }],
       oldAnchors: [{ old: "old-about", now: "about" }],
     });
   });
@@ -83,7 +83,45 @@ describe("renderGuide", () => {
     expect(guide.sections).toContain('<h3 id="about-more">More</h3>');
     expect(guide.sections).toContain('<h4 id="codex-steps">Steps</h4>');
     expect(guide.contents).toBe(
-      '<li><a href="#about"><span>What it does</span></a></li>\n<li><a href="#codex"><span>Use with Codex</span></a></li>',
+      '<li>\n<p class="guide-group">Start</p>\n<ol>\n' +
+        '<li><a href="#about"><span>What it does</span></a></li>\n<li><a href="#codex"><span>Use with Codex</span></a></li>\n' +
+        "</ol>\n</li>",
+    );
+  });
+
+  it("lists the sections under their groups, in README's order", () => {
+    const guide = build(
+      readme([
+        ["about", "What it does", "Start"],
+        ["codex", "Use with Codex", "Agents & more"],
+      ]),
+      files,
+    );
+    expect([...guide.contents.matchAll(/guide-group">([^<]*)<|href="#([^"]*)"/g)].map((m) => m[1] ?? m[2])).toEqual([
+      "Start",
+      "about",
+      "Agents &amp; more",
+      "codex",
+    ]);
+  });
+
+  it("stops on a row of the table with a cell missing", () => {
+    const noGroup = twoSections.replace("| What it does | Start |", "| What it does |");
+    expect(() => readOutline(noGroup)).toThrow("about's row has 5 cells, not 6");
+    const cut = twoSections.replace(/(\| What it does \|).*/, "$1");
+    expect(() => readOutline(cut)).toThrow("about's row has 3 cells, not 6");
+  });
+
+  it("stops on a section without a group, or apart from its group", () => {
+    const none = readme([["about", "What it does", ""]]);
+    expect(() => build(none, { "about.md": "# What it does\n" })).toThrow("gives the section about no group");
+    const apart = readme([
+      ["a", "A", "Start"],
+      ["b", "B", "More"],
+      ["c", "C", "Start"],
+    ]);
+    expect(() => build(apart, { "a.md": "# A\n", "b.md": "# B\n", "c.md": "# C\n" })).toThrow(
+      'c is apart from the other sections of "Start"',
     );
   });
 
@@ -264,7 +302,7 @@ describe("the guide in docs/guide/", () => {
 
   it("builds, with every section of README's table", () => {
     const { sections } = readOutline(readFileSync(`${dir}README.md`, "utf8"));
-    expect(sections).toHaveLength(20);
+    expect(sections).toHaveLength(22);
     for (const { anchor } of sections) expect(guide.ids).toContain(anchor);
   });
 
