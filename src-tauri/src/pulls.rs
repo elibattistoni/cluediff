@@ -444,8 +444,15 @@ impl Open {
 impl Pulls {
     /// The pull requests of the repository in the folder `path`, the tab
     /// `repo`: the open or the closed ones. Takes up to [`LIMIT`], on the
-    /// network: run it on a blocking thread.
-    pub fn list(&self, repo: RepoId, path: &Path, which: Which) -> Result<PullRequests, String> {
+    /// network: run it on a blocking thread. `open` says whether the tab is
+    /// still open (see [`remember`](Self::remember)).
+    pub fn list(
+        &self,
+        repo: RepoId,
+        path: &Path,
+        which: Which,
+        open: impl FnOnce(&RepoId) -> bool,
+    ) -> Result<PullRequests, String> {
         let _running = self.run()?;
         let remotes = crate::git::remotes(path)?;
         let Some(github) = GitHubRepo::of(&remotes) else {
@@ -457,14 +464,25 @@ impl Pulls {
         };
         let mut answer = list_with(&gh, &github, which, &self.quitting)?;
         if let PullRequests::Listed { pulls, .. } = &mut answer {
-            self.remember(repo, github, pulls);
+            self.remember(repo, github, pulls, open)?;
         }
         Ok(answer)
     }
 
-    /// Keeps what a list gave, and sets each one's `version`.
-    fn remember(&self, repo: RepoId, github: GitHubRepo, pulls: &mut [PullRequest]) {
+    /// Keeps what a list gave, and sets each one's `version`, if the tab is
+    /// still open: `open` is asked under the lock [`forget`](Self::forget)
+    /// takes after the tab closes, so nothing stays for a closed one.
+    fn remember(
+        &self,
+        repo: RepoId,
+        github: GitHubRepo,
+        pulls: &mut [PullRequest],
+        open: impl FnOnce(&RepoId) -> bool,
+    ) -> Result<(), String> {
         let mut listed = self.lock();
+        if !open(&repo) {
+            return Err(CLOSED.to_owned());
+        }
         let listed = listed.entry(repo).or_default();
         let at = match listed.iter().position(|known| known.github == github) {
             Some(at) => at,
@@ -485,6 +503,7 @@ impl Pulls {
                 texts.len() - 1
             });
         }
+        Ok(())
     }
 
     /// The commits of the pull request `listed` of `github` (as for
@@ -607,7 +626,7 @@ impl Pulls {
         let mut _dropped = None;
         let mut opened = self.opened();
         if !open(&repo) {
-            return Err("unknown repository: open it again".to_owned());
+            return Err(CLOSED.to_owned());
         }
         // Under the lock `quit` empties it with: nothing comes in after.
         if self.quitting.load(Ordering::SeqCst) {
@@ -699,6 +718,9 @@ impl Pulls {
 
 const QUITTING: &str = "ClueDiff is quitting";
 const NOT_LISTED: &str = "press Refresh to list the pull requests first";
+
+/// For a tab closed while the request ran. As `Repos::path` says it.
+const CLOSED: &str = "unknown repository: open it again";
 
 /// The user's `gh`, by its real path, or why there is none to start.
 fn find() -> Result<PathBuf, String> {
@@ -1172,7 +1194,7 @@ mod tests {
         let folder = std::env::var_os("CLUEDIFF_PULLS_OF")
             .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
         for which in [Which::Open, Which::Closed] {
-            let answer = Pulls::default().list(id.clone(), &folder, which);
+            let answer = Pulls::default().list(id.clone(), &folder, which, |_| true);
             let Ok(PullRequests::Listed {
                 github,
                 pulls,
@@ -1228,7 +1250,9 @@ mod tests {
             version: 0,
         };
         assert!(pulls.listed_in(&id, "octo/app", &of(7, &first)).is_err());
-        pulls.remember(id.clone(), github.clone(), &mut listed(ONE));
+        pulls
+            .remember(id.clone(), github.clone(), &mut listed(ONE), |_| true)
+            .unwrap();
         let from = pulls.listed_in(&id, "octo/app", &of(7, &first)).unwrap();
         assert_eq!(from, (github.clone(), PullText::new("Fix login", "Why.")));
         // New commits, and another branch to be merged into.
@@ -1255,7 +1279,9 @@ mod tests {
             let json = ONE
                 .replace(&first.base, &now.base)
                 .replace(&first.head, &now.head);
-            pulls.remember(id.clone(), github.clone(), &mut listed(&json));
+            pulls
+                .remember(id.clone(), github.clone(), &mut listed(&json), |_| true)
+                .unwrap();
         }
         for ends in [&first, &pushed, &retargeted] {
             assert!(pulls.listed_in(&id, "octo/app", &of(7, ends)).is_ok());
@@ -1275,7 +1301,9 @@ mod tests {
             let json = ONE.replace("Why.", body);
             let mut answer: [PullRequest; 1] =
                 [serde_json::from_str::<Listed>(&json).unwrap().into()];
-            pulls.remember(id.clone(), github.clone(), &mut answer);
+            pulls
+                .remember(id.clone(), github.clone(), &mut answer, |_| true)
+                .unwrap();
             // As the page sends it back.
             serde_json::from_value(serde_json::to_value(&answer[0]).unwrap()).unwrap()
         };
@@ -1334,7 +1362,7 @@ mod tests {
         let pulls = Pulls::default();
         let (mut github, mut listed) = (String::new(), Vec::new());
         for which in [Which::Open, Which::Closed] {
-            let answer = pulls.list(id.clone(), &folder, which);
+            let answer = pulls.list(id.clone(), &folder, which, |_| true);
             let Ok(PullRequests::Listed {
                 github: of, pulls, ..
             }) = answer
@@ -1504,6 +1532,19 @@ mod tests {
         assert_eq!(pulls.opened().kept.back().unwrap().ticket, newer);
     }
 
+    /// A list that arrives after its tab was closed isn't kept: nothing
+    /// would ever remove it.
+    #[test]
+    fn keeps_no_list_of_a_closed_tab() {
+        let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
+        let pulls = Pulls::default();
+        let mut answer: [PullRequest; 1] = [serde_json::from_str::<Listed>(ONE).unwrap().into()];
+        pulls.forget(&id);
+        let kept = pulls.remember(id, repo("octo", "app"), &mut answer, |_| false);
+        assert_eq!(kept.unwrap_err(), CLOSED);
+        assert!(pulls.lock().is_empty());
+    }
+
     /// Quitting stops what runs, and waits until its folder is gone.
     #[test]
     fn quitting_stops_a_request() {
@@ -1540,7 +1581,10 @@ mod tests {
         let late = pulled(dir.path());
         pulls.quit();
         let quitting = Err(QUITTING.to_owned());
-        assert_eq!(pulls.list(id.clone(), dir.path(), Which::Open), quitting);
+        assert_eq!(
+            pulls.list(id.clone(), dir.path(), Which::Open, |_| true),
+            quitting
+        );
         let listed = ListedPull {
             number: 7,
             ends: ends("1"),
@@ -1561,9 +1605,15 @@ mod tests {
         assert!(pulls.address(&id, "octo/app", 7).is_err());
         // The remote changed between two requests, and the older answer came
         // last: each list still opens its own repository.
-        pulls.remember(id.clone(), repo("new", "app"), &mut []);
-        pulls.remember(id.clone(), repo("octo", "app"), &mut []);
-        pulls.remember(id.clone(), repo("octo", "app"), &mut []);
+        pulls
+            .remember(id.clone(), repo("new", "app"), &mut [], |_| true)
+            .unwrap();
+        pulls
+            .remember(id.clone(), repo("octo", "app"), &mut [], |_| true)
+            .unwrap();
+        pulls
+            .remember(id.clone(), repo("octo", "app"), &mut [], |_| true)
+            .unwrap();
         for github in ["new/app", "octo/app"] {
             assert_eq!(
                 pulls.address(&id, github, 7).unwrap(),

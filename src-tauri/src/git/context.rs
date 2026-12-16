@@ -128,7 +128,6 @@ pub struct PullText {
     pub description: Excerpt,
 }
 
-#[cfg_attr(not(unfinished), allow(dead_code))]
 impl PullText {
     /// Without the description's HTML comments: the page doesn't show them
     /// (`MarkdownText`), so text for the agent could hide there.
@@ -149,7 +148,6 @@ impl PullText {
 /// `text` without its HTML comments, wherever they are; one that never
 /// closes stays. As `withoutComments` in `src/pulls.ts`, which decides what
 /// the page hides: never less than that goes.
-#[cfg_attr(not(unfinished), allow(dead_code))]
 fn without_comments(text: &str) -> String {
     let mut kept = String::with_capacity(text.len());
     let mut rest = text;
@@ -167,7 +165,6 @@ fn without_comments(text: &str) -> String {
 impl Comparison {
     /// This comparison as the whole of a pull request: an ask sends `text`
     /// instead of B's commit message.
-    #[cfg_attr(not(unfinished), allow(dead_code))]
     pub fn of_pull(self, text: PullText) -> Self {
         Self {
             pull: Some(text),

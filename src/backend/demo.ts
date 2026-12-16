@@ -493,9 +493,10 @@ function historyOf(rev: string): Commit[] {
  */
 const NOTES_COMMIT = DEMO_HISTORY_LENGTH - 10;
 
-/** The newest commits of the two closed pull requests. */
+/** The newest commits of the draft pull request and of the two closed ones. */
+const DRAFT_COMMIT = DEMO_HISTORY_LENGTH - 21;
 const ARCHIVE_COMMIT = DEMO_HISTORY_LENGTH - 20;
-const LOGO_COMMIT = DEMO_HISTORY_LENGTH - 40;
+const REMOVED_COMMIT = DEMO_HISTORY_LENGTH - 40;
 
 const isNotes = (rev: string) => rev === "docs/notes" || rev === "refs/heads/docs/notes";
 
@@ -771,14 +772,11 @@ const DEMO_GIT: GitInfo = {
   error: null,
 };
 
-/**
- * The open pull requests of the made-up notes-app. The online demo doesn't
- * show the PR tab yet (see `src/unfinished.ts`): these are for developing it.
- */
+/** The open pull requests of the made-up notes-app. */
 const DEMO_PULLS: PullRequest[] = [
   {
     number: 42,
-    title: "Fix login for emails with capital letters",
+    title: "Fix login error handling",
     author: "notes-agent",
     state: "open",
     draft: false,
@@ -789,12 +787,12 @@ const DEMO_PULLS: PullRequest[] = [
     fromFork: false,
     updated: COMMITS.agent.date,
     body:
-      "Signing in failed when the email was typed with capital letters.\n\n" +
+      "Signing in never reached the server, and a refused login looked like a good one.\n\n" +
       "## What changes\n\n" +
-      "- `login` compares emails in **lower case**\n- the session keeps the email as typed\n" +
-      "  - so the profile page doesn't change\n\n" +
-      "| Typed | Before | Now |\n| --- | --- | --- |\n" +
-      "| `ada@example.com` | signed in | signed in |\n| `Ada@Example.com` | refused | signed in |\n\n" +
+      "- `login` sends a **POST**: a GET can't have a body\n- a refused login is an error\n" +
+      "  - whoever calls `login` has to handle it\n- the old login is gone\n\n" +
+      "| The server says | Before | Now |\n| --- | --- | --- |\n" +
+      "| `200` | never asked | signed in |\n| `401` | never asked | `login failed` |\n\n" +
       "## Checked\n\n- [x] tests\n- [ ] by hand, on a phone\n\n" +
       "```sh\nnpm test\n```\n\n" +
       "> Reported in [the forum](https://example.com/login).\n",
@@ -815,16 +813,16 @@ const DEMO_PULLS: PullRequest[] = [
   },
   {
     number: 40,
-    title: "Draft: search in the notes' titles",
+    title: "Simplify part 6",
     author: "sam-writes",
     state: "open",
     draft: true,
     base: "main",
-    head: "search-titles",
-    ends: { base: COMMITS.base.id, head: "40".repeat(20) },
+    head: "simplify-part-6",
+    ends: { base: COMMITS.base.id, head: HISTORY[DRAFT_COMMIT - 1].id },
     version: 0,
     fromFork: true,
-    updated: COMMITS.base.date,
+    updated: HISTORY[DRAFT_COMMIT - 1].date,
     body: "",
   },
 ];
@@ -847,16 +845,16 @@ const DEMO_CLOSED: PullRequest[] = [
   },
   {
     number: 38,
-    title: "Try a smaller logo",
+    title: "Remove the oldest notes",
     author: null,
     state: "closed",
     draft: false,
     base: "main",
-    head: "logo",
-    ends: { base: COMMITS.base.id, head: HISTORY[LOGO_COMMIT - 1].id },
+    head: "remove-notes",
+    ends: { base: COMMITS.base.id, head: HISTORY[REMOVED_COMMIT - 1].id },
     version: 0,
     fromFork: true,
-    updated: HISTORY[LOGO_COMMIT - 1].date,
+    updated: HISTORY[REMOVED_COMMIT - 1].date,
     body: "",
   },
 ];
@@ -866,14 +864,15 @@ const DEMO_GITHUB = "demo/notes-app";
 
 /**
  * The commits of each made-up pull request, oldest first: one for the
- * agent's, the last five of the branch `docs/notes`, none for the draft,
- * whose download fails, and older ones of the history for the closed.
+ * agent's, the last five of the branch `docs/notes`, and older ones of the
+ * history for the draft and the closed.
  */
 const DEMO_PULL_COMMITS: ReadonlyMap<number, Commit[]> = new Map([
   [42, [COMMITS.agent]],
   [41, firstParents(NOTES_COMMIT, 5)],
+  [40, firstParents(DRAFT_COMMIT, 1)],
   [39, firstParents(ARCHIVE_COMMIT, 4)],
-  [38, firstParents(LOGO_COMMIT, 1)],
+  [38, firstParents(REMOVED_COMMIT, 1)],
 ]);
 
 /**
@@ -1123,8 +1122,7 @@ export function createDemoBackend(): Backend {
       if (github !== DEMO_GITHUB || !listed) throw new Error("press Refresh to list the pull requests first");
       await new Promise((resolve) => setTimeout(resolve, DEMO_DOWNLOAD_MS));
       const commits = pullCommitsTo(number, ends.head);
-      // Shows what a download that failed looks like.
-      if (!commits) throw new Error("Couldn't reach GitHub. Check your connection, then try again.");
+      if (!commits) throw new Error("press Refresh to list the pull requests first");
       return {
         pull: `pull-${number}-${ends.head}` as PullId,
         head: commits[commits.length - 1].id,

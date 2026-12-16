@@ -634,10 +634,14 @@ describe("the demo's pull requests", () => {
     }
   });
 
-  it("shows a download that fails", async () => {
+  // The online demo shows them: none may look broken.
+  it("opens every open one, the draft too", async () => {
     const { github, pulls } = await listed();
-    const failing = pulls.find((p) => p.number === 40)!;
-    await expect(backend.pullCommits(AGENT_REPO_ID, github, failing)).rejects.toThrow("Couldn't reach GitHub");
+    expect(pulls.map((p) => p.draft)).toEqual([false, false, true]);
+    for (const open of pulls) {
+      const { pull } = await backend.pullCommits(AGENT_REPO_ID, github, open);
+      expect((await backend.pullFiles(AGENT_REPO_ID, pull, null)).files.length).toBeGreaterThan(0);
+    }
   });
 
   it("keeps the Files tab's comparison while going through the commits", async () => {

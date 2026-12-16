@@ -1,7 +1,6 @@
 import { useCallback, useState } from "react";
 import type { Backend, PullRequests, PullsWhich, RepoId } from "./backend";
 import { type AsyncState, useAsync } from "./useAsync";
-import { UNFINISHED } from "./unfinished";
 
 /** Which list shows, and how many times the user asked for each; 0 asks for nothing. */
 export interface Asked extends Record<PullsWhich, number> {
@@ -37,7 +36,7 @@ export interface PullLists {
 export function usePullLists(backend: Backend, repo: RepoId): PullLists {
   const [asked, setAsked] = useState(NOT_ASKED);
   const load = (which: PullsWhich) =>
-    UNFINISHED && asked[which] > 0 ? () => backend.pullRequests(repo, which) : null;
+    asked[which] > 0 ? () => backend.pullRequests(repo, which) : null;
   const open = useAsync(load("open"), [backend, repo], asked.open);
   const closed = useAsync(load("closed"), [backend, repo], asked.closed);
   return {

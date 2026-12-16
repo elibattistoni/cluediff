@@ -21,7 +21,6 @@ mod private_group;
 mod process;
 #[cfg(unix)]
 mod program;
-#[cfg(unfinished)]
 mod pulls;
 mod repos;
 mod settings;
@@ -506,7 +505,6 @@ async fn close_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
     blocking(move || {
         let repos = app.state::<Repos>();
         let saved = repos.close(&repo);
-        #[cfg(unfinished)]
         app.state::<pulls::Pulls>().forget(&repo);
         drop(app.state::<Comparisons<Comparison>>().drop_repo(&repo));
         if repos.open().repos.is_empty() {
@@ -552,7 +550,6 @@ async fn open_guide(section: Option<guide::Section>) -> Result<(), String> {
 /// PR tab, or why there is no list (see `pulls.rs`). On the network, through
 /// the user's GitHub CLI: the page asks when the user shows that list and on
 /// Refresh.
-#[cfg(unfinished)]
 #[tauri::command]
 async fn pull_requests(
     app: tauri::AppHandle,
@@ -561,7 +558,13 @@ async fn pull_requests(
 ) -> Result<pulls::PullRequests, String> {
     use tauri::Manager;
     let path = app.state::<Repos>().path(&repo)?;
-    blocking(move || app.state::<pulls::Pulls>().list(repo, &path, which)).await
+    blocking(move || {
+        app.state::<pulls::Pulls>()
+            .list(repo, &path, which, |repo| {
+                app.state::<Repos>().path(repo).is_ok()
+            })
+    })
+    .await
 }
 
 /// Opens the pull request `pull` of `github` in the PR tab, as the list the
@@ -569,7 +572,6 @@ async fn pull_requests(
 /// downloaded from GitHub when the repository doesn't have them (see
 /// `git/pull.rs`). Only a pull request this tab has listed, with the commits
 /// that list gave.
-#[cfg(unfinished)]
 #[tauri::command]
 async fn pull_commits(
     app: tauri::AppHandle,
@@ -591,7 +593,6 @@ async fn pull_commits(
 /// The files that the pull request `pull` (from `pull_commits`) changes, or
 /// only its commit `commit`. Kept like `changed_files`' comparison, for the
 /// same previews and line counts.
-#[cfg(unfinished)]
 #[tauri::command]
 async fn pull_files(
     app: tauri::AppHandle,
@@ -615,7 +616,6 @@ async fn pull_files(
 /// Opens pull request `number` of `github`, the repository the page's list is
 /// from, in the browser: never an address, and only a repository this tab
 /// has listed.
-#[cfg(unfinished)]
 #[tauri::command]
 async fn open_pull_request(
     app: tauri::AppHandle,
@@ -912,14 +912,12 @@ pub fn run() {
     // window doesn't wait for it.
     std::thread::spawn(git::remove_stale_snapshots);
 
-    let builder = tauri::Builder::default();
-    #[cfg(unfinished)]
-    let builder = builder.manage(pulls::Pulls::default());
-    let app = builder
+    let app = tauri::Builder::default()
         .manage(Repos::default())
         .manage(Opens::default())
         .manage(Comparisons::<Comparison>::default())
         .manage(Asks::default())
+        .manage(pulls::Pulls::default())
         .manage(Choice::default())
         .manage(Watching::default())
         .manage(menu::Requests::default())
@@ -959,13 +957,9 @@ pub fn run() {
             remove_command,
             install_plugin,
             enable_codex_handler,
-            #[cfg(unfinished)]
             pull_requests,
-            #[cfg(unfinished)]
             pull_commits,
-            #[cfg(unfinished)]
             pull_files,
-            #[cfg(unfinished)]
             open_pull_request,
         ])
         .build(tauri::generate_context!())
@@ -993,7 +987,6 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             drop(app.state::<Comparisons<Comparison>>().clear());
             drop(app.state::<Watching>().clear());
-            #[cfg(unfinished)]
             app.state::<pulls::Pulls>().quit();
         }
     });
@@ -1069,6 +1062,10 @@ mod tests {
                 "allow-remove-command",
                 "allow-install-plugin",
                 "allow-enable-codex-handler",
+                "allow-pull-requests",
+                "allow-pull-commits",
+                "allow-pull-files",
+                "allow-open-pull-request",
                 // ⌘W with no repo tab open closes the window (see `menu.rs`).
                 "core:window:allow-close",
             ])
@@ -1077,10 +1074,12 @@ mod tests {
     }
 
     /// What Tauri granted the windows in this very build, as its build
-    /// script resolved it (`build.rs`): the unfinished features' commands
-    /// only with the switch on (T291). CI runs this with it on and off.
-    /// What to expect comes from the environment, as for the build script,
-    /// never from the build itself: a switch stuck on or off fails here.
+    /// script resolved it (`build.rs`): only `default.json` now, as no
+    /// feature is behind the switch (T291). One that is gets a capability
+    /// file of its own, expected here only with the switch on. CI runs this
+    /// with it on and off. What to expect comes from the environment, as for
+    /// the build script, never from the build itself: a switch stuck on or
+    /// off fails here.
     #[test]
     fn unfinished_commands_are_granted_only_in_builds_that_have_them() {
         let on = match std::env::var("CLUEDIFF_UNFINISHED").as_deref() {
@@ -1092,25 +1091,7 @@ mod tests {
         let granted: serde_json::Value =
             serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/capabilities.json")))
                 .unwrap();
-        let mut names: Vec<&String> = granted.as_object().unwrap().keys().collect();
-        names.sort();
-        if on {
-            assert_eq!(names, ["default", "unfinished"]);
-            assert_eq!(
-                granted["unfinished"]["permissions"],
-                serde_json::json!([
-                    "allow-pull-requests",
-                    "allow-pull-commits",
-                    "allow-pull-files",
-                    "allow-open-pull-request"
-                ])
-            );
-            assert_eq!(
-                granted["unfinished"]["windows"],
-                serde_json::json!(["main"])
-            );
-        } else {
-            assert_eq!(names, ["default"]);
-        }
+        let names: Vec<&String> = granted.as_object().unwrap().keys().collect();
+        assert_eq!(names, ["default"]);
     }
 }

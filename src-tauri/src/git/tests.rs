@@ -16,7 +16,6 @@ use std::ffi::OsStr;
 use std::process::Command;
 use std::time::{Instant, SystemTime};
 
-#[cfg(unfinished)]
 mod pull;
 
 const OLD_TXT: &str = "line one\nline two\nline three\nline four\nline five\n";
@@ -298,7 +297,6 @@ fn lists_branches_commits_and_worktrees() {
 /// a history pinned to its newest commit.
 /// The PR tab's remotes: the first address of each, from the repository's
 /// own config; a file it includes is never read.
-#[cfg(unfinished)]
 #[test]
 fn lists_the_remotes_without_following_includes() {
     let s = sample();

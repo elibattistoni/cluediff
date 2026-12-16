@@ -4,6 +4,6 @@
  * when the page is built (`vite.config.ts`), as for the Rust side
  * (`src-tauri/build.rs`); see the README, "Unfinished features".
  *
- * On for: the PR tab (T320).
+ * Nothing is behind it now.
  */
 export const UNFINISHED: boolean = import.meta.env.VITE_UNFINISHED;

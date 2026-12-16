@@ -32,7 +32,6 @@ pub enum Shown {
     /// A and B, as chosen for Files and History.
     Sides,
     /// A pull request, or one of its commits.
-    #[cfg_attr(not(unfinished), allow(dead_code))]
     Pull,
 }
 
