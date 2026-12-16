@@ -785,6 +785,7 @@ const DEMO_PULLS: PullRequest[] = [
     base: "main",
     head: "agent/fix-login",
     ends: { base: COMMITS.base.id, head: COMMITS.agent.id },
+    version: 0,
     fromFork: false,
     updated: COMMITS.agent.date,
     body:
@@ -807,6 +808,7 @@ const DEMO_PULLS: PullRequest[] = [
     base: "main",
     head: "docs/notes",
     ends: { base: COMMITS.base.id, head: HISTORY[NOTES_COMMIT - 1].id },
+    version: 0,
     fromFork: false,
     updated: HISTORY[NOTES_COMMIT - 1].date,
     body: "How notes are stored, for whoever works on it next.\n",
@@ -820,6 +822,7 @@ const DEMO_PULLS: PullRequest[] = [
     base: "main",
     head: "search-titles",
     ends: { base: COMMITS.base.id, head: "40".repeat(20) },
+    version: 0,
     fromFork: true,
     updated: COMMITS.base.date,
     body: "",
@@ -837,6 +840,7 @@ const DEMO_CLOSED: PullRequest[] = [
     base: "main",
     head: "archive",
     ends: { base: COMMITS.base.id, head: HISTORY[ARCHIVE_COMMIT - 1].id },
+    version: 0,
     fromFork: false,
     updated: HISTORY[ARCHIVE_COMMIT - 1].date,
     body: "Old notes move to `notes/archive/`, so the list stays short.\n",
@@ -850,6 +854,7 @@ const DEMO_CLOSED: PullRequest[] = [
     base: "main",
     head: "logo",
     ends: { base: COMMITS.base.id, head: HISTORY[LOGO_COMMIT - 1].id },
+    version: 0,
     fromFork: true,
     updated: HISTORY[LOGO_COMMIT - 1].date,
     body: "",
@@ -1109,10 +1114,11 @@ export function createDemoBackend(): Backend {
       openListed = true;
       return { kind: "listed", github: DEMO_GITHUB, pulls, more: false };
     },
-    pullCommits: async (repo, github, number, ends) => {
+    pullCommits: async (repo, github, { number, ends, version }) => {
       pickedPath(repo);
       const listed = [...DEMO_PULLS_BEFORE, ...DEMO_PULLS, ...DEMO_CLOSED].some(
-        (p) => p.number === number && p.ends.base === ends.base && p.ends.head === ends.head,
+        (p) =>
+          p.number === number && p.ends.base === ends.base && p.ends.head === ends.head && p.version === version,
       );
       if (github !== DEMO_GITHUB || !listed) throw new Error("press Refresh to list the pull requests first");
       await new Promise((resolve) => setTimeout(resolve, DEMO_DOWNLOAD_MS));

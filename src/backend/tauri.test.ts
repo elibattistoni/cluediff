@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ComparisonId, FileId, MenuItem, OpenedPath, PullId, RepoId, Side, WatchSignal } from "./types";
+import type { ComparisonId, FileId, ListedPull, MenuItem, OpenedPath, PullId, RepoId, Side, WatchSignal } from "./types";
 
 const invoke = vi.hoisted(() => vi.fn());
 /** Stands in for Tauri's channel, which needs the app's IPC. */
@@ -150,12 +150,14 @@ describe("tauri backend: pull requests", () => {
   it("names the tab, the repository listed and a number, never an address", async () => {
     const backend = createTauriBackend();
     await backend.pullRequests(repo, "closed");
-    await backend.pullCommits(repo, "octo/app", 42, { base: "c3d4", head: "a1b2" });
+    const pull = { number: 42, ends: { base: "c3d4", head: "a1b2" }, version: 1 };
+    // Only that, also when the page has the whole row.
+    await backend.pullCommits(repo, "octo/app", { ...pull, title: "Fix login", body: "Why." } as ListedPull);
     await backend.pullFiles(repo, "pull-1" as PullId, null);
     await backend.openPullRequest(repo, "octo/app", 42);
     expect(invoke.mock.calls).toEqual([
       ["pull_requests", { repo, which: "closed" }],
-      ["pull_commits", { repo, github: "octo/app", number: 42, ends: { base: "c3d4", head: "a1b2" } }],
+      ["pull_commits", { repo, github: "octo/app", pull }],
       ["pull_files", { repo, pull: "pull-1", commit: null }],
       ["open_pull_request", { repo, github: "octo/app", number: 42 }],
     ]);

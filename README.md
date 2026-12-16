@@ -1470,8 +1470,9 @@ Decisions:
     comparison read; for a worktree the agent is told the changes may be uncommitted).
     For a whole pull request (T320), its title (at most 1 KiB) and description (at most
     8 KiB) go instead of that message: its newest commit's would explain only a part.
-    `pulls.rs` keeps them from GitHub's list and fixes them when the pull request is
-    opened. HTML comments are left out, as on the page: a stranger could hide text for the
+    `pulls.rs` keeps every version GitHub's lists gave, with a number the page sends back
+    to open the pull request; opened, it keeps that version, the one on screen, also when
+    the description is edited meanwhile. HTML comments are left out, as on the page: a stranger could hide text for the
     agent there. (A code block's language and a link's title, which the page doesn't show
     either, do go.)
     The page sends only the comparison, the file id, the side and the line numbers, so

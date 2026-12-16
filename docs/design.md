@@ -708,9 +708,11 @@ Still to come: the switch goes on, with the texts that say what uses the network
   when the pull request is closed for newer ones (3 kept per tab), with the tab, or on quit.
   Nothing is written to the repository. It is the one git command allowed on the network:
   https to github.com only, no redirects, 180 s at most, the address built by ClueDiff and
-  the ids taken from GitHub's list. The page sends the pull request's number and these two
-  ids, as in the list it shows: after a Refresh found newer commits or another base branch, a
-  click still opens the ones its title and description go with. `gh` gives git the sign-in;
+  the ids taken from GitHub's list. The page sends the pull request's number, these two
+  ids and which version of its title and description they came with (`version`), as in the
+  list it shows: after a Refresh found newer commits, another base branch or an edited
+  description, a click still opens what is on screen. An edited description alone downloads
+  nothing again. `gh` gives git the sign-in;
   ClueDiff never reads it. The download borrows objects from ClueDiff's private view, never
   from the repository: git runs a command in the folder it borrows from, which would read
   the repository's own configuration.
