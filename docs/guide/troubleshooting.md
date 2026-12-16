@@ -90,6 +90,12 @@ Another ClueDiff app, or something else, already uses the name `cluediff`. See
 The step says **Needs the terminal command**: install the command first, in step 1 of the
 same panel.
 
+### "Unknown" next to an agent's step
+
+Claude Code or Codex didn't answer within 10 seconds. The rest of the panel works meanwhile,
+and ClueDiff checks again when you come back to it. If it stays so, check that the agent
+works in a terminal.
+
 ### A plugin won't install
 
 - **Claude Code:** the panel shows Claude Code's own message.
