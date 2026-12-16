@@ -77,9 +77,11 @@ how the guide is written. The sections themselves are written in CD-412.
     the same window. Take a new one the same way, so they keep matching.
   - **The Ask why card** (CD-424) is from the desktop app: a development build with its own app
     data (`npm run tauri dev -- --config '{"identifier":"dev.cluediff.screenshot"}'`), so no saved
-    tabs show, on a throwaway repository with one changed file. Lines 1–4 of B selected, **Ask why**
-    pressed, nothing asked. The window was captured with ⌘⇧4, Space, Option-click, then cut to
-    B's side (about 1261 × 720 px).
+    tabs show, on a throwaway repository with one changed file: A is `main`, B the worktree
+    `notes-app-agent` on `agent/fix-login`, as in the demo. Lines 1–4 of B selected, **Ask why**
+    pressed, **Claude Code** chosen, nothing asked. The window was captured with ⌘⇧4, Space,
+    Option-click, then cut to B's side (1261 × 720 px). Cut the saved file: a picture pasted into
+    a chat is made smaller.
   - **The Use with Claude Code / Codex panel** (CD-422) is the app's own panel in that
     same Chrome, with made-up facts: a temporary change to `src/backend/demo.ts`, not
     committed, where `listenMenu` calls `onItem("useWithAgents")` and `useWithAgents`
