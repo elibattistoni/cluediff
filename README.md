@@ -402,6 +402,9 @@ another Mac is blocked the first time, and since macOS 15 right-click → **Open
 longer gets past that: try to open the app once, then go to System Settings → Privacy &
 Security and click **Open Anyway** (only for a copy you trust).
 
+**The app's own licence.** `LICENSE` is copied into the app as `LICENSE.txt`, next to the notices
+below: whoever gets a copy of a GPL program must get the licence with it.
+
 **Licence notices.** The app ships `THIRD-PARTY-NOTICES.txt` (inside `ClueDiff.app` at
 `Contents/Resources/resources/`), because MIT, ISC and OFL ask for their notice to go
 with every copy. The file is generated and committed at
