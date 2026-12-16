@@ -278,10 +278,11 @@ pause: 200,</pre>
             <!-- Never less than what is sent: docs/site.md, "Wording". -->
             <p class="text" id="offline">
               Works offline, and your code stays on your Mac. Two things go online, only when you use them. Ask why sends your
-              question and the lines you select, with their file, its path, its diff and any commit message or pull request
+              question and the lines you select, with their file, its path (the old one too, if renamed), its diff and any commit message or pull request
               title and description, through your own Claude Code or Codex (<a href="#sent">the full list</a>). Pull requests
-              come from GitHub, through your own GitHub CLI: GitHub is told which repository, and which commits it already has
-              from its remotes, never your files (<a href="/guide/#pull-requests">more in the guide</a>).
+              come from GitHub, through your own GitHub CLI: GitHub is told which repository, and which commits
+              your repository already has from its remotes, never your files
+              (<a href="/guide/#pull-requests-when-cluediff-asks-github">more in the guide</a>).
             </p>
           </div>
         </div>
@@ -303,7 +304,7 @@ pause: 200,</pre>
               <tr><th scope="row">The <code>cluediff</code> command<small>In any terminal; in Codex CLI, <code>!cluediff .</code></small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">The Open in ClueDiff button<small>Above the prompt, in a terminal or in the Claude desktop app; needs the plugin and the command</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td>no</td></tr>
               <tr><th scope="row">"Open this in ClueDiff"<small>In a terminal, the Claude desktop app and the ChatGPT app; needs the plugin and the command</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
-              <tr><th scope="row">Open with → ClueDiff<small>On one changed file, in the ChatGPT app; turned on from ClueDiff, in Applications, with Codex CLI installed</small></th><td>no</td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
+              <tr><th scope="row">Open with → ClueDiff<small>On one changed file that still exists, in the ChatGPT app; turned on from ClueDiff, in Applications, with Codex CLI installed</small></th><td>no</td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">The Environment action<small>The whole worktree of a chat, in the ChatGPT app; needs the command, and a setup per project</small></th><td>no</td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">Setup from ClueDiff's menu<small>The command, each plugin and Open with</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>
               <tr><th scope="row">Copy for agent<small>Any agent: you paste the text</small></th><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td><td><svg class="icon" width="20" height="20" role="img" aria-label="Yes"><use href="#icon-check" /></svg></td></tr>

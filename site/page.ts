@@ -98,7 +98,11 @@ const askWindow = byId("ask-window");
 const inCard = (selector: string) => askWindow.querySelector<HTMLElement>(selector);
 
 /** The step the window is at, from what its card shows. */
-const shownStep = () => (inCard(".kit-asked") ? 2 : inCard("textarea") ? 1 : 0);
+function shownStep(): number {
+  if (inCard("textarea")) return 1;
+  if (!inCard(".kit-asked")) return 0;
+  return inCard(".kit-actions .kit-small")?.textContent?.startsWith("Copied") ? 3 : 2;
+}
 
 /** Presses a button of the window, if it is there. */
 function use(action: string): boolean {
@@ -116,12 +120,11 @@ function markStep(step: number) {
 
 const asking = mountWindow(askWindow, {
   label: "Ask why, a working example with made-up code",
-  onEvent: (event) => markStep(event === "copy" ? 3 : shownStep()),
+  onEvent: () => markStep(shownStep()),
 });
 // Stop, Ask again and Refresh report nothing: after the window's own listener, look again.
 askWindow.addEventListener("click", (event) => {
-  const action = (event.target as Element).closest<HTMLElement>("[data-do]")?.dataset.do;
-  if (action && action !== "copy") markStep(shownStep());
+  if ((event.target as Element).closest("[data-do]")) markStep(shownStep());
 });
 
 /** Starts a step with the example's own lines and question. */
@@ -145,12 +148,14 @@ function sample(step: number) {
 function goTo(step: number) {
   const at = shownStep();
   const focused = document.activeElement as HTMLElement | null;
-  if (step === 0 || (at === 0 && step > 1)) return sample(step);
+  if (step === 0) return sample(step);
   if (at === 0) {
     if (!use("open")) return sample(step);
     focused?.focus({ preventScroll: true });
+    // Nothing to copy before there is an answer.
+    if (step > 1) use("send");
   } else if (step === 1) {
-    if (at === 2 && !use("again")) use("stop");
+    if (at > 1 && !use("again")) use("stop");
   } else if (at === 1) {
     use("send");
   } else if (step === 3) {
