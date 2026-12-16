@@ -165,6 +165,8 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   problems marked as solved, in `localStorage` under `cluediff-guide`. It stays on the reader's
   computer, nothing is sent; with storage off, the guide works the same and forgets.
 - **Up and Down** change step only while a step has the focus: anywhere else they scroll.
+- **Side B is at least 300 px wide** next to side A, however far the line between them is dragged:
+  narrower, the app copy's bar doesn't fit (`LEAST_B` in `guide.ts`, and `guide.css`).
 - **Built, not written:** `site/guide/index.html` is the frame. Its markers
   `<!-- guide:contents -->` and `<!-- guide:sections -->` are filled when the site is
   built, and on every load in `npm run site:dev`, by a plugin in `site/vite.config.ts`
@@ -213,9 +215,9 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   and that every `#` link on it leads somewhere. `site/tokens.test.ts` checks the
   tokens `guide.css` uses.
 - **Checked** on 16 Dec 2026 in Chromium and WebKit (Playwright), on a build with the real policy,
-  at 375, 1440 and 1680 px with reduced motion: all 79 scenes, the 138 addresses the guide had
-  before the window, the three panels, search, the keyboard alone, and the page without
-  JavaScript. No console errors, no request outside the site, no sideways scroll. Playwright's
+  at 375, 900, 1024, 1280, 1440 and 1680 px: all 79 scenes with both agents. At 375 and 1440 px:
+  every address the guide had before the window, the three panels, search, the keyboard, and the
+  page without JavaScript. No console errors, no request outside the site, no sideways scroll. Playwright's
   screenshots make WebKit log a refused stylesheet (its own injected style, on the product page
   too); without a screenshot, nothing is logged. Not on a real phone, nor with a screen reader.
 - **The address and the section anchors never change:** installed apps link to them.
