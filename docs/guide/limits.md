@@ -1,6 +1,7 @@
 # Limits
 
-- **macOS only,** on Apple Silicon. Linux is next.
+- **macOS only,** on Apple Silicon. Linux is next: see
+  [Features by system](features-by-system.md).
 - **Ask why is a preview:** how it works may change in later versions. See
   [Ask why](ask-why.md#why-it-says-preview).
 - **Coming next:** [Pull requests](pull-requests.md) work with GitHub only, without comments,

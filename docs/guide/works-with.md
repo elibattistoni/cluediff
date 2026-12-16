@@ -16,3 +16,5 @@ What works with which agent, where, and what it needs.
 | [**Copy for agent**](ask-why.md#copy-for-agent) | Yes | Yes | Any agent, in a terminal or an app: you paste the text. |
 
 **Not checked yet:** Claude Code's button and skill in VS Code.
+
+This is on macOS. [Features by system](features-by-system.md) says what is planned for Linux.
