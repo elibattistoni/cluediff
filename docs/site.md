@@ -57,24 +57,27 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   - the product page and the guide may load scripts, but only the site's own files (CD-442,
     see "Stack"): each `<script>` is a module with a `src` under `/assets/` and nothing
     inside, and it and the files it imports are in the output. No `<style>`, no `style="…"`
-    or `onclick="…"` in their HTML, nor a `style="…"` in HTML a script adds;
+    or `onclick="…"` in their HTML, nor a `style="…"` in HTML a script adds (found by its
+    spelling in the script's text, so not one a script puts together from pieces);
   - every file the demo loads (its page's `src`, `href` and each `srcset` candidate, its
-    CSS's `url()`, its scripts' `.js` imports and Vite's preload list) is on the site, under
-    `/demo/`, and in the output. Only import syntax naming a `.js` file counts, so the fake
-    code the demo shows (`from "./login"`) is not taken for an import;
+    CSS's `url()`, its scripts' imports and Vite's preload list) is on the site, under
+    `/demo/`, and in the output. Imports are read by Vite's own parser
+    (`site/page-parts.mjs`), so the fake code the demo shows (`from "./login"`) is not
+    taken for one;
   - no demo script, in any folder, holds the Tauri bridge (`__TAURI_INTERNALS__`,
     `ipc.localhost`, `pick_repo`).
 
-  It matches Vite's output with patterns, not an HTML parser; a build whose output it no
+  It matches the pages and styles with patterns, not an HTML parser; a build whose output it no
   longer recognises fails. Tested on 8 Dec 2026 against 13 broken copies of the output (an
   extra or doubled directive, `'unsafe-eval'`, the policy after a stylesheet, only in a
   comment, or not first in the head, a script on the page, a file outside `/demo/`, a
   missing chunk, dynamic import or font, a bad `srcset` candidate, the bridge in a nested
   `.mjs`): it failed on each. Two valid copies passed (a `srcset` of two present files, a
   `./x.js` path in plain text). The pages' script checks were tested on 16 Dec 2026 the
-  same way: 12 broken copies refused (inline scripts, styles and handlers, a script or an
-  import from another site, a missing script or import, `'unsafe-inline'`, a
-  `connect-src`), and a page with its own script passed.
+  same way: 22 broken copies refused (inline scripts, styles and handlers, however they are
+  quoted; a script, a preload or an import from another site; a missing script or import;
+  `'unsafe-inline'`, a `connect-src`, no `worker-src`), and 2 valid ones passed. Codex's
+  review of PR #119 found the spellings the first version missed.
 - **Only imported files:** `publicDir: false`, so a root `public/` folder (none today),
   which the workflow's path filters don't watch, can't slip into the demo.
 - **The story:** a coding agent fixed the login of notes-app, a small made-up app, in its own
@@ -211,8 +214,9 @@ cluediff.com is registered at Namecheap and points to GitHub Pages since 5 Dec 2
   see "The guide page"). Neither page runs a script yet.
 - **JavaScript is allowed since 16 Dec 2026 (CD-442), only from the site's own files**, for
   the working copy of the app (see below). The text of a page stays in its HTML, readable
-  without JavaScript. A script can't send or fetch anything: the policy has no
-  `connect-src`. `style-src 'self'` stays: a `style="…"` is refused, also in HTML a script
+  without JavaScript. The policy has no `connect-src`, so a script can't use `fetch`, a
+  socket or a beacon; it can still load the site's own files and follow a link.
+  `worker-src 'none'`: workers would otherwise follow `script-src`. `style-src 'self'` stays: a `style="…"` is refused, also in HTML a script
   adds; setting one from a script (`element.style.top = …`) works.
 - **Vite** builds it, because the repo already has it (no new packages). It lets the page
   use the app's files from one source: `src/styles/fonts.css` with the bundled Geist and
@@ -253,21 +257,31 @@ the app and runs none of its code: the app itself, with CodeMirror, is the demo'
   a commit, or the pull request's title and description. They say so when the diff doesn't
   give the reason. Lines without a prepared answer, or another question, get a note that no
   agent reads them here.
+- **It says it's an example** (Codex's review, 16 Dec 2026): every step of the card has
+  "An example: nothing is sent from this page.", as the rest copies the app's wording.
+- **Ask why in a pull request** is ahead of the app: `docs/design.md` plans it, and the app
+  has it off for now. A page that shows it says "Coming next" until it ships.
 - **Like the app:** the icons, the folds, the card's wording and the models. `kit.test.ts`
   compares the icons with `src/ui/icons.tsx` and the agents with `src/ask.ts`; the rest is
   by hand, so a change to the app's look may need one here.
 - **No fake buttons:** what does nothing here (Changed / All, the side menus, Open in GitHub)
   is drawn, not a button.
 - **Narrow windows** (below 760 px, the window's own width): the panel goes above the diff.
-  Code doesn't wrap: both sides keep their width, the diff scrolls sideways and starts at
-  side B. A finger selects lines from their numbers; on the code it scrolls.
-- **Keyboard:** as in the app, one Tab stop in the list, then the arrows; Enter asks; Esc
-  closes. The blue dots are buttons, so an example needs no mouse. A page's own calls never
-  take the focus.
+  A finger selects lines from their numbers; on the code it scrolls.
+- **Long lines:** at every width, each side is at least as wide as its longest line (the
+  `--longest-…` properties). Where both don't fit, the diff scrolls sideways and starts at
+  side B. **Wrap lines** (wide windows) wraps them instead.
+- **Keyboard and screen readers:** as in the app, one Tab stop in the list, then the arrows;
+  Enter asks; Esc closes. The blue dots are buttons, so an example needs no mouse. In the
+  card, the focus goes to each step's main control. One hidden status line, always in the
+  page, says what changed: a new one wouldn't be read out. A page's own calls never take
+  the focus.
 - **Type check:** `site/kit` is in the root `tsconfig.json`, and `site.yml` runs `tsc`.
 - **Checked** on 16 Dec 2026 in Chromium and WebKit (Playwright), built with the real policy,
   at 375, 1440 and 1680 px (the last with reduced motion): no console errors, no policy
-  violations, no request after loading, no sideways scroll. Not on a real phone.
+  violations, no request after loading, no sideways scroll, every line readable to its end
+  (also at 320, 768 and 1024 px). A finger's drag only in Chromium's phone mode. Not on a
+  real phone, nor with a screen reader.
 
 ## Icons
 
