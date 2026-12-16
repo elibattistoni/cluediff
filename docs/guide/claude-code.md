@@ -6,6 +6,9 @@ neither: it only needs Claude Code installed and signed in.
 
 ## Install
 
+Do you use `CLAUDE_CONFIG_DIR`? Don't press **Install plugin**: follow
+[With `CLAUDE_CONFIG_DIR`](#with-claude_config_dir) instead.
+
 1. Install the [`cluediff` command](terminal-command.md) first: the plugin uses it.
 2. In **Use with Claude Code / Codex…** (**ClueDiff** menu), step **2 · Claude Code**,
    press **Install plugin**. The step shows this button when ClueDiff finds Claude Code
@@ -15,9 +18,8 @@ neither: it only needs Claude Code installed and signed in.
 
 The label next to the step says **Checking…** until Claude Code answers, or **Unknown** if it
 doesn't answer within 10 seconds: ClueDiff checks again when you come back to the panel. It
-says **Installed** when it's done. **Turned off** means the
-plugin is installed but off: turn it on in `/plugin`, or with the command the panel
-shows.
+says **Installed** when it's done. **Turned off** means the plugin is installed but off: turn
+it on in `/plugin`, or with the command the panel shows.
 
 ## The **Open in ClueDiff** button
 

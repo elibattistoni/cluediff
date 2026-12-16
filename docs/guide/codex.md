@@ -19,6 +19,9 @@ Codex has no button above the prompt: it doesn't offer a way for a plugin to add
 The ClueDiff plugin for Codex lets you ask Codex to "open this in ClueDiff", or "show me
 the diff of `src/login.ts` in ClueDiff", in Codex CLI or in the ChatGPT app.
 
+Do you use `CODEX_HOME`? Don't press **Install plugin**: follow
+[With `CODEX_HOME`](#with-codex_home) instead.
+
 1. Install the [`cluediff` command](terminal-command.md) first: the plugin uses it.
 2. In **Use with Claude Code / Codex…** (**ClueDiff** menu), step **3 · Codex**, press
    **Install plugin**. The step shows this button only when ClueDiff finds Codex CLI on

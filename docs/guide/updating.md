@@ -17,7 +17,9 @@ The plugins for Claude Code and Codex don't update with the app: each stays at t
 release it was installed from. To move one to the new release, check where it comes
 from, remove it and its source, then install it again from the new ClueDiff.
 
-Did you install one with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set? Read
+Run every command below in the settings folder the plugin was installed in. The panel installs
+into each agent's default one: for that, run them with `CLAUDE_CONFIG_DIR` and `CODEX_HOME`
+not set. Did you install a plugin with one of them set? Read
 [With your own settings folder](#with-your-own-settings-folder) first.
 
 ### Claude Code
