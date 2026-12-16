@@ -124,6 +124,7 @@ describe("tauri backend: use with Claude Code", () => {
   it("the page chooses only the agent, never a command or path", async () => {
     const backend = createTauriBackend();
     await backend.useWithAgents();
+    await backend.pluginStatus("codex");
     await backend.installCommand();
     await backend.removeCommand();
     await backend.installPlugin("claude");
@@ -132,6 +133,7 @@ describe("tauri backend: use with Claude Code", () => {
     await backend.openGuide("claude-code");
     expect(invoke.mock.calls).toEqual([
       ["use_with_agents"],
+      ["plugin_status", { agent: "codex" }],
       ["install_command"],
       ["remove_command"],
       ["install_plugin", { agent: "claude" }],

@@ -32,6 +32,7 @@
     "allow-listen-menu",
     "allow-open-guide",
     "allow-use-with-agents",
+    "allow-plugin-status",
     "allow-install-command",
     "allow-remove-command",
     "allow-install-plugin",

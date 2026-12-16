@@ -21,7 +21,9 @@ it is when you update ClueDiff (see [Updating](updating.md)).
 Using `CLAUDE_CONFIG_DIR`? Run the commands from **What it installs** in a terminal
 yourself, with it set.
 
-The label next to the step says **Installed** when it's done. **Turned off** means the
+The label next to the step says **Checking…** until Claude Code answers, or **Unknown**
+if it doesn't answer within 10 seconds: ClueDiff checks again when you come back to the
+panel. It says **Installed** when it's done. **Turned off** means the
 plugin is installed but off: turn it on in `/plugin`, or with the command the panel
 shows.
 

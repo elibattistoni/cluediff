@@ -642,7 +642,8 @@ async fn listen_menu(
 }
 
 /// The "Use with Claude Code / Codex" panel: what is installed, and what installing
-/// the plugin does (see `install.rs` and `plugin.rs`).
+/// the plugin does (see `install.rs` and `plugin.rs`). Only what is read at
+/// once: whether each plugin is installed comes from [`plugin_status`].
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UseWithAgents {
@@ -709,17 +710,31 @@ fn for_panel(message: String) -> String {
 
 #[derive(Serialize)]
 struct PluginSetup {
-    status: PluginStatus,
     commands: Vec<String>,
 }
 
 #[cfg(unix)]
-fn setup(
-    kind: AgentKind,
-    version: &str,
-    agent: &Result<ask::agent::Agent, ask::agent::Missing>,
-) -> PluginSetup {
-    let status = match agent {
+fn setup(kind: AgentKind, version: &str) -> PluginSetup {
+    PluginSetup {
+        commands: plugin::commands(kind, version)
+            .iter()
+            .map(|words| format!("{} {}", kind.program(), words.join(" ")))
+            .collect(),
+    }
+}
+
+/// Whether one agent's plugin is installed. The agent answers this itself
+/// and may be slow or hang, so each has its own call: the panel shows the
+/// rest meanwhile (CD-421).
+#[cfg(unix)]
+#[tauri::command]
+async fn plugin_status(agent: AgentKind) -> Result<PluginStatus, String> {
+    blocking(move || Ok(status_of(agent))).await
+}
+
+#[cfg(unix)]
+fn status_of(kind: AgentKind) -> PluginStatus {
+    match ask::agent::Agent::find(kind) {
         Err(ask::agent::Missing::NotFound(_)) => PluginStatus::Unavailable {
             error: format!(
                 "{name} not found. Install it (with Homebrew: brew install --cask {}) and sign \
@@ -733,21 +748,14 @@ fn setup(
             ),
         },
         Err(ask::agent::Missing::Refused(error)) => PluginStatus::Unavailable {
-            error: for_panel(error.clone()),
+            error: for_panel(error),
         },
-        Ok(agent) => match plugin::installed(agent) {
+        Ok(agent) => match plugin::installed(&agent) {
             Ok(plugin::Listed::On) => PluginStatus::Installed,
             Ok(plugin::Listed::Off) => PluginStatus::TurnedOff,
             Ok(plugin::Listed::Missing) => PluginStatus::Missing,
             Err(error) => PluginStatus::Unknown { error },
         },
-    };
-    PluginSetup {
-        status,
-        commands: plugin::commands(kind, version)
-            .iter()
-            .map(|words| format!("{} {}", kind.program(), words.join(" ")))
-            .collect(),
     }
 }
 
@@ -763,9 +771,8 @@ async fn use_with_agents(app: tauri::AppHandle) -> Result<UseWithAgents, String>
             terminal: (!install::can_write(link)).then(|| install::terminal(link, &bundled)),
             problem: script.err(),
         };
-        let claude = ask::agent::Agent::find(AgentKind::Claude);
         let codex = ask::agent::Agent::find(AgentKind::Codex);
-        let handler = codex.as_ref().ok().map(|agent| {
+        let handler = codex.ok().map(|agent| {
             command
                 .problem
                 .as_ref()
@@ -778,8 +785,8 @@ async fn use_with_agents(app: tauri::AppHandle) -> Result<UseWithAgents, String>
         Ok(UseWithAgents {
             link: install::LINK,
             command,
-            claude: setup(AgentKind::Claude, &version, &claude),
-            codex: setup(AgentKind::Codex, &version, &codex),
+            claude: setup(AgentKind::Claude, &version),
+            codex: setup(AgentKind::Codex, &version),
             handler,
             plugin_id: plugin::PLUGIN_ID,
             skill: plugin::SKILL,
@@ -948,6 +955,7 @@ pub fn run() {
             listen_menu,
             open_guide,
             use_with_agents,
+            plugin_status,
             install_command,
             remove_command,
             install_plugin,
@@ -1057,6 +1065,7 @@ mod tests {
                 "allow-listen-menu",
                 "allow-open-guide",
                 "allow-use-with-agents",
+                "allow-plugin-status",
                 "allow-install-command",
                 "allow-remove-command",
                 "allow-install-plugin",

@@ -59,6 +59,11 @@ export interface Backend {
   /** What the "Use with Claude Code / Codex" panel shows. Desktop app only. */
   useWithAgents(): Promise<UseWithAgents>;
   /**
+   * Whether `agent`'s plugin is installed. The agent answers it: up to 10 s
+   * when it hangs (then `unknown`). Desktop app only.
+   */
+  pluginStatus(agent: AgentKind): Promise<PluginStatus>;
+  /**
    * Installs the `cluediff` command, where the user may write to its folder
    * (else the panel shows `command.terminal`: ClueDiff never asks for the
    * password).
@@ -284,7 +289,7 @@ export type PluginStatus =
   | { kind: "missing" }
   /** No usable CLI. */
   | { kind: "unavailable"; error: string }
-  /** The CLI couldn't list plugins. */
+  /** The CLI couldn't list plugins, or didn't answer. */
   | { kind: "unknown"; error: string };
 
 /** The "Use with Claude Code / Codex" panel's facts (Rust `UseWithAgents`, in `lib.rs`). */
@@ -317,7 +322,6 @@ export interface UseWithAgents {
 }
 
 interface PluginSetup {
-  status: PluginStatus;
   commands: string[];
 }
 

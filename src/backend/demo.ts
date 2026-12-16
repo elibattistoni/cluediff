@@ -936,6 +936,9 @@ export function createDemoBackend(): Backend {
     useWithAgents: async () => {
       throw new Error(DESKTOP_ONLY);
     },
+    pluginStatus: async () => {
+      throw new Error(DESKTOP_ONLY);
+    },
     installCommand: async () => {
       throw new Error(DESKTOP_ONLY);
     },

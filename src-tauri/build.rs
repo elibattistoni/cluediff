@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "listen_menu",
     "open_guide",
     "use_with_agents",
+    "plugin_status",
     "install_command",
     "remove_command",
     "install_plugin",

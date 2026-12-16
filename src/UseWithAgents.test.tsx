@@ -4,26 +4,32 @@ import { AgentSection } from "./UseWithAgents";
 import type { AgentKind, PluginStatus, UseWithAgents } from "./backend";
 import { createDemoBackend } from "./backend/demo";
 
-function setup(claude: boolean, codex: boolean): UseWithAgents {
-  const agent = (found: boolean, name: string) => ({
-    status: (found ? { kind: "missing" } : { kind: "unavailable", error: "Get " + name }) as PluginStatus,
+/** The panel's facts, with each plugin's state (`null`: its agent hasn't answered yet). */
+type Shown = UseWithAgents & { statuses: Record<AgentKind, PluginStatus | null> };
+
+function setup(claude: boolean, codex: boolean): Shown {
+  const status = (found: boolean, name: string): PluginStatus =>
+    found ? { kind: "missing" } : { kind: "unavailable", error: "Get " + name };
+  const agent = (name: string) => ({
     commands: [name + " plugin marketplace add", name + " plugin add"],
   });
   return {
+    statuses: { claude: status(claude, "claude"), codex: status(codex, "codex") },
     link: "/usr/local/bin/cluediff",
     command: { state: { kind: "installed" }, terminal: null, problem: null },
-    claude: agent(claude, "claude"),
-    codex: agent(codex, "codex"),
+    claude: agent("claude"),
+    codex: agent("codex"),
     pluginId: "open-in-cluediff@cluediff",
     skill: "The shared skill",
     handler: codex ? { kind: "available", launcher: "/Applications/ClueDiff.app/Contents/Resources/cluediff" } : null,
   };
 }
 
-function show(facts: UseWithAgents, agent: AgentKind, turnedOn = false, busy: AgentKind | null = null) {
+function show(facts: Shown, agent: AgentKind, turnedOn = false, busy: AgentKind | null = null) {
   return renderToStaticMarkup(
     <AgentSection
       facts={facts}
+      status={facts.statuses[agent]}
       agent={agent}
       step={agent === "claude" ? 2 : 3}
       busy={busy}
@@ -56,6 +62,7 @@ describe("setup panel", () => {
       renderToStaticMarkup(
         <AgentSection
           facts={facts}
+          status={facts.statuses[agent]}
           agent={agent}
           step={2}
           busy={null}
@@ -117,22 +124,33 @@ describe("setup panel", () => {
     const facts = setup(false, true);
     facts.command.state = { kind: "missing" };
     expect(buttons(show(facts, "codex"))).toEqual(["Install plugin for Codex (disabled)", "Turn on", "Copy"]);
-    facts.codex.status = { kind: "unknown", error: "Could not list plugins" };
+    facts.statuses.codex = { kind: "unknown", error: "Could not list plugins" };
     const html = show(facts, "codex");
     expect(html).toContain("Could not list plugins");
     expect(buttons(html)).toEqual(["Turn on", "Copy"]);
   });
 
+  it("shows everything but the plugin's state while the agent hasn't answered", () => {
+    const facts = setup(true, true);
+    facts.statuses.codex = null;
+    const html = show(facts, "codex");
+    expect(html).toContain("Checking…");
+    expect(html).not.toContain("ask-card-problem");
+    expect(buttons(html)).toEqual(["Turn on", "Copy"]);
+    // The other agent's step doesn't wait for it.
+    expect(buttons(show(facts, "claude"))).toEqual(["Install plugin for Claude Code"]);
+  });
+
   it("explains disabled plugins and existing settings without offering to replace them", () => {
     const facts = setup(false, true);
-    facts.codex.status = { kind: "turnedOff" };
+    facts.statuses.codex = { kind: "turnedOff" };
     facts.handler = { kind: "blocked", error: "Existing handler" };
     const html = show(facts, "codex");
     expect(html).toContain("turned off");
     expect(html).toContain("Existing handler");
     expect(buttons(html)).toEqual(["Copy"]);
     facts.handler = { kind: "enabled" };
-    facts.codex.status = { kind: "installed" };
+    facts.statuses.codex = { kind: "installed" };
     const enabled = show(facts, "codex");
     expect(enabled).toContain("Quit and reopen the ChatGPT app");
     expect(enabled).toContain("new Codex session");
@@ -148,7 +166,7 @@ describe("setup panel", () => {
 
   it("keeps all setup actions desktop-only", async () => {
     const demo = createDemoBackend();
-    for (const action of [demo.useWithAgents, demo.installCommand, demo.removeCommand,
+    for (const action of [demo.useWithAgents, () => demo.pluginStatus("claude"), demo.installCommand, demo.removeCommand,
       () => demo.installPlugin("claude"), () => demo.installPlugin("codex"), demo.enableCodexHandler]) {
       await expect(action()).rejects.toThrow("desktop app only");
     }

@@ -217,6 +217,11 @@ claude plugin install open-in-cluediff@cluediff --scope user
   the panel tells those who use it to run the commands themselves.
 - "Installed" means listed by `claude plugin list --json` at user scope and turned on; a
   turned-off one gets the command that turns it on, a project's own install doesn't count.
+- **Each agent is asked on its own** (`plugin_status`), so one that hangs doesn't hold up
+  the rest of the panel: its step says "Checking…", then that it didn't answer. A lookup
+  may take 10 s, an install's command 120 s (it clones the repository). The panel asks
+  again whenever the window gets the focus, but never runs two lookups of the same agent
+  at once, even when it's closed and opened again (`oneAtATime` in `src/agentSetup.ts`).
 - Claude Code doesn't update a third-party plugin on its own: an app update doesn't
   update the plugin. Not handled yet.
 - The page selects the agent. Rust chooses the program, arguments and release tag.
@@ -1331,9 +1336,10 @@ Decisions:
   the window; the app's menu leaves ⌘W to the page, see `src-tauri/src/menu.rs`). No
   shell, filesystem or opener plugin. To add a command: register it in `lib.rs`, list it
   in `build.rs`, and grant `allow-<command-name>` in the capability. Grant only commands
-  the UI calls. The setup panel uses `listen_menu` and `use_with_agents` to display
-  the options. Its buttons call `install_command`, `remove_command`, `install_plugin`
-  and `enable_codex_handler`. Only the choice of plugin takes an argument.
+  the UI calls. The setup panel uses `listen_menu`, `use_with_agents` and `plugin_status`
+  to display the options. Its buttons call `install_command`, `remove_command`,
+  `install_plugin` and `enable_codex_handler`. Only `plugin_status` and `install_plugin`
+  take an argument: which agent.
   Other commands outside read-only git include the following. `ask_why` and `stop_ask` start and
   stop the user's Claude Code or Codex, `ask_agents` looks for them and
   `choose_ask_agent` saves the user's choice in the settings file (see "Ask why" below); `watch_sides` watches folders (see "Refreshing on its own") and reports
