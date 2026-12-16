@@ -1017,6 +1017,8 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       saved = held = false;
       Object.assign(state, next);
       if (next.pull !== undefined) looked = next.pull;
+      // From its start again, also when the same file is shown.
+      shownDiff = "";
       draw();
     },
     select({ side, from, to }) {
@@ -1054,6 +1056,8 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     point(next) {
       pointed = next;
       drawPoint();
+      const row = next && part(next);
+      if (row && row.closest(".kit-panel") && row.offsetHeight < area("panel").clientHeight) showInPanel(row);
     },
   };
 }
