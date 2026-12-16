@@ -3,6 +3,17 @@
 Keys as on a Mac. In the [online demo](https://cluediff.com/demo/), the browser keeps ⌘W
 and ⌘R for itself.
 
+## Steps
+
+1. **Move between tabs, and refresh.** ⌘1 to ⌘8 show the tab at that position, ⌘9 the last one, and
+   ⌘W closes the one shown. ⌘R refreshes.
+2. **Walk through the files.** Up and Down move through the list, and a file opens when you reach it.
+   Right and Left open and close a folder.
+3. **Ask without the mouse.** In the Ask why card, Enter asks, Shift+Enter starts a new line and Esc
+   closes the card.
+
+## All the shortcuts
+
 | Where | Keys | What they do |
 | --- | --- | --- |
 | Tabs | ⌘1 to ⌘8 | Show the tab at that position |

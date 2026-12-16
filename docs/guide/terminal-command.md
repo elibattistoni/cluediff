@@ -5,6 +5,16 @@
 - `cluediff .` opens the folder you're in;
 - `cluediff src/login.ts` opens that file's diff.
 
+## Steps
+
+1. **Open the panel.** Choose **Use with Claude Code / Codex…** in the **ClueDiff** menu. ClueDiff
+   must be in your Applications folder first.
+2. **Press Install command.** It's in step **1 · Terminal command**. If the folder it goes in needs
+   an administrator password, the panel shows a line to paste into Terminal instead.
+3. **Run it.** `cluediff .` opens the folder you're in, and a file's path opens that file's diff.
+
+## What it does
+
 Claude Code and Codex run it for you when you ask them to open something in ClueDiff,
 which is why their plugins need it first.
 
