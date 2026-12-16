@@ -1,0 +1,79 @@
+/**
+ * The product page (index.html): its facts are the guide's, its icons the
+ * kit's, and its links and its script's hooks lead somewhere. How it behaves
+ * is checked in a browser (docs/site.md).
+ */
+// @ts-expect-error type error without @types/node package (as in vite.config.ts)
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { icon, type IconName } from "./kit/icons";
+import { BASE, FILES, HISTORY, STORY } from "./kit/project";
+
+const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+const html = read("./index.html").replace(/<!--[\s\S]*?-->/g, "");
+
+/** A table's rows, as the text of their cells: "Yes" for a tick; without the small print and the "Coming next" tags. */
+function rows(id: string): string[][] {
+  const table = new RegExp(`<table id="${id}">([\\s\\S]*?)</table>`).exec(html)?.[1] ?? "";
+  const body = /<tbody>([\s\S]*?)<\/tbody>/.exec(table)?.[1] ?? "";
+  return [...body.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(([, row]) =>
+    [...row.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map(([, cell]) =>
+      cell
+        .replace(/<small>[\s\S]*?<\/small>|<span class="next">[^<]*<\/span>/g, "")
+        .replace(/<svg[^>]*aria-label="([^"]+)"[\s\S]*?<\/svg>/g, "$1")
+        .replace(/<[^>]+>/g, "")
+        .trim(),
+    ),
+  );
+}
+
+describe("the product page", () => {
+  it("says what works with which agent as the guide does, row by row", () => {
+    const guide = read("../docs/guide/works-with.md")
+      .split("\n")
+      .filter((line) => line.startsWith("|"))
+      .slice(2)
+      .map((line) => {
+        const [name, claude, codex] = line.split("|").slice(1).map((cell) => cell.trim());
+        const text = name
+          .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+          .replace(/\*\*|`/g, "")
+          .replace(/ \([^)]*\)$/, "");
+        return [text, ...[claude, codex].map((cell) => cell.startsWith("Yes"))];
+      });
+    expect(guide.length).toBeGreaterThan(5);
+    expect(rows("by-agent").map(([name, claude, codex]) => [name, claude === "Yes", codex === "Yes"])).toEqual(guide);
+  });
+
+  it("never says that Linux has something already", () => {
+    const linux = rows("by-system").map((row) => row[2]);
+    expect(linux.length).toBeGreaterThan(3);
+    for (const cell of linux) expect(["planned", "no", "not decided"]).toContain(cell);
+  });
+
+  it("has no hint at a paid version", () => {
+    expect(html).not.toMatch(/\bPro\b|\bprice|one-time|subscription/i);
+  });
+
+  it.each([...html.matchAll(/<symbol id="icon-([a-z]+)"[^>]*>([\s\S]*?)<\/symbol>/g)].map(([, name, shape]) => [name, shape]))(
+    "the icon %s is the kit's",
+    (name, shape) => {
+      expect(icon(name as IconName)).toContain(`>${shape}</svg>`);
+    },
+  );
+
+  it("has every icon and section its links name, each id once", () => {
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) expect(ids).toContain(id);
+    for (const [, id] of read("./page.ts").matchAll(/byId\("([^"]+)"\)/g)) expect(ids).toContain(id);
+  });
+
+  it("tells the made-up project's numbers as they are", () => {
+    const committed = new Set(HISTORY.filter((c) => c.own).flatMap((c) => c.files.map((f) => f.path)));
+    expect(html).toContain(`${FILES.length} files changed`);
+    expect(html).toContain(`${FILES.length} files, ${FILES.length - committed.size} not committed`);
+    expect(html).toContain(`<small>${BASE.id}</small>`);
+    expect(html).toContain(`why line ${STORY.lines.from} is there`);
+  });
+});

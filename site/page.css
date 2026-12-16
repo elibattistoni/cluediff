@@ -1,0 +1,1155 @@
+/*
+ * The product page (index.html): one wide diff, side A "without ClueDiff" on
+ * the left and side B "with ClueDiff" on the right. Design decisions:
+ * docs/site.md. The guide has its own styles (site.css and guide/guide.css).
+ *
+ * `.needs-script` is what does nothing without JavaScript: hidden there.
+ */
+@import "../src/styles/fonts.css";
+@import "./tokens.css";
+@import "./kit/kit.css";
+
+:root {
+  /* Side A's share of the page's width, in percent: page.ts changes it. */
+  --cut: 34;
+  --rail: 56px;
+  --tabs: 48px;
+  --sides: 50px;
+  --edge: clamp(20px, 3.4vw, 72px);
+  --line-strong: #313850;
+}
+
+/* ---------- Base ---------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  scroll-behavior: smooth;
+  scroll-padding-top: calc(var(--tabs) + var(--sides));
+}
+
+body {
+  margin: 0;
+  color: var(--text);
+  font: 17px/1.6 var(--font);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-size-adjust: 100%;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+.big,
+.title {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+a {
+  color: var(--site-accent-hover);
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.badge {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 20px;
+  font: 600 12px var(--mono);
+  border-radius: var(--radius-mark);
+}
+
+.badge-a {
+  color: var(--side-a-text);
+  background: var(--side-a-bg);
+}
+
+.badge-b {
+  color: var(--side-b-text);
+  background: var(--side-b-bg);
+}
+
+.next {
+  display: inline-block;
+  padding: 4px 6px;
+  color: var(--modified);
+  font: 500 12px/1 var(--font);
+  white-space: nowrap;
+  vertical-align: 0.1em;
+  background: var(--panel);
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  padding: 15px 20px;
+  color: var(--accent-text);
+  font: 600 16px/1 var(--font);
+  text-decoration: none;
+  white-space: nowrap;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+
+.button:hover {
+  background: var(--site-accent-hover);
+}
+
+.button-small {
+  margin-left: auto;
+  padding: 9px 13px;
+  font-size: 14px;
+}
+
+.button-line {
+  color: var(--text);
+  background: none;
+  border-color: var(--muted);
+}
+
+.button-line:hover {
+  background: none;
+  border-color: var(--accent);
+}
+
+/* ---------- The bars around the page, like the app's window ---------- */
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--panel);
+}
+
+.tabs {
+  display: flex;
+  height: var(--tabs);
+  font-size: 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 18px;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  border-right: 1px solid var(--border);
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.is-on {
+  padding-left: 12px;
+  color: var(--text);
+  font-weight: 600;
+  background: var(--panel);
+}
+
+.tab.is-on::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--accent);
+}
+
+.tab:focus-visible,
+.rail a:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The drawing for 32 px, at 32 px (docs/site.md, "Icons"). */
+.logo {
+  width: 32px;
+  height: 32px;
+  background: url("../src-tauri/icons/app-icon-32.svg") center / 32px no-repeat;
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: calc(var(--rail) + (100% - var(--rail)) * var(--cut) / 100) minmax(0, 1fr);
+  height: var(--sides);
+  font: 13.5px var(--mono);
+  border-bottom: 1px solid var(--border);
+}
+
+.sides > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 20px;
+  white-space: nowrap;
+}
+
+.sides > div + div {
+  border-left: 1px solid var(--border);
+}
+
+.rail {
+  position: fixed;
+  top: calc(var(--tabs) + var(--sides));
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  width: var(--rail);
+  padding-top: 8px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+.rail a {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 50px;
+  color: var(--muted);
+}
+
+.rail a:hover {
+  color: var(--text);
+}
+
+.rail a[aria-current] {
+  color: var(--site-accent-hover);
+  background: var(--selected);
+}
+
+.rail a[aria-current]::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent);
+}
+
+/* The link's name: always there for a screen reader, seen when pointed at. */
+.rail span {
+  position: absolute;
+  left: 64px;
+  padding: 4px 10px;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rail a:is(:hover, :focus-visible) span {
+  opacity: 1;
+}
+
+/* ---------- The page as a diff ---------- */
+
+main {
+  position: relative;
+  margin-left: var(--rail);
+}
+
+.hunk {
+  padding: 15px 24px;
+  color: var(--muted);
+  font: 14px/1 var(--mono);
+  letter-spacing: normal;
+  background: var(--raised);
+  border-block: 1px solid var(--border);
+}
+
+.hunk b {
+  color: var(--site-accent-hover);
+  font-weight: 500;
+}
+
+.diff {
+  --space: 72px;
+  display: grid;
+  grid-template-columns: calc(var(--cut) * 1%) minmax(0, 1fr);
+}
+
+.diff + .diff {
+  border-top: 1px solid var(--border);
+}
+
+.diff.hero {
+  --space: clamp(48px, 7vw, 120px);
+}
+
+.diff.closing {
+  --space: clamp(56px, 7vw, 110px);
+}
+
+.side-a,
+.side-b {
+  position: relative;
+  min-width: 0;
+  padding: var(--space) var(--edge);
+}
+
+.side-a {
+  color: var(--site-text-soft);
+  background: var(--diff-deleted-line);
+}
+
+.side-b {
+  background: var(--diff-added-line);
+  border-left: 1px solid var(--border);
+}
+
+.sign {
+  position: absolute;
+  top: calc(var(--space) + 3px);
+  left: clamp(6px, 0.9vw, 12px);
+  font: 600 17px/1.5 var(--mono);
+}
+
+.side-a > .sign {
+  color: var(--deleted);
+}
+
+.side-b > .sign {
+  color: var(--added);
+}
+
+/* Its own box, lower than the line, so it doesn't cover the line above. */
+.word {
+  display: inline-block;
+  margin: 0.04em 0;
+  padding: 0.02em 0.1em 0.06em;
+  line-height: 0.92;
+  border-radius: 0.08em;
+}
+
+.word-added {
+  background: var(--diff-added-word);
+}
+
+.word-removed {
+  text-decoration: line-through;
+  text-decoration-color: var(--deleted);
+  text-decoration-thickness: 0.07em;
+  background: var(--diff-deleted-word);
+}
+
+/* Above the line's handle, which runs down the whole page. */
+.full {
+  position: relative;
+  z-index: 6;
+  padding: 40px clamp(16px, 2.4vw, 48px) 56px;
+  background: var(--panel);
+}
+
+/* The line between A and B: wider to grab than it looks. */
+.grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--cut) * 1%);
+  z-index: 5;
+  width: 13px;
+  margin-left: -6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.grip:focus-visible {
+  outline: none;
+}
+
+.grip:is(:hover, :focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0 5px;
+  background: var(--accent);
+}
+
+/* ---------- Text ---------- */
+
+h1 {
+  font-size: clamp(44px, 6.5vw, 124px);
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
+h2 {
+  font-size: clamp(32px, 3.5vw, 64px);
+  font-weight: 630;
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+}
+
+.closing h2 {
+  font-size: clamp(40px, 5.2vw, 96px);
+}
+
+h3,
+.title {
+  font-size: clamp(22px, 1.9vw, 34px);
+  font-weight: 620;
+  line-height: 1.15;
+  letter-spacing: -0.022em;
+}
+
+.big {
+  font-size: clamp(28px, 2.9vw, 54px);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+}
+
+.title + p {
+  margin-top: 12px;
+}
+
+.text {
+  max-width: 34em;
+  margin-top: 14px;
+  color: var(--site-text-soft);
+}
+
+.lead {
+  max-width: 38em;
+  margin: 30px 0 34px;
+  color: var(--site-text-soft);
+  font-size: clamp(18px, 1.45vw, 24px);
+  line-height: 1.5;
+}
+
+.fine {
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+
+.after {
+  margin-top: 48px;
+  scroll-margin-top: 24px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.message {
+  display: grid;
+  gap: 6px;
+  max-width: 420px;
+  margin-top: 34px;
+  padding: 16px 18px;
+  font-size: 15px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.message b {
+  color: var(--text);
+}
+
+.message-count {
+  color: var(--muted);
+  font: 12.5px var(--mono);
+}
+
+/* ---------- The app ---------- */
+
+.try {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 13px;
+  color: var(--text);
+  font: 15px/1.5 var(--font);
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.chip:hover {
+  border-color: var(--accent);
+}
+
+/* Their height before the script draws in them, so nothing below moves. */
+#app-window {
+  --kit-height: min(760px, 82vh);
+  --kit-panel: 290px;
+  min-height: var(--kit-height);
+}
+
+#ask-window {
+  --kit-height: 640px;
+  --kit-panel: 290px;
+  min-height: var(--kit-height);
+  margin-top: 20px;
+}
+
+.under {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.without {
+  padding: 24px;
+  color: var(--site-text-soft);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+/* ---------- Ask why ---------- */
+
+.switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+}
+
+.side-b > .switch {
+  margin-top: 28px;
+}
+
+.switch button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 16px;
+  color: var(--muted);
+  font: 16px/1.5 var(--font);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.switch button:hover {
+  color: var(--text);
+}
+
+.switch button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--selected);
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  background: var(--line-strong);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.steps button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 18px 20px;
+  color: var(--muted);
+  font: 15px/1.45 var(--font);
+  text-align: left;
+  background: var(--panel);
+  border: 0;
+  cursor: pointer;
+}
+
+.steps b {
+  margin-bottom: 3px;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.steps button:hover {
+  background: var(--raised);
+}
+
+.steps button[aria-current] {
+  background: var(--selected);
+}
+
+.steps button[aria-current]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--accent);
+}
+
+.steps button:focus-visible {
+  outline-offset: -3px;
+}
+
+.sent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px minmax(0, 360px);
+  align-items: center;
+  gap: 0 18px;
+  margin-top: 28px;
+}
+
+.sent ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sent li {
+  padding: 8px 12px;
+  font-size: 15px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+}
+
+.sent .is-either {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+
+.wire {
+  position: relative;
+  height: 2px;
+  background: linear-gradient(90deg, var(--line-strong), var(--accent));
+}
+
+.wire::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  right: 0;
+  border: 6px solid transparent;
+  border-right: 0;
+  border-left-color: var(--accent);
+}
+
+.receiver {
+  padding: 14px 16px;
+  color: var(--site-text-soft);
+  font-size: 15px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+
+.receiver b {
+  color: var(--text);
+  font-size: 17px;
+}
+
+/* ---------- With your agent ---------- */
+
+.pair {
+  --kit-height: 480px;
+  --kit-panel: 200px;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  margin-top: 26px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.pair > div {
+  min-width: 0;
+}
+
+.pair > div + div {
+  border-left: 1px solid var(--border);
+}
+
+.pair .kit-window {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#agent-window {
+  min-height: var(--kit-height);
+}
+
+.pair-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  font: 13.5px var(--mono);
+  background: var(--raised);
+  border-bottom: 1px solid var(--border);
+}
+
+.wait {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  height: var(--kit-height);
+  padding: 20px;
+  color: var(--muted);
+  text-align: center;
+  background: repeating-linear-gradient(135deg, var(--panel) 0 7px, var(--raised) 7px 8px);
+}
+
+.wait p {
+  padding: 4px 12px;
+  background: var(--panel);
+  border-radius: var(--radius-small);
+}
+
+.wait-logo {
+  width: 64px;
+  height: 64px;
+  background: url("../src-tauri/icons/app-icon-32.svg") center / 64px no-repeat;
+}
+
+.opened {
+  animation: opened 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes opened {
+  from {
+    opacity: 0.2;
+    transform: translateX(-28px);
+  }
+}
+
+.ways {
+  display: grid;
+  gap: 12px;
+  max-width: 60em;
+  min-height: 3.2em;
+  margin-top: 18px;
+  color: var(--site-text-soft);
+}
+
+.ways b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.setup {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.setup li {
+  padding: 18px 20px;
+}
+
+.setup li + li {
+  border-left: 1px solid var(--line-strong);
+}
+
+.setup p + p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+/* ---------- More reasons ---------- */
+
+.picture {
+  max-width: 680px;
+  margin: 26px 0 0;
+}
+
+.worktrees {
+  padding: 0;
+  overflow: hidden;
+  font-size: 15px;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+}
+
+.worktrees li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+.worktrees li + li {
+  border-top: 1px solid var(--border);
+}
+
+.worktrees small {
+  margin-left: auto;
+  color: var(--muted);
+  font: 13px var(--mono);
+  text-align: right;
+}
+
+/* The app's line above a file that changed. */
+.changed {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 46px;
+  padding: 8px 16px;
+  font-size: 15px;
+  background: var(--raised);
+  background: color-mix(in srgb, var(--modified) 12%, var(--panel));
+  border: 1px solid var(--line-strong);
+  border-radius: 8px 8px 0 0;
+}
+
+.changed button {
+  padding: 4px;
+  color: var(--site-accent-hover);
+  font: 600 15px var(--font);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.changed-code {
+  margin: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  font: 14px/1.7 var(--mono);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+}
+
+.only-read {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.only-read > * {
+  padding: 8px 14px;
+  background: var(--panel);
+  border-radius: var(--radius-small);
+}
+
+.only-read b {
+  color: var(--added);
+  font-weight: 600;
+  border: 1px solid currentColor;
+}
+
+.only-read span {
+  color: var(--muted);
+  text-decoration: line-through;
+  border: 1px dashed var(--line-strong);
+}
+
+@media (min-width: 1280px) {
+  .has-picture {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 0 56px;
+    align-items: start;
+  }
+
+  .has-picture .picture {
+    margin-top: 4px;
+  }
+}
+
+/* ---------- What works with what ---------- */
+
+.works {
+  padding-block: 64px 72px;
+  text-align: center;
+}
+
+.works table {
+  width: 100%;
+  max-width: 860px;
+  margin: 30px auto 0;
+  text-align: center;
+  border-collapse: collapse;
+}
+
+.works :is(th, td) {
+  padding: 13px 12px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.works thead th {
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.works :is(thead, tbody) th:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.works tbody th {
+  font-weight: 550;
+}
+
+.works tbody small {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.works td {
+  width: 22%;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.works td .icon {
+  display: inline-block;
+  color: var(--site-accent-hover);
+  vertical-align: middle;
+}
+
+.works h2.after {
+  margin-top: 80px;
+}
+
+/* ---------- The end ---------- */
+
+.last-line {
+  padding: 22px var(--edge);
+  color: var(--syntax-comment);
+  font: 15px var(--mono);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin-left: var(--rail);
+  padding: 26px var(--edge);
+  color: var(--muted);
+  font-size: 15px;
+  border-top: 1px solid var(--border);
+}
+
+/* ---------- Narrower ---------- */
+
+@media (max-width: 1000px) {
+  .steps {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .pair,
+  .setup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pair > div + div {
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+
+  .setup li + li {
+    border-top: 1px solid var(--line-strong);
+    border-left: 0;
+  }
+
+  .sent {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .wire {
+    width: 2px;
+    height: 34px;
+    margin-left: 24px;
+    background: linear-gradient(var(--line-strong), var(--accent));
+  }
+
+  .wire::after {
+    display: none;
+  }
+}
+
+/* A above B, row by row. */
+@media (max-width: 760px) {
+  :root {
+    --rail: 0px;
+    --sides: 0px;
+  }
+
+  .sides,
+  .rail,
+  .grip {
+    display: none;
+  }
+
+  .tab {
+    padding: 0 12px;
+  }
+
+  .diff {
+    --space: 40px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .side-a,
+  .side-b {
+    padding-left: 34px;
+  }
+
+  .side-b {
+    border-left: 0;
+  }
+
+  .sign {
+    left: 12px;
+  }
+
+  .steps button {
+    padding: 14px;
+  }
+
+  .steps b {
+    font-size: 16px;
+  }
+
+  .works :is(th, td) {
+    padding-inline: 6px;
+  }
+}
+
+/* ---------- Without JavaScript, all the text shows and no dead controls do ---------- */
+
+@media (scripting: none) {
+  .needs-script {
+    display: none !important;
+  }
+
+  .ways [hidden],
+  .sent [hidden] {
+    display: block !important;
+  }
+
+  .steps button {
+    cursor: default;
+    pointer-events: none;
+  }
+
+  .steps button[aria-current] {
+    background: var(--panel);
+  }
+
+  .steps button[aria-current]::before {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .opened {
+    animation: none;
+  }
+}
