@@ -25,7 +25,7 @@ import {
   STORY,
   WORKTREE,
 } from "./project";
-import { code, escape, paragraphs } from "./text";
+import { code, escape, paragraphs, plain } from "./text";
 
 export type Agent = "claude" | "codex";
 export type View = "files" | "history" | "pulls";
@@ -112,7 +112,10 @@ export interface AppWindow {
   card(step: "question" | "answer" | "copied"): void;
   /** Asks about the selected lines: the wait, then the answer. */
   ask(): void;
-  /** The agent saves again: a new file in the list, and the open file's "changed" line. */
+  /**
+   * The agent saves again: a new file in the list, and the open file's
+   * "changed" line. Once: later calls change nothing, until `show`.
+   */
   agentSaves(): void;
   /** Draws an outline around a part, or takes it away. */
   point(part: WindowPart | null): void;
@@ -128,20 +131,25 @@ interface Card {
   step: "question" | "asking" | "answer";
   question: string;
   answer: string;
-  copied: boolean;
+  copy: keyof typeof COPY_RESULT;
 }
 
 const QUESTION = "Why was this changed?";
 const NOT_PREPARED =
   "This is an example on a web page, so no agent reads these lines. In the app, your own Claude Code or " +
   "Codex answers here, from this file and its diff. Lines with a blue dot have an example answer.";
+/** On the card from the start, so nobody takes the example for a real ask. */
+const EXAMPLE = "An example: nothing is sent from this page.";
+const COPY_RESULT = {
+  none: "",
+  copied: "Copied: paste it into your agent.",
+  failed: "Your browser didn't let this page copy.",
+} as const;
 /** How long the made-up agent takes, in ms. */
 const ANSWER_MS = 1300;
 /** Unchanged lines kept around a change, and the fewest worth folding: the app's (src/DiffView.tsx). */
 const FOLD_MARGIN = 3;
 const FOLD_MIN = 6;
-/** Below this width the diff is wider than its box and scrolls sideways (kit.css has the same number). */
-const NARROW = 760;
 
 const AGENTS: Record<Agent, { name: string; model: string }> = {
   claude: { name: "Claude Code", model: "Sonnet" },
@@ -233,21 +241,31 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
   let held = false;
   /** The diff on screen: its scroll is kept while it stays the same. */
   let shownDiff = "";
+  /** The pull request highlighted in the list, whose overview is shown; `null`: the first. */
+  let looked: number | null = state.pull;
+  /** Lines are being selected, from this one. */
+  let drag: { side: SideName; from: number } | null = null;
 
   host.classList.add("kit");
   host.innerHTML = `<div class="kit-window" role="group" aria-label="${escape(
     options.label ?? "ClueDiff, a working example with made-up code",
-  )}"><div class="kit-tabs" data-part="tabs"></div><div class="kit-bar" data-part="bar"></div><div class="kit-body"><div class="kit-rail" data-part="rail"></div><div class="kit-panel" data-part="panel"></div><div class="kit-main"></div></div></div>`;
+  )}"><div class="kit-tabs" data-part="tabs"></div><div class="kit-bar" data-part="bar"></div><div class="kit-body"><div class="kit-rail" data-part="rail"></div><div class="kit-panel" data-part="panel"></div><div class="kit-main"></div></div></div><p class="kit-hidden" role="status"></p>`;
   const find = <T extends HTMLElement = HTMLElement>(selector: string) => host.querySelector<T>(selector);
   const part = (name: WindowPart) => find(`[data-part="${name}"]`);
   const area = (name: string) => find(`.kit-${name}`) as HTMLElement;
+  /** Tells a screen reader what changed. In one place that stays, as a new one isn't read out. */
+  const say = (text: string) => {
+    (find('[role="status"]') as HTMLElement).textContent = text;
+  };
 
   /* What is shown */
 
   const pull = (): SamplePull | undefined =>
     state.view === "pulls" ? PULLS.find((p) => p.number === state.pull) : undefined;
   const pullCommit = () => pull()?.commits.find((c) => c.id === state.pullCommit);
-  const commit = () => HISTORY.find((c) => c.id === state.commit);
+  const commit = () => (state.view === "history" ? HISTORY.find((c) => c.id === state.commit) : undefined);
+  /** The agent's worktree is on screen, not a commit or a pull request. */
+  const onWorktree = () => state.view !== "pulls" && !commit();
 
   function files(): readonly SampleFile[] {
     if (state.view === "pulls") return pullCommit()?.files ?? pull()?.files ?? [];
@@ -357,7 +375,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
         if (closed) return head;
         const rows = inside.map((f) => {
           const on = f === open;
-          const fresh = saved && !FILES.some((old) => old.path === f.path);
+          const fresh = saved && onWorktree() && !FILES.some((old) => old.path === f.path);
           return `<button type="button" class="kit-row kit-file${folder ? " is-inside" : ""}${on ? " is-on" : ""}${fresh ? " is-new" : ""}" data-row data-do="file" data-value="${f.path}"${on ? ' aria-current="true"' : ""}>${kindBadge(f.kind)}<span class="kit-cut">${last(f.path.split("/"))}</span>${counts(f)}</button>`;
         });
         return head + rows.join("");
@@ -386,8 +404,12 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
   const choice = (action: string, value: string, label: string, on: boolean) =>
     `<button type="button" data-do="${action}" data-value="${value}" aria-pressed="${on}">${label}</button>`;
 
+  const pullList = () =>
+    PULLS.filter((p) => (p.state === "open" || p.state === "draft") === (state.pullList === "open"));
+  const lookedAt = () => pullList().find((p) => p.number === looked) ?? pullList()[0];
+
   function pullListPanel(): string {
-    const list = PULLS.filter((p) => (p.state === "open" || p.state === "draft") === (state.pullList === "open"));
+    const list = pullList();
     return (
       head("Pull requests", list.length) +
       `<div class="kit-controls"><span class="kit-switch" role="group" aria-label="Pull requests shown">${choice("pullList", "open", "Open", state.pullList === "open")}${choice("pullList", "closed", "Closed", state.pullList === "closed")}</span></div>` +
@@ -395,7 +417,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       list
         .map(
           (p) =>
-            `<button type="button" class="kit-pull" data-row data-do="pull" data-value="${p.number}"><span class="kit-two"><span class="kit-cut">${escape(p.title)}</span><small class="kit-cut">#${p.number} · ${p.author} · ${p.age}</small></span>${stateTag(p)}</button>`,
+            `<button type="button" class="kit-pull" data-row data-do="pull" data-value="${p.number}"${p === lookedAt() ? ' aria-current="true"' : ""}><span class="kit-two"><span class="kit-cut">${escape(p.title)}</span><small class="kit-cut">#${p.number} · ${p.author} · ${p.age}</small></span>${stateTag(p)}</button>`,
         )
         .join("")
     );
@@ -404,16 +426,16 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
   function openedPullPanel(p: SamplePull): string {
     const picked = pullCommit();
     const at = picked ? p.commits.indexOf(picked) : -1;
-    const step = (to: number, name: string, off: boolean, turn: string) =>
-      `<button type="button" class="kit-step ${turn}" data-do="pullStep" data-value="${to}" aria-label="${name}"${off ? " disabled" : ""}>${icon("chevron", 14)}</button>`;
+    const step = (to: "before" | "after", name: string, off: boolean) =>
+      `<button type="button" class="kit-step is-${to}" data-do="pullStep" data-value="${to}" aria-label="${name}"${off ? " disabled" : ""}>${icon("chevron", 14)}</button>`;
     const commits =
       p.commits.length === 1
         ? `<p class="kit-info" data-part="commits">1 commit · ${p.commits[0].id} · ${p.commits[0].age}</p>`
         : `<div class="kit-commits" data-part="commits"><select data-change="pullCommit" aria-label="Commits"><option value="">All ${p.commits.length} commits</option>${p.commits
             .map((c) => `<option value="${c.id}"${c === picked ? " selected" : ""}>${escape(c.title)} · ${c.id}</option>`)
-            .join("")}</select>${step(at - 1, at === 0 ? "All commits" : "Previous commit", at < 0, "is-before")}${step(at + 1, "Next commit", at === p.commits.length - 1, "is-after")}</div>` +
+            .join("")}</select>${step("before", at === 0 ? "All commits" : "Previous commit", at < 0)}${step("after", "Next commit", at === p.commits.length - 1)}</div>` +
           (picked
-            ? `<p class="kit-info kit-place">${at + 1} of ${p.commits.length} · ${picked.id} · ${picked.age}<button type="button" class="kit-link" data-do="pullStep" data-value="-1">All commits</button></p>`
+            ? `<p class="kit-info kit-place">${at + 1} of ${p.commits.length} · ${picked.id} · ${picked.age}<button type="button" class="kit-link" data-do="pullStep" data-value="all">All commits</button></p>`
             : "");
     return (
       `<div class="kit-pull-bar"><button type="button" class="kit-button" data-do="pullBack" data-part="back">${icon("back", 14)}Pull requests</button><span class="kit-space"></span><span class="kit-drawn" title="Open in GitHub">${githubMark(16)}<span class="kit-hidden">Open in GitHub</span></span></div>` +
@@ -437,14 +459,19 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     // One Tab stop in the list, as in the app: the arrow keys move in it.
     const rows = [...panel.querySelectorAll<HTMLElement>("[data-row]")];
     const stop = rows.find((row) => row.hasAttribute("aria-current")) ?? rows[0];
-    for (const row of rows) row.tabIndex = row === stop ? 0 : -1;
-    // The open file in view, without moving the page (`scrollIntoView` would).
-    if (stop) {
-      const { top, bottom } = stop.getBoundingClientRect();
-      const box = panel.getBoundingClientRect();
-      if (bottom > box.bottom) panel.scrollTop += bottom - box.bottom + 8;
-      else if (top < box.top) panel.scrollTop += top - box.top - 8;
-    }
+    for (const row of rows) row.tabIndex = -1;
+    if (stop) stopAt(stop);
+  }
+
+  /** Makes a row the list's Tab stop and scrolls it into view, without moving the page (`scrollIntoView` would). */
+  function stopAt(row: HTMLElement) {
+    const panel = area("panel");
+    for (const other of panel.querySelectorAll<HTMLElement>('[data-row][tabindex="0"]')) other.tabIndex = -1;
+    row.tabIndex = 0;
+    const { top, bottom } = row.getBoundingClientRect();
+    const box = panel.getBoundingClientRect();
+    if (bottom > box.bottom) panel.scrollTop += bottom - box.bottom + 8;
+    else if (top < box.top) panel.scrollTop += top - box.top - 8;
   }
 
   /* The main area: a pull request's overview, or the diff */
@@ -489,8 +516,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     const file = openFile();
     if (state.view === "pulls" && !file) {
       const p = pull();
-      const first = PULLS.find((x) => (x.state === "open" || x.state === "draft") === (state.pullList === "open"));
-      main.innerHTML = p ? overview(p, true) : first ? overview(first, false) : "";
+      main.innerHTML = p ? overview(p, true) : overview(lookedAt(), false);
       shownDiff = "";
       return;
     }
@@ -508,19 +534,24 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       )
       .join("");
     const note =
-      held && state.view === "files" && !state.commit
-        ? `<div class="kit-note" role="status" data-part="note"><span>This file changed since it was shown.</span><button type="button" class="kit-button" data-do="reload">Reload</button></div>`
+      held && onWorktree()
+        ? `<div class="kit-note" data-part="note"><span>This file changed since it was shown.</span><button type="button" class="kit-button" data-do="reload">Reload</button></div>`
         : "";
     main.innerHTML = `${note}<div class="kit-diff${state.wrap ? " is-wrapped" : ""}" data-part="diff" tabindex="0" role="region" aria-label="Diff of ${file.path}"><div class="kit-lines"><div class="kit-names">${name("A")}${name("B")}</div>${rows}</div></div>`;
 
     const diff = part("diff") as HTMLElement;
     // The side without a file is narrow, as in the app.
     const share = file.kind === "added" ? 16 : file.kind === "deleted" ? 84 : state.share;
-    diff.style.setProperty("--share", `${share}%`);
+    diff.style.setProperty("--share", String(share / 100));
+    // Each side as wide as its longest line (kit.css), so the end of every line can be reached.
+    for (const side of ["a", "b"] as const) {
+      const longest = Math.max(...file.rows.map((row) => plain(row[side] ?? "").length));
+      diff.style.setProperty(`--longest-${side}`, String(longest));
+    }
     const key = [pair[0].name, pair[1].name, file.path].join("\0");
     if (key === shownDiff && scroll) diff.scrollTo({ ...scroll, behavior: "instant" });
-    else if (host.clientWidth < NARROW && file.kind !== "deleted") {
-      // Too narrow for both sides: start at B, what the agent wrote, with the edge of A in view.
+    else if (file.kind !== "deleted") {
+      // Where both sides don't fit, start at B, what the agent wrote, with the edge of A in view.
       const b = diff.querySelector<HTMLElement>(".kit-number-b");
       if (b) diff.scrollTo({ left: b.offsetLeft - 28, behavior: "instant" });
     }
@@ -565,6 +596,8 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     const top = row.offsetTop + row.offsetHeight;
     const left = end.offsetLeft;
     if (!card) {
+      // Not while dragging: the button would lie over the next lines.
+      if (drag) return;
       lines.insertAdjacentHTML(
         "beforeend",
         '<button type="button" class="kit-button kit-ask" data-do="open">Ask why</button>',
@@ -576,7 +609,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     }
     lines.insertAdjacentHTML(
       "beforeend",
-      `<div class="kit-card" data-part="card" role="group" aria-label="Ask why: ${linesText(s)}"></div>`,
+      `<div class="kit-card" data-part="card" role="group" aria-label="Ask why, an example: ${linesText(s)}"></div>`,
     );
     const element = part("card") as HTMLElement;
     // Set from here, as the diff can be wider than its box.
@@ -596,26 +629,26 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     const element = part("card");
     if (!element || !card || !selection) return;
     const { name, model } = AGENTS[state.agent];
-    const about = state.view === "pulls" && !state.pullCommit ? "pull" : state.pullCommit || state.commit ? "commit" : "worktree";
+    const about = onWorktree() ? "worktree" : pull() && !pullCommit() ? "pull" : "commit";
     const top = `<div class="kit-card-top"><b>Ask why</b><span class="kit-tag">Preview</span><span class="kit-muted kit-cut">${linesText(selection)}</span><span class="kit-space"></span><button type="button" class="kit-quiet" data-do="close" aria-label="Close">${icon("close", 15)}</button></div>`;
     const asked = `<p class="kit-asked">${escape(card.question)}</p>`;
     let body = "";
     if (card.step === "question") {
       body =
-        `<textarea aria-label="Your question" rows="2" maxlength="2000">${escape(card.question)}</textarea><p class="kit-small">${sentNote(about, state.agent)}</p>` +
+        `<textarea data-main aria-label="Your question" rows="2" maxlength="2000">${escape(card.question)}</textarea><p class="kit-small">${sentNote(about, state.agent)}</p>` +
         `<div class="kit-actions"><span class="kit-switch" role="group" aria-label="Agent to ask">${choice("agent", "claude", "Claude Code", state.agent === "claude")}${choice("agent", "codex", "Codex", state.agent === "codex")}</span><span class="kit-space"></span><button type="button" class="kit-button is-main" data-do="send">Ask ${name}</button></div>`;
     } else if (card.step === "asking") {
-      body = `${asked}<p class="kit-wait" role="status">Asking ${name}…</p><div class="kit-actions"><span class="kit-space"></span><button type="button" class="kit-button" data-do="stop">Stop</button></div>`;
+      body = `${asked}<p class="kit-wait">Asking ${name}…</p><div class="kit-actions"><span class="kit-space"></span><button type="button" class="kit-button" data-main data-do="stop">Stop</button></div>`;
     } else {
       const note =
         card.answer === NOT_PREPARED
           ? ""
           : `<p class="kit-small">${name} (${model}) worked this out from the diff. It didn't write the change and doesn't remember it, so treat it as a likely reason, not a fact.</p>`;
       body =
-        `${asked}<div class="kit-answer" aria-live="polite">${paragraphs(card.answer)}</div>${note}` +
-        `<div class="kit-actions"><span class="kit-small" role="status">${card.copied ? "Copied: paste it into your agent." : ""}</span><span class="kit-space"></span><button type="button" class="kit-button" data-do="copy">Copy for agent</button><button type="button" class="kit-button" data-do="again">Ask again</button></div>`;
+        `${asked}<div class="kit-answer">${paragraphs(card.answer)}</div>${note}` +
+        `<div class="kit-actions"><span class="kit-small">${COPY_RESULT[card.copy]}</span><span class="kit-space"></span><button type="button" class="kit-button" data-main data-do="copy">Copy for agent</button><button type="button" class="kit-button" data-do="again">Ask again</button></div>`;
     }
-    element.innerHTML = `${top}<div class="kit-card-body">${body}</div>`;
+    element.innerHTML = `${top}<div class="kit-card-body"><p class="kit-example">${EXAMPLE}</p>${body}</div>`;
   }
 
   /** What "Copy for agent" copies: shorter than the app's (src/agentPrompt.ts), with the same parts. */
@@ -650,19 +683,27 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
 
   /**
    * Keeps the focus where it was: the same control, if it is still there
-   * after being drawn again; else the diff or the panel, never the page's top.
+   * after being drawn again; else the next one in the same part (the card's
+   * main control, the menu of commits, the list, the diff), never the page's top.
    */
   function keepFocus(draw: () => void) {
     const active = document.activeElement;
     if (!(active instanceof HTMLElement) || !host.contains(active)) return draw();
     const { do: action, value, change } = active.dataset;
-    const place = active.closest(".kit-panel") ? "panel" : "diff";
+    const inPanel = active.closest(".kit-panel") !== null;
+    const inCard = active.closest(".kit-card") !== null;
     draw();
     if (host.contains(document.activeElement)) return;
     const same = [...host.querySelectorAll<HTMLElement>("[data-do], [data-change]")].find(
       (e) => e.dataset.do === action && e.dataset.value === value && e.dataset.change === change && !e.matches(":disabled"),
     );
-    const next = same ?? (place === "panel" ? find('.kit-panel [data-row][tabindex="0"]') : part("diff"));
+    const next =
+      same ??
+      (inCard ? find(".kit-card [data-main]") : null) ??
+      (action === "pullStep" ? find('[data-change="pullCommit"]') : null) ??
+      (inPanel ? find('.kit-panel [data-row][tabindex="0"]') : null) ??
+      part("diff");
+    if (next?.matches("[data-row]")) stopAt(next);
     next?.focus({ preventScroll: true });
   }
 
@@ -685,14 +726,16 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     clearTimeout(answering);
     selection = null;
     card = null;
+    say("");
   }
 
   function ask() {
     if (!card) return;
     const asked = card;
     asked.step = "asking";
-    asked.copied = false;
+    asked.copy = "none";
     keepFocus(drawCard);
+    say(`Asking ${AGENTS[state.agent].name}…`);
     emit("ask");
     answering = setTimeout(
       () => {
@@ -700,6 +743,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
         asked.step = "answer";
         asked.answer = answerFor(asked.question);
         keepFocus(drawSelection);
+        say(`The example answer: ${asked.answer.replace(/`/g, "")}`);
         emit("answer");
       },
       calm() ? 50 : ANSWER_MS,
@@ -707,7 +751,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
   }
 
   function openCard() {
-    card = { step: "question", question: QUESTION, answer: "", copied: false };
+    card = { step: "question", question: QUESTION, answer: "", copy: "none" };
     draw();
     emit("open");
     find('[data-do="send"]')?.focus({ preventScroll: true });
@@ -791,11 +835,13 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     },
     pullList(value) {
       state.pullList = value as WindowState["pullList"];
+      looked = null;
       draw();
     },
     pull(value) {
       clearAsk();
-      Object.assign(state, { pull: Number(value), pullFile: null, pullCommit: null });
+      looked = Number(value);
+      Object.assign(state, { pull: looked, pullFile: null, pullCommit: null });
       draw();
       emit("pull");
     },
@@ -812,7 +858,12 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       emit("file");
     },
     pullCommit: (value) => showPullCommit(value || null),
-    pullStep: (value) => showPullCommit(pull()?.commits[Number(value)]?.id ?? null),
+    pullStep(value) {
+      const commits = pull()?.commits ?? [];
+      const at = commits.findIndex((c) => c.id === state.pullCommit);
+      const to = { before: at - 1, after: at + 1 }[value] ?? -1;
+      showPullCommit(commits[to]?.id ?? null);
+    },
     example(value) {
       const found = openFile()?.examples.find((e) => e.side === value[0] && e.from === Number(value.slice(1)));
       if (!found) return;
@@ -844,15 +895,20 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       keepFocus(drawCard);
     },
     copy() {
-      const copied = card;
-      const done = () => {
-        if (!copied || card !== copied) return;
-        copied.copied = true;
+      const asked = card;
+      const done = (copied: boolean) => {
+        if (!asked || card !== asked) return;
+        asked.copy = copied ? "copied" : "failed";
         keepFocus(drawCard);
-        emit("copy");
+        say(COPY_RESULT[asked.copy]);
+        if (copied) emit("copy");
       };
-      // Where the browser refuses the clipboard, the step is still shown: nothing here is real work to lose.
-      navigator.clipboard?.writeText(prompt()).then(done, done) ?? done();
+      // Not there on a page without https, or refused by the browser.
+      if (!navigator.clipboard) return done(false);
+      navigator.clipboard.writeText(prompt()).then(
+        () => done(true),
+        () => done(false),
+      );
     },
   };
 
@@ -891,15 +947,19 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       event.preventDefault();
       event.stopPropagation();
       if (!next) return;
-      target.tabIndex = -1;
-      next.tabIndex = 0;
-      next.focus();
+      stopAt(next);
+      next.focus({ preventScroll: true });
+      if (next.dataset.do === "pull") {
+        looked = Number(next.dataset.value);
+        for (const row of rows) row.toggleAttribute("aria-current", false);
+        next.setAttribute("aria-current", "true");
+        drawMain();
+      }
     }
   });
 
   // Dragging over lines selects them, whole, on one side. With a finger only
   // from the line numbers: on the code, it scrolls.
-  let drag: { side: SideName; from: number } | null = null;
   const lineAt = (element: Element | null) => {
     const cell = element?.closest<HTMLElement>("[data-line]");
     if (!cell || !host.contains(cell)) return null;
@@ -925,13 +985,19 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     selection = { side: drag.side, from: Math.min(drag.from, at.line), to: Math.max(drag.from, at.line) };
     drawSelection();
   });
-  const drop = () => {
+  host.addEventListener("pointerup", () => {
     if (!drag) return;
     drag = null;
+    drawSelection();
     emit("select");
-  };
-  host.addEventListener("pointerup", drop);
-  host.addEventListener("pointercancel", drop);
+  });
+  // The browser took over, to scroll: nothing was chosen.
+  host.addEventListener("pointercancel", () => {
+    if (!drag) return;
+    drag = null;
+    selection = null;
+    drawSelection();
+  });
 
   draw();
 
@@ -940,6 +1006,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
       clearAsk();
       saved = held = false;
       Object.assign(state, next);
+      if (next.pull !== undefined) looked = next.pull;
       draw();
     },
     select({ side, from, to }) {
@@ -954,21 +1021,24 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
         step: step === "question" ? "question" : "answer",
         question: QUESTION,
         answer: answerFor(QUESTION),
-        copied: step === "copied",
+        copy: step === "copied" ? "copied" : "none",
       };
       draw();
     },
     ask() {
       if (!selection) return;
       clearTimeout(answering);
-      card = { step: "question", question: QUESTION, answer: "", copied: false };
+      card = { step: "question", question: QUESTION, answer: "", copy: "none" };
       draw();
       ask();
     },
     agentSaves() {
       clearAsk();
-      saved = true;
-      held = state.file === STORY.file;
+      if (!saved) {
+        saved = true;
+        held = onWorktree() && state.file === STORY.file;
+        if (held) say("This file changed since it was shown.");
+      }
       draw();
       find('[data-part="refresh"]')?.classList.add("is-spinning");
     },

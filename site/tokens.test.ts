@@ -111,6 +111,7 @@ describe("site tokens", () => {
     ["muted", "raised"],
     ["muted", "selected"],
     ["site-accent-hover", "selected"],
+    ["modified", "raised"],
     ["added", "diff-added-line"],
     ["deleted", "diff-deleted-line"],
     ["added", "selected"],

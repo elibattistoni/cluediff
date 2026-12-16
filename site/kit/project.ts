@@ -263,8 +263,9 @@ const pushExamples: Example[] = [
     from: 13,
     to: 16,
     answer:
-      "Before, one failed answer ended the sync with `sync failed`. Now the request is sent up to 3 times, with " +
-      "a pause in between, and the error comes only after the last one.\n\nSending a `POST` again can save the " +
+      "Before, one failed answer ended the sync with `sync failed`. Now the request goes through `retry`, set to " +
+      "3 attempts and a pause, so a short failure may not stop it. How `retry` works isn't in this file." +
+      "\n\nSending a `POST` again can save the " +
       "same note twice: check that the server recognises a repeated note, for example by its `id`.",
   },
 ];
@@ -306,9 +307,9 @@ const pushTest = file(
       from: 4,
       to: 7,
       answer:
-        "The old test expected an error after one failure. The new one lets the server fail twice, then checks " +
-        "that a third request was made.\n\nNo test in this file covers a sync that fails every time, which the " +
-        "old one did.",
+        "The old test checked that a failed sync throws. The new one lets the server fail twice, then checks " +
+        "that a third request was made.\n\nNo test in this file checks that error any more: worth adding one " +
+        "where every try fails.",
     },
   ],
 );
@@ -393,7 +394,7 @@ const login = file(
     "+",
     `
 export function login(user: string) {
-  return fetch("/login", { body: user });
+  return fetch("/login", { method: "POST", body: user });
 }
 `,
   ),

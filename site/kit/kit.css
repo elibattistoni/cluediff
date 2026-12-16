@@ -420,7 +420,8 @@
   background: var(--raised);
 }
 
-.kit :is(.kit-row, .kit-commit).is-on {
+.kit :is(.kit-row, .kit-commit).is-on,
+.kit .kit-pull[aria-current] {
   background: var(--selected);
 }
 
@@ -685,7 +686,12 @@
 
 .kit-diff {
   /* Side A's share of the width: window.ts sets it. */
-  --share: 50%;
+  --share: 0.5;
+  /* The longest line of each side, in characters (window.ts). */
+  --longest-a: 0;
+  --longest-b: 0;
+  /* A line's number (48px), the space around its code, and the line between the sides. */
+  --around: 76px;
   position: relative;
   flex: 1;
   overflow: auto;
@@ -693,8 +699,13 @@
   scrollbar-color: var(--kit-line) transparent;
 }
 
+/* At least wide enough for the longest line of each side: wider than its box, it scrolls. */
 .kit-lines {
   position: relative;
+  min-width: max(
+    calc((var(--around) + var(--longest-a) * 1ch) / var(--share)),
+    calc((var(--around) + var(--longest-b) * 1ch) / (1 - var(--share)))
+  );
   font: 12.5px/20px var(--mono);
   tab-size: 2;
 }
@@ -704,7 +715,7 @@
   top: 0;
   z-index: 3;
   display: grid;
-  grid-template-columns: var(--share) minmax(0, 1fr);
+  grid-template-columns: calc(var(--share) * 100%) minmax(0, 1fr);
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
@@ -731,7 +742,7 @@
 
 .kit-line {
   display: grid;
-  grid-template-columns: 48px calc(var(--share) - 48px) 48px minmax(0, 1fr);
+  grid-template-columns: 48px calc(var(--share) * 100% - 48px) 48px minmax(0, 1fr);
 }
 
 .kit-number {
@@ -740,6 +751,8 @@
   color: var(--muted);
   text-align: right;
   cursor: pointer;
+  /* A finger moving down the numbers selects lines; sideways, it scrolls. */
+  touch-action: pan-x;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -750,6 +763,10 @@
   overflow: hidden;
   white-space: pre;
   cursor: text;
+}
+
+.is-wrapped .kit-lines {
+  min-width: 0;
 }
 
 .is-wrapped .kit-code {
@@ -938,6 +955,11 @@
   resize: vertical;
 }
 
+.kit-example {
+  color: var(--modified);
+  font-size: 12px;
+}
+
 .kit-asked {
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -1021,8 +1043,8 @@
   }
 
   /* Each side keeps a width its code can be read at. */
-  .kit-lines {
-    min-width: 720px;
+  .is-wrapped .kit-lines {
+    min-width: 600px;
   }
 
   .kit-bar {
