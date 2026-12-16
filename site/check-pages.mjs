@@ -222,6 +222,12 @@ if (guide !== undefined) {
   if (expected.length < 20) problems.push(`guide/index.html has ${expected.length} addresses: the sections are missing`);
 }
 
+// The notices of the fonts and packages the site and the demo ship (docs/site.md, "Icons").
+const notices = join(dist, "third-party-notices.txt");
+if (!existsSync(notices) || !/SIL OPEN FONT LICENSE/i.test(readFileSync(notices, "utf8"))) {
+  problems.push("third-party-notices.txt is missing, or lacks the fonts' licence");
+}
+
 const demoBase = `${SITE}/demo/`;
 const demo = page("demo/index.html");
 if (demo !== null) {

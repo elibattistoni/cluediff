@@ -139,7 +139,7 @@ Guide, and its "Learn more" links point at sections (`#claude-code` and so on; t
   bar on the left has the sections (in the order of README's table "The sections", under its
   groups), **First ten minutes** (the quick start's steps, each with the section that goes on
   from it) and **Problems** (every `###` heading of `troubleshooting.md`). The product page links
-  to the guide from its header (**Guide**) and footer (**User guide**).
+  to the guide from its tabs (**Guide**) and footer (**User guide**).
 - **Without JavaScript** the page is a plain one: every section with its steps and its full text,
   one after the other. `guide.ts` only shows and hides what `render.mjs` wrote, so nothing can be
   read only with a script. The full text is folded with `hidden="until-found"`: the browser's own
@@ -243,8 +243,9 @@ cluediff.com is registered at Namecheap and points to GitHub Pages since 5 Dec 2
 
 ## Stack
 
-- **Plain HTML and CSS.** One `site/index.html`, one `site/site.css` (plus the guide page,
-  see "The guide page").
+- **HTML, CSS and a script for each page.** The product page is `site/index.html`,
+  `site/page.css` and `site/page.ts`; the guide's files are in `site/guide/` (see "The guide
+  page"). Both use the working copy of the app (`site/kit/`) and `site/tokens.css`.
 - **JavaScript is allowed since 16 Dec 2026 (CD-442), only from the site's own files**, for
   the working copy of the app (see below). The text of a page stays in its HTML, readable
   without JavaScript. The policy has no `connect-src`, so a script can't use `fetch`, a
@@ -292,8 +293,8 @@ the app and runs none of its code: the app itself, with CodeMirror, is the demo'
   agent reads them here.
 - **It says it's an example** (Codex's review, 16 Dec 2026): every step of the card has
   "An example: nothing is sent from this page.", as the rest copies the app's wording.
-- **Ask why in a pull request** is in the app since 16 Dec 2026 (T320). Until R1.0 is out, a
-  page that shows it says "Coming next".
+- **Ask why in a pull request** is in the app since 16 Dec 2026 (T320). The product page
+  shows it as there (see "Wording"); the guide says "Coming next" until R1.0 is out.
 - **Like the app:** the icons, the folds, the card's wording and the models. `kit.test.ts`
   compares the icons with `src/ui/icons.tsx` and the agents with `src/ask.ts`; the rest is
   by hand, so a change to the app's look may need one here.
@@ -331,11 +332,17 @@ down to 16–32 px the full icon's lines blur. See `docs/design.md`, "App icon".
   The script renders each SVG with the Tauri CLI (already in the repo) and packs the two
   PNGs into one file. `site/favicon.test.ts` checks that the file holds a 16 px and a 32 px
   PNG; it can't tell whether the images are up to date with the SVGs.
-- **Icon licences:** the drawn app window uses the app's icons, from Lucide (some derived
+- **Icon licences:** the page and the working copy of the app use the app's icons, from Lucide (some derived
   from Feather). Their licences ask that the notice go with every copy, so the site ships
   `site/public/icons-LICENSE.txt` (served as `/icons-LICENSE.txt`), a copy of
   `src/ui/icons-LICENSE.txt`. `site/icons-license.test.ts` fails if the two differ: after
   updating Lucide in the app, copy the file again.
+- **Fonts and packages:** the site ships the Geist fonts and the demo's npm packages, whose
+  licences ask for their notice too. The build publishes the app's `THIRD-PARTY-NOTICES.txt`
+  (README, "Licence notices") as `/third-party-notices.txt`, linked in the page's footer;
+  `site/check-pages.mjs` fails if it's missing.
+- **The page's own icons** are `<symbol>`s at the top of `site/index.html`, so they show
+  without JavaScript; `site/page.test.ts` compares them with `site/kit/icons.ts`.
 - **Header logo:** `app-icon-32.svg` at exactly 32 px, so its lines sit on whole pixels on
   1× and 2× screens (Elisa's choice, 5 Dec 2026, from a side-by-side comparison with the
   full icon at 28 px, which smudged on 1× screens, and the 32 px drawing shrunk to 28 px).
@@ -345,189 +352,88 @@ down to 16–32 px the full icon's lines blur. See `docs/design.md`, "App icon".
 The site is dark only. `src/styles/tokens.css` switches to dark only when the system is
 dark, so the site can't import it as it is. `site/tokens.css` holds the dark values the
 page uses. `site/tokens.test.ts` fails if any of them differs from the app's dark value. It
-also checks that every token the site's CSS files use is defined, and that the page's text
-colours reach 4.5 : 1 on the backgrounds they sit on, buttons and badges included. The drawn
-app window is left out: it is one image for screen readers. Values
+also checks that every token the site's CSS files use is defined, and that the pages' text
+colours reach 4.5 : 1 on the backgrounds they sit on, buttons and badges included. Values
 only the site uses start with `--site-`:
 
 | Token | Value | Use |
 | --- | --- | --- |
 | `--site-text-soft` | `#C9CEDA` | Body text under a heading in a diff row |
 | `--site-accent-hover` | `#A9C1FF` | A hovered link |
-| `--site-selection` | `#1F3459` | Selected lines, in the Ask why drawing (step 1) and the working copy of the app |
+| `--site-selection` | `#1F3459` | Selected lines in the working copy of the app |
 
-`--shadow-float` is the app's own token (its dark value), for the drawn Ask why card.
+`--shadow-float` is the app's own token (its dark value), for the Ask why card.
 
-## Design: direction A, "The page is a diff"
+## Design: a wide diff (CD-442)
 
-Chosen by Elisa on 5 Dec 2026 from three directions (T280). The whole page is a
-side-by-side diff, like the app's comparison screen. Side A "without ClueDiff" (orange
-badge) is on the left, side B "with ClueDiff" (sky blue badge) on the right, and a 1 px line
-runs between them down the page. Top to bottom:
+Chosen by Elisa on 15 Dec 2026 from the designs of CD-438 (version 1). It keeps the idea of
+the first page (5 Dec 2026, T280): the page is a diff, side A "without ClueDiff" on the left,
+side B "with ClueDiff" on the right. New: it fills the window's width, its bars and icons
+are the app's, the line between A and B can be dragged, and the app is a copy that works, not
+a drawing. Top to bottom:
 
-1. **Navigation:** icon and name, GitHub, Licence (to the footer), Try the demo (to
-   `/demo/`).
-2. **Diff headers:** badge A and badge B, like the app's.
-3. **Hero, a changed line.** Removed: "Agents write the code. You trust it." Added, the
-   page's only `h1`: "…You read it." Only "trust" and "read" carry the stronger word tint.
-   Under B: the lead paragraph, "Try the demo" (the main button) and the download button
-   (secondary). Under A: filler, as in a real diff. The title is at most 56 px, so both
-   sides wrap to the same number of lines and the lead starts where A's title ends (at 60 px,
-   "trust" took a third line at 1440 px; Elisa, 14 Dec 2026). The lead is 18 px.
-4. **Section bars** look like the app's "unchanged lines" bar: `@@ what changes @@`.
-5. **What changes:** three rows (lines 12–14), each a removed line on the left and an added
-   line on the right.
-6. **The comparison screen:** the app window, full width (drawn, see "The drawn app
-   window").
-7. **Ask why** (CD-402, 14 Dec 2026): its own section, because it is what sets ClueDiff
-   apart. Line 15: "The agent's reasons are gone" on A; on B a short paragraph and the
-   drawn card (see "The Ask why drawing"). The paragraph says what is sent and to whom,
-   never less than the app's card (guide section `what-ask-why-sends`), and "In preview in
-   1.0." in words: no "Preview" chip next to the heading (Elisa, 14 Dec 2026; the drawn
-   card keeps the app's own tag). Order (Elisa, 14 Dec 2026): comparison screen → with
-   your agent (CD-393) → ask why → works with (CD-394) → facts. Until CD-393 exists, Ask
-   why follows the comparison screen. Copy for agent shows here only: CD-393 doesn't show
-   it again.
-8. **The facts:** five added lines on the right side only, each with a key in monospace:
-   offline (with the Ask why exception: the question, the selected lines, the file's path
-   and diff, the file itself or, for a large one, the part around them, and any commit
-   message, or a whole pull request's title and description, go through the user's own
-   Claude Code to Anthropic or Codex to OpenAI, T292; Codex review of PR #65; and with
-   Pull requests, which asks GitHub through the user's own GitHub CLI, T320), source, requires, price ("The diff viewer is free, forever.", T255, then the demand test
-   for Pro: "Pro is coming: watch releases on GitHub.", linking to the repo's releases).
-   Left: filler. Every row of the page keeps the two sides
-   (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
-   Line 25 explains opening from Codex CLI with `!cluediff .`, links to the README's
-   setup, and attributes the missing prompt button to Codex's current plugin API
-   (CD-396; evidence and verification limits in `docs/codex-opening.md`). It also
-   mentions desktop project actions as an alternative.
-9. **Download:** "Merge and hope." on the left; "Read, then merge." and the same two buttons
-   on the right.
-10. **Last line**, unchanged on both sides: `// cluediff: gimme a clue about this diff`
-   (Elisa's line).
-11. **Footer:** copyright, licence, source link.
+1. **Tabs and the A and B bar**, which stay in view; **the rail** of icons at the left edge
+   leads to the sections.
+2. **Hero, a changed line.** "Agents write the code. You trust it." became "You read it."
+3. **The app:** the working copy, with five buttons that show something in it, and a quiet
+   link to the full demo.
+4. **Ask why:** the four steps, on files or on a pull request, and the list of what is sent.
+5. **With your agent:** where ClueDiff is opened from (A) and what opens (B).
+6. **More reasons:** uncommitted work, refreshing on its own, read-only, nothing to sign up
+   for (the "offline" text).
+7. **Works with:** by agent, then by system. Outside the A and B sides, centred, ticks and no
+   green (Elisa).
+8. **Get it**, the last line (Elisa's) and the footer with the licence.
 
-Line numbers jump between sections (1–3, 12–14, 15, 21–25, 40–41), like the hunks of a real
-diff.
+How it works:
 
-No "coming next" section (Elisa, 14 Dec 2026): it had to change with every feature that
-shipped. It listed Pull requests ("Free.", T292) and the Pro line, which moved into the
-price fact.
+- **All text is in the HTML**, tables included. `page.ts` only moves things and steers the
+  windows. `.needs-script` marks what does nothing without JavaScript: CSS hides it there
+  (`scripting: none`), and shows all four ways to open ClueDiff, of which one
+  shows at a time otherwise. The step buttons are `disabled` until `page.ts` runs.
+- **The line between A and B** is a `separator` that takes the keyboard focus: the arrows move
+  it, Home and End go to 18% and 50%, Enter or a double click back to 34%. `--cut` holds the
+  share. Its handle runs down the whole page, so the full-width parts lie above it
+  (`z-index`): otherwise it would take the clicks in the app's window.
+- **The windows' heights are reserved** in CSS, so nothing moves when the script draws them.
+- **Step 4 really copies**, as the card then says "Copied". The steps go on from the
+  visitor's own lines, question or answer; the example's are used only when there are none.
+- **Below 760 px** A goes above B, and the rail, the A and B bar and the line disappear.
+  The tables keep every column: the small print sits under each name, not in a column.
 
-**Wording rules** (from the copy review): Ask why says "ask your own Claude Code why they
-changed", never "the agent that changed it", because it asks a fresh agent. Use "Coming
-next", never a version number. Pricing (T255): "free, forever" promises the diff viewer,
-not everything in 1.0. Until R2.0 the page shows no price for Pro; at most it says Pro is a
-one-time purchase, never a subscription. No email form for Pro: the GitHub releases link
-needs no third-party request and no privacy note.
+**Facts, and where they come from** (change them together):
 
-### The drawn app window
+| On the page | Source |
+| --- | --- |
+| The table by agent | `docs/guide/works-with.md`: `site/page.test.ts` compares every row |
+| The table by system | "Platforms" in the README |
+| What Ask why sends | `docs/guide/what-ask-why-sends.md`, `sentNote` in `src/ask.ts` |
+| The numbers of the made-up project | `site/kit/project.ts`: tested too |
 
-The comparison screen is drawn in HTML and CSS, not a screenshot (Elisa's choice, 6 Dec
-2026, T281): it stays sharp at every width, uses the tested tokens, and a screenshot would
-go stale with every change to the app's screen. Updated on 14 Dec 2026 (T283) to the app
-as it was then, copying its sizes from `src/ui/ui.css` and `src/App.css`:
+**Wording:**
 
-- **Tab row:** one tab per open repository (checkout-service shown, with the accent
-  underline and its close button; notes-app), then the **+** button. The window's three
-  dots sit at the row's start: the app's macOS title bar isn't drawn.
-- **Toolbar:** the A and B pickers (branch icon; B a worktree, shown as `branch · folder`),
-  Wrap lines (on) and Refresh.
-- **Icon column** at the left edge, 40 px: Files (selected), History, and Pull requests.
-- **Files panel**, 272 px like the app's default: "Files" with the count, then
-  **Changed | All** (Changed on) and the **Ignored** toggle (off) on a second row, then the
-  folder tree: 32 px rows, a 12 px chevron and the file count on a folder, files indented
-  16 px per level, each file with its added and removed lines at the end of its row (both numbers, a zero included, as in the app).
-- **Kind badges:** the app's symbols (T137), inline SVG with its 3-unit stroke:
-  • modified, + added, − deleted.
+- **Free and open source**, with no hint at a paid version or a price (Elisa, 15 Dec 2026;
+  tested).
+- **"Offline" never says less than what goes online:** Ask why, and GitHub for pull requests.
+- **Ask why is a preview**, said in words (Elisa, 14 Dec 2026). It asks "your own Claude Code
+  or Codex", never "the agent that changed it": a fresh agent answers.
+- **Linux is "planned", never "available".** Windows has no date and no list.
+- **Pull requests aren't marked "Coming next"** (Elisa, 16 Dec 2026): the PR tab is in every
+  build since PR #123, so R1.0 has it.
 
-- **Taller** (CD-402, 14 Dec 2026): Elisa found the window too small on a laptop, and it
-  already fills the page's width. So the file shows more lines: 25 rows a side (imports,
-  the new `retry` import on B, the changed `charge` function and a `refund` function), and
-  the tree lists nine files in three folders and one at the top level. About 680 px tall at
-  1440 px, near a laptop screen's shape.
-
-At 1440 px the longest code line (B line 15) has 3 px to spare in Chrome and Safari's
-engine: a longer line, or a wider panel, gets cut. Lines added for the taller window are
-all shorter. When the app's screen changes, update the drawing in the same way, and the
-Ask why drawing with it (same file, same lines).
-
-### The Ask why drawing
-
-The Ask why card, drawn in HTML and CSS like the window (CD-402), from the app's
-`src/AskCard.tsx`, `src/ask.ts` and `src/App.css`: its texts are the app's own ("Sends
-your question, these lines, the file, its path and its diff to Claude Code (Sonnet), on your
-account, only when you ask.", the "likely reason, not a fact" note, "Copy for agent",
-"Copied: paste it into your agent."). B is a worktree, so the note names no commit message. Lines 13–19 of
-`retry.ts`, the same as the window's B side; the asked lines carry the app's accent line.
-The answer is made up: the caption says so, and the card has no "Example" tag, because the
-app shows that tag only with the demo's own note (Elisa, 14 Dec 2026).
-
-- **Four steps the visitor moves through**, not a loop (Elisa, 14 Dec 2026: a loop that
-  plays on its own was too much). 1 the lines selected and the Ask why button, 2 the
-  question and what it sends, 3 the answer, 4 "Copied: paste it into your agent." The page
-  opens on step 1. The four step chips under the drawing pick a step; **Next** moves one
-  on, and reads **Start again** on step 4, back to step 1.
-- **CSS only** (the page runs no script): each chip is a `<label>` around a hidden radio
-  (`name="ask-step"`), and `.ask:has(#ask-step-N:checked)` rules show step N. Next is one
-  `<label for>` per step, pointing at the next radio; only the one for the step shown is
-  displayed. Steps share one place (`visibility`, not `display`), so the drawing keeps the
-  height of the tallest and nothing below it jumps. A 0.2 s fade between steps, only with
-  motion allowed.
-- **Keyboard and screen readers:** the radios are a `fieldset` with a hidden legend: Tab
-  reaches the shown step, the arrow keys move between steps, and the focused chip shows
-  the focus ring. The Next labels are hidden from screen readers (the radios do the same
-  job). The drawing is one image (`role="img"`) describing the four steps (what Copy for agent copies: where the lines are,
-  the question and the answer, as `src/agentPrompt.ts`); the caption is text.
-- **Without `:has()`** (Safari before 15.4, Chrome before 105, Firefox before 121) the
-  drawing stays on step 1, and the chips and Next are hidden (`@supports selector(:has(*))`),
-  so there are no controls that do nothing. Safari 15.4–15.6 has `:has()` but not `cqi`: there
-  the code can be cut on a phone (accepted: old iOS 15 devices, Codex review of PR #100).
-- **Narrow screens:** the code's size follows the drawing's width (`min(12.5px, 2.8cqi)`,
-  a container query unit), so line 15 is never cut; the card's text keeps its size and
-  wraps. Below 400 px of drawing, the file path in its header is hidden.
-- **Checked** on 14 Dec 2026 in Chromium and WebKit, at 1440 and 375 px: Next walks
-  1 → 2 → 3 → 4 → 1, a chip picks its step, the arrow keys move between steps, and each
-  step shows only its own frame.
-
-### Narrow screens
-
-- **Below 1024 px the sides stack**, A above B, row by row, so each removed line sits
-  directly above its added line. The last line shows once. A's filler disappears, and so
-  does the empty left side of "The facts".
-- **Below 600 px (phones)**, the line-number gutter, the side margins and the large titles
-  get smaller, and each fact's key goes above its value.
-- **The app window** is drawn 1174 px wide (the page's width minus its border). Below that
-  width its code lines would get cut, so it keeps that width and is scaled down whole
-  (`zoom` steps from 0.88 to 0.24), like an image.
-- **Checked** in Chrome at 320, 360, 375, 414, 600, 768, 964, 1023, 1024, 1100, 1240 and 1440 px:
-  the page never scrolls sideways, and neither does the window. The window again on
-  14 Dec 2026 (T283), in Chromium and WebKit, at 320, 359, 360, 375, 599, 600, 767, 768,
-  963, 964, 1099, 1100, 1239, 1240 and 1440 px: it fits its frame, and no code line or
-  file row is cut. Again on 14 Dec 2026 (CD-402), the taller window and the Ask why
-  drawing, at the same widths, in Chromium and WebKit, with reduced motion on and off: no
-  sideways scroll, nothing cut. Not yet checked on a real phone.
-
-### Accessibility
-
-- Line numbers and `−`/`+` markers are hidden from screen readers. Each side A text starts
-  with a visually hidden "Without ClueDiff:", so its meaning doesn't depend on colour or
-  position.
-- The drawn app window is one image (`role="img"`) with a description.
-- Until the signed build exists, the download button is a link without a target, marked
-  `role="link"` and `aria-disabled` (an `<a>` without `href` has no role of its own).
+**Checked** on 16 Dec 2026, built with the real policy, in Chromium and WebKit at 375, 1440
+and 1680 px (the last with reduced motion): every button and step, the line with the mouse
+and the keyboard, no sideways scroll (also at 768 px), no console message, no request outside
+the site; and without JavaScript. Elisa tried it on a real phone, over Wi-Fi. Not checked with a
+screen reader.
 
 ## Download button
 
-"Try the demo" is the main button wherever a download button is, and the download button is
-the secondary one (decided 7 Dec 2026, T220): until the signed build exists, the demo is
-what a visitor can use, and the download button shows that an app is coming.
-
-No signed build exists until T270. Until then, both download buttons have the same look but
-are not links. The line under them says "Not released yet: the signed build comes with
-1.0", with a link to the source on GitHub (Elisa's choice, 5 Dec 2026). At launch, each
-button gets an `href` to the signed build, without `role` and `aria-disabled`. The line under it
-becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
+"Try the demo" is the main button until R1.0 (decided 7 Dec 2026, T220): until the signed
+build exists (T270), the demo is what a visitor can use. "Get it for macOS" in the hero leads
+to the last section, which says that the download opens with version 1.0. At launch (T280),
+the download becomes the main button in both places, with the line
+`ClueDiff 1.0 · macOS, Apple Silicon · <size>` under it.
 
 ## Before launch (R1.0)
 
@@ -536,16 +442,12 @@ becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
   "Domain").
 - **Download target and size line**, see "Download button".
 - **Facts to verify:**
-  - "Works offline, except Ask why and Pull requests. Your code stays on your Mac, unless
-    you use Ask why…": check that the R1.0 app makes no other network request, an update
-    check included (Ask why's goes through the user's own Claude Code or Codex, Pull
-    requests' through the user's own GitHub CLI and git).
+  - "Works offline, and your code stays on your Mac. Two things go online…": check that the
+    R1.0 app makes no other network request, an update check included (Ask why's goes through
+    the user's own Claude Code or Codex, Pull requests' through their own GitHub CLI and git).
   - The build's size (2.1 MB was measured on the R0.1 build).
   - The lowest macOS version, and whether it belongs in "requires".
   - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
-- **App window:** check that the drawing still matches the app (see "The drawn app window"),
-  or replace it with the online demo.
-- **Features shipped after this page was written:** the drawn window shows them since T283
-  (repository tabs, the History icon, Changed | All, line counts); the page's text doesn't
-  yet (refresh while agents work, tabs, Open in ClueDiff: CD-393).
-- **Not designed yet:** a link-preview image (`og:image`), any motion.
+- **The working copy of the app:** check that it still looks like the app.
+- **A screen reader**, see "Checked" above.
+- **Not designed yet:** a link-preview image (`og:image`).

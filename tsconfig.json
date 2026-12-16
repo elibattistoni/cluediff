@@ -20,6 +20,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "site/kit", "site/guide/guide.ts", "site/guide/scenes.ts"],
+  "include": ["src", "site/kit", "site/page.ts", "site/page.test.ts", "site/guide/guide.ts", "site/guide/scenes.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }
