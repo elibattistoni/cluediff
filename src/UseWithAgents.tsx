@@ -128,7 +128,15 @@ export function UseWithAgents({ backend, onClose }: Props) {
         if (what === "handler") setTurnedOn(true);
       })
       .catch((e: unknown) => setError(errorMessage(e)))
-      .then(() => Promise.all([loadFacts(), agent !== null && loadStatus(agent, "readAgain")]))
+      .then(() => {
+        // Not waited for: an agent that hangs must not keep the panel locked.
+        // "Checking…" until it answers, so Install isn't offered again.
+        if (agent !== null) {
+          setStatuses((all) => ({ ...all, [agent]: null }));
+          void loadStatus(agent, "readAgain");
+        }
+        return loadFacts();
+      })
       .finally(() => setBusy(null));
   };
 
