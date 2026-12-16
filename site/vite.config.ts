@@ -5,6 +5,7 @@
  * its sections from docs/guide/ (CD-413).
  * Run with `npm run site:dev`; how it is built and deployed: docs/site.md.
  */
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { loadGuide } from "./guide/render.mjs";
@@ -69,6 +70,21 @@ const guidePage: Plugin = {
   },
 };
 
+// The app's licence notices, published with the site: it ships the same
+// fonts, and the demo the same npm packages. Copied at build time, so there
+// is no second copy to keep up to date.
+const licenceNotices: Plugin = {
+  name: "cluediff-licence-notices",
+  apply: "build",
+  generateBundle() {
+    this.emitFile({
+      type: "asset",
+      fileName: "third-party-notices.txt",
+      source: readFileSync(new URL("../src-tauri/resources/THIRD-PARTY-NOTICES.txt", import.meta.url)),
+    });
+  },
+};
+
 export default defineConfig({
   // Relative URLs: the page works at the root of cluediff.com and under a
   // sub-path too (site:preview, or elibattistoni.github.io/cluediff/ before).
@@ -77,7 +93,7 @@ export default defineConfig({
   // uses node_modules/.vite: sharing it, the server started second
   // overwrote the other's files, and the app loaded as a blank page.
   cacheDir: "../node_modules/.vite-site",
-  plugins: [contentSecurityPolicy, guidePage],
+  plugins: [contentSecurityPolicy, guidePage, licenceNotices],
   build: {
     outDir: "dist",
     emptyOutDir: true,

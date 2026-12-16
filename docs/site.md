@@ -310,6 +310,10 @@ down to 16–32 px the full icon's lines blur. See `docs/design.md`, "App icon".
   `site/public/icons-LICENSE.txt` (served as `/icons-LICENSE.txt`), a copy of
   `src/ui/icons-LICENSE.txt`. `site/icons-license.test.ts` fails if the two differ: after
   updating Lucide in the app, copy the file again.
+- **Fonts and packages:** the site ships the Geist fonts and the demo's npm packages, whose
+  licences ask for their notice too. The build publishes the app's `THIRD-PARTY-NOTICES.txt`
+  (README, "Licence notices") as `/third-party-notices.txt`, linked in the page's footer;
+  `site/check-pages.mjs` fails if it's missing.
 - **The page's own icons** are `<symbol>`s at the top of `site/index.html`, so they show
   without JavaScript; `site/page.test.ts` compares them with `site/kit/icons.ts`.
 - **Header logo:** `app-icon-32.svg` at exactly 32 px, so its lines sit on whole pixels on
