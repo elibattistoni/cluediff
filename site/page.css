@@ -1,7 +1,7 @@
 /*
  * The product page (index.html): one wide diff, side A "without ClueDiff" on
  * the left and side B "with ClueDiff" on the right. Design decisions:
- * docs/site.md. The guide has its own styles (site.css and guide/guide.css).
+ * docs/site.md. The guide has its own styles (guide/guide.css).
  *
  * `.needs-script` is what does nothing without JavaScript: hidden there.
  */
