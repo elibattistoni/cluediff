@@ -23,6 +23,7 @@ const appDark = { ...parse(app.slice(0, darkStart)), ...parse(app.slice(darkStar
 const site = parse(read("./tokens.css"));
 const siteCss = read("./site.css");
 const guideCss = read("./guide/guide.css");
+const drawingsCss = read("./guide/drawings.css");
 const kitCss = read("./kit/kit.css");
 
 /** A token's colour as RGB 0–1, following `var(--other)` references. */
@@ -54,6 +55,7 @@ describe("site tokens", () => {
   it.each([
     ["site.css", siteCss],
     ["guide/guide.css", guideCss],
+    ["guide/drawings.css", drawingsCss],
     ["kit/kit.css", kitCss],
   ])("every token %s uses is defined", (_name, css) => {
     const defined = new Set([...Object.keys(site), ...Object.keys(parse(siteCss)), ...Object.keys(parse(css))]);

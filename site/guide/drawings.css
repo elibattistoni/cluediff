@@ -1,0 +1,466 @@
+/*
+ * Side B when it isn't the app's window (drawings.ts): a framed sheet that
+ * scrolls in itself. Every rule starts at `.draw`, as on a narrow page side B
+ * sits inside a step and the guide's own text rules reach it.
+ */
+.draw {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: 100%;
+  padding: clamp(18px, 2.4vw, 34px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-large);
+  background: var(--bg);
+  color: var(--site-text-soft);
+  font-size: 16px;
+  line-height: 1.5;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* In the middle, and still whole when it's taller than the sheet. */
+.draw > :first-child {
+  margin-top: auto;
+}
+
+.draw > :last-child {
+  margin-bottom: auto;
+}
+
+.draw :is(p, ul, ol, dl, dd) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.draw :is(b, strong) {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.draw small {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.draw .is-yes {
+  color: var(--added);
+}
+
+.draw .draw-note {
+  color: var(--muted);
+  font-size: 14.5px;
+}
+
+.draw .draw-button {
+  align-self: flex-start;
+  justify-self: start;
+  padding: 8px 15px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 550;
+}
+
+.draw button.draw-button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.draw .draw-button.is-main {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.draw .draw-button:disabled {
+  border-color: var(--border);
+  background: none;
+  color: var(--muted);
+  cursor: default;
+}
+
+/* The app's logo: the big one, as in Applications. */
+.draw .draw-logo {
+  width: 88px;
+  height: 88px;
+  background: url("../../src-tauri/icons/app-icon.svg") center / contain no-repeat;
+}
+
+/* ---------- Offline, or connected ---------- */
+
+.draw .draw-rows > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 24px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.draw dt {
+  color: var(--text);
+  font-weight: 550;
+}
+
+/* ---------- The disk image, and the start screen ---------- */
+
+.draw-disk-scene,
+.draw-home-scene {
+  align-items: center;
+  text-align: center;
+}
+
+.draw .draw-disk {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 3vw, 56px);
+}
+
+.draw .draw-disk > :is(button, p) {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: 112px;
+  color: var(--text);
+  font-weight: 550;
+  text-align: center;
+}
+
+.draw .draw-disk button {
+  border-radius: var(--radius);
+  transition:
+    transform 0.6s cubic-bezier(0.5, 0, 0.2, 1),
+    opacity 0.3s 0.4s;
+}
+
+.draw .draw-disk.is-moved button {
+  transform: translateX(150px) scale(0.3);
+  opacity: 0;
+}
+
+.draw .draw-to {
+  color: var(--muted);
+}
+
+.draw .draw-folder {
+  position: relative;
+  width: 88px;
+  height: 66px;
+  margin: 16px 0 6px;
+  border-radius: var(--radius);
+  background: linear-gradient(var(--side-b-text), var(--accent));
+}
+
+.draw .draw-folder::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 0;
+  width: 42px;
+  height: 20px;
+  border-radius: 8px 8px 0 0;
+  background: var(--side-b-text);
+}
+
+.draw .draw-home {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  width: 100%;
+  min-height: 260px;
+  margin: 0;
+}
+
+.draw .draw-home strong {
+  font-size: 24px;
+}
+
+.draw .draw-home .draw-button {
+  align-self: center;
+}
+
+.draw .draw-git {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+
+.draw .draw-git.is-on {
+  background: var(--site-selection);
+  box-shadow: 0 0 0 2px var(--accent);
+  color: var(--text);
+}
+
+/* ---------- Use with Claude Code / Codex… ---------- */
+
+.draw .draw-panel {
+  width: min(540px, 100%);
+  margin-inline: auto;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-large);
+  background: var(--raised);
+}
+
+.draw .draw-panel > p {
+  margin-bottom: 12px;
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.draw .draw-panel li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  margin: 0 -20px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.draw .draw-panel li.is-on {
+  background: var(--site-selection);
+}
+
+.draw .draw-panel li small {
+  flex-basis: 100%;
+}
+
+.draw .draw-panel > small {
+  display: block;
+  margin: 0 -20px;
+  padding: 14px 20px 0;
+  border-top: 1px solid var(--border);
+}
+
+.draw .draw-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* ---------- A command, and an ask in words ---------- */
+
+.draw .draw-code {
+  margin: 0 0 16px;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: 500 clamp(15px, 1.4vw, 19px) / 1.7 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A word of a command, so "--json" isn't cut after a dash. */
+.draw .draw-code span {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.draw .draw-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.draw .is-mine {
+  align-self: flex-end;
+  padding: 11px 16px;
+  border-radius: var(--radius-large);
+  background: var(--selected);
+  color: var(--text);
+}
+
+.draw .is-tool {
+  font: 500 15px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- What is sent ---------- */
+
+.draw .draw-sent {
+  display: grid;
+  gap: 7px;
+}
+
+.draw .draw-sent li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 16px;
+  margin: 0;
+  padding: 10px 15px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.draw .draw-sent .is-off {
+  border-style: dashed;
+  background: none;
+}
+
+.draw .draw-sent li.is-on,
+.draw .draw-to-agent.is-on {
+  border-color: var(--accent);
+  background: var(--site-selection);
+  color: var(--text);
+}
+
+.draw .draw-sent li.is-on small {
+  color: var(--site-text-soft);
+}
+
+.draw .draw-to-agent {
+  padding: 12px 15px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* ---------- Keys ---------- */
+
+.draw .draw-pressed {
+  min-height: 1.2em;
+  color: var(--accent);
+  font: 600 clamp(28px, 3vw, 46px) / 1.2 var(--mono);
+  letter-spacing: -0.03em;
+}
+
+.draw .draw-pressed span {
+  color: var(--muted);
+}
+
+.draw .draw-keys li {
+  display: grid;
+  grid-template-columns: minmax(0, 9fr) minmax(0, 11fr);
+  gap: 14px;
+  margin: 0;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  scroll-margin: 60px;
+}
+
+.draw .draw-keys b {
+  font: 500 14px/1.7 var(--mono);
+}
+
+.draw .draw-keys .is-on {
+  border-radius: var(--radius-small);
+  background: var(--site-selection);
+  color: var(--text);
+}
+
+/* No keyboard to press. */
+@media (hover: none) {
+  .draw .draw-pressed,
+  .draw .draw-pressed ~ .draw-note {
+    display: none;
+  }
+}
+
+/* ---------- A table of the guide ---------- */
+
+.draw .draw-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.draw .draw-table :is(th, td) {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  text-align: left;
+  vertical-align: top;
+}
+
+.draw .draw-table th {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.draw .draw-table .is-on {
+  background: var(--site-selection);
+  color: var(--text);
+}
+
+.draw code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+/* ---------- One fact, and one problem ---------- */
+
+.draw .draw-fact {
+  max-width: 30em;
+  font-size: 18px;
+}
+
+.draw .draw-fact strong {
+  display: block;
+  margin-bottom: 14px;
+  font-size: clamp(44px, 6vw, 92px);
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+}
+
+.draw .draw-problem {
+  display: grid;
+  gap: 16px;
+  width: min(560px, 100%);
+  margin-inline: auto;
+}
+
+.draw .draw-message {
+  padding: 16px 20px;
+  border: 1px solid var(--diff-deleted-word);
+  border-radius: var(--radius);
+  background: var(--diff-deleted-line);
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 550;
+}
+
+.draw .draw-fix {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px 20px;
+  border: 1px solid var(--diff-added-word);
+  border-radius: var(--radius);
+  background: var(--diff-added-line);
+}
+
+.draw .draw-fix :is(ul, ol) {
+  padding-left: 20px;
+  list-style: revert;
+}
+
+.draw .draw-fix pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draw .draw-disk button {
+    transition: none;
+  }
+}

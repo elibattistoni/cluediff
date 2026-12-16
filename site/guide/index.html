@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="../tokens.css" />
     <link rel="stylesheet" href="../kit/kit.css" />
     <link rel="stylesheet" href="./guide.css" />
+    <link rel="stylesheet" href="./drawings.css" />
     <script type="module" src="./guide.ts"></script>
   </head>
   <body>
@@ -49,19 +50,42 @@
           </select>
           <span class="guide-arrow" aria-hidden="true">▾</span>
         </label>
+        <input type="search" class="guide-find" id="page-find" placeholder="Find in the guide ( / )" aria-label="Find in the guide" autocomplete="off" spellcheck="false" />
       </div>
 
       <div class="guide-rail" id="page-rail" hidden>
         <button type="button" id="page-show-sections" aria-controls="page-contents" aria-expanded="true" title="Sections"></button>
+        <button type="button" id="page-show-path" aria-controls="page-path" aria-expanded="false" title="First ten minutes"></button>
+        <button type="button" id="page-show-problems" aria-controls="page-problems" aria-expanded="false" title="Problems"></button>
       </div>
 
       <nav class="guide-contents" id="page-contents" aria-labelledby="page-contents-title">
         <p class="guide-contents-title" id="page-contents-title">Sections</p>
+        <p class="guide-contents-note" id="page-found" role="status"></p>
         <!-- The groups, each with its sections. -->
         <ol class="guide-groups">
           <!-- guide:contents -->
         </ol>
       </nav>
+
+      <nav class="guide-contents" id="page-path" aria-labelledby="page-path-title" hidden>
+        <p class="guide-contents-title" id="page-path-title">First ten minutes</p>
+        <p class="guide-contents-note">
+          The steps of the quick start, each with the section that says more. A dot fills when you've
+          reached a section's last step.
+        </p>
+        <ol class="guide-path" id="page-path-steps"></ol>
+      </nav>
+
+      <section class="guide-contents" id="page-problems" aria-labelledby="page-problems-title" hidden>
+        <p class="guide-contents-title" id="page-problems-title">Problems</p>
+        <div class="guide-switch" role="group" aria-label="Which problems">
+          <button type="button" id="page-problems-open" aria-pressed="true"></button>
+          <button type="button" id="page-problems-solved" aria-pressed="false"></button>
+        </div>
+        <p class="guide-contents-note" id="page-problems-none"></p>
+        <ul id="page-problems-list"></ul>
+      </section>
 
       <div class="guide-main" id="page-main">
         <main>
@@ -74,6 +98,10 @@
             <p class="guide-note">
               ClueDiff isn't released yet: this guide describes its first release. You can
               <a href="/demo/">try the online demo</a> now.
+            </p>
+            <p class="guide-note" id="page-how" hidden>
+              This guide is a ClueDiff window: press a step, and side B shows what you'll see. A blue
+              dot opens the reason for a step.
             </p>
           </div>
 

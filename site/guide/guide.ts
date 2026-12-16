@@ -7,10 +7,12 @@
  * Every address of the page keeps working, as installed apps link to them: a
  * section's opens it, and one inside the full text unfolds that too.
  */
-import { icon } from "../kit/icons";
-import { STORY } from "../kit/project";
+import { type AgentWindow, mountAgent, type Place } from "../kit/agents";
+import { icon, type IconName } from "../kit/icons";
+import { PULL_STORY, STORY } from "../kit/project";
 import { type Agent, type AppWindow, mountWindow, type WindowState } from "../kit/window";
-import { SCENES } from "./scenes";
+import { type Drawings, mountDrawings } from "./drawings";
+import { type AppScene, type Drawing, moreOf, SCENES } from "./scenes";
 
 /** The section shown at cluediff.com/guide/ itself. */
 const FIRST = "quick-start";
@@ -24,7 +26,9 @@ const main = byId("page-main");
 const body = byId("page-body");
 const see = byId("page-see");
 const contents = byId("page-contents");
-const showSections = byId<HTMLButtonElement>("page-show-sections");
+const path = byId("page-path");
+const problems = byId("page-problems");
+const find = byId<HTMLInputElement>("page-find");
 const agentMenu = byId<HTMLSelectElement>("page-agent");
 const divider = byId("page-divider");
 const sections = all(".guide-section");
@@ -37,15 +41,22 @@ const narrow = matchMedia("(max-width: 899px)");
 const KEY = "cluediff-guide";
 interface Kept {
   agent: Agent;
+  /** The sections read to their last step, and the problems marked as solved, by their addresses. */
   read: string[];
+  solved: string[];
 }
+/** The problems of "When something doesn't work": each has its own address. */
+const PROBLEMS = all("h4", byId("troubleshooting"));
+const isProblem = (id: unknown) => PROBLEMS.some((heading) => heading.id === id);
+
 function kept(): Kept {
-  const none: Kept = { agent: "claude", read: [] };
+  const none: Kept = { agent: "claude", read: [], solved: [] };
   try {
     const value = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Kept> | null;
     return {
       agent: value?.agent === "codex" ? "codex" : "claude",
       read: Array.isArray(value?.read) ? value.read.filter((id) => links.has(id)) : [],
+      solved: Array.isArray(value?.solved) ? value.solved.filter(isProblem) : [],
     };
   } catch {
     // Storage off, or not ours: the guide works the same, it only forgets.
@@ -65,7 +76,8 @@ function keep() {
 
 let section = sections[0];
 let step = 0;
-let app: AppWindow | null = null;
+/** The problem side B shows: the one picked in the list or named by the address. */
+let problem = PROBLEMS[0].id;
 
 const stepsOf = (of: HTMLElement) => all(".guide-step", of);
 const fullOf = (of: HTMLElement) => of.querySelector<HTMLElement>(".guide-full");
@@ -84,23 +96,83 @@ const START: Partial<WindowState> = {
   share: 50,
 };
 
+const PLACES: Record<Place, string> = {
+  terminal: "Claude Code in a terminal",
+  desktop: "Claude desktop app",
+  chatgpt: "ChatGPT app",
+  shell: "a terminal",
+};
+const NAMES: Partial<Record<Drawing["draw"], string>> = { keys: "your keyboard", problem: "the message, and its fix" };
+
+/* Side B holds one of three: the app, a place it is opened from, or a drawing. Each is made when first needed. */
+const hosts = { app: document.createElement("div"), place: document.createElement("div"), drawing: document.createElement("div") };
+byId("page-scene").append(...Object.values(hosts));
+let app: AppWindow | null = null;
+let place: AgentWindow | null = null;
+let drawings: Drawings | null = null;
+/** ClueDiff was opened from a place: pressing the step shows the place again. */
+let opened = false;
+let saving: ReturnType<typeof setTimeout> | undefined;
+
+function showHost(which: keyof typeof hosts, name: string) {
+  for (const [key, host] of Object.entries(hosts)) host.hidden = key !== which;
+  byId("page-name-b").textContent = name;
+}
+
+function showApp(scene: AppScene) {
+  showHost("app", "ClueDiff");
+  byId("page-scene").classList.toggle("has-card", scene.ask !== undefined);
+  app ??= mountWindow(hosts.app, { label: "What you see in ClueDiff: a working example with made-up code" });
+  app.show({ ...START, ...scene.show, agent: memory.agent });
+  if (scene.ask) app.select(scene.show.view === "pulls" ? PULL_STORY.lines : STORY.lines);
+  if (scene.ask && scene.ask !== "select") app.card(scene.ask);
+  if (scene.saves && scene.point) app.agentSaves();
+  else if (scene.saves) saving = setTimeout(() => app?.agentSaves(), 700);
+  app.point(scene.point ?? null);
+}
+
 /** Side B: the current step's scene, next to the steps or, on a narrow page, inside the step. */
 function drawScene() {
+  clearTimeout(saving);
+  opened = false;
   const current = stepsOf(section)[step];
   const scene = SCENES[section.id]?.[current?.dataset.step ?? ""];
   see.hidden = divider.hidden = !scene;
-  byId("page-name-b").textContent = scene ? "ClueDiff" : "";
-  if (!scene) return;
-  const place = narrow.matches ? current : body;
-  if (see.parentElement !== place) place.append(see);
-  app ??= mountWindow(byId("page-scene"), { label: "What you see in ClueDiff: a working example with made-up code" });
-  app.show({ ...START, ...scene.show, agent: memory.agent });
-  app.point(scene.point ?? null);
+  if (!scene) return showHost("app", "");
+  const around = narrow.matches ? current : body;
+  if (see.parentElement !== around) around.append(see);
+  if ("show" in scene) showApp(scene);
+  else if ("place" in scene) {
+    showHost("place", PLACES[scene.place]);
+    place ??= mountAgent(hosts.place, scene.place, {
+      onOpen(what) {
+        opened = true;
+        showApp({ show: { file: what === "file" ? STORY.file : STORY.docsFile } });
+      },
+    });
+    place.show(scene.place);
+  } else {
+    showHost("drawing", NAMES[scene.draw] ?? "what you see");
+    drawings ??= mountDrawings(hosts.drawing, {
+      step: () => stepsOf(section)[step],
+      agent: () => memory.agent,
+      problem: () => ({ id: problem, solved: memory.solved.includes(problem) }),
+      onSolved() {
+        memory.solved = memory.solved.includes(problem)
+          ? memory.solved.filter((id) => id !== problem)
+          : [...memory.solved, problem];
+        keep();
+        drawProblems();
+      },
+    });
+    drawings.show(scene);
+  }
 }
 
 function drawRead() {
   for (const [id, link] of links) link.classList.toggle("is-read", memory.read.includes(id));
   byId("page-read").textContent = `${memory.read.length} of ${links.size} read`;
+  drawPath();
 }
 
 function markRead() {
@@ -139,8 +211,8 @@ function setFull(open: boolean) {
 function open(next: HTMLElement) {
   section = next;
   for (const other of sections) other.hidden = other !== section;
-  for (const [id, link] of links) {
-    if (id === section.id) link.setAttribute("aria-current", "true");
+  for (const link of all("a", contents).concat(all("a", path))) {
+    if (link.getAttribute("href") === `#${section.id}`) link.setAttribute("aria-current", "true");
     else link.removeAttribute("aria-current");
   }
   links.get(section.id)?.scrollIntoView({ block: "nearest" });
@@ -148,7 +220,8 @@ function open(next: HTMLElement) {
   document.title = `${title} · The ClueDiff guide`;
   byId("page-name-a").textContent = `${section.id}.md`;
   document.body.classList.toggle("is-start", section.id === FIRST);
-  setFull(false);
+  // Its full text is the list that its only step sends to.
+  setFull(section.id === "troubleshooting");
   setStep(0);
 }
 
@@ -166,10 +239,12 @@ function route(first = false) {
   }
   const named = id ? document.getElementById(id) : null;
   const next = named?.closest<HTMLElement>(".guide-section") ?? byId(FIRST);
-  if (next !== section || section.hidden || !document.body.classList.contains("is-window")) open(next);
+  const other = named && isProblem(named.id) && named.id !== problem;
+  if (other) problem = named.id;
+  if (other || next !== section || section.hidden || !document.body.classList.contains("is-window")) open(next);
   document.body.classList.add("is-window");
   const part = named && named !== next && named.matches("h3, h4, h5, h6") ? named : null;
-  if (part?.closest(".guide-full")) setFull(true);
+  if (part?.closest(".guide-full") || foundInFull(next)) setFull(true);
   if (part) part.scrollIntoView({ block: "start", behavior: first ? "instant" : "auto" });
   else (narrow.matches ? document.documentElement : main).scrollTo({ top: 0, behavior: "instant" });
   if (!first) {
@@ -180,6 +255,53 @@ function route(first = false) {
     }
   }
 }
+
+/* ---------- Finding a word ---------- */
+
+/** The text as a reader types it: small letters, plain quotes, single spaces. */
+const typed = (text: string) =>
+  text.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
+const textOf = new Map(
+  sections.map((of) => [of.id, { do: typed(of.querySelector(".guide-do")?.textContent ?? ""), all: typed(of.textContent ?? "") }]),
+);
+const has = (text: string) => typed(find.value).split(" ").every((word) => text.includes(word));
+const found = (id: string) => has(textOf.get(id)?.all ?? "");
+/** The words looked for are only in the section's full text. */
+const foundInFull = (of: HTMLElement) => find.value.trim() !== "" && found(of.id) && !has(textOf.get(of.id)?.do ?? "");
+
+function drawFound() {
+  let count = 0;
+  for (const [id, link] of links) {
+    const hit = found(id);
+    (link.parentElement as HTMLElement).hidden = !hit;
+    if (hit) count++;
+  }
+  for (const group of all(".guide-groups > li", contents)) group.hidden = !group.querySelector("li:not([hidden])");
+  byId("page-found").textContent =
+    find.value.trim() === ""
+      ? ""
+      : count === 0
+        ? "Nothing found. Try a word from the message or button you see."
+        : `${count} of ${links.size} sections`;
+}
+find.addEventListener("input", () => {
+  if (contents.hidden) showPanel("sections");
+  drawFound();
+});
+find.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    find.value = "";
+    drawFound();
+  } else if (event.key === "Enter" && !event.isComposing && find.value.trim() !== "") {
+    all("li:not([hidden]) > a", contents)[0]?.click();
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+  if ((event.target as Element).matches("input, textarea, select")) return;
+  event.preventDefault();
+  find.focus();
+});
 
 /* ---------- The controls the script adds to each section ---------- */
 
@@ -250,7 +372,7 @@ body.addEventListener("click", (event) => {
   if (!element || target.closest("a, .guide-see, .guide-why")) return;
   const at = stepsOf(section).indexOf(element);
   const dot = target.closest(".guide-dot");
-  if (at !== step) setStep(at);
+  if (at !== step || (opened && !dot)) setStep(at);
   if (dot) {
     const why = element.querySelector(".guide-why") as HTMLElement;
     why.hidden = !why.hidden;
@@ -275,18 +397,100 @@ agentMenu.value = memory.agent;
 agentMenu.addEventListener("change", () => {
   memory.agent = agentMenu.value as Agent;
   keep();
+  drawPath();
   drawScene();
 });
 
-function setSections(open: boolean) {
-  contents.hidden = !open;
-  showSections.setAttribute("aria-expanded", String(open));
-  document.body.classList.toggle("is-list-closed", !open);
+/** The panel next to the rail: the sections, the first ten minutes or the problems; one at a time, or none. */
+const PANELS: Record<string, { panel: HTMLElement; icon: IconName; name: string }> = {
+  sections: { panel: contents, icon: "files", name: "Sections" },
+  path: { panel: path, icon: "history", name: "First ten minutes" },
+  problems: { panel: problems, icon: "pull", name: "Problems" },
+};
+const railButton = (name: string) => byId<HTMLButtonElement>(`page-show-${name}`);
+
+function showPanel(name: string | null) {
+  for (const [key, { panel }] of Object.entries(PANELS)) {
+    panel.hidden = key !== name;
+    railButton(key).setAttribute("aria-expanded", String(key === name));
+  }
+  document.body.classList.toggle("is-list-closed", name === null);
 }
-showSections.innerHTML = `${icon("files", 20)}<span>Sections</span>`;
-showSections.addEventListener("click", () => setSections(contents.hidden === true));
-contents.addEventListener("click", (event) => {
-  if (narrow.matches && (event.target as Element).closest("a")) setSections(false);
+for (const [key, { panel, icon: shape, name }] of Object.entries(PANELS)) {
+  railButton(key).innerHTML = `${icon(shape, 20)}<span>${name}</span>`;
+  railButton(key).addEventListener("click", () => showPanel(panel.hidden ? key : null));
+  panel.addEventListener("click", (event) => {
+    if (narrow.matches && (event.target as Element).closest("a, [data-problem]")) showPanel(null);
+  });
+}
+
+/** First ten minutes: the quick start's steps, each leading to the section that goes on from it. */
+function drawPath() {
+  const steps = SCENES[FIRST];
+  byId("page-path-steps").replaceChildren(
+    ...Object.entries(steps).map(([title, scene]) => {
+      const id = moreOf(scene, memory.agent) ?? FIRST;
+      const row = document.createElement("li");
+      const link = document.createElement("a");
+      const small = document.createElement("small");
+      const read = memory.read.includes(id);
+      link.href = `#${id}`;
+      link.classList.toggle("is-read", read);
+      if (id === section.id) link.setAttribute("aria-current", "true");
+      small.textContent = `${links.get(id)?.querySelector("span")?.textContent}${read ? " · read" : ""}`;
+      link.append(title, small);
+      row.append(link);
+      return row;
+    }),
+  );
+}
+
+/** The problems still open, or the ones marked as solved. */
+let solvedShown = false;
+function drawProblems() {
+  const solved = (heading: HTMLElement) => memory.solved.includes(heading.id);
+  const closed = PROBLEMS.filter(solved).length;
+  const tabs = { open: `Open ${PROBLEMS.length - closed}`, solved: `Solved ${closed}` };
+  for (const [key, text] of Object.entries(tabs)) {
+    const tab = byId(`page-problems-${key}`);
+    tab.textContent = text;
+    tab.setAttribute("aria-pressed", String((key === "solved") === solvedShown));
+  }
+  const shown = PROBLEMS.filter((heading) => solved(heading) === solvedShown);
+  byId("page-problems-none").textContent =
+    shown.length > 0 ? "" : solvedShown ? "Nothing here yet. Press “This fixed it” on a problem." : "All solved.";
+  byId("page-problems-list").replaceChildren(
+    ...shown.map((heading) => {
+      const row = document.createElement("li");
+      const pick = button("guide-problem");
+      const small = document.createElement("small");
+      let group = heading.previousElementSibling;
+      while (group && !group.matches("h3")) group = group.previousElementSibling;
+      small.textContent = group?.textContent ?? "";
+      pick.dataset.problem = heading.id;
+      if (section.id === "troubleshooting" && heading.id === problem) pick.setAttribute("aria-current", "true");
+      pick.append(heading.textContent ?? "", small);
+      row.append(pick);
+      return row;
+    }),
+  );
+}
+problems.addEventListener("click", (event) => {
+  const pressed = (event.target as Element).closest<HTMLElement>("button");
+  if (!pressed) return;
+  if (!pressed.dataset.problem) {
+    solvedShown = pressed.id === "page-problems-solved";
+    drawProblems();
+    return;
+  }
+  problem = pressed.dataset.problem;
+  if (section.id === "troubleshooting") {
+    setStep(0);
+    (narrow.matches ? document.documentElement : main).scrollTo({ top: 0, behavior: "instant" });
+  } else location.hash = "troubleshooting";
+  drawProblems();
+  // The list was drawn again: the focus stays on what was pressed.
+  if (!problems.hidden) problems.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
 });
 
 function setShare(percent: number) {
@@ -320,10 +524,10 @@ divider.addEventListener("keydown", (event) => {
 
 /* ---------- Start ---------- */
 
-for (const id of ["page-read", "page-bar", "page-rail", "page-names"]) byId(id).hidden = false;
-setSections(!narrow.matches);
+for (const id of ["page-read", "page-bar", "page-rail", "page-names", "page-how"]) byId(id).hidden = false;
+showPanel(narrow.matches ? null : "sections");
 narrow.addEventListener("change", () => {
-  setSections(!narrow.matches);
+  showPanel(narrow.matches ? null : "sections");
   drawScene();
 });
 addEventListener("hashchange", () => route());
@@ -333,4 +537,5 @@ document.addEventListener("click", (event) => {
   if (link && link.hash === location.hash) route();
 });
 drawRead();
+drawProblems();
 route(true);
