@@ -92,9 +92,9 @@ same panel.
 
 ### "Unknown" next to an agent's step
 
-Claude Code or Codex didn't answer within 10 seconds. The rest of the panel works meanwhile,
-and ClueDiff checks again when you come back to it. If it stays so, check that the agent
-works in a terminal.
+ClueDiff couldn't read the agent's list of plugins: the step says why. If the agent didn't
+answer within 10 seconds, ClueDiff checks again when you come back to the panel. If it stays
+so, check that the agent works in a terminal.
 
 ### A plugin won't install
 
@@ -153,4 +153,5 @@ can't see it: `gh auth status` says which account that is.
 
 ### "Couldn't reach GitHub."
 
-Check your connection, then press **Refresh**.
+Check your connection. Then, for the list, press **Refresh**; under **Couldn't get the
+commits**, press **Try again**.
