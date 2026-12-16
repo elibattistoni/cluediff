@@ -262,8 +262,8 @@ the app and runs none of its code: the app itself, with CodeMirror, is the demo'
   agent reads them here.
 - **It says it's an example** (Codex's review, 16 Dec 2026): every step of the card has
   "An example: nothing is sent from this page.", as the rest copies the app's wording.
-- **Ask why in a pull request** is ahead of the app: `docs/design.md` plans it, and the app
-  has it off for now. A page that shows it says "Coming next" until it ships.
+- **Ask why in a pull request** is in the app since 16 Dec 2026 (T320). Until R1.0 is out, a
+  page that shows it says "Coming next".
 - **Like the app:** the icons, the folds, the card's wording and the models. `kit.test.ts`
   compares the icons with `src/ui/icons.tsx` and the agents with `src/ask.ts`; the rest is
   by hand, so a change to the app's look may need one here.
@@ -361,8 +361,9 @@ runs between them down the page. Top to bottom:
 8. **The facts:** five added lines on the right side only, each with a key in monospace:
    offline (with the Ask why exception: the question, the selected lines, the file's path
    and diff, the file itself or, for a large one, the part around them, and any commit
-   message go through the user's own Claude Code to Anthropic or Codex to OpenAI,
-   T292; Codex review of PR #65), source, requires, price ("The diff viewer is free, forever.", T255, then the demand test
+   message, or a whole pull request's title and description, go through the user's own
+   Claude Code to Anthropic or Codex to OpenAI, T292; Codex review of PR #65; and with
+   Pull requests, which asks GitHub through the user's own GitHub CLI, T320), source, requires, price ("The diff viewer is free, forever.", T255, then the demand test
    for Pro: "Pro is coming: watch releases on GitHub.", linking to the repo's releases).
    Left: filler. Every row of the page keeps the two sides
    (Elisa's choice, 5 Dec 2026: the full-width block of the artboard broke the diff).
@@ -402,8 +403,7 @@ as it was then, copying its sizes from `src/ui/ui.css` and `src/App.css`:
   dots sit at the row's start: the app's macOS title bar isn't drawn.
 - **Toolbar:** the A and B pickers (branch icon; B a worktree, shown as `branch · folder`),
   Wrap lines (on) and Refresh.
-- **Icon column** at the left edge, 40 px: Files (selected), History, and Pull requests
-  faint, as in the app until it ships.
+- **Icon column** at the left edge, 40 px: Files (selected), History, and Pull requests.
 - **Files panel**, 272 px like the app's default: "Files" with the count, then
   **Changed | All** (Changed on) and the **Ignored** toggle (off) on a second row, then the
   folder tree: 32 px rows, a 12 px chevron and the file count on a folder, files indented
@@ -506,9 +506,10 @@ becomes `ClueDiff 1.0 · macOS, Apple Silicon · <size>`.
   "Domain").
 - **Download target and size line**, see "Download button".
 - **Facts to verify:**
-  - "Works offline. Your code stays on your Mac, unless you use Ask why…": check that the
-    R1.0 app makes no other network request, an update check included (Ask why's goes
-    through the user's own Claude Code).
+  - "Works offline, except Ask why and Pull requests. Your code stays on your Mac, unless
+    you use Ask why…": check that the R1.0 app makes no other network request, an update
+    check included (Ask why's goes through the user's own Claude Code or Codex, Pull
+    requests' through the user's own GitHub CLI and git).
   - The build's size (2.1 MB was measured on the R0.1 build).
   - The lowest macOS version, and whether it belongs in "requires".
   - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
