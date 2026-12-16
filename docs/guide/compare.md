@@ -10,7 +10,8 @@ diff shows what changed from A to B.
 2. **Pick another worktree or branch.** Either side can be any worktree or branch, local or
    remote. A worktree comes with its uncommitted and new files.
 3. **Opened by an agent? A is the split.** When the `cluediff` command, Claude Code or Codex
-   opens the folder, A is the commit where the branch split off from its base.
+   opens the folder, A is usually the commit where the branch split off from its base, or last synced
+   with it. [The other cases](#opened-from-a-terminal-or-an-agent) are in the full text.
 
    > **Why not `main`?** Your `main` is often behind the one the agent started from. What others
    > merged in between would look like the agent's changes.

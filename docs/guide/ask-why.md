@@ -7,8 +7,8 @@ leaving the diff.
 
 1. **Select the lines.** In a diff, drag over the lines you want to ask about, on A's side or B's:
    400 at most. Then press **Ask why**.
-2. **Keep the question, or type yours.** It starts as **Why was this changed?** Then press **Ask
-   Claude Code** or **Ask Codex**.
+2. **Keep the question, or type yours.** It starts as **Why was this changed?** See
+   [what is sent](what-ask-why-sends.md), then press **Ask Claude Code** or **Ask Codex**.
 
    > **Why can I choose the agent?** You may have both. ClueDiff asks the one you pick, with your
    > own sign-in, and remembers your choice.

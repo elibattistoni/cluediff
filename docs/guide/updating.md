@@ -9,7 +9,8 @@
    [Codex](#codex) says how. If you use `CLAUDE_CONFIG_DIR` or `CODEX_HOME`,
    [read this first](#with-your-own-settings-folder).
 3. **Remove it, then install it again.** Remove the plugin and its source, press **Install plugin**
-   in the new ClueDiff, and start a new session.
+   in the new ClueDiff, and start a new session. With a settings folder of your own, run the
+   commands from **What it installs** instead of pressing the button.
 
 ## The app
 

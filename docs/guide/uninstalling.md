@@ -7,8 +7,9 @@ the same way in the terminal.
 
 ## Steps
 
-1. **Remove the plugins.** For each agent, check where its plugin comes from, then remove it and its
-   source: steps 1 and 2 for [Claude Code](updating.md#claude-code) and for
+1. **Remove the plugins.** If you installed one with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set, first
+   set it the same way in the terminal. For each agent, check where its plugin comes from, then
+   remove it and its source: steps 1 and 2 for [Claude Code](updating.md#claude-code) and for
    [Codex](updating.md#codex).
 2. **Undo the ChatGPT app's setup.** If you turned on **Open with → ClueDiff** or added the
    Environment action, the full list says where to remove each.

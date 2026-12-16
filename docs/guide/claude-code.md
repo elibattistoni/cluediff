@@ -6,9 +6,9 @@ neither: it only needs Claude Code installed and signed in.
 
 ## Steps
 
-1. **Install the plugin.** In **Use with Claude Code / Codex…**, install the command in step 1, then
-   press **Install plugin** in step 2. Then start a new session, or run `/reload-plugins`. If you use
-   `CLAUDE_CONFIG_DIR`, [do this instead](#with-claude_config_dir).
+1. **Install the plugin.** If you use `CLAUDE_CONFIG_DIR`, [do this instead](#with-claude_config_dir).
+   In **Use with Claude Code / Codex…**, install the command in step 1, then press **Install plugin**
+   in step 2. Then start a new session, or run `/reload-plugins`.
 
    > **Why does it need the command first?** The button and the skill both run `cluediff` to open
    > the app.
