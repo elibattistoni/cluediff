@@ -18,6 +18,8 @@ import { type AppScene, type Drawing, moreOf, SCENES } from "./scenes";
 const FIRST = "quick-start";
 /** Side A's share of the width, in percent: at the start, the least and the most. */
 const SHARE = { start: 44, min: 30, max: 64 };
+/** The least width of side B, in px: narrower, the app's bar doesn't fit. The same as in guide.css. */
+const LEAST_B = 300;
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const all = (selector: string, inside: ParentNode = document) => [...inside.querySelectorAll<HTMLElement>(selector)];
@@ -87,6 +89,7 @@ const START: Partial<WindowState> = {
   view: "files",
   file: STORY.file,
   commit: null,
+  split: false,
   pullList: "open",
   pull: null,
   pullFile: null,
@@ -147,7 +150,9 @@ function drawScene() {
     place ??= mountAgent(hosts.place, scene.place, {
       onOpen(what) {
         opened = true;
-        showApp({ show: { file: what === "file" ? STORY.file : STORY.docsFile } });
+        showApp({ show: { file: what === "file" ? STORY.file : STORY.docsFile, split: true } });
+        // What was pressed is gone: go on from what it opened.
+        hosts.app.querySelector<HTMLElement>('[data-part="diff"]')?.focus({ preventScroll: true });
       },
     });
     place.show(scene.place);
@@ -225,12 +230,17 @@ function open(next: HTMLElement) {
   setStep(0);
 }
 
+/** A problem was pressed in the list: side B shows it, so the page stays at the top. */
+let picked = false;
+
 /**
  * Shows what the address names: a section, or a part of one. Unknown: the
  * first section. `first`: the page was just opened, so it starts there at
  * once and the focus stays where the browser puts it.
  */
 function route(first = false) {
+  const fromList = picked;
+  picked = false;
   let id = location.hash.slice(1);
   try {
     id = decodeURIComponent(id);
@@ -245,10 +255,14 @@ function route(first = false) {
   document.body.classList.add("is-window");
   const part = named && named !== next && named.matches("h3, h4, h5, h6") ? named : null;
   if (part?.closest(".guide-full") || foundInFull(next)) setFull(true);
-  if (part) part.scrollIntoView({ block: "start", behavior: first ? "instant" : "auto" });
+  if (part && !fromList) part.scrollIntoView({ block: "start", behavior: first ? "instant" : "auto" });
   else (narrow.matches ? document.documentElement : main).scrollTo({ top: 0, behavior: "instant" });
-  if (!first) {
-    const heading = part ?? next.querySelector<HTMLElement>("h2");
+  drawProblems();
+  if (fromList && !problems.hidden) {
+    // The list was drawn again: the focus stays on what was pressed.
+    problems.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
+  } else if (!first) {
+    const heading = (fromList ? null : part) ?? next.querySelector<HTMLElement>("h2");
     if (heading) {
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
@@ -386,7 +400,8 @@ body.addEventListener("keydown", (event) => {
   const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (!by) return;
   event.preventDefault();
-  setStep(step + by, true);
+  // From the step with the focus, which Tab reaches without choosing it.
+  setStep(stepsOf(section).indexOf((event.target as Element).closest(".guide-step") as HTMLElement) + by, true);
 });
 
 body.addEventListener("beforematch", () => setFull(true));
@@ -483,18 +498,16 @@ problems.addEventListener("click", (event) => {
     drawProblems();
     return;
   }
-  problem = pressed.dataset.problem;
-  if (section.id === "troubleshooting") {
-    setStep(0);
-    (narrow.matches ? document.documentElement : main).scrollTo({ top: 0, behavior: "instant" });
-  } else location.hash = "troubleshooting";
-  drawProblems();
-  // The list was drawn again: the focus stays on what was pressed.
-  if (!problems.hidden) problems.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
+  picked = true;
+  const before = location.hash;
+  // Its own address, so it can be copied, and Back returns to the one before.
+  location.hash = pressed.dataset.problem;
+  if (location.hash === before) route();
 });
 
 function setShare(percent: number) {
-  const share = Math.round(Math.max(SHARE.min, Math.min(SHARE.max, percent)));
+  const most = Math.min(SHARE.max, (1 - LEAST_B / body.clientWidth) * 100);
+  const share = Math.floor(Math.max(SHARE.min, Math.min(most, percent)));
   main.style.setProperty("--guide-share", `${share}%`);
   divider.setAttribute("aria-valuenow", String(share));
 }

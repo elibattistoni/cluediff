@@ -9,7 +9,7 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Agent } from "../kit/window";
-import { usesKeys } from "./drawings";
+import { UNDO, usesKeys } from "./drawings";
 // @ts-expect-error a JavaScript module without types
 import { loadGuide } from "./render.mjs";
 import { type Drawing, moreOf, SCENES, type Scene, SENT } from "./scenes";
@@ -112,8 +112,16 @@ describe("the scenes and the guide's text", () => {
   it("repeat the numbers of what Ask why sends", () => {
     const what = text(under("what-ask-why-sends-what"));
     const numbers = SENT.flatMap(([, note]) => note.match(/\d[\d,]*(?: KiB)?/g) ?? []);
-    expect(numbers).toEqual(["2,000", "400", "48 KiB", "32 KiB"]);
+    expect(numbers).toEqual(["2,000", "400", "32 KiB", "48 KiB", "32 KiB", "8 KiB"]);
     for (const number of numbers) expect(what).toContain(number);
+  });
+
+  it("undo the ChatGPT app's setup where the guide says", () => {
+    const full = text(fullOf("uninstalling")).toLowerCase();
+    for (const [what, where] of UNDO) {
+      expect(full).toContain(what.toLowerCase());
+      for (const word of where.split(" ")) expect(full).toContain(word.toLowerCase());
+    }
   });
 
   it("repeat the limits as the guide gives them", () => {

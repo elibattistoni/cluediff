@@ -782,7 +782,7 @@ body {
   top: 0;
   z-index: 6;
   display: grid;
-  grid-template-columns: var(--guide-share, 44%) minmax(0, 1fr);
+  grid-template-columns: min(var(--guide-share, 44%), 100% - 300px) minmax(0, 1fr);
   height: var(--guide-names);
   background: var(--bg);
   border-bottom: 1px solid var(--border);
@@ -813,7 +813,7 @@ body {
 
 .is-window .guide-body {
   display: grid;
-  grid-template-columns: var(--guide-share, 44%) minmax(0, 1fr);
+  grid-template-columns: min(var(--guide-share, 44%), 100% - 300px) minmax(0, 1fr);
 }
 
 .is-window .guide-section {
@@ -1020,6 +1020,18 @@ body {
   display: inline-flex;
 }
 
+/* Narrower still: Wrap lines only for its own step, as its icon. Its name is still read out. */
+@container (max-width: 400px) {
+  .guide-scene .kit-bar .kit-wide-only {
+    gap: 0;
+    font-size: 0;
+  }
+
+  .guide-scene .kit-bar .kit-wide-only:not(.is-pointed) {
+    display: none;
+  }
+}
+
 .guide-divider {
   grid-area: 1 / 2;
   z-index: 5;
@@ -1191,16 +1203,6 @@ body {
     height: 500px;
     padding: 14px 0 0;
     cursor: auto;
-  }
-
-  .guide-scene .kit-bar .kit-wide-only:not(.is-pointed) {
-    display: none;
-  }
-
-  /* Its icon alone: the name is still read out. */
-  .guide-scene .kit-bar .kit-wide-only {
-    gap: 0;
-    font-size: 0;
   }
 
   .guide-scene.has-card {

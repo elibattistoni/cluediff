@@ -23,10 +23,10 @@ export interface AppScene {
 export const SENT = [
   ["Your question", "up to 2,000 characters"],
   ["The file's path", "its old one too, and what happened to it"],
-  ["The lines you selected", "with their side and line numbers, at most 400"],
+  ["The lines you selected", "with their side and line numbers, up to 400 and 32 KiB"],
   ["The file's diff", "text from A and B, up to 48 KiB"],
   ["The file, or the part around your lines", "with its line numbers, up to 32 KiB"],
-  ["B's commit message", "when B is a branch or a commit"],
+  ["B's commit message", "when B is a branch or a commit, up to 8 KiB"],
   ["The title and description", "coming next: on a whole pull request"],
 ] as const;
 
@@ -34,6 +34,8 @@ export const SENT = [
 export type Drawing =
   /** What works offline, and what connects when. */
   | { draw: "network" }
+  /** Where the ChatGPT app's setup is undone. */
+  | { draw: "undo" }
   /** The disk image's window. */
   | { draw: "disk" }
   /** The start screen, with the git it uses marked or not. */
@@ -90,7 +92,7 @@ export const SCENES: Readonly<Record<string, Readonly<Record<string, Scene>>>> =
   compare: {
     "Read the bar from left to right": { show: {}, point: "bar" },
     "Pick another worktree or branch": { show: { file: STORY.addedFile }, point: "bar" },
-    "Opened by an agent? A is the split": { show: { view: "history" }, point: "split" },
+    "Opened by an agent? A is the split": { show: { view: "history", split: true }, point: "split" },
   },
   files: {
     "Read the symbols": { show: {}, point: "panel" },
@@ -171,7 +173,7 @@ export const SCENES: Readonly<Record<string, Readonly<Record<string, Scene>>>> =
   },
   uninstalling: {
     "Remove the plugins": { draw: "code", under: { claude: "updating-claude-code", codex: "updating-codex" }, at: 1 },
-    "Undo the ChatGPT app's setup": { place: "chatgpt" },
+    "Undo the ChatGPT app's setup": { draw: "undo" },
     "Remove the command": { draw: "panel", at: 0, installed: true },
     "Move the app to the Trash": { draw: "code" },
   },

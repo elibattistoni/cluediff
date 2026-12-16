@@ -39,8 +39,19 @@ const NETWORK = [
   ["History", "offline"],
   ["Ask why", "when you press Ask"],
   ["Installing or updating the plugins", "when you start it"],
-  ["Pull requests, coming next", "through your GitHub CLI"],
+  ["Pull requests, coming next", "through your GitHub CLI, and git"],
 ] as const;
+
+/** What to undo in the ChatGPT app, and where (docs/guide/uninstalling.md, "The full list"). */
+export const UNDO = [
+  ["Open with → ClueDiff", "~/.codex/config.toml"],
+  ["The Open in ClueDiff action", "each project's Environment settings"],
+] as const;
+
+const rows = (list: readonly (readonly [string, string])[]) =>
+  `<dl class="draw-rows">${list
+    .map(([what, value]) => `<div><dt>${what}</dt><dd class="${value === "offline" ? "is-yes" : ""}">${value}</dd></div>`)
+    .join("")}</dl>`;
 
 const level = (element: Element) => Number(/^H([2-6])$/.exec(element.tagName)?.[1] ?? 0);
 
@@ -99,10 +110,9 @@ export function mountDrawings(host: HTMLElement, options: DrawingOptions): Drawi
   let shown: Drawing | null = null;
 
   const html: { [Name in Drawing["draw"]]: (drawing: Extract<Drawing, { draw: Name }>) => string } = {
-    network: () =>
-      `<dl class="draw-rows">${NETWORK.map(
-        ([what, when]) => `<div><dt>${what}</dt><dd class="${when === "offline" ? "is-yes" : ""}">${when}</dd></div>`,
-      ).join("")}</dl>`,
+    network: () => rows(NETWORK),
+
+    undo: () => rows(UNDO),
 
     disk: () =>
       '<div class="draw-disk"><button type="button" data-draw="move"><span class="draw-logo"></span>ClueDiff</button>' +
