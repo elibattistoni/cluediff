@@ -21,7 +21,7 @@ What ClueDiff has on macOS, and what is planned for Linux.
 | [Ask why](ask-why.md) with Claude Code, [Copy for agent](ask-why.md#copy-for-agent) | Yes | Planned |
 | [Ask why](ask-why.md) with Codex | Yes | No |
 | [The `cluediff` command](terminal-command.md), and the setup from ClueDiff's menu | Yes | No |
-| [Pull requests](pull-requests.md) | **Coming next** | Not decided yet |
+| [Pull requests](pull-requests.md) | Yes | Not decided yet |
 
 The plugins for [Claude Code](claude-code.md) and [Codex](codex.md) need the `cluediff` command, so
 they go with it.

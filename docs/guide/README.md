@@ -145,8 +145,7 @@ work for the app people can download.
 - **At each release**, search for the markers (`grep -rn "Coming next" docs/guide`): for
   what the release ships, remove the marker, and the old instructions it replaces.
 - **Until R1.0** nothing is marked: there is no release yet, the whole site is a preview,
-  and the guide describes R1.0. One exception: the **Pull requests** view (T320) is marked,
-  because it isn't decided yet whether it ships in R1.0 (CD-445 checks these texts then).
+  and the guide describes R1.0, with the **Pull requests** view (T320).
 
 ## The sections
 
@@ -166,7 +165,7 @@ it can be renamed. "From" says where the facts are today.
 | 7 | `diff` | Read a diff | Review changes | A and B side by side, folded unchanged lines, syntax colours. **Wrap lines**. Dragging the line between A and B. Added and deleted files, binary files, very large files. An unchanged file under **All** opens read-only. | README "Run", the app |
 | 8 | `refresh` | Refreshing | Review changes | **Refresh** (⌘R). Refreshing on its own while agents work: when, what updates, what stays. "This file changed since it was shown" and **Reload**. When the folders can't be watched. | README "Run" |
 | 9 | `history` | History | Review changes | The History view: the branch shown, where it split off from its base branch (**Automatic** or one chosen), the commit list with its git graph, comparing a commit with its parent, **Back to …** to get the earlier A and B back, merged branches. Dragging the line between History and Files. | README "History", the app |
-| 10 | `pull-requests` | Pull requests | Review changes | **Coming next** (T320): a GitHub repository's pull requests, read-only. What it needs (GitHub CLI, signed in), the list (**Open \| Closed**), the overview, the whole pull request or one commit, Ask why on both, new commits, **Open in GitHub**, when ClueDiff asks GitHub. Written before the tab was finished: CD-445 checks it. | `docs/design.md` "The PR tab's design (CD-436)" |
+| 10 | `pull-requests` | Pull requests | Review changes | A GitHub repository's pull requests, read-only. What it needs (GitHub CLI, signed in), the list (**Open \| Closed**), the overview, the whole pull request or one commit, Ask why on both, new commits, **Open in GitHub**, when ClueDiff asks GitHub. Checked against the finished tab (CD-445). | `docs/design.md` "The PR tab's design (CD-436)" |
 | 11 | `ask-why` | Ask why | Ask why | Select lines in a diff, press **Ask why**, ask a question. **Claude Code \| Codex** when both are installed. What the answer is: a reconstruction from the diff, not the memory of the agent that made the change. **Ask again**, **Stop**, **Copy for agent**. Why it says "Preview". The examples in the online demo. | README "Ask why", the card |
 | 12 | `what-ask-why-sends` | What Ask why sends, and to whom | Ask why | Nothing leaves before you press **Ask Claude Code** or **Ask Codex** (or Enter in the question). Then: your question, the file's path (and its old path if renamed), the selected lines, the file's diff (shortened if long), the file on the side you selected (or the part around the lines) and, only when B is a commit, its commit message. It goes through your own Claude Code (to Anthropic) or Codex (to OpenAI), with your own sign-in. The agent gets no tools and can't open your files. Limits per ask. Says more than the card's one-line note, never less, and never contradicts it or the product page (T292). | README "Ask why", product page |
 | 13 | `terminal-command` | The `cluediff` command | Work with your agent | What it is (see the wording above). Installing it: **Use with Claude Code / Codex…** (ClueDiff menu, Help menu, or the start screen's link), step 1, **Install command**, or the Terminal line the panel shows. `cluediff .` and `cluediff <file>`. Removing it. | README "Open from the terminal", the panel (CD-418) |
@@ -179,7 +178,7 @@ it can be renamed. "From" says where the facts are today.
 | 20 | `uninstalling` | Uninstalling | Look things up | Removing the command (**Remove command**), each plugin (the commands the panel shows), the Open with entry, the app, and its settings folder. | the panel (CD-418), README |
 | 21 | `troubleshooting` | When something doesn't work | Look things up | From the app's own messages: git not found or too old, a repository that can't be read, an agent not found or not signed in (`codex login`), the command or a plugin that won't install, Open with not in the ChatGPT app's menu yet, folders that can't be watched. | the panel, the card, the start screen |
 | 22 | `features-by-system` | Features by system | Look things up | Which features macOS has and which are planned for Linux, in one table; Windows has no date. Linux is "planned", never "available". The same facts as the README's "Platforms". | README "Platforms" |
-| 23 | `limits` | Limits | Look things up | macOS only (Linux is next). Ask why is a preview. Pull requests are coming later. Very large repositories and long histories are slower. | README "Platforms", "Known limits" |
+| 23 | `limits` | Limits | Look things up | macOS only (Linux is next). Ask why is a preview. Pull requests: GitHub only, and how many are listed. Very large repositories and long histories are slower. | README "Platforms", "Known limits" |
 
 ### Links from the app
 
