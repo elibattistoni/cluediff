@@ -352,9 +352,16 @@ export function AgentSection({
   const handler = codex ? facts.handler : null;
   return (
     <section className="use-with-agents-step" aria-labelledby={id}>
-      <Heading id={id} level={2} title={`${step} · ${name}`} pill={pluginPill(status)} />
+      <Heading
+        id={id}
+        level={2}
+        title={`${step} · ${name}`}
+        pill={codex && status?.kind === "unavailable" ? { label: "Plugin not available", on: false } : pluginPill(status)}
+      />
       {status?.kind === "unavailable" ? (
-        <p className="muted">{status.error}</p>
+        <p className="muted">
+          {codex && "Only the plugin needs Codex CLI. "}{status.error}
+        </p>
       ) : (
         <>
           {codex ? (
@@ -498,7 +505,7 @@ function OpenWith({
       />
       <p>
         Right-click a changed file in Review and choose <strong>Open with → ClueDiff</strong> to see
-        its diff. Works in every local project, and doesn't need the terminal command.
+        its diff. Works in every local project without Codex CLI, the plugin or the terminal command.
       </p>
       {/* There before Turn on is pressed, so screen readers hear the change; the button it replaces is gone. */}
       <span className="visually-hidden" role="status">
@@ -518,6 +525,7 @@ function OpenWith({
               Adds one entry, <code>[desktop.custom_file_handlers.cluediff]</code>, to{" "}
               <code>~/.codex/config.toml</code>, pointing to the script inside this ClueDiff app.
               The rest of the file stays as it is. Then quit and reopen the ChatGPT app.
+              If the ChatGPT app uses a different <code>CODEX_HOME</code>, this setting won't apply there.
             </p>
             {handler.kind === "available" && (
               <pre className="use-with-agents-code use-with-agents-line">{handler.launcher}</pre>

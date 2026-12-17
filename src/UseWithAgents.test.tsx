@@ -94,6 +94,19 @@ describe("setup panel", () => {
     },
   );
 
+  it("offers Open with independently of the Codex CLI plugin", () => {
+    const facts = setup(false, false);
+    facts.command.state = { kind: "missing" };
+    facts.handler = { kind: "available", launcher: "/Applications/ClueDiff.app/Contents/Resources/cluediff" };
+    const html = show(facts, "codex");
+    expect(buttons(html)).toEqual(["Turn on", "Copy"]);
+    expect(html).toContain("Only the plugin needs Codex CLI");
+    expect(html).toContain("Plugin not available");
+    facts.handler = { kind: "enabled" };
+    expect(buttons(show(facts, "codex"))).toEqual(["Copy"]);
+    expect(show(facts, "codex")).toContain("Quit and reopen the ChatGPT app");
+  });
+
   it("previews the skill, the agent's own commands and how to remove the plugin", () => {
     const html = show(setup(true, true), "codex");
     expect(html).toContain("The shared skill");

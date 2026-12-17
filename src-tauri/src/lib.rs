@@ -743,7 +743,10 @@ fn status_of(kind: AgentKind) -> PluginStatus {
                 } else {
                     "codex"
                 },
-                name = kind.name(),
+                name = match kind {
+                    AgentKind::Claude => "Claude Code",
+                    AgentKind::Codex => "Codex CLI",
+                },
             ),
         },
         Err(ask::agent::Missing::Refused(error)) => PluginStatus::Unavailable {
@@ -770,13 +773,12 @@ async fn use_with_agents(app: tauri::AppHandle) -> Result<UseWithAgents, String>
             terminal: (!install::can_write(link)).then(|| install::terminal(link, &bundled)),
             problem: script.err(),
         };
-        let codex = ask::agent::Agent::find(AgentKind::Codex);
-        let handler = codex.ok().map(|agent| {
+        let handler = codex_handler::home().map(|home| {
             command
                 .problem
                 .as_ref()
                 .map_or_else(
-                    || codex_handler::status(&agent.home, &bundled),
+                    || codex_handler::status(&home, &bundled),
                     |problem| Err(problem.clone()),
                 )
                 .unwrap_or_else(|error| codex_handler::Status::Blocked { error })
@@ -841,9 +843,9 @@ async fn install_plugin(app: tauri::AppHandle, agent: AgentKind) -> Result<(), S
 async fn enable_codex_handler(app: tauri::AppHandle) -> Result<(), String> {
     blocking(move || {
         let script = app_script(&app).1?;
-        let agent = ask::agent::Agent::find(AgentKind::Codex)
-            .map_err(|missing| for_panel(missing.into()))?;
-        codex_handler::enable(&agent.home, &script)
+        let home = codex_handler::home()
+            .ok_or("Open Codex in the ChatGPT app first, then come back to this panel.")?;
+        codex_handler::enable(&home, &script)
     })
     .await
 }
