@@ -127,7 +127,10 @@ Quit and reopen the ChatGPT app.
 
 ### The panel has no Open with box
 
-ClueDiff didn't find Codex CLI, which it needs to turn this on.
+Open Codex in the ChatGPT app once, then come back to the panel. ClueDiff looks
+for the default Codex settings folder (`~/.codex`) or Codex CLI. You don't need to
+install the CLI. If the ChatGPT app uses another `CODEX_HOME`, ClueDiff's panel
+can't change that profile.
 
 ### The panel can't change Codex's settings
 
