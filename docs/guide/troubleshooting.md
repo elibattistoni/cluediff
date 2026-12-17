@@ -137,7 +137,7 @@ settings, or the file's or folder's permissions.
 
 ## Pull requests
 
-**Coming next:** these are messages of the [Pull requests](pull-requests.md) view.
+These are messages of the [Pull requests](pull-requests.md) view.
 
 ### "This repository has no remote on github.com"
 
@@ -160,3 +160,21 @@ can't see it: `gh auth status` says which account that is.
 
 Check your connection. Then, for the list, press **Refresh**; under **Couldn't get the
 commits**, press **Try again**.
+
+### "Couldn't read GitHub CLI's answer."
+
+Your `gh` may be too old. Update it (`brew upgrade gh`), then press **Refresh**.
+
+### "…this repository is a shallow clone"
+
+It was downloaded without its older commits, so ClueDiff can't tell which commits belong to
+the pull request. Run `git fetch --unshallow` in the repository, then press **Try again**.
+
+### "GitHub didn't let ClueDiff download the commits."
+
+The account `gh` is signed in with may not be able to read this repository: `gh auth status`
+says which account that is. Then press **Try again**.
+
+### "GitHub no longer has these commits."
+
+The pull request probably changed after the list was read. Press **Refresh**, then open it again.

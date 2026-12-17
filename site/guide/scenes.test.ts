@@ -112,7 +112,7 @@ describe("the scenes and the guide's text", () => {
   it("repeat the numbers of what Ask why sends", () => {
     const what = text(under("what-ask-why-sends-what"));
     const numbers = SENT.flatMap(([, note]) => note.match(/\d[\d,]*(?: KiB)?/g) ?? []);
-    expect(numbers).toEqual(["2,000", "400", "32 KiB", "48 KiB", "32 KiB", "8 KiB"]);
+    expect(numbers).toEqual(["2,000", "400", "32 KiB", "48 KiB", "32 KiB", "8 KiB", "1 KiB", "8 KiB"]);
     for (const number of numbers) expect(what).toContain(number);
   });
 

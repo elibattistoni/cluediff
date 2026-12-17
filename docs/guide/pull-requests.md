@@ -1,6 +1,6 @@
 # Pull requests
 
-**Coming next:** the **Pull requests** view shows a GitHub repository's pull requests, so you
+The **Pull requests** view shows a GitHub repository's pull requests, so you
 can read a colleague's work the way you read your agent's. Open it with its icon at the top
 of the left panel, under **History**.
 
@@ -44,8 +44,9 @@ It only reads: to comment, approve or merge, use GitHub.
 - **Open** lists the open ones, drafts included: the newest 100 at most.
 - **Closed** lists the merged ones and those closed without merging: the 30 updated last.
 
-Up and Down move through the list, and the right side shows the description of the one
-selected. To open one, click it, or press Enter or the Right arrow.
+Up and Down move through the list (Home and End go to the first and the last), and the right
+side shows the description of the one selected. To open one, click it, or press Enter or the
+Right arrow.
 
 **Pull requests**, at the top of the panel, takes you back to the list, and so does Esc
 in the left panel. The GitHub icon next to it, **Open in GitHub**, opens the pull request in your browser.
@@ -81,8 +82,8 @@ Files and History keep the A and B you had there.
 
 Select lines and press **Ask why**, as in [any diff](ask-why.md). For the whole pull request,
 its title and description are sent instead of a commit message, because that is where people
-write the reason. For one commit, that commit's message is sent.
-[What Ask why sends](what-ask-why-sends.md) lists the rest.
+write the reason. A long one is cut, and hidden comments are left out. For one commit, that
+commit's message is sent. [What Ask why sends](what-ask-why-sends.md) lists the rest.
 
 ## New commits
 
@@ -93,10 +94,10 @@ line above the diff says so, with **Show it**.
 
 - **For the list:** when you open this view, when you switch between **Open** and
   **Closed**, and when you press **Refresh** (⌘R) while the view shows. Never on its own.
-- **For the commits:** when you open a pull request, and when you press **Try again** after a
-  download that failed. Git downloads the commits your repository doesn't have, with GitHub
-  CLI's sign-in, into a folder of ClueDiff's own that it deletes later. It writes nothing to
-  your repository.
+- **For the commits:** when you open a pull request, when you press **Show it** for its new
+  commits, and when you press **Try again** after a download that failed. Git downloads the
+  commits your repository doesn't have, with GitHub CLI's sign-in, into a folder of
+  ClueDiff's own that it deletes later. It writes nothing to your repository.
 
   So that only those commits travel, git tells GitHub the ids of commits your repository
   already has from its remotes, whichever site they're on. It never sends your files, or the
