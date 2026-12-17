@@ -405,6 +405,16 @@ another Mac is blocked the first time, and since macOS 15 right-click → **Open
 longer gets past that: try to open the app once, then go to System Settings → Privacy &
 Security and click **Open Anyway** (only for a copy you trust).
 
+**No home folder path in the app.** Rust writes the path of each source file into the
+program, for its error messages, and the packages' sources are in your home folder: the app
+would show your account name to whoever downloads it. So `npm run tauri` goes through
+`scripts/tauri.mjs`, which for `build` has the compiler write `/build` in place of your home
+folder (`--remap-path-prefix`). The path is read when you build and is never in the repository.
+Running `npx tauri build` or `cargo build` yourself skips this: don't share such a build.
+Compiler flags in `RUSTFLAGS` are kept, but those in a Cargo configuration file
+(`.cargo/config.toml`) are ignored in these builds: cargo reads flags from one place only.
+Cargo's own setting for it, `trim-paths`, isn't stable yet (Cargo 1.100).
+
 **The app's own licence.** `LICENSE` is copied into the app as `LICENSE.txt`, next to the notices
 below: whoever gets a copy of a GPL program must get the licence with it.
 
@@ -509,7 +519,12 @@ public repository (see `src-tauri/src/plugin.rs`). Both installs require the tag
    (`scripts/plugin-version.test.ts`).
 2. Tag the commit the release is built from: `git tag v<version>`, then
    `git push origin v<version>`.
-3. Check both installs from the tag using the built app's setup panel. With a clean
+3. Build the app (`npm run tauri build`) and check that your account name isn't in it:
+   `/usr/bin/grep -racF "$(id -un)" src-tauri/target/release/bundle/macos/ClueDiff.app`.
+   It must list the app's files, `Contents/MacOS/cluediff` among them, each ending in `:0`.
+   Eject any other ClueDiff disk image, open the new one and run the same on its copy,
+   `/Volumes/ClueDiff/ClueDiff.app`.
+4. Check both installs from the tag using the built app's setup panel. With a clean
    Codex profile, ask Codex to open the task worktree and a changed file's diff.
    Turn on Open with, reopen the ChatGPT app and verify the icon and the selected file's
    diff in two local projects ([checklist](docs/codex-opening.md#open-with)). Once an earlier

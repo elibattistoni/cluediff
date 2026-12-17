@@ -114,7 +114,7 @@ main() {
   git merge --quiet --ff-only origin/main || fail "couldn't update main"
   commit=$(git rev-parse HEAD) || fail "couldn't read main's commit"
   if [ -n "$built" ] && git diff --quiet "$built" HEAD -- . \
-    ':!.github' ':!docs' ':!scripts' ':!site' ':!*.md'; then
+    ':!.github' ':!docs' ':!site' ':!*.md'; then
     say "ClueDiff is already up to date."
     exit 0
   fi
