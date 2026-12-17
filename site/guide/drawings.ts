@@ -39,7 +39,7 @@ const NETWORK = [
   ["History", "offline"],
   ["Ask why", "when you press Ask"],
   ["Installing or updating the plugins", "when you start it"],
-  ["Pull requests, coming next", "through your GitHub CLI, and git"],
+  ["Pull requests", "through your GitHub CLI, and git"],
 ] as const;
 
 /** What to undo in the ChatGPT app, and where (docs/guide/uninstalling.md, "The full list"). */

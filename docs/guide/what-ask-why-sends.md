@@ -11,7 +11,7 @@ feature that sends some of it out, and only when you start it.
    path (and its old one, if it was renamed) and what happened to it; its diff, with text from A and
    B; and the file, or the part around your lines when it's long, with its line numbers.
 3. **See what depends on B.** A branch or a commit adds its commit message. A worktree adds none.
-   **Coming next:** a whole pull request adds its title and description instead.
+   A whole [pull request](pull-requests.md) adds its title and description instead.
 4. **See what never goes.** No other file, no list of folders, no other commit.
 
    > **Can the agent look for more?** ClueDiff starts it in an empty folder, with its known tools
@@ -37,15 +37,18 @@ For each question, ClueDiff sends:
   lines and 32 KiB;
 - **the file's text diff**, with a few lines of context around each change: up to
   48 KiB. In a longer diff, the changes nearest to your lines are kept. When only the
-  file's name or mode changed, the agent is told the text is the same;
+  file's name or mode changed, the agent is told the text is the same. When the other side
+  is binary or too large, there is no diff to send, and the agent is told so;
 - **the file** on the side you selected: the whole file up to 32 KiB, else up to 150
   lines before and after your lines (fewer if needed to stay within 32 KiB), with their
   line numbers and the file's total number of lines;
 - **B's commit message**, when B is a branch or a commit and ClueDiff can read it (up
   to 8 KiB). When B is a worktree, none is sent, and the agent is told the changes may
   not be committed yet;
-- **Coming next:** for a whole [pull request](pull-requests.md), **its title and
-  description** instead of a commit message.
+- for a whole [pull request](pull-requests.md), **its title** (up to 1 KiB) **and
+  description** (up to 8 KiB) instead of a commit message. Comments hidden in the
+  description (`<!-- … -->`), which ClueDiff doesn't show, are left out. Two other things it
+  doesn't show are sent: the language named on a code block, and a link's title.
 
 Nothing else: no other file, no folder list, no other commit. ClueDiff reads these
 parts itself, from the comparison on screen.

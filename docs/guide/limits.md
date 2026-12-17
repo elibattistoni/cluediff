@@ -15,7 +15,7 @@
   [Features by system](features-by-system.md).
 - **Ask why is a preview:** how it works may change in later versions. See
   [Ask why](ask-why.md#why-it-says-preview).
-- **Coming next:** [Pull requests](pull-requests.md) work with GitHub only, without comments,
+- [**Pull requests**](pull-requests.md) work with GitHub only, without comments,
   approving or merging. The list holds the newest 100 open ones and the 30 closed ones
   updated last.
 - **Very large repositories and long histories are slower.** Each comparison reads every

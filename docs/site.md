@@ -296,7 +296,7 @@ the app and runs none of its code: the app itself, with CodeMirror, is the demo'
 - **It says it's an example** (Codex's review, 16 Dec 2026): every step of the card has
   "An example: nothing is sent from this page.", as the rest copies the app's wording.
 - **Ask why in a pull request** is in the app since 16 Dec 2026 (T320). The product page
-  shows it as there (see "Wording"); the guide says "Coming next" until R1.0 is out.
+  (see "Wording") and the guide (CD-445) show it as there.
 - **Like the app:** the icons, the folds, the card's wording and the models. `kit.test.ts`
   compares the icons with `src/ui/icons.tsx` and the agents with `src/ask.ts`; the rest is
   by hand, so a change to the app's look may need one here.

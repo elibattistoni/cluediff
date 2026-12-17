@@ -16,8 +16,8 @@ the other is **B** (usually the worktree or branch the agent works in).
    > Your agent or your editor does the changing.
 
 4. **Know what uses the network.** Comparing and History work offline. Ask why, and installing or
-   updating the plugins, connect only when you start them. **Coming next:** the Pull requests view
-   asks GitHub, only when you use it.
+   updating the plugins, connect only when you start them. The Pull requests view asks
+   GitHub, only when you use it.
 
 ## What A and B can be
 
@@ -46,7 +46,7 @@ These use the network, and only when you start them:
   commit message to your own Claude Code (and so to Anthropic) or Codex (and so to OpenAI).
   [What Ask why sends](what-ask-why-sends.md) lists every part.
 - Installing or updating the plugins for Claude Code and Codex downloads them.
-- **Coming next:** [**Pull requests**](pull-requests.md) asks GitHub for the list
+- [**Pull requests**](pull-requests.md) asks GitHub for the list
   through your own GitHub CLI, and downloads the commits of the one you open with git. Ask why
   about a whole pull request sends its title and description instead of a commit message.
 

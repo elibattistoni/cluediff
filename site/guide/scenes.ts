@@ -27,7 +27,7 @@ export const SENT = [
   ["The file's diff", "text from A and B, up to 48 KiB"],
   ["The file, or the part around your lines", "with its line numbers, up to 32 KiB"],
   ["B's commit message", "when B is a branch or a commit, up to 8 KiB"],
-  ["The title and description", "coming next: on a whole pull request"],
+  ["The title and description", "instead, on a whole pull request, up to 1 KiB and 8 KiB"],
 ] as const;
 
 /** Drawn for the guide (drawings.ts). What the guide's text already has, it takes from there. */

@@ -17,7 +17,7 @@ leaving the diff.
    reason out from what ClueDiff sends, mainly the diff.
 4. **Copy it for your agent.** **Copy for agent** copies where the lines are, your question and the
    answer. Paste it into any coding agent to go on from there.
-5. **Do the same on a pull request.** **Coming next:** for a whole pull request, its title and
+5. **Do the same on a pull request.** For a whole pull request, its title and
    description are sent instead of a commit message.
 
 ![The Ask why card open under four selected lines of B, in the desktop app. Its header says Ask why, Preview and lines 1–4 of B. Below are the question box with Why was this changed? in it, a note saying what is sent and to which agent, the Claude Code | Codex choice, and the Ask Claude Code button.](images/ask-why-card.png)
@@ -52,7 +52,7 @@ A question can be about at most 400 lines, and can be up to 2,000 characters lon
 
 ## On a pull request
 
-**Coming next:** Ask why works the same way in [Pull requests](pull-requests.md). For a whole
+Ask why works the same way in [Pull requests](pull-requests.md). For a whole
 pull request, its title and description are sent instead of a commit message.
 
 ## Which agent and model

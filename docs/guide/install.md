@@ -41,4 +41,4 @@ The start screen shows **Open repository…**. See
   [Which git ClueDiff uses](git.md).
 - **For Ask why:** Claude Code or Codex installed and signed in. Everything else works
   without them.
-- **Coming next:** for [Pull requests](pull-requests.md), the GitHub CLI (`gh`), signed in.
+- **For [Pull requests](pull-requests.md):** the GitHub CLI (`gh`), signed in.
