@@ -76,6 +76,8 @@ folder `.` is.
 Opens one changed file's diff from the ChatGPT app. You need ClueDiff in your
 Applications folder. You can skip Codex CLI, the `cluediff` command and the plugin.
 If the box is missing, open Codex in the ChatGPT app once, then return to the panel.
+You can use **Open with** even when the step says **Plugin not available**.
+**Learn more** opens this guide.
 
 ClueDiff adds the entry only to the default Codex folder (`~/.codex`). If the ChatGPT
 app uses a different `CODEX_HOME`, the entry won't apply to that profile.

@@ -94,6 +94,15 @@ describe("setup panel", () => {
     },
   );
 
+  it("explains how to get Open with before the first Codex chat", () => {
+    const facts = setup(false, false);
+    const html = show(facts, "codex");
+    expect(html).toContain("open Codex in the ChatGPT app once");
+    expect(html).toContain('aria-label="Learn more about using ClueDiff with Codex, in the guide"');
+    expect(buttons(html)).toEqual(["Copy"]);
+    expect(show(facts, "claude")).not.toContain("open Codex");
+  });
+
   it("offers Open with independently of the Codex CLI plugin", () => {
     const facts = setup(false, false);
     facts.command.state = { kind: "missing" };
@@ -102,6 +111,8 @@ describe("setup panel", () => {
     expect(buttons(html)).toEqual(["Turn on", "Copy"]);
     expect(html).toContain("Only the plugin needs Codex CLI");
     expect(html).toContain("Plugin not available");
+    expect(html).not.toContain("open Codex in the ChatGPT app once");
+    expect(html).toContain('aria-label="Learn more about using ClueDiff with Codex, in the guide"');
     facts.handler = { kind: "enabled" };
     expect(buttons(show(facts, "codex"))).toEqual(["Copy"]);
     expect(show(facts, "codex")).toContain("Quit and reopen the ChatGPT app");

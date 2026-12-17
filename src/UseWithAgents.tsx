@@ -359,9 +359,18 @@ export function AgentSection({
         pill={codex && status?.kind === "unavailable" ? { label: "Plugin not available", on: false } : pluginPill(status)}
       />
       {status?.kind === "unavailable" ? (
-        <p className="muted">
-          {codex && "Only the plugin needs Codex CLI. "}{status.error}
-        </p>
+        <>
+          {codex && handler === null && (
+            <p>
+              To use <strong>Open with → ClueDiff</strong>, open Codex in the ChatGPT app once,
+              then come back to this panel.
+            </p>
+          )}
+          <p className="muted">
+            {codex && "Only the plugin needs Codex CLI. "}{status.error}
+            {codex && <> <LearnMore topic="using ClueDiff with Codex" onOpen={learnMore} /></>}
+          </p>
+        </>
       ) : (
         <>
           {codex ? (
