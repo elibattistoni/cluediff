@@ -146,8 +146,21 @@ Codex supports platform-specific action commands for future Linux and Windows la
 
 The desktop [custom file handler](https://learn.chatgpt.com/docs/config-file/config-advanced#add-custom-file-handlers)
 is a user setting. The Environment action above belongs to a single project.
-ClueDiff offers both the plugin and the file handler when it finds a usable
-Codex CLI. Only the plugin needs the shared command.
+On macOS, the panel and **Turn on** check for the default user folder
+(`~/.codex`) independently of the plugin. A missing `config.toml` is fine.
+Only if the folder is missing do they look for a usable Codex CLI, so an
+existing CLI installation can still set up its first profile. With neither,
+the box stays hidden and the command refuses to create a profile. Only the
+plugin needs the CLI and the shared command.
+
+**Which profile (CD-419, 17 Dec 2026).** The [Codex home resolver](https://github.com/openai/codex/blob/main/codex-rs/utils/home-dir/src/lib.rs)
+uses `CODEX_HOME` when set and defaults to `~/.codex`. The installed macOS
+ChatGPT app (26.1212.41730, `resolveCodexHome` in its bundled `app.asar`)
+also checks its own environment before falling back to that folder. On the
+test Mac the session had no override and the ClueDiff entry was in the
+default user config. Separately launched apps can have different environments.
+ClueDiff can't infer the ChatGPT app's override from its own, so it writes
+only the documented default user file and names it in **Details**.
 
 - The plugin installer runs the two commands shown in the panel in an empty
   directory with the user's home and the system path. It reads `installed` from
@@ -176,6 +189,11 @@ Codex CLI. Only the plugin needs the shared command.
 
 On a clean signed-in macOS profile with Codex, run a test build from Applications.
 Use the release tag matching the build for the plugin check.
+
+Also run step 2 on a profile with just the ChatGPT app. Open Codex once,
+then verify that **Turn on** is available while **Install plugin** is absent.
+Clearing `PATH` alone doesn't simulate this if Codex is in a Homebrew folder
+or `~/.local/bin`, since ClueDiff checks those paths directly.
 
 1. Install the shared command and Codex plugin. In a new Codex session, ask
    "open this in ClueDiff" and confirm the chat's worktree opens.

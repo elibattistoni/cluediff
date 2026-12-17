@@ -45,6 +45,11 @@ describe("the product page", () => {
     expect(rows("by-agent").map(([name, claude, codex]) => [name, claude === "Yes", codex === "Yes"])).toEqual(guide);
   });
 
+  it("makes clear that Open with works without Codex CLI", () => {
+    const note = /Open with → ClueDiff<small>([^<]+)<\/small>/.exec(html)?.[1];
+    expect(note).toContain("No Codex CLI needed");
+  });
+
   it("never says that Linux has something already", () => {
     const linux = rows("by-system").map((row) => row[2]);
     expect(linux.length).toBeGreaterThan(3);

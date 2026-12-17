@@ -276,7 +276,10 @@ checks it (none of them run in CI, which has no Claude Code).
 Open **ClueDiff → Use with Claude Code / Codex…** (or **Help → Use with Claude Code /
 Codex…**) on macOS. The panel looks for both
 command-line tools using the same checks as Ask why. It shows setup instructions
-for missing tools. Use the Codex section for either or both of these options.
+for missing tools. Only the plugin needs Codex CLI. The **Open with** box also
+appears when the default Codex folder (`~/.codex`) exists without the CLI.
+ClueDiff edits only the default profile, even if the ChatGPT app uses another
+`CODEX_HOME`.
 
 **Open a changed file in the ChatGPT app.** Choose **Turn on** in the Codex section's
 **Open with → ClueDiff** box, then quit and reopen the ChatGPT app. In Review, right-click a changed file and choose

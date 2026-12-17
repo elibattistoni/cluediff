@@ -7,7 +7,31 @@ use serde::Serialize;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Both the panel and Turn on target the default profile only. The ChatGPT
+/// app can have a different CODEX_HOME from ClueDiff (docs/codex-opening.md).
+pub fn home() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    eligible_home(home, || {
+        crate::ask::agent::Agent::find(crate::AgentKind::Codex).is_ok()
+    })
+}
+
+fn eligible_home(home: PathBuf, has_cli: impl FnOnce() -> bool) -> Option<PathBuf> {
+    if !home.is_absolute() {
+        return None;
+    }
+    // Only a missing folder needs the CLI as evidence for first-time setup.
+    // Leave unsafe or unreadable paths to read(), which explains the block.
+    match fs::symlink_metadata(home.join(".codex")) {
+        Err(e) if e.kind() == ErrorKind::NotFound && !has_cli() => None,
+        _ => Some(home),
+    }
+}
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -147,6 +171,32 @@ pub fn enable(home: &Path, script: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::git::TempDir;
+
+    #[test]
+    fn the_chatgpt_app_needs_no_cli_or_existing_config_file() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-handler").unwrap();
+        let home = dir.path();
+        fs::create_dir(home.join(".codex")).unwrap();
+        let found = eligible_home(home.into(), || panic!("unexpected CLI lookup")).unwrap();
+        let script = Path::new("/app");
+        assert!(matches!(
+            status(&found, script),
+            Ok(Status::Available { .. })
+        ));
+        assert!(!home.join(".codex/config.toml").exists());
+        enable(&found, script).unwrap();
+        assert!(matches!(status(&found, script), Ok(Status::Enabled)));
+    }
+
+    #[test]
+    fn only_a_cli_install_can_start_without_a_profile_folder() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-handler").unwrap();
+        let home = dir.path();
+        assert_eq!(eligible_home(home.into(), || false), None);
+        assert!(!home.join(".codex").exists());
+        assert_eq!(eligible_home(home.into(), || true).as_deref(), Some(home));
+        assert_eq!(eligible_home("relative".into(), || true), None);
+    }
 
     #[test]
     fn keeps_other_handlers_comments_and_quoted_paths() {

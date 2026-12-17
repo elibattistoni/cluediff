@@ -73,10 +73,14 @@ folder `.` is.
 
 ## Open with → ClueDiff, in the ChatGPT app
 
-Opens one changed file's diff from the ChatGPT app. It doesn't need the `cluediff`
-command or the plugin. It needs ClueDiff in your Applications folder. To turn it on,
-ClueDiff also needs to find Codex CLI on your Mac: the panel shows this box only then.
-Once it's on, the ChatGPT app opens ClueDiff by itself.
+Opens one changed file's diff from the ChatGPT app. You need ClueDiff in your
+Applications folder. You can skip Codex CLI, the `cluediff` command and the plugin.
+If the box is missing, open Codex in the ChatGPT app once, then return to the panel.
+You can use **Open with** even when the step says **Plugin not available**.
+**Learn more** opens this guide.
+
+ClueDiff adds the entry only to the default Codex folder (`~/.codex`). If the ChatGPT
+app uses a different `CODEX_HOME`, the entry won't apply to that profile.
 
 1. In the panel's Codex step, in the box **Open with → ClueDiff, in the ChatGPT app**,
    press **Turn on**. This adds one entry to Codex's settings file in your default
