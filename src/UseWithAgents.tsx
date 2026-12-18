@@ -490,10 +490,11 @@ export function AgentSection({
           </span>
           <p>
             In the ChatGPT app, open the project’s <strong>Environment</strong> menu.
-            If <strong>Open in ClueDiff</strong> is the only action listed, you can try a shortcut
-            for <strong>Run environment action 1</strong> in <strong>Settings → Keyboard Shortcuts</strong>.
+            If <strong>Open in ClueDiff</strong> is the only action listed, go to <strong>Settings → Keyboard shortcuts</strong>.
+            Under <strong>Coding</strong>, assign an unused shortcut to <strong>Environment action 1</strong>.
             If several actions are listed, choose <strong>Open in ClueDiff</strong> from the menu.
           </p>
+          <p>If the action is missing or the shortcut doesn’t work, try updating the ChatGPT app.</p>
         </div>
       )}
     </section>

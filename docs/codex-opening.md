@@ -132,6 +132,10 @@ opened that chat’s worktree. The menu was **chat header sliders → Detached w
 → Environment**. The documented **⌘⇧D** default opened the microphone on the test Mac,
 so the README points users to the shortcut editor.
 
+On 18 Dec 2026, the macOS shortcut editor showed **Environment action 1** under
+**Coding**. With **Open in ClueDiff** as the project’s only action, a custom shortcut
+worked after updating the ChatGPT app. This check didn't establish a minimum version.
+
 The test used a project environment file. If your project already has
 `.codex/environments/environment.toml`, add the action to the existing file. For a
 project without an environment file, create one at that path:

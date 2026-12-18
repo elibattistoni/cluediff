@@ -107,12 +107,13 @@ describe("setup panel", () => {
     const facts = setup(true, installed);
     const html = show(facts, "codex");
     expect(html).toContain("cluediff &quot;$PWD&quot;");
-    expect(html).toContain("Settings → Keyboard Shortcuts");
-    expect(html).toContain("Run environment action 1");
+    expect(html).toContain("Settings → Keyboard shortcuts");
+    expect(html).toContain("<strong>Environment action 1</strong>");
+    expect(html).toContain("try updating the ChatGPT app");
     expect(html).toContain("only action listed");
     expect(html).toContain("If several actions are listed, choose <strong>Open in ClueDiff</strong> from the menu");
     expect(html).toContain("different folder");
-    expect(show(facts, "claude")).not.toContain("Run environment action 1");
+    expect(show(facts, "claude")).not.toContain("Environment action 1");
   });
 
   it("offers Open with independently of the Codex CLI plugin", () => {

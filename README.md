@@ -373,8 +373,9 @@ sure the chat itself is attached to that worktree. On macOS, press **⌘⇧C** w
 chat focused to copy its working directory and check which folder it will open.
 
 If **Open in ClueDiff** is the only action in the project's **Environment** menu, try
-assigning an unused shortcut to **Run environment action 1** in **Settings → Keyboard
-Shortcuts**. With several actions, choose **Open in ClueDiff** from the menu.
+assigning an unused shortcut to **Environment action 1** in **Settings → Keyboard
+shortcuts → Coding**. With several actions, choose **Open in ClueDiff** from the menu.
+If the action is missing or the shortcut doesn’t work, try updating the ChatGPT app.
 The documented default, **⌘⇧D**, can conflict with another shortcut.
 See [OpenAI’s action guide](https://learn.chatgpt.com/docs/environments/local-environment#actions)
 and the [verification notes](docs/codex-opening.md#desktop-action).
