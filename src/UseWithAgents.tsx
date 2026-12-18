@@ -376,8 +376,8 @@ export function AgentSection({
           {codex ? (
             <p>
               The plugin lets you <strong>ask Codex</strong> to “open this in ClueDiff”, in Codex
-              CLI or in the ChatGPT app. Codex may ask to run the command outside its sandbox:
-              allow it.
+              CLI or in the ChatGPT app. If Codex asks to run the command outside its sandbox,
+              check that it names the worktree or file you requested.
             </p>
           ) : (
             <>
@@ -471,12 +471,15 @@ export function AgentSection({
       {/* Only the ChatGPT app and the command: shown even when no Codex CLI is found. */}
       {codex && (
         <div className="use-with-agents-box" role="group" aria-labelledby="use-with-agents-environment">
-          <Heading id="use-with-agents-environment" level={3} title="Open the whole worktree from a chat, in the ChatGPT app" />
+          <Heading id="use-with-agents-environment" level={3} title="Open the chat’s worktree from the ChatGPT app" />
           <p>
-            Add an action once per project: in a Worktree chat, open the sliders menu in the chat
-            header, then <strong>Detached worktree → Environment → Add action</strong>. Name it Open
-            in ClueDiff, with this command (it needs the terminal command), then run it from the
-            same <strong>Environment</strong> menu:
+            The ChatGPT app can open the chat’s folder directly, without waiting for Codex.
+            If Codex worked in a different folder, ask it to open that worktree instead.
+          </p>
+          <p>
+            Install the terminal command in step 1. Once per project, open the sliders menu in a
+            Worktree chat, then <strong>Detached worktree → Environment → Add action</strong>.
+            Name it <strong>Open in ClueDiff</strong> and paste this command.
           </p>
           <div className="use-with-agents-copy">
             <pre className="use-with-agents-code use-with-agents-line">{ENVIRONMENT_ACTION}</pre>
@@ -485,6 +488,12 @@ export function AgentSection({
           <span className="ask-card-note muted" role="status">
             {copied === ENVIRONMENT_ACTION ? "Copied: paste it as the action's command." : ""}
           </span>
+          <p>
+            In the ChatGPT app, open the project’s <strong>Environment</strong> menu.
+            If <strong>Open in ClueDiff</strong> is the only action listed, you can try a shortcut
+            for <strong>Run environment action 1</strong> in <strong>Settings → Keyboard Shortcuts</strong>.
+            If several actions are listed, choose <strong>Open in ClueDiff</strong> from the menu.
+          </p>
         </div>
       )}
     </section>

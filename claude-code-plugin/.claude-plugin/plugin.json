@@ -1,6 +1,6 @@
 {
   "name": "open-in-cluediff",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A button above the prompt that opens the worktree Claude is changing in ClueDiff, and a skill to open a worktree or a file's diff when asked",
   "author": { "name": "Elisa Battistoni" },
   "types": "./types/index.d.ts"

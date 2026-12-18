@@ -372,9 +372,11 @@ If you created another worktree with `git worktree add` or ran commands in one, 
 sure the chat itself is attached to that worktree. On macOS, press **⌘⇧C** with the
 chat focused to copy its working directory and check which folder it will open.
 
-If you want a keyboard shortcut, go to **Settings → Keyboard Shortcuts** and assign
-an available binding to **Run environment action 1**. The documented default, **⌘⇧D**,
-can conflict with another shortcut. See [OpenAI’s action guide](https://learn.chatgpt.com/docs/environments/local-environment#actions)
+If **Open in ClueDiff** is the only action in the project's **Environment** menu, try
+assigning an unused shortcut to **Run environment action 1** in **Settings → Keyboard
+Shortcuts**. With several actions, choose **Open in ClueDiff** from the menu.
+The documented default, **⌘⇧D**, can conflict with another shortcut.
+See [OpenAI’s action guide](https://learn.chatgpt.com/docs/environments/local-environment#actions)
 and the [verification notes](docs/codex-opening.md#desktop-action).
 
 To check the built app's Content Security Policy without bundling, run

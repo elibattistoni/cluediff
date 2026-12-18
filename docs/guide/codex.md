@@ -17,9 +17,10 @@ only needs Codex installed and signed in.
 3. **Open one file, in the ChatGPT app.** First turn it on in the panel's Codex step, and reopen the
    ChatGPT app. Then, in **Review**, right-click a changed file that still exists and choose **Open
    with → ClueDiff**.
-4. **Open a chat's whole worktree.** With the [`cluediff` command](terminal-command.md)
-   installed, add an action that runs `cluediff "$PWD"` to the project's **Environment**, in the
-   ChatGPT app. Then run it from the same menu.
+4. **Open a chat's whole worktree.** In the ChatGPT app, add an **Environment** action
+   that runs `cluediff "$PWD"` with the [terminal command](terminal-command.md).
+   Run it from the menu without waiting for Codex. If it’s the only action listed,
+   try a [keyboard shortcut](#open-the-whole-worktree-from-a-chat-in-the-chatgpt-app).
 
 ## Which way do I need?
 
@@ -50,12 +51,14 @@ The label next to the step says **Checking…** until Codex answers. If Codex do
 answer within 10 seconds, the label says **Unknown** and the step says so: ClueDiff checks
 again when you come back to the panel. The rest of the panel works meanwhile.
 
-Codex may ask to run the `cluediff` command outside its sandbox: allow that one command,
-for the worktree or file you asked to open. If the plugin is **Turned off**, turn on
+Codex may ask to run the `cluediff` command outside its sandbox. Check the path before
+allowing that launch. If the plugin is **Turned off**, turn on
 Open in ClueDiff in Codex's plugin settings.
 
-When it isn't clear which worktree or file you mean, Codex asks. A deleted file can't be
-opened by its path: Codex opens its worktree. A branch opens only through its worktree.
+When the target is clear, Codex runs the command directly. Your approval settings
+still apply. If several files or worktrees match, Codex asks which one you mean.
+For a deleted file, Codex offers to open its worktree. A branch opens only through
+its worktree.
 
 ## Run the command yourself in Codex CLI
 
@@ -114,8 +117,14 @@ The action opens the chat's own folder: for a Worktree chat its worktree, for a 
 chat the project's folder. To check which folder that is, click in the chat, then press ⌘⇧C
 to copy it.
 
-For a keyboard shortcut, assign one to **Run environment action 1** in **Settings →
-Keyboard Shortcuts**.
+For a keyboard shortcut, look at the project’s **Environment** menu in the ChatGPT app.
+If **Open in ClueDiff** is the only action listed, go to **Settings → Keyboard Shortcuts**
+and choose an unused shortcut for **Run environment action 1**. Try it in the chat
+and check that ClueDiff opens the chat’s folder. If several actions are listed,
+choose **Open in ClueDiff** from the menu to avoid running a different command.
+
+If Codex edited a different worktree from the one attached to the chat,
+[ask Codex](#ask-codex) to open that worktree by name.
 
 ## Remove the plugin
 
