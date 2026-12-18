@@ -53,8 +53,8 @@ the one you expect, see [Which worktree the button shows](#which-worktree-the-bu
 
 Ask in words, for example "open this in ClueDiff" or "show me the diff of the login page
 in ClueDiff". Claude Code finds the worktree or the file it's working on and opens it.
-When it isn't clear which one you mean, it asks. A deleted file can't be opened by its
-path: Claude Code opens its worktree. A branch opens only through its worktree.
+When it isn't clear which one you mean, it asks. For a deleted file, Claude Code offers
+to open its worktree. A branch opens only through its worktree.
 
 ## In the Claude desktop app and VS Code
 

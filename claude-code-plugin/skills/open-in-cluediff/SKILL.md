@@ -16,7 +16,7 @@ Only launch when the user explicitly asks. If one worktree or existing file is c
 from the session, use its absolute path immediately. Skip command lookups, Git scans
 and worktree listings. If the target is unclear, resolve it below first.
 
-Run one command on its own. Use the user's installed launcher if they specified one.
+Run one command on its own.
 Single-quote the path, escaping each apostrophe as `'\''`.
 
 ```sh
@@ -40,7 +40,7 @@ session started in.
 - **Another worktree or branch:** find its folder with `git worktree list`. A branch without
   a worktree can't be opened: say so and stop.
 - **Several files:** a tab shows one file at a time, so open the worktree and say so.
-- **A deleted file:** it can't be opened by its path, so open the worktree and say so.
+- **A confirmed deletion:** offer to open its worktree. Only open it if the user agrees.
 - **Several matches:** ask the user which one; never guess. No match: say so and stop.
 
 ## Report the result
@@ -50,10 +50,12 @@ session started in.
   doesn't know.
 - **Command not found:** point to **ClueDiff → Use with Claude Code / Codex… → Install command**
   or the Terminal line in that panel. Never install it yourself.
-- **Sandbox blocked the launch:** macOS may report a missing executable. If the host
-  permits it and permission was never requested, request it once for the same command.
-- **Exit 1** (not in a git repository, no such file, the app not installed): show the
-  command's message and stop. Never build or install the app.
+- **Exit 1:** show the error and stop, with two exceptions. Never build or install the app.
+  - If the host blocked a sandboxed launch and permission hasn't been requested,
+    request permission once for the same command. A missing executable message alone
+    doesn't prove a sandbox block. Never retry a denial.
+  - For a missing file, offer its worktree only if the session or Git confirms the
+    deletion. Ask before switching targets. Never guess from a missing path alone.
 - **Exit 2:** wrong use. Show its message and stop.
 
 ## Limits
