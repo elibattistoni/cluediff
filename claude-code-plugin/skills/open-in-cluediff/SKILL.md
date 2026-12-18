@@ -10,14 +10,25 @@ the work: it opens the worktree in the tab it already has, or in a new one, and 
 app if it isn't running. This skill finds the path and runs the command. It only opens
 things to look at: ClueDiff never changes the repository.
 
-## 1. Check the command
+## Open a known target
 
-Run `command -v cluediff`. If it's missing, say that the command isn't installed and that
-ClueDiff installs it: menu **ClueDiff → Use with Claude Code / Codex…**, then **Install command**
-(or the Terminal line the panel shows).
-Stop there; never install it yourself.
+Only launch when the user explicitly asks. If one worktree or existing file is clear
+from the session, use its absolute path immediately. Skip command lookups, Git scans
+and worktree listings. If the target is unclear, resolve it below first.
 
-## 2. Find the path
+Run one command on its own. Use the user's installed launcher if they specified one.
+Single-quote the path, escaping each apostrophe as `'\''`.
+
+```sh
+cluediff '<absolute path>'
+```
+
+Follow the host's approval rules and the user's instructions. In Codex, if launching
+an app requires running outside the sandbox, request that permission on the launch
+command itself, naming ClueDiff and the target. Avoid a separate chat confirmation
+unless required. If permission is denied, stop. Never change approval settings.
+
+## Resolve an unclear target
 
 Always an **absolute path**, in the worktree where the work is: it's often not the folder the
 session started in.
@@ -32,24 +43,17 @@ session started in.
 - **A deleted file:** it can't be opened by its path, so open the worktree and say so.
 - **Several matches:** ask the user which one; never guess. No match: say so and stop.
 
-## 3. Run it
-
-Only when the user asked to open something. One command on its own, not chained with
-others, with the path in single quotes (write a `'` in the path as `'\''`):
-
-```sh
-cluediff '<absolute path>'
-```
-
-If a sandbox runs your commands, it may stop the command from opening an app, and the
-error can then wrongly say the app's executable is missing. Ask the user to allow this one
-command outside the sandbox; if that isn't allowed, say so and stop.
+## Report the result
 
 - **Exit 0:** the path was sent to ClueDiff. Say in one line what was opened, with its path.
   The app itself says when a file has no changes or a folder can't be opened; the command
   doesn't know.
+- **Command not found:** point to **ClueDiff → Use with Claude Code / Codex… → Install command**
+  or the Terminal line in that panel. Never install it yourself.
+- **Sandbox blocked the launch:** macOS may report a missing executable. If the host
+  permits it and permission was never requested, request it once for the same command.
 - **Exit 1** (not in a git repository, no such file, the app not installed): show the
-  command's message and stop; never build or install the app.
+  command's message and stop. Never build or install the app.
 - **Exit 2:** wrong use. Show its message and stop.
 
 ## Limits
