@@ -39,7 +39,8 @@ session started in.
   part of its name, look first among the files changed on the branch, committed or not.
 - **Another worktree or branch:** find its folder with `git worktree list`. A branch without
   a worktree can't be opened: say so and stop.
-- **Several files:** a tab shows one file at a time, so open the worktree and say so.
+- **Several files:** a tab shows one file at a time. Ask before opening their shared
+  worktree. If they span worktrees, ask which worktree to open.
 - **A confirmed deletion:** offer to open its worktree. Only open it if the user agrees.
 - **Several matches:** ask the user which one; never guess. No match: say so and stop.
 
@@ -51,9 +52,9 @@ session started in.
 - **Command not found:** point to **ClueDiff → Use with Claude Code / Codex… → Install command**
   or the Terminal line in that panel. Never install it yourself.
 - **Exit 1:** show the error and stop, with two exceptions. Never build or install the app.
-  - If the host blocked a sandboxed launch and permission hasn't been requested,
-    request permission once for the same command. A missing executable message alone
-    doesn't prove a sandbox block. Never retry a denial.
+  - Retry once with permission for the same command only if the host explicitly reports
+    a sandbox restriction and permission hasn't been requested. A macOS launch error
+    alone isn't enough. Never retry a denial.
   - For a missing file, offer its worktree only if the session or Git confirms the
     deletion. Ask before switching targets. Never guess from a missing path alone.
 - **Exit 2:** wrong use. Show its message and stop.
