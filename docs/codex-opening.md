@@ -123,8 +123,8 @@ for one changed file and for the whole worktree. Check that a denial stops the l
 For the chat's own folder, an Environment action skips the model altogether.
 The [shortcut reference](https://learn.chatgpt.com/docs/app/commands) lists **Run
 environment action 1** for environments with a primary action. The menu test below
-didn't verify shortcut ordering across projects. Use the menu if the primary action
-is unclear.
+didn't verify shortcut ordering across projects. The panel suggests trying the shortcut
+when the menu lists only Open in ClueDiff, so users can avoid running an unrelated action.
 
 On 12 Dec 2026, a manual test ran **Open in ClueDiff (test)** in a detached Worktree chat
 with two uncommitted edits using the ChatGPT app 26.1209.22210 on macOS. ClueDiff

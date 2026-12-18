@@ -19,8 +19,8 @@ only needs Codex installed and signed in.
    with → ClueDiff**.
 4. **Open a chat's whole worktree.** In the ChatGPT app, add an **Environment** action
    that runs `cluediff "$PWD"` with the [terminal command](terminal-command.md).
-   Run it from the menu without waiting for Codex. If it’s the primary action, you
-   can also use a [keyboard shortcut](#open-the-whole-worktree-from-a-chat-in-the-chatgpt-app).
+   Run it from the menu without waiting for Codex. If it’s the only action listed,
+   try a [keyboard shortcut](#open-the-whole-worktree-from-a-chat-in-the-chatgpt-app).
 
 ## Which way do I need?
 
@@ -117,10 +117,11 @@ The action opens the chat's own folder: for a Worktree chat its worktree, for a 
 chat the project's folder. To check which folder that is, click in the chat, then press ⌘⇧C
 to copy it.
 
-Check that **Open in ClueDiff** is the primary action for the current environment.
-If it is, go to **Settings → Keyboard Shortcuts** in the ChatGPT app and choose
-an unused shortcut for **Run environment action 1**. If you’re unsure what it will
-run, choose **Open in ClueDiff** from the **Environment** menu instead.
+For a keyboard shortcut, look at the project’s **Environment** menu in the ChatGPT app.
+If **Open in ClueDiff** is the only action listed, go to **Settings → Keyboard Shortcuts**
+and choose an unused shortcut for **Run environment action 1**. Try it in the chat
+and check that ClueDiff opens the chat’s folder. If several actions are listed,
+choose **Open in ClueDiff** from the menu to avoid running a different command.
 
 If Codex edited a different worktree from the one attached to the chat,
 [ask Codex](#ask-codex) to open that worktree by name.

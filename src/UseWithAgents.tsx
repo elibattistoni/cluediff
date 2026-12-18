@@ -489,10 +489,10 @@ export function AgentSection({
             {copied === ENVIRONMENT_ACTION ? "Copied: paste it as the action's command." : ""}
           </span>
           <p>
-            Run it from <strong>Environment</strong>. For a keyboard shortcut, check that{" "}
-            <strong>Open in ClueDiff</strong> is the primary action in this environment.
-            If it is, go to <strong>Settings → Keyboard Shortcuts</strong> and assign a shortcut to{" "}
-            <strong>Run environment action 1</strong>. If you’re unsure, use the menu.
+            In the ChatGPT app, open the project’s <strong>Environment</strong> menu.
+            If <strong>Open in ClueDiff</strong> is the only action listed, you can try a shortcut
+            for <strong>Run environment action 1</strong> in <strong>Settings → Keyboard Shortcuts</strong>.
+            If several actions are listed, choose <strong>Open in ClueDiff</strong> from the menu.
           </p>
         </div>
       )}
