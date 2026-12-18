@@ -47,5 +47,6 @@ and ⌘R for itself.
 | Ask why card | Shift+Enter | New line in the question |
 | Ask why card | Esc | Close the card |
 | Claude Code | Ctrl+X, Tab, Enter | Press the [**Open in ClueDiff**](claude-code.md#the-open-in-cluediff-button) button above the prompt |
+| ChatGPT app | Your shortcut for **Run environment action 1** | [Open the chat’s worktree](codex.md#open-the-whole-worktree-from-a-chat-in-the-chatgpt-app) when **Open in ClueDiff** is the project’s first action |
 
 To move one of the three lines with the keyboard, focus it first with Tab.

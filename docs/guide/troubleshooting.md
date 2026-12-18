@@ -117,7 +117,12 @@ Start a new session; in Claude Code you can run `/reload-plugins` instead. If th
 
 ### Codex asks to run `cluediff` outside its sandbox
 
-Allow that one command.
+Check the path and allow just that launch if it matches your request. Your own
+agent instructions can also require a separate confirmation in chat.
+
+To open the chat’s folder directly, set up the [Environment action and keyboard
+shortcut](codex.md#open-the-whole-worktree-from-a-chat-in-the-chatgpt-app).
+You can keep your existing approval settings.
 
 ## Open with → ClueDiff, in the ChatGPT app
 

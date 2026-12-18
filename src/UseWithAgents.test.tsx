@@ -103,6 +103,17 @@ describe("setup panel", () => {
     expect(show(facts, "claude")).not.toContain("open Codex");
   });
 
+  it.each([true, false])("explains the shortcut independently of Codex CLI (installed %s)", (installed) => {
+    const facts = setup(true, installed);
+    const html = show(facts, "codex");
+    expect(html).toContain("cluediff &quot;$PWD&quot;");
+    expect(html).toContain("Settings → Keyboard Shortcuts");
+    expect(html).toContain("Run environment action 1");
+    expect(html).toContain("first action in each project");
+    expect(html).toContain("different folder");
+    expect(show(facts, "claude")).not.toContain("Run environment action 1");
+  });
+
   it("offers Open with independently of the Codex CLI plugin", () => {
     const facts = setup(false, false);
     facts.command.state = { kind: "missing" };
