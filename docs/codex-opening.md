@@ -121,8 +121,10 @@ When testing a release, record the number of chat and command prompts separately
 for one changed file and for the whole worktree. Check that a denial stops the launch.
 
 For the chat's own folder, an Environment action skips the model altogether.
-Only bind **Run environment action 1** if the first action opens ClueDiff. Otherwise
-that shortcut could run another project command.
+The [shortcut reference](https://learn.chatgpt.com/docs/app/commands) lists **Run
+environment action 1** for environments with a primary action. The menu test below
+didn't verify shortcut ordering across projects. Use the menu if the primary action
+is unclear.
 
 On 12 Dec 2026, a manual test ran **Open in ClueDiff (test)** in a detached Worktree chat
 with two uncommitted edits using the ChatGPT app 26.1209.22210 on macOS. ClueDiff

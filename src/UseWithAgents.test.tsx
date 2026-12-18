@@ -109,7 +109,8 @@ describe("setup panel", () => {
     expect(html).toContain("cluediff &quot;$PWD&quot;");
     expect(html).toContain("Settings → Keyboard Shortcuts");
     expect(html).toContain("Run environment action 1");
-    expect(html).toContain("first action in each project");
+    expect(html).toContain("primary action in this environment");
+    expect(html).toContain("If you’re unsure, use the menu");
     expect(html).toContain("different folder");
     expect(show(facts, "claude")).not.toContain("Run environment action 1");
   });

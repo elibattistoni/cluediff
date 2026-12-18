@@ -471,7 +471,7 @@ export function AgentSection({
       {/* Only the ChatGPT app and the command: shown even when no Codex CLI is found. */}
       {codex && (
         <div className="use-with-agents-box" role="group" aria-labelledby="use-with-agents-environment">
-          <Heading id="use-with-agents-environment" level={3} title="Open the chat’s worktree with a keyboard shortcut" />
+          <Heading id="use-with-agents-environment" level={3} title="Open the chat’s worktree from the ChatGPT app" />
           <p>
             The ChatGPT app can open the chat’s folder directly, without waiting for Codex.
             If Codex worked in a different folder, ask it to open that worktree instead.
@@ -489,9 +489,10 @@ export function AgentSection({
             {copied === ENVIRONMENT_ACTION ? "Copied: paste it as the action's command." : ""}
           </span>
           <p>
-            Run it from <strong>Environment</strong>. If it’s the first action, set a shortcut for{" "}
-            <strong>Run environment action 1</strong> in <strong>Settings → Keyboard Shortcuts</strong>.
-            That shortcut runs the first action in each project.
+            Run it from <strong>Environment</strong>. For a keyboard shortcut, check that{" "}
+            <strong>Open in ClueDiff</strong> is the primary action in this environment.
+            If it is, go to <strong>Settings → Keyboard Shortcuts</strong> and assign a shortcut to{" "}
+            <strong>Run environment action 1</strong>. If you’re unsure, use the menu.
           </p>
         </div>
       )}
