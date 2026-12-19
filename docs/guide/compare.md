@@ -36,6 +36,14 @@ Each row starts with the branch name or detached commit. Below it, **A** shows
 the starting commit and **B** shows the working folder. The changed file count
 appears below both sides. You can choose a row while the previews load.
 
+- **Latest commit on main** compares the last commit on `main` with the files
+  in that folder. When the review opens, A stays on that commit even if you
+  make another commit. The comparison bar adds **at review start** as a reminder.
+- **Branching point from main** starts where the branch diverged from `main`.
+  You see the branch’s own commits and local edits together.
+- **Last synced with main** starts at the commit from `main` most recently
+  merged into the branch.
+
 The border and **Current folder** label mark the folder you opened. Press Enter
 to review it or Esc to keep your comparison, even if it’s the only worktree.
 

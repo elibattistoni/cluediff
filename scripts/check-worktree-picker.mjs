@@ -78,6 +78,9 @@ try {
   const current = dialog.locator("button[aria-current=true]");
   assert.match(await page.locator(".review-list button:focus").innerText(), /agent\/fix-login/);
   assert.equal(await rows.count(), 2);
+  await rows.last().locator(".review-detail").filter({ hasText: "Branching point" }).waitFor();
+  assert.match(await rows.first().locator(".review-detail").innerText(), /^[0-9a-f]{7} · Latest commit on main$/);
+  assert.match(await rows.last().locator(".review-detail").innerText(), /^[0-9a-f]{7} · Branching point from main$/);
   for (const row of await rows.all()) {
     assert.deepEqual(await row.locator(".side-badge").allTextContents(), ["A", "B"]);
     const order = await row.evaluate(el =>
@@ -128,7 +131,7 @@ try {
     assert.ok(before > 0, "The demo test backend must have compared the initial worktree");
     await page.keyboard.press("Enter");
     await page.waitForFunction((n) => window.compares > n, before);
-    await side("A").filter({ hasText: "split off" }).waitFor();
+    await side("A").filter({ hasText: "Branching point from main" }).waitFor();
     assert.ok(await selectedTab.evaluate((el) => el === document.activeElement));
     await page.evaluate(() => window.single = false);
   }
@@ -152,7 +155,7 @@ try {
   await page.evaluate(() => window.outside());
   await page.evaluate(() => window.finishPick());
   await page.locator(".repo-tabs [role=tab]").nth(1).waitFor();
-  await side("A").filter({ hasText: "split off" }).waitFor();
+  await side("A").filter({ hasText: "Branching point from main" }).waitFor();
   assert.equal(await selectedTab.innerText(), "notes-app-agent");
   assert.equal(await page.evaluate(() => window.shown), agent);
   assert.equal(await page.locator(".repo-tabs [role=tab]").count(), 2);
@@ -166,7 +169,7 @@ try {
   });
   await page.locator(".review-list button:focus").waitFor();
   await page.locator(".review-list button").first().click();
-  await side("A").filter({ hasText: "when opened" }).waitFor();
+  await side("A").filter({ hasText: "Latest commit on main at review start" }).waitFor();
   await page.evaluate(() => window.menu());
   await page.locator(".review-list button:focus").waitFor();
   await page.keyboard.press("Escape");

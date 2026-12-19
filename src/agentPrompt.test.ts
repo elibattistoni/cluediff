@@ -123,8 +123,8 @@ describe("agentPrompt", () => {
     expect(text).toContain("- A (left): origin/main (refs/heads/origin/main)\n");
     expect(text).toContain("- B (right): origin/main (refs/remotes/origin/main)\n");
     const id = "4f2a9c1d0e3b5a6978877665544332211a0b9c8d";
-    const commit = { ...place, a: { label: "4f2a9c1 split off from main", side: { kind: "rev", rev: id } as const } };
-    expect(agentPrompt(commit, lines, "Why?", "Because.", "claude")).toContain(`- A (left): 4f2a9c1 split off from main (${id})\n`);
+    const commit = { ...place, a: { label: "4f2a9c1 · Branching point from main", side: { kind: "rev", rev: id } as const } };
+    expect(agentPrompt(commit, lines, "Why?", "Because.", "claude")).toContain(`- A (left): 4f2a9c1 · Branching point from main (${id})\n`);
   });
 
   it("says a demo example is one, about made-up files, not an agent's answer", () => {

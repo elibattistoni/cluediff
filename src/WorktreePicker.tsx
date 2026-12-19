@@ -34,7 +34,7 @@ export async function reviewDetails(
     if (stopped()) return;
     let base = "";
     try {
-      const start = await reviewStart(backend, repo, w);
+      const start = await reviewStart(backend, repo, w, "preview");
       if (stopped() || !start) return;
       base = start.label;
       report(w.path, { base, count: "Counting…" });

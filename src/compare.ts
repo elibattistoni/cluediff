@@ -165,20 +165,31 @@ export function defaultSides(
 export function startOf(
   worktree: Worktree | undefined,
   base: BranchBase | null,
+  context: "preview" | "review" = "review",
 ): SideOption | null {
   if (!worktree) return null;
   if (worktree.head === null) return NO_COMMITS;
-  if (base === null) return commitOf(worktree.head, "when opened");
+  if (base === null) {
+    if (worktree.branch === null) return commitOf(worktree.head, "Detached commit");
+    // A stays pinned even if the branch moves after the review opens.
+    const when = context === "preview" ? "" : " at review start";
+    return commitOf(worktree.head, `Latest commit on ${visibleText(worktree.branch)}${when}`);
+  }
   const name = visibleText(base.base.replace(/^refs\/(heads|remotes)\//, ""));
-  const how = base.synced ? "last synced with" : "split off from";
+  const how = base.synced ? "Last synced with" : "Branching point from";
   return commitOf(base.fork, `${how} ${name}`);
 }
 
 /** The same starting point for the picker preview and an actual open.
  * Resolve it again on open: the branch may have moved in the meantime. */
-export async function reviewStart(backend: Backend, repo: RepoId, worktree: Worktree | undefined) {
+export async function reviewStart(
+  backend: Backend,
+  repo: RepoId,
+  worktree: Worktree | undefined,
+  context: "preview" | "review" = "review",
+) {
   const rev = worktree && worktreeRev(worktree);
-  return startOf(worktree, rev ? await backend.branchBase(repo, rev) : null);
+  return startOf(worktree, rev ? await backend.branchBase(repo, rev) : null, context);
 }
 
 /** What a worktree has checked out: its branch's full ref, or its commit; `null` with no commits. */
@@ -190,7 +201,7 @@ export function worktreeRev(worktree: Worktree): string | null {
 /** The option for one commit, in a dropdown's "Commits" group. */
 function commitOf(id: string, note: string): SideOption {
   const side: Side = { kind: "rev", rev: id };
-  return { key: sideKey(side), label: `${id.slice(0, 7)} ${note}`, group: "Commits", side, tags: [] };
+  return { key: sideKey(side), label: `${id.slice(0, 7)} · ${note}`, group: "Commits", side, tags: [] };
 }
 
 /**

@@ -24,10 +24,10 @@ it("counts from each starting point without evicting an existing comparison", as
   const report = vi.fn();
   await reviewDetails(backend, repo, [...rows, ...rows], () => false, report);
   expect(report).toHaveBeenCalledWith(rows[0].path, {
-    base: expect.stringContaining("when opened"), count: "0 changed files",
+    base: expect.stringMatching(/^[0-9a-f]{7} · Latest commit on main$/), count: "0 changed files",
   });
   expect(report).toHaveBeenCalledWith(rows[1].path, {
-    base: expect.stringContaining("split off from main"), count: "13 changed files",
+    base: expect.stringMatching(/^[0-9a-f]{7} · Branching point from main$/), count: "13 changed files",
   });
   await expect(backend.fileContents(kept.comparison, kept.files[0].id)).resolves.toBeDefined();
 });
@@ -50,10 +50,10 @@ it("keeps the rest of the list usable if one preview fails", async () => {
   const report = vi.fn();
   await reviewDetails(backend, DEMO_REPO_ID, rows, () => false, report);
   expect(report).toHaveBeenCalledWith(rows[0].path, {
-    base: expect.stringContaining("when opened"), count: "Count unavailable",
+    base: expect.stringMatching(/^[0-9a-f]{7} · Latest commit on main$/), count: "Count unavailable",
   });
   expect(report).toHaveBeenLastCalledWith(rows[1].path, {
-    base: expect.stringContaining("split off from main"), count: "13 changed files",
+    base: expect.stringMatching(/^[0-9a-f]{7} · Branching point from main$/), count: "13 changed files",
   });
 });
 
