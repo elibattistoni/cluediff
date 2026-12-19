@@ -489,12 +489,19 @@ export function AgentSection({
             {copied === ENVIRONMENT_ACTION ? "Copied: paste it as the action's command." : ""}
           </span>
           <p>
-            In the ChatGPT app, open the project’s <strong>Environment</strong> menu.
-            If <strong>Open in ClueDiff</strong> is the only action listed, go to <strong>Settings → Keyboard shortcuts</strong>.
-            Under <strong>Coding</strong>, assign an unused shortcut to <strong>Environment action 1</strong>.
+            Check the <strong>Environment</strong> menu in each project. The same keys can run
+            a different command in another project.
             If several actions are listed, choose <strong>Open in ClueDiff</strong> from the menu.
           </p>
-          <p>If the action is missing or the shortcut doesn’t work, try updating the ChatGPT app.</p>
+          <p>
+            If <strong>Open in ClueDiff</strong> is the only action listed, go to <strong>Settings → Keyboard shortcuts</strong>.
+            Under <strong>Coding</strong>, assign an unused shortcut to <strong>Environment action 1</strong>.
+            Try it in the chat and check that ClueDiff opens the chat’s folder.
+          </p>
+          <p>
+            If you’ve added <strong>Open in ClueDiff</strong> to this project and it still doesn’t appear
+            in <strong>Environment</strong>, or the shortcut does nothing, try updating the ChatGPT app.
+          </p>
         </div>
       )}
     </section>

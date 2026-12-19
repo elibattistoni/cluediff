@@ -108,7 +108,10 @@ describe("setup panel", () => {
     const html = show(facts, "codex");
     expect(html).toContain("cluediff &quot;$PWD&quot;");
     expect(html).toContain("Settings → Keyboard shortcuts");
+    expect(html).toContain("<strong>Coding</strong>");
     expect(html).toContain("<strong>Environment action 1</strong>");
+    expect(html).toContain("a different command in another project");
+    expect(html).toContain("check that ClueDiff opens the chat’s folder");
     expect(html).toContain("try updating the ChatGPT app");
     expect(html).toContain("only action listed");
     expect(html).toContain("If several actions are listed, choose <strong>Open in ClueDiff</strong> from the menu");

@@ -124,6 +124,15 @@ To open the chat’s folder directly, set up the [Environment action and keyboar
 shortcut](codex.md#open-the-whole-worktree-from-a-chat-in-the-chatgpt-app).
 You can keep your existing approval settings.
 
+### The ChatGPT shortcut for Open in ClueDiff does nothing
+
+Check the **Environment** menu in the chat’s project. If **Open in ClueDiff**
+is missing, [check the setup for this project](codex.md#open-the-whole-worktree-from-a-chat-in-the-chatgpt-app).
+If several actions are listed, choose **Open in ClueDiff** from the menu.
+
+If you’ve added **Open in ClueDiff** and it still doesn’t appear, or it’s the
+only action and the shortcut does nothing, try updating the ChatGPT app.
+
 ## Open with → ClueDiff, in the ChatGPT app
 
 ### ClueDiff isn't in the menu

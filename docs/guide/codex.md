@@ -117,13 +117,16 @@ The action opens the chat's own folder: for a Worktree chat its worktree, for a 
 chat the project's folder. To check which folder that is, click in the chat, then press ⌘⇧C
 to copy it.
 
-For a keyboard shortcut, check the project’s **Environment** menu in the ChatGPT app.
-If **Open in ClueDiff** is the only action listed, go to **Settings → Keyboard shortcuts**.
-Under **Coding**, assign an unused shortcut to **Environment action 1**. Try it in
-the chat and check that ClueDiff opens the chat’s folder. If several actions are
-listed, choose **Open in ClueDiff** from the menu to avoid running a different command.
+Check the **Environment** menu in each project before using the shortcut.
+The same keys can run a different command in another project.
 
-If the action is missing or the shortcut doesn’t work, try updating the ChatGPT app.
+- If **Open in ClueDiff** is the only action, go to **Settings → Keyboard shortcuts**.
+  Under **Coding**, assign an unused shortcut to **Environment action 1**.
+  Try it in the chat and check that ClueDiff opens the chat’s folder.
+- If several actions are listed, choose **Open in ClueDiff** from the menu.
+
+If you’ve added **Open in ClueDiff** to this project and it still doesn’t appear
+in **Environment**, or the shortcut does nothing, try updating the ChatGPT app.
 
 If Codex edited a different worktree from the one attached to the chat,
 [ask Codex](#ask-codex) to open that worktree by name.
