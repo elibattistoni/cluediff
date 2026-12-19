@@ -34,8 +34,9 @@ are the same in every tab.
 - **Switch:** click a tab, or press ⌘1 to ⌘8 (⌘9 is the last tab), Ctrl+Tab and
   Ctrl+Shift+Tab, or ⌘⇧] and ⌘⇧[. On the focused tab row, the Left and Right arrow keys
   move between tabs.
-- **Close:** the tab's **×**, Delete on the focused tab, or ⌘W. When no tab is left, ⌘W
-  closes the window. ⌘⇧W closes the window at once.
+- **Close a tab** by clicking its **×**. Every tab shows this button, so you can close a
+  folder without switching to it. Delete closes the focused tab and ⌘W closes the current
+  tab. With no tabs left, ⌘W closes the window. ⌘⇧W closes the window at once.
 - **Next time:** ClueDiff reopens your tabs at the next start, with the one you saw last.
   Each starts fresh: A and B at their [usual start](compare.md), and the first changed
   file open.

@@ -7,8 +7,8 @@
 /*
  * The repo tabs (T170): a row above the comparison bar, one tab per open
  * repository, then a "+" button that opens another. The tab shown has the accent
- * underline, as the app's other tabs; its close button shows always, the
- * others' on hover. Many tabs scroll sideways rather than wrap.
+ * underline, as the app's other tabs. Each tab keeps its close button visible.
+ * Many tabs scroll sideways rather than wrap.
  */
 .repo-tabs-row {
   display: flex;
@@ -46,7 +46,7 @@
   align-items: center;
   align-self: stretch;
   min-width: 0;
-  padding: 0 var(--space-4) 0 var(--space-12);
+  padding: 0 var(--space-8);
   font: var(--text-body);
   color: var(--muted);
   background: none;
@@ -93,12 +93,6 @@
   border: 0;
   border-radius: var(--radius-small);
   cursor: pointer;
-  visibility: hidden;
-}
-
-.repo-tab.shown .repo-tab-close,
-.repo-tab:hover .repo-tab-close {
-  visibility: visible;
 }
 
 .repo-tab-close:hover {

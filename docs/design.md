@@ -947,8 +947,10 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   repository…** and, in the demo, "demo data". The tab shown has the app's tab look: text
   colour, 600 weight and a 2 px `accent` underline; the others are `muted`. Too many tabs
   scroll sideways (no scrollbar drawn); a name past 28 characters is cut with "…".
-- **Close button:** a 20 px × (12 px icon) after the name, always on the tab shown and on
-  hover on the others; `selected` background on hover.
+- **Tab focus** uses 8 px of padding on each side of the name to centre it in
+  the focus ring while keeping the same total width.
+- **Close button** stays visible on every tab. The 20 px button has a 12 px
+  `muted` × after the name. On hover it uses `text` on a `selected` background.
 - **Keyboard:** the row is a WAI-ARIA tab list with one Tab stop: Left/Right (wrapping),
   Home and End move and show a tab at once; Delete or Backspace closes the focused tab and
   the focus goes to the tab shown next. The close buttons have no Tab stop, so the list
