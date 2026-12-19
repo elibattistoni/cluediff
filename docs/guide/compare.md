@@ -41,7 +41,11 @@ path. You can choose while the starting commits and file counts load.
 Click a folder or use Up and Down, then Enter. Esc keeps your tab and comparison.
 If a folder has disappeared, choose again from the remaining folders.
 
-ClueDiff opens the chosen folder in its tab, even if it was already open.
+ClueDiff reuses the current tab if you choose **Current folder**. If you choose
+another worktree, ClueDiff looks for a tab with the path shown in the list.
+If you opened that worktree through a subfolder or a symbolic link, you may
+get a second tab.
+
 **B** includes the branch's commits, local edits and new files. **A** starts at
 the [same commit as when an agent opens the folder](#opened-from-a-terminal-or-an-agent).
 To compare several folders against a fixed **A**, pick them directly in **B**.

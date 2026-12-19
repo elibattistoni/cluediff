@@ -979,6 +979,9 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   may have moved. Once a choice starts saving, outside opens wait for it so every
   saved tab appears and the latest request determines which one is shown.
   Keyboard focus goes to the selected tab while the starting commit loads.
+  **Current folder** keeps the source tab's path, including a subfolder or a
+  symbolic link. Other rows use the path Git lists. Tabs match by path, so a
+  worktree already open under a different path can get a second tab.
   Ordinary B choices still leave A alone.
 
 ## The PR tab's design (CD-436)
