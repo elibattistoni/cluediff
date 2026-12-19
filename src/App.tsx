@@ -1509,13 +1509,15 @@ function App() {
   // outside opens after it settles so no saved tab is lost and the last
   // request wins, even when both requests name the same tab.
   const reviewOrder = useMemo(() => oneAtATime(), []);
-  const focusAfterPick = useRef(false);
+  // Closing the dialog restores its opener. On a successful review (including
+  // an outside file open) focus the destination instead. Escape makes no ask.
+  const asksBeforePick = useRef<typeof openAsks | null>(null);
   useLayoutEffect(() => {
-    if (review === null && focusAfterPick.current) {
-      focusAfterPick.current = false;
+    if (asksBeforePick.current && asksBeforePick.current !== openAsks && !review) {
       tabRow.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus();
     }
-  }, [review]);
+    asksBeforePick.current = review ? openAsks : null;
+  }, [review, openAsks]);
 
   // Both entry points reset the comparison, including for an existing tab.
   const openForReview = useCallback((repo: PickedRepo, file: FileId | null) => {
@@ -1725,7 +1727,6 @@ function App() {
           repo={review}
           onChoose={(path) => reviewOrder(async () => {
             const picked = await backend.reviewWorktree(review, path);
-            focusAfterPick.current = true;
             openForReview(picked, null);
           })}
           onCancel={() => setReview(null)}

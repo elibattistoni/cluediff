@@ -23,6 +23,10 @@ const server = await createServer({
           window.compares = 0;
           return {
             ...demo,
+            async listenMenu(fn) {
+              window.menu = () => fn("reviewWorktree");
+              return () => {};
+            },
             async listenOpens(fn) {
               window.outside = async () => fn({ kind: "repo", repo: await demo.pickRepo(), file: null });
               return () => {};
@@ -101,6 +105,28 @@ try {
   await side("A").filter({ hasText: "split off" }).waitFor();
   assert.equal(await selectedTab.innerText(), "notes-app-agent");
   assert.equal(await page.evaluate(() => window.shown), agent);
+  assert.equal(await page.locator(".repo-tabs [role=tab]").count(), 2);
+  assert.ok(await selectedTab.evaluate((el) => el === document.activeElement));
+
+  // An outside open can also dismiss the picker before anyone chooses a row.
+  // Escape returns to the opener, but a successful open must focus the new tab.
+  await page.evaluate(() => {
+    window.delay = false;
+    window.menu();
+  });
+  await page.locator(".review-list button:focus").waitFor();
+  await page.locator(".review-list button").first().click();
+  await side("A").filter({ hasText: "when opened" }).waitFor();
+  await page.evaluate(() => window.menu());
+  await page.locator(".review-list button:focus").waitFor();
+  await page.keyboard.press("Escape");
+  assert.ok(await selectedTab.evaluate((el) => el === document.activeElement));
+  await page.evaluate(() => window.menu());
+  await page.locator(".review-list button:focus").waitFor();
+  await page.evaluate(() => window.outside());
+  await page.locator(".worktree-picker").waitFor({ state: "hidden" });
+  assert.equal(await selectedTab.innerText(), "notes-app-agent");
+  assert.ok(await selectedTab.evaluate((el) => el === document.activeElement), "outside open left focus behind");
   assert.equal(await page.locator(".repo-tabs [role=tab]").count(), 2);
   assert.deepEqual(errors, []);
   console.log("Passed worktree picker focus, Escape, repeated review, manual B and overlapping opens.");
