@@ -971,6 +971,11 @@ First slice; the look is deliberately plain until the later slices (drag, resize
 - **The demo** opens the agent's worktree from the welcome screen or **+**.
   **Review a worktree…** can also open main. Each folder reuses its own tab.
 - **Review a worktree…** (CD-451) opens a modal from File or B → Worktrees.
+  Even with one folder, wait for a click or Enter so the user can inspect A and B
+  or cancel. Keep the dialog heading in place and reserve space for two rows
+  while Git lists folders. Show the spinner after 300 ms to avoid a flash.
+  The border and label mark the current folder. Mouse movement and arrow keys
+  share one highlight so a stationary pointer cannot highlight a second row.
   Preview counts run one at a time and discard their snapshots. Keeping them would
   evict previews the user still needs after Escape. Closing the picker stops new counts.
   One count already in progress can finish in the background, up to the comparison
@@ -978,7 +983,9 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   On selection, the normal external open flow computes A again because the branch
   may have moved. Once a choice starts saving, outside opens wait for it so every
   saved tab appears and the latest request determines which one is shown.
-  Keyboard focus goes to the selected tab while the starting commit loads.
+  Both a choice and an outside open that dismisses the picker move focus to
+  the selected tab after the dialog closes. Otherwise Delete could close the
+  old tab. Escape leaves focus on the opener.
   **Current folder** keeps the source tab's path, including a subfolder or a
   symbolic link. Other rows use the path Git lists. Tabs match by path, so a
   worktree already open under a different path can get a second tab.

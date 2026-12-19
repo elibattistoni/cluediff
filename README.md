@@ -116,8 +116,9 @@ Left/Right, to close and open it; Up/Down move through the rows and open each fi
 the panel's right edge to widen it (200 px to half the window; remembered); double-click
 it or press Enter on it for the default 272 px.
 Use **File → Review a worktree…** (⌘⇧O) or **B → Worktrees → Review a worktree…**
-to set both sides. With multiple folders, click one or use Up, Down and Enter.
-Esc cancels. A single worktree opens immediately. As with the terminal command,
+to set both sides. Click a folder or use Up, Down and Enter. Even with one
+worktree you can check the preview and press Enter or cancel with Esc.
+As with the terminal command,
 A starts at the split or last sync when available and B is the folder on disk.
 Picking a folder directly in B keeps A.
 
@@ -589,8 +590,9 @@ Behind the switch now: nothing. The PR tab (T320) was, until it was finished.
 For the optional browser check, run `node scripts/check-worktree-picker.mjs`
 from this folder with Playwright and its Chromium already available. If Playwright
 is installed separately, set `NODE_PATH` to the directory containing the
-`playwright` package. This starts and stops a local demo server, delays one
-worktree choice and sends a second open to check both tabs and keyboard focus.
+`playwright` package. This starts and stops a local demo server. It checks
+slow loading, a single worktree, row highlights and keyboard focus, including
+an outside open while choosing a folder and one while the choice is saving.
 It uses only sample data. The check is separate from `npm test`.
 
 CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the

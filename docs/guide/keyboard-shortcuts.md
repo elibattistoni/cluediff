@@ -28,7 +28,7 @@ and ⌘R for itself.
 | Comparison | ⌘R | **Refresh** |
 | Comparison | ⌘⇧O | **File → Review a worktree…** in the desktop app. In the demo use **B → Worktrees → Review a worktree…** |
 | Worktree picker | Up, Down | Move between folders |
-| Worktree picker | Enter | Open the selected folder and set both A and B |
+| Worktree picker | Enter | Review the focused folder and set both A and B, even with one worktree |
 | Worktree picker | Esc | Keep the current tab and comparison |
 | **Files** | Up, Down | Move through the rows; a file opens when you reach it |
 | **Files** | Home, End | First row, last row |
