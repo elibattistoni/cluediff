@@ -124,6 +124,16 @@
   max-width: 48ch;
 }
 
+/* Let the hint wrap below the action before it cuts off the worktree command. */
+.side-picker .dropdown-option:has(.review-effect) {
+  flex-wrap: wrap;
+  row-gap: var(--space-4);
+  height: auto;
+  min-height: var(--row-height);
+  padding-block: var(--space-4);
+  box-sizing: border-box;
+}
+
 @media (min-width: 800px) {
   .toolbar:has(> .side-picker) {
     flex-wrap: nowrap;

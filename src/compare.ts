@@ -11,6 +11,8 @@ export interface SideOption {
   /** Unique key, used as the `<option>` value. */
   key: string;
   label: string;
+  /** Explain a fixed commit when the toolbar only shows its ID and branch. */
+  tooltip?: string;
   /** "Commits": a commit clicked in the History tab, or its parent. */
   group: "Commits" | "Worktrees" | "Local branches" | "Remote branches";
   side: Side;
@@ -171,9 +173,12 @@ export function startOf(
   if (worktree.head === null) return NO_COMMITS;
   if (base === null) {
     if (worktree.branch === null) return commitOf(worktree.head, "Detached commit");
-    // A stays pinned even if the branch moves after the review opens.
-    const when = context === "preview" ? "" : " at review start";
-    return commitOf(worktree.head, `Latest commit on ${visibleText(worktree.branch)}${when}`);
+    const branch = visibleText(worktree.branch);
+    if (context === "preview") return commitOf(worktree.head, `Latest commit on ${branch}`);
+    return {
+      ...commitOf(worktree.head, branch),
+      tooltip: `Latest commit on ${branch} when you started this review. Stays fixed as you make new commits.`,
+    };
   }
   const name = visibleText(base.base.replace(/^refs\/(heads|remotes)\//, ""));
   const how = base.synced ? "Last synced with" : "Branching point from";

@@ -66,7 +66,7 @@ try {
   await page.locator(".demo-start").click();
   const side = (name) => page.getByRole("combobox", { name: "Side " + name });
   // A text match alone passes when the bar hides the end of the label.
-  const checkBar = async () => {
+  const checkBar = async (tooltipA) => {
     const original = page.viewportSize();
     await page.evaluate(() => document.fonts.ready);
     for (const width of [800, 1024, 1440]) {
@@ -75,7 +75,8 @@ try {
         const picker = side(name);
         const value = picker.locator(".dropdown-value");
         assert.ok(await value.evaluate(el => el.scrollWidth <= el.clientWidth), `Side ${name} clipped at ${width}px`);
-        assert.equal(await picker.getAttribute("title"), await value.textContent());
+        const expected = name === "A" && tooltipA ? tooltipA : await value.textContent();
+        assert.equal(await picker.getAttribute("title"), expected);
       }
       const refresh = page.getByRole("button", { name: "Refresh", exact: true });
       const bar = await side("A").boundingBox();
@@ -87,10 +88,19 @@ try {
   const selectedTab = page.locator('.repo-tabs [role=tab][aria-selected=true]');
   const pick = async () => {
     await side("B").click();
-    await page.getByRole("option", { name: /Review a worktree/ }).click();
+    const group = page.getByRole("group", { name: "Worktrees", exact: true });
+    await group.getByRole("option", { name: /Review a worktree….*Automatically set A and B/ }).click();
     await page.locator(".review-list button:focus").waitFor();
   };
   await side("A").filter({ hasText: "main" }).waitFor();
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.getByRole("button", { name: "Continue anyway" }).click();
+  await side("B").click();
+  const command = page.getByRole("option", { name: /Review a worktree/ });
+  assert.ok(await command.locator(".dropdown-option-label").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.keyboard.press("Escape");
+  await page.setViewportSize(desktop);
   await pick();
   const dialog = page.locator(".worktree-picker");
   const rows = dialog.locator(".review-list button");
@@ -158,7 +168,7 @@ try {
   await side("A").click();
   await page.getByRole("group", { name: "Local branches" }).getByRole("option", { name: /^main/ }).click();
   await side("B").click();
-  await page.getByRole("group", { name: "Worktrees" }).getByRole("option", { name: /^main/ }).click();
+  await page.getByRole("group", { name: "Change B only" }).getByRole("option", { name: /^main/ }).click();
   assert.equal(await side("A").innerText(), "main");
   assert.match(await side("B").innerText(), /^main/);
 
@@ -189,8 +199,8 @@ try {
   });
   await page.locator(".review-list button:focus").waitFor();
   await page.locator(".review-list button").first().click();
-  await side("A").filter({ hasText: "Latest commit on main at review start" }).waitFor();
-  await checkBar();
+  await side("A").filter({ hasText: /^[0-9a-f]{7} · main$/ }).waitFor();
+  await checkBar("Latest commit on main when you started this review. Stays fixed as you make new commits.");
   await page.evaluate(() => window.menu());
   await page.locator(".review-list button:focus").waitFor();
   await page.keyboard.press("Escape");

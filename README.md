@@ -120,7 +120,7 @@ to set both sides. Click a folder or use Up, Down and Enter. Even with one
 worktree you can check the preview and press Enter or cancel with Esc.
 As with the terminal command,
 A starts at the split or last sync when available and B is the folder on disk.
-Picking a folder directly in B keeps A.
+Choosing a folder under **Change B only** preserves A in the current tab.
 
 **Refresh** reloads the branches, the file list and the open diff; they stay on screen
 while it runs (the Refresh icon turns). An unchanged diff keeps its place; a changed one

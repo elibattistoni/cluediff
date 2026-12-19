@@ -321,7 +321,7 @@ In short, the comparison screen uses the tokens like this:
   then the branch or worktree icon, the name and a chevron. An arrow icon between them.
   "Wrap lines" and Refresh on the right. Let the starting commit label use the space
   available up to 48ch. At desktop widths, long names shorten before the controls
-  wrap. Hover either side to read its full label.
+  wrap. Hover either side for the full name or an explanation of the fixed commit.
 - **File list:** `panel` background. "Changed files" label in `muted` with a count pill.
   Each row: kind badge, file name, folder in `muted`. The open file has the `selected`
   background and 600 weight.
@@ -983,8 +983,10 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   count for the whole comparison. Use the primary text colour for B so the
   folder being chosen stands out. Keep A and the file count muted.
   Use the actual branch name in “Latest commit
-  on main” or “Branching point from main”. Qualify “Latest commit” with “at
-  review start” outside the picker because A stays fixed as the branch moves.
+  on main” or “Branching point from main”. For the latest commit, keep just
+  the ID and branch on the toolbar. Its tooltip explains that A stays fixed
+  as the branch moves. In B, separate “Review a worktree…” (sets both sides)
+  from the individual folders under “Change B only” (preserves A).
   The border and label mark the current folder. Mouse movement and arrow keys
   share one highlight so a stationary pointer cannot highlight a second row.
   Preview counts run one at a time and discard their snapshots. Keeping them would

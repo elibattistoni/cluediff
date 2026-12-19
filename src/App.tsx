@@ -1107,7 +1107,7 @@ function SidePicker({
   const items: DropdownOption[] = options.map((o) => ({
     key: o.key,
     label: o.label,
-    group: o.group,
+    group: onReview && o.group === "Worktrees" ? "Change B only" : o.group,
     icon:
       o.group === "Commits" ? (
         <CommitIcon size={14} />
@@ -1134,20 +1134,20 @@ function SidePicker({
       ) : undefined,
   }));
   const review = "review-worktree";
-  const first = items.findIndex((o) => o.group === "Worktrees");
+  const first = options.findIndex((o) => o.group === "Worktrees");
   if (onReview && first >= 0) {
     items.splice(first, 0, {
       key: review,
       group: "Worktrees",
       icon: <ArrowIcon />,
       label: "Review a worktree…",
-      extra: <Tag>Sets A and B</Tag>,
+      extra: <span className="tag review-effect">Automatically set A and B</span>,
     });
   }
   return (
     <Dropdown
       className="side-picker"
-      title={value?.label}
+      title={value?.tooltip ?? value?.label}
       label={`Side ${label}`}
       leading={<SideBadge side={label} />}
       options={items}

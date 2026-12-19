@@ -9,7 +9,7 @@ diff shows what changed from A to B.
    folder you opened, as it is on disk.
 2. **Pick another worktree or branch.** Either side can be any worktree or branch, local or
    remote. To set both sides at once, choose **B → Worktrees → Review a worktree…**.
-   Picking a folder directly in **B** keeps **A** as it is.
+   Choose a folder under **Change B only** to keep **A** as it is.
 3. **Opened by an agent? A is the split.** When the `cluediff` command, Claude Code or Codex
    opens the folder, A is usually the commit where the branch split off from its base, or last synced
    with it. [The other cases](#opened-from-a-terminal-or-an-agent) are in the full text.
@@ -48,9 +48,10 @@ The label on A explains how ClueDiff chose the starting commit.
 - **Detached commit** means the folder has a commit checked out directly and
   ClueDiff found no base branch. A is that commit.
 
-A stays fixed when you make another commit. The comparison bar adds **at review
-start** to the latest commit label as a reminder. Hover over A or B to read
-the full label if it’s shortened.
+If the picker says **Latest commit on main**, the comparison bar shows the
+commit ID and branch, for example `182df24 · main`. Hover over **A** for
+a reminder that this commit stays fixed even when you make another commit.
+Choosing the branch `main` directly for A follows its latest commit instead.
 
 The border and **Current folder** label mark the folder you opened. Press Enter
 to review it or Esc to keep your comparison, even if it’s the only worktree.
@@ -67,14 +68,15 @@ get a second tab.
 
 **B** includes the branch's commits, local edits and new files. **A** starts at
 the [same commit as when an agent opens the folder](#opened-from-a-terminal-or-an-agent).
-To compare several folders against a fixed **A**, pick them directly in **B**.
+To keep your choice of **A** in the current tab, open **B** and pick a folder
+under **Change B only**.
 
 ## What you can pick
 
 Each dropdown lists:
 
-- **Worktrees:** the folders of the repository, with their uncommitted changes and new
-  files;
+- **Worktrees** (listed under **Change B only** on side B) are the folders of the
+  repository, including uncommitted changes and new files.
 - **Local branches** and **Remote branches:** their last commit.
 
 To look at one commit, click it in [History](history.md): B becomes that commit and A the

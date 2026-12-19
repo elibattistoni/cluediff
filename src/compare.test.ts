@@ -102,7 +102,11 @@ describe("startOf", () => {
   });
 
   it("is the commit checked out when nothing is committed on the branch, so only uncommitted changes show", () => {
-    expect(startOf(agent, null)).toMatchObject({ key: "rev:bbbbbbbb", label: "bbbbbbb · Latest commit on agent/x at review start" });
+    expect(startOf(agent, null)).toMatchObject({
+      key: "rev:bbbbbbbb",
+      label: "bbbbbbb · agent/x",
+      tooltip: "Latest commit on agent/x when you started this review. Stays fixed as you make new commits.",
+    });
     expect(startOf(onMain, null)?.key).toBe("rev:aaaaaaaa");
     expect(startOf(detached, null)).toMatchObject({ key: "rev:cccccccc", label: "ccccccc · Detached commit" });
   });
@@ -114,7 +118,8 @@ describe("startOf", () => {
     const options = sideOptions(moved, [branch("agent/x"), branch("main")]);
     const shown = shownOption(start?.key ?? null, start, options, "rev:refs/heads/main");
     expect(shown?.side).toEqual({ kind: "rev", rev: "bbbbbbbb" });
-    expect(shown?.label).toBe("bbbbbbb · Latest commit on agent/x at review start");
+    expect(shown?.label).toBe("bbbbbbb · agent/x");
+    expect(shown?.tooltip).toBe(start?.tooltip);
   });
 
   it("is nothing when the worktree has no commits", () => {
@@ -128,6 +133,8 @@ describe("startOf", () => {
   it("makes hidden characters in the worktree branch visible in the preview", () => {
     const row = { ...onMain, branch: "a\u202Eb" };
     expect(startOf(row, null, "preview")?.label).toBe("aaaaaaa · Latest commit on a⟨U+202E⟩b");
+    expect(startOf(row, null)?.label).toBe("aaaaaaa · a⟨U+202E⟩b");
+    expect(startOf(row, null)?.tooltip).toContain("a⟨U+202E⟩b");
   });
 
   it("shows no hidden characters of the base's name", () => {
