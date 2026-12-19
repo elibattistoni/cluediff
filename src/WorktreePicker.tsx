@@ -16,6 +16,11 @@ export function initialRow(rows: Worktree[]): number {
   return Math.max(0, rows.findIndex((w) => w.opened));
 }
 
+interface ReviewDetail {
+  base: string;
+  count?: string;
+}
+
 /** A count is a real comparison. Run just one at a time, and stop scheduling
  * work as soon as the user chooses or closes. Never wait for it to open. */
 export async function reviewDetails(
@@ -23,7 +28,7 @@ export async function reviewDetails(
   repo: RepoId,
   rows: Worktree[],
   stopped: () => boolean,
-  report: (path: string, detail: string) => void,
+  report: (path: string, detail: ReviewDetail) => void,
 ) {
   for (const w of rows) {
     if (stopped()) return;
@@ -32,11 +37,11 @@ export async function reviewDetails(
       const start = await reviewStart(backend, repo, w);
       if (stopped() || !start) return;
       base = start.label;
-      report(w.path, base + " · Counting…");
+      report(w.path, { base, count: "Counting…" });
       const count = await backend.changeCount(repo, start.side, w.path);
-      if (!stopped()) report(w.path, base + " · " + count + (count === 1 ? " changed file" : " changed files"));
+      if (!stopped()) report(w.path, { base, count: count + (count === 1 ? " changed file" : " changed files") });
     } catch {
-      if (!stopped()) report(w.path, base ? base + " · Count unavailable" : "Preview unavailable");
+      if (!stopped()) report(w.path, base ? { base, count: "Count unavailable" } : { base: "Preview unavailable" });
     }
   }
 }
@@ -45,7 +50,7 @@ export function WorktreePicker({ backend, repo, onChoose, onCancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<Worktree[] | null>(null);
-  const [details, setDetails] = useState(new Map<string, string>());
+  const [details, setDetails] = useState(new Map<string, ReviewDetail>());
   const [error, setError] = useState("");
   const [opening, setOpening] = useState(false);
   // A stationary pointer over the dialog must not compete with the arrow keys.
@@ -153,12 +158,13 @@ export function WorktreePicker({ backend, repo, onChoose, onCancel }: Props) {
               setHighlight(rows[to].path);
             }}
           >
-            <SideBadge side="B" />
             <strong>{visibleText(w.branch ?? (w.head ? "Detached at " + w.head.slice(0, 7) : "No commits"))}</strong>
             {w.opened && <Tag>Current folder</Tag>}
-            <span className="review-path">{visibleText(w.path)}</span>
             <SideBadge side="A" />
-            <span className="review-detail">{details.get(w.path) ?? "Finding starting commit…"}</span>
+            <span className="review-detail">{details.get(w.path)?.base ?? "Finding starting commit…"}</span>
+            <SideBadge side="B" />
+            <span className="review-path">{visibleText(w.path)}</span>
+            <span className="review-count">{details.get(w.path)?.count}</span>
           </button>
         ))}
       </div>

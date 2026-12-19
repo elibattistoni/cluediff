@@ -77,8 +77,14 @@ try {
   const rows = dialog.locator(".review-list button");
   const current = dialog.locator("button[aria-current=true]");
   assert.match(await page.locator(".review-list button:focus").innerText(), /agent\/fix-login/);
-  assert.equal(await dialog.locator(".side-a").count(), 2);
-  assert.equal(await dialog.locator(".side-b").count(), 2);
+  assert.equal(await rows.count(), 2);
+  for (const row of await rows.all()) {
+    assert.deepEqual(await row.locator(".side-badge").allTextContents(), ["A", "B"]);
+    const order = await row.evaluate(el =>
+      ["strong", ".side-a", ".side-b", ".review-count"].map(selector =>
+        el.querySelector(selector).getBoundingClientRect().top));
+    assert.ok(order.every((y, i) => i === 0 || y > order[i - 1]), "heading, A, B, count");
+  }
   const title = await dialog.locator("h2").innerText();
   const background = (row) => row.evaluate(el => getComputedStyle(el).backgroundColor);
   await page.mouse.move(0, 0);

@@ -32,14 +32,14 @@ If your agent worked in a different folder, open **File → Review a worktree…
 or choose **Review a worktree…** at the top of **B → Worktrees**. The second way
 also works in the [online demo](https://cluediff.com/demo/).
 
-Each row shows one comparison. **B** names the branch or detached commit and
-shows the folder path. **A** shows the starting commit. You can choose a row
-while the starting commits and file counts load.
+Each row starts with the branch name or detached commit. Below it, **A** shows
+the starting commit and **B** shows the working folder. The changed file count
+appears below both sides. You can choose a row while the previews load.
 
 The border and **Current folder** label mark the folder you opened. Press Enter
 to review it or Esc to keep your comparison, even if it’s the only worktree.
 
-![The worktree picker shows main with no changes and agent/fix-login with 13 changed files. The agent’s folder is marked Current folder.](images/compare-worktree.png)
+![Each worktree shows A above B. Main has no changes. The current folder, agent/fix-login, has 13 changed files.](images/compare-worktree.png)
 
 To review another folder, click it or use Up and Down, then Enter.
 If a folder has disappeared, choose again from the remaining folders.

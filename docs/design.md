@@ -974,6 +974,9 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   Even with one folder, wait for a click or Enter so the user can inspect A and B
   or cancel. Keep the dialog heading in place and reserve space for two rows
   while Git lists folders. Show the spinner after 300 ms to avoid a flash.
+  Keep the comparison bar's reading order in each preview. Under the branch
+  or detached commit, show A (starting commit), B (working folder), then the
+  count for the whole comparison.
   The border and label mark the current folder. Mouse movement and arrow keys
   share one highlight so a stationary pointer cannot highlight a second row.
   Preview counts run one at a time and discard their snapshots. Keeping them would
