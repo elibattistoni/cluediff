@@ -1549,8 +1549,8 @@ mod tests {
     #[test]
     fn quitting_stops_a_request() {
         let dir = TempDir::new("cluediff-gh-").unwrap();
-        let gh = dir.path().join("gh");
-        write_script(&gh, "#!/bin/sh\nsleep 30\n");
+        let (gh, seen) = (dir.path().join("gh"), dir.path().join("started"));
+        write_script(&gh, "#!/bin/sh\n: > \"${0%/*}/started\"\nexec sleep 30\n");
         let pulls = Pulls::default();
         let started = Instant::now();
         std::thread::scope(|scope| {
@@ -1558,10 +1558,17 @@ mod tests {
                 let _running = pulls.run().unwrap();
                 list_with(&gh, &repo("octo", "app"), Which::Open, &pulls.quitting)
             });
-            while pulls.running.load(Ordering::SeqCst) == 0 {
-                std::thread::yield_now();
+            // The request is counted before run() checks whether the app is quitting.
+            // Wait for gh itself to start so quitting exercises cancellation.
+            while !seen.exists()
+                && !running.is_finished()
+                && started.elapsed() < Duration::from_secs(10)
+            {
+                std::thread::sleep(Duration::from_millis(5));
             }
+            let gh_started = seen.exists();
             pulls.quit();
+            assert!(gh_started, "fake GitHub CLI did not start");
             assert_eq!(pulls.running.load(Ordering::SeqCst), 0);
             assert_eq!(
                 running.join().unwrap().unwrap_err(),
