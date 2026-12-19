@@ -972,8 +972,13 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   **Review a worktree…** can also open main. Each folder reuses its own tab.
 - **Review a worktree…** (CD-451) opens a modal from File or B → Worktrees.
   Preview counts run one at a time and discard their snapshots. Keeping them would
-  evict previews the user still needs after Escape. On selection, the normal external
-  open flow computes A again because the branch may have moved during the choice.
+  evict previews the user still needs after Escape. Closing the picker stops new counts.
+  One count already in progress can finish in the background, up to the comparison
+  deadline of 60 seconds. It may read the same files as the newly opened tab.
+  On selection, the normal external open flow computes A again because the branch
+  may have moved. Once a choice starts saving, outside opens wait for it so every
+  saved tab appears and the latest request determines which one is shown.
+  Keyboard focus goes to the selected tab while the starting commit loads.
   Ordinary B choices still leave A alone.
 
 ## The PR tab's design (CD-436)
