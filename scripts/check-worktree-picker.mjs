@@ -32,6 +32,11 @@ const server = await createServer({
               return () => {};
             },
             async showRepo(repo) { window.shown = repo; },
+            async listWorktrees(repo) {
+              const rows = await demo.listWorktrees(repo);
+              if (window.holdList) await new Promise(resolve => window.finishList = resolve);
+              return window.single ? rows.filter(row => row.opened) : rows;
+            },
             async reviewWorktree(repo, path) {
               if (window.delay) await new Promise(resolve => window.finishPick = resolve);
               const tab = await demo.reviewWorktree(repo, path);
@@ -68,11 +73,49 @@ try {
   };
   await side("A").filter({ hasText: "main" }).waitFor();
   await pick();
+  const dialog = page.locator(".worktree-picker");
+  const rows = dialog.locator(".review-list button");
+  const current = dialog.locator("button[aria-current=true]");
   assert.match(await page.locator(".review-list button:focus").innerText(), /agent\/fix-login/);
+  assert.equal(await dialog.locator(".side-a").count(), 2);
+  assert.equal(await dialog.locator(".side-b").count(), 2);
+  const title = await dialog.locator("h2").innerText();
+  const background = (row) => row.evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.mouse.move(0, 0);
+  const normal = await background(rows.first());
+  assert.equal(await background(current), normal);
+  await current.hover();
+  assert.notEqual(await background(current), normal);
+  await page.keyboard.press("ArrowUp");
+  assert.notEqual(await background(rows.first()), normal);
+  assert.equal(await background(current), normal);
   await page.keyboard.press("Escape");
   assert.equal(await side("A").innerText(), "main");
 
-  // A second review of the same tab still needs a fresh comparison.
+  // A slow listing keeps the same dialog. Enter while waiting does nothing.
+  // With just one worktree, the user can still inspect the preview and cancel.
+  await page.evaluate(() => {
+    window.single = window.holdList = true;
+    window.menu();
+  });
+  await page.waitForFunction(() => window.finishList !== undefined);
+  const loadingSize = await dialog.boundingBox();
+  assert.equal(await dialog.locator("h2").innerText(), title);
+  await page.keyboard.press("Enter");
+  await dialog.locator(".review-loading").waitFor();
+  await page.evaluate(() => {
+    window.holdList = false;
+    window.finishList();
+  });
+  await current.waitFor();
+  assert.equal(await rows.count(), 1);
+  assert.deepEqual(await dialog.boundingBox(), loadingSize);
+  assert.doesNotMatch(await dialog.innerText(), /to move/);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await side("A").innerText(), "main");
+
+  // Confirm the only choice, then repeat with both worktrees available.
   for (let i = 0; i < 2; i++) {
     await pick();
     const before = await page.evaluate(() => window.compares);
@@ -81,6 +124,7 @@ try {
     await page.waitForFunction((n) => window.compares > n, before);
     await side("A").filter({ hasText: "split off" }).waitFor();
     assert.ok(await selectedTab.evaluate((el) => el === document.activeElement));
+    await page.evaluate(() => window.single = false);
   }
 
   await side("A").click();
@@ -129,7 +173,7 @@ try {
   assert.ok(await selectedTab.evaluate((el) => el === document.activeElement), "outside open left focus behind");
   assert.equal(await page.locator(".repo-tabs [role=tab]").count(), 2);
   assert.deepEqual(errors, []);
-  console.log("Passed worktree picker focus, Escape, repeated review, manual B and overlapping opens.");
+  console.log("Passed picker loading, badges, highlighting, single choice, Escape, focus, manual B and overlapping opens.");
 } finally {
   await browser?.close();
   await server.close();

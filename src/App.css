@@ -387,9 +387,15 @@
   padding: var(--space-16);
 }
 
+/* The heading holds initial focus while loading. Only controls get a ring. */
+.worktree-picker h2:focus {
+  outline: none;
+}
+
 .worktree-picker h2 {
   margin: 0;
-  font: var(--text-title);
+  font: inherit;
+  font-weight: 600;
 }
 
 .worktree-picker p {
@@ -402,9 +408,27 @@
 }
 
 .review-list {
+  /* Reserve two ordinary rows so the dialog stays in place during loading. */
+  min-height: min(192px, 42vh);
   overflow: auto;
   padding: 3px;
   margin: -3px;
+}
+
+.review-list:has(> button:only-child) {
+  align-content: safe center;
+}
+
+.review-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  min-height: inherit;
+  color: var(--muted);
+  /* Reveal the message with the spinner, avoiding a flash on fast listings. */
+  opacity: 0;
+  animation: appear 0s 300ms forwards;
 }
 
 .review-list button {
@@ -428,8 +452,11 @@
   margin-top: var(--space-8);
 }
 
-.review-list button:hover,
-.review-list button:focus {
+.review-list button[aria-current] {
+  border-color: var(--accent);
+}
+
+.review-list button.highlight {
   background: var(--selected);
 }
 
@@ -438,8 +465,8 @@
   outline-offset: -2px;
 }
 
-.review-path,
-.review-detail {
+.review-detail,
+.review-path {
   grid-column: 2 / -1;
 }
 
