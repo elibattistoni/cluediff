@@ -520,7 +520,8 @@ downloaded copy opens with only macOS's "downloaded from the internet" question,
 
 - **Push a tag `v<version>`** (see "Release"): it builds, then puts the disk image and its
   SHA-256 file in a **draft** GitHub Release for that tag. The draft is published by hand,
-  after the release checks. A published release is never changed: a run for its tag fails.
+  after the release checks and only once the run (and any rerun) has finished: a run that
+  finds its tag's release already published fails without changing it.
 - **By hand** (Actions → Release → Run workflow, or `gh workflow run release.yml --ref
   <branch>`): the same build, kept only as the run's artifact (30 days), to try a change.
 
@@ -529,8 +530,10 @@ What it does, in order:
 1. Checks that `tauri.conf.json` and `package.json` have the same version and, for a tag,
    that the tag is `v` + that version.
 2. Compiles the app (`npm run tauri build -- --no-bundle`, through `scripts/tauri.mjs`)
-   **before** any secret is in the job, so the packages' build scripts never run next to
-   the certificate. No caches: a release is built from scratch.
+   **before** any secret is in the job, so the packages' install and build scripts run
+   without the certificate or the key. They run on the same machine, though, so they could
+   still change files the later steps use: the same trust as any local build from the lock
+   files. No caches: a release is built from scratch.
 3. Loads the certificate into a keychain of this run, with a random password, and writes
    the notarization key to a private file. Both are deleted at the end, even after a failure.
 4. `npm run tauri bundle -- --bundles app,dmg`: Tauri signs the app with the hardened

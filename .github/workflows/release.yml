@@ -9,8 +9,9 @@
 # and gets no signing secrets), no pull_request_target, actions pinned to
 # commit SHAs, checkout without stored credentials, no caches (a release is
 # built from scratch). The app is compiled before any secret is in the job, so
-# the packages' build scripts never run next to the certificate; only
-# `tauri bundle`, Apple's tools and our own steps do.
+# the packages' install and build scripts run without the signing credentials
+# in their environment (they share the runner, so they are trusted as in any
+# local build); only `tauri bundle`, Apple's tools and our own steps get them.
 name: Release
 
 on:
@@ -30,7 +31,8 @@ jobs:
   build:
     name: signed macOS build
     runs-on: macos-latest
-    timeout-minutes: 60
+    # Apple's first notarizations for a new account can take long.
+    timeout-minutes: 120
     permissions:
       contents: read
     outputs:
@@ -101,7 +103,16 @@ jobs:
             -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/certificate.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          # Ours first, then the ones already searched, one quoted path per line.
+          current=$(security list-keychains -d user)
+          keychains=("$keychain")
+          while IFS= read -r line; do
+            line=${line#"${line%%[![:space:]]*}"}
+            line=${line#\"}
+            line=${line%\"}
+            [[ -n $line ]] && keychains+=("$line")
+          done <<< "$current"
+          security list-keychains -d user -s "${keychains[@]}"
           identities=$(security find-identity -v -p codesigning "$keychain")
           if [[ $identities != *'"Developer ID Application: '* ]]; then
             echo "::error::no Developer ID Application identity in the certificate"
@@ -170,8 +181,14 @@ jobs:
             echo "$gatekeeper"
             has "$1" "$gatekeeper" '^source=Notarized Developer ID$'
             xcrun stapler validate "$1"
-            if grep -rlF "$HOME" "$1"; then
+            # grep: 0 a match, 1 none, more an error. Only "none" passes.
+            status=0
+            grep -rlF "$HOME" "$1" || status=$?
+            if [[ $status == 0 ]]; then
               echo "::error::the runner's home folder path is in $1"
+              exit 1
+            elif [[ $status != 1 ]]; then
+              echo "::error::could not search $1 for the home folder path"
               exit 1
             fi
           }
@@ -226,12 +243,22 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          if ! draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+          # Only "release not found" means there is none: any other error stops.
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> err.txt); then
+            :
+          elif [[ $(cat err.txt) == 'release not found' ]]; then
+            draft=missing
+          else
+            cat err.txt
+            echo "::error::could not look up release $TAG"
+            exit 1
+          fi
+          if [[ $draft == missing ]]; then
             gh release create "$TAG" --draft --verify-tag --title "ClueDiff $VERSION" \
               --notes "Signed and notarized build. Write the change note before publishing." out/*
           elif [[ $draft == true ]]; then
             gh release upload "$TAG" --clobber out/*
           else
-            echo "::error::release $TAG is already published: its files are never replaced"
+            echo "::error::release $TAG is already published: the workflow doesn't change its files"
             exit 1
           fi
