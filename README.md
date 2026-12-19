@@ -115,6 +115,13 @@ row, e.g. `src-tauri/src`), each folder with its file count. Click a folder, or 
 Left/Right, to close and open it; Up/Down move through the rows and open each file. Drag
 the panel's right edge to widen it (200 px to half the window; remembered); double-click
 it or press Enter on it for the default 272 px.
+Use **File → Review a worktree…** (⌘⇧O) or **B → Worktrees → Review a worktree…**
+to set both sides. Click a folder or use Up, Down and Enter. Even with one
+worktree you can check the preview and press Enter or cancel with Esc.
+As with the terminal command,
+A starts at the split or last sync when available and B is the folder on disk.
+Choosing a folder under **Change B only** preserves A in the current tab.
+
 **Refresh** reloads the branches, the file list and the open diff; they stay on screen
 while it runs (the Refresh icon turns). An unchanged diff keeps its place; a changed one
 shows the same lines at the top again, found by their content, though folded unchanged
@@ -580,6 +587,15 @@ Behind the switch now: nothing. The PR tab (T320) was, until it was finished.
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
 
+For the optional browser check, run `node scripts/check-worktree-picker.mjs`
+from this folder with Playwright and its Chromium already available. If Playwright
+is installed separately, set `NODE_PATH` to the directory containing the
+`playwright` package. This starts and stops a local demo server. It checks
+toolbar label widths and tooltips, slow loading, a single worktree, row
+highlights and keyboard focus. It also checks outside opens while choosing a
+folder and while the choice is saving.
+It uses only sample data. The check is separate from `npm test`.
+
 CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the
 Rust tests (not the advisory scans), then checks that a build with the unfinished features
 off grants none of their commands (see "Unfinished features"), on macOS and Linux with each runner's own
@@ -713,6 +729,7 @@ never `+0 −0`).
 ```
 src/                  React + TypeScript UI (Vite)
   App.tsx             The window (repo tabs, Open repository…) and one tab's comparison screen (RepoView): A/B pickers, file list, refresh
+  WorktreePicker.tsx  Review a worktree, with a starting commit and count for each folder
   RepoTabRow.tsx      The row of repo tabs (tested as HTML)
   repoTabs.ts         Repo tabs: opening, closing, the tab shown, the keys that switch, ⌘W and ⌘R (no React; tested)
   DemoIntro.tsx       The online demo's welcome screen (its story) and its note on phones
@@ -963,7 +980,9 @@ Decisions:
   open, across restarts. The page can only close a tab (`close_repo`, which withdraws
   the folder) or say which one is shown (`show_repo`); only the folder picker, or a
   program on this computer through macOS (`open.rs`, see "Open from the terminal"), adds
-  one. There is no `cluediff://` link: any website could use it to open a folder. The list is never kept in the page's own storage, where a compromised page could
+  a new repository. For another tab of the same repository, `review_worktree` requires
+  a fresh exact match against the checked worktrees of an open tab. It uses the listed
+  path and rechecks the source tab under the lock that adds the new one. There is no `cluediff://` link: any website could use it to open a folder. The list is never kept in the page's own storage, where a compromised page could
   add a path. Closing a tab also drops its kept comparisons (a preview reads files on
   demand, so a kept comparison is a way in too), including one that finishes after the
   close (it is never kept: the check is made under the comparisons' lock), and refuses
@@ -1383,7 +1402,8 @@ Decisions:
   `pick_repo`
   opens the system folder picker (the `rfd` crate) and returns only an id and the
   picked path; `listen_opens` hears, through a channel, of folders another program asked to
-  open; `open_repos` lists the repo tabs, and `close_repo` and `show_repo` change
+  open; `review_worktree` opens a checked worktree and `change_count` previews
+  its file count without keeping the comparison. `open_repos` lists the repo tabs, and `close_repo` and `show_repo` change
   them and save them in the settings file; `choose_git` opens the same picker for a file, checks the git picked and
   saves the choice, and `use_automatic_git` forgets it (see "Which git the app uses").
   It replaces

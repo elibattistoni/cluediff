@@ -319,7 +319,9 @@ In short, the comparison screen uses the tokens like this:
 - **Toolbar:** `panel` background, `border` line below. Repository name in 600 weight.
   Two pickers (`raised`, `border`, 10 px corners), each starting with its A or B badge,
   then the branch or worktree icon, the name and a chevron. An arrow icon between them.
-  "Wrap lines" and Refresh on the right.
+  "Wrap lines" and Refresh on the right. Let the starting commit label use the space
+  available up to 48ch. At desktop widths, long names shorten before the controls
+  wrap. Hover either side for the full name or an explanation of the fixed commit.
 - **File list:** `panel` background. "Changed files" label in `muted` with a count pill.
   Each row: kind badge, file name, folder in `muted`. The open file has the `selected`
   background and 600 weight.
@@ -947,8 +949,10 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   repository…** and, in the demo, "demo data". The tab shown has the app's tab look: text
   colour, 600 weight and a 2 px `accent` underline; the others are `muted`. Too many tabs
   scroll sideways (no scrollbar drawn); a name past 28 characters is cut with "…".
-- **Close button:** a 20 px × (12 px icon) after the name, always on the tab shown and on
-  hover on the others; `selected` background on hover.
+- **Tab focus** uses 8 px of padding on each side of the name to centre it in
+  the focus ring while keeping the same total width.
+- **Close button** stays visible on every tab. The 20 px button has a 12 px
+  `muted` × after the name. On hover it uses `text` on a `selected` background.
 - **Keyboard:** the row is a WAI-ARIA tab list with one Tab stop: Left/Right (wrapping),
   Home and End move and show a tab at once; Delete or Backspace closes the focused tab and
   the focus goes to the tab shown next. The close buttons have no Tab stop, so the list
@@ -968,8 +972,37 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   in every tab.
 - **Closing:** the tab after the closed one is shown, else the one before (as browsers
   do); the last one closed brings back the start screen.
-- **The demo** keeps one tab (Elisa's choice): its one fake repository opens again in the
-  same tab.
+- **The demo** opens the agent's worktree from the welcome screen or **+**.
+  **Review a worktree…** can also open main. Each folder reuses its own tab.
+- **Review a worktree…** (CD-451) opens a modal from File or B → Worktrees.
+  Even with one folder, wait for a click or Enter so the user can inspect A and B
+  or cancel. Keep the dialog heading in place and reserve space for two rows
+  while Git lists folders. Show the spinner after 300 ms to avoid a flash.
+  Keep the comparison bar's reading order in each preview. Under the branch
+  or detached commit, show A (starting commit), B (working folder), then the
+  count for the whole comparison. Use the primary text colour for B so the
+  folder being chosen stands out. Keep A and the file count muted.
+  Use the actual branch name in “Latest commit
+  on main” or “Branching point from main”. For the latest commit, keep just
+  the ID and branch on the toolbar. Its tooltip explains that A stays fixed
+  as the branch moves. In B, separate “Review a worktree…” (sets both sides)
+  from the individual folders under “Change B only” (preserves A).
+  The border and label mark the current folder. Mouse movement and arrow keys
+  share one highlight so a stationary pointer cannot highlight a second row.
+  Preview counts run one at a time and discard their snapshots. Keeping them would
+  evict previews the user still needs after Escape. Closing the picker stops new counts.
+  One count already in progress can finish in the background, up to the comparison
+  deadline of 60 seconds. It may read the same files as the newly opened tab.
+  On selection, the normal external open flow computes A again because the branch
+  may have moved. Once a choice starts saving, outside opens wait for it so every
+  saved tab appears and the latest request determines which one is shown.
+  Both a choice and an outside open that dismisses the picker move focus to
+  the selected tab after the dialog closes. Otherwise Delete could close the
+  old tab. Escape leaves focus on the opener.
+  **Current folder** keeps the source tab's path, including a subfolder or a
+  symbolic link. Other rows use the path Git lists. Tabs match by path, so a
+  worktree already open under a different path can get a second tab.
+  Ordinary B choices still leave A alone.
 
 ## The PR tab's design (CD-436)
 

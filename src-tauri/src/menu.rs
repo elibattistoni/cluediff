@@ -6,6 +6,9 @@
 //! tab keys. A menu item with ⌘W would take the key before the page sees it;
 //! with no tab left, the page closes the window itself.
 //!
+//! "Review a worktree…" (File, CD-451) asks the page to offer the shown
+//! repository's worktrees, on ⌘⇧O (Ctrl+Shift+O elsewhere).
+//!
 //! "Use with Claude Code / Codex…" (ClueDiff menu, CD-399; also in the Help menu,
 //! where users look for it, CD-418) opens the page's panel that installs the
 //! `cluediff` command and agent integrations: the menu only tells the page
@@ -29,6 +32,7 @@ const USE_WITH_AGENTS: &str = "use-with-agents";
 /// The id of the same item in the Help menu: each item has its own id.
 #[cfg(target_os = "macos")]
 const HELP_USE_WITH_AGENTS: &str = "help-use-with-agents";
+const REVIEW_WORKTREE: &str = "review-worktree";
 /// The id of the "ClueDiff Guide" item.
 const GUIDE: &str = "guide";
 
@@ -37,6 +41,7 @@ const GUIDE: &str = "guide";
 #[serde(rename_all = "camelCase")]
 pub enum Item {
     UseWithAgents,
+    ReviewWorktree,
 }
 
 /// Tells the page about an item; `false` when the page is gone.
@@ -160,6 +165,14 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 "File",
                 true,
                 &[
+                    &MenuItem::with_id(
+                        app,
+                        REVIEW_WORKTREE,
+                        "Review a worktree…",
+                        true,
+                        Some("CmdOrCtrl+Shift+O"),
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
                     &close_window()?,
                     #[cfg(not(target_os = "macos"))]
                     &PredefinedMenuItem::quit(app, None)?,
@@ -209,8 +222,12 @@ pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let use_with_agents = event.id() == USE_WITH_AGENTS || event.id() == HELP_USE_WITH_AGENTS;
     #[cfg(not(target_os = "macos"))]
     let use_with_agents = event.id() == USE_WITH_AGENTS;
-    if use_with_agents {
-        app.state::<Requests>().tell(Item::UseWithAgents);
+    if use_with_agents || event.id() == REVIEW_WORKTREE {
+        app.state::<Requests>().tell(if use_with_agents {
+            Item::UseWithAgents
+        } else {
+            Item::ReviewWorktree
+        });
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.unminimize();
             let _ = window.set_focus();

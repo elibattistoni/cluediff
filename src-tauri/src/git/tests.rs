@@ -262,6 +262,66 @@ fn runner_reports_git_errors() {
 
 // --- Listing --------------------------------------------------------------
 
+/// CD-451: the chat folder and the agent's changes are in different tabs.
+/// Advance main afterwards so a stale A gives a visibly wrong result.
+#[test]
+fn review_worktree_uses_the_selected_folders_base() {
+    let tmp = TempDir::new("cluediff-review").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    let main = root.join("repo");
+    let agent = root.join("agent");
+    setup_git(&root, &["init", "-q", "-b", "main", "repo"]);
+    write(&main.join("base"), "start");
+    setup_git(&main, &["add", "base"]);
+    setup_git(&main, &["commit", "-qm", "base"]);
+    let base = setup_git(&main, &["rev-parse", "HEAD"]);
+    setup_git(&main, &["worktree", "add", "-b", "agent", "../agent"]);
+    write(&main.join(".codex/environments/environment.toml"), "local");
+    for batch in 0..2 {
+        for n in 0..4 {
+            write(
+                &agent.join(format!("file-{batch}-{n}")),
+                format!("change {batch}-{n}"),
+            );
+        }
+        setup_git(&agent, &["add", "."]);
+        setup_git(&agent, &["commit", "-qm", "four files"]);
+    }
+    let chosen = crate::review_path(&main, &git_path(&agent)).unwrap();
+    assert_eq!(chosen, agent);
+    let count = |a: &str, b: &Path| changed_files(b, &rev(a), &wt(b)).unwrap().len();
+    assert_eq!(count(&base, &chosen), 8);
+    assert_eq!(count(&base, &main), 1);
+
+    write(&main.join("base"), "new main");
+    setup_git(&main, &["commit", "-qam", "advance main"]);
+    let tip = setup_git(&main, &["rev-parse", "HEAD"]);
+    let split = branch_base(&chosen, "refs/heads/agent", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(split.fork, base);
+    assert_eq!(count(&split.fork, &chosen), 8);
+    assert_eq!(count(&tip, &chosen), 9);
+    assert_eq!(count(&tip, &main), 1);
+    write(&agent.join("base"), "local edit");
+    write(&agent.join("new"), "untracked");
+    assert_eq!(count(&split.fork, &chosen), 10);
+
+    setup_git(&agent, &["checkout", "--detach"]);
+    let detached = list_worktrees(&chosen)
+        .unwrap()
+        .into_iter()
+        .find(|w| w.opened)
+        .unwrap();
+    assert_eq!(detached.branch, None);
+    assert!(detached.head.is_some());
+    assert_eq!(crate::review_path(&chosen, &git_path(&main)).unwrap(), main);
+    assert!(crate::review_path(&main, &git_path(&root)).is_err());
+    fs::rename(&agent, root.join("moved")).unwrap();
+    assert!(crate::review_path(&main, &git_path(&agent)).is_err());
+    assert_eq!(list_worktrees(&main).unwrap().len(), 1);
+}
+
 #[test]
 fn lists_branches_commits_and_worktrees() {
     let s = sample();
@@ -614,6 +674,7 @@ fn marks_the_worktree_that_holds_the_opened_folder() {
     let sub = s.agent.join("opened-sub");
     fs::create_dir_all(&sub).unwrap();
     assert_eq!(opened_from(&sub), std::slice::from_ref(&s.agent));
+    assert_eq!(crate::review_path(&sub, &git_path(&s.agent)).unwrap(), sub);
     // Inside the git folder: no worktree holds it.
     assert!(opened_from(&s.repo.join(".git")).is_empty());
 }
@@ -625,6 +686,11 @@ fn marks_the_opened_worktree_through_a_symlink() {
     let link = s.repo.parent().unwrap().join("agent-link");
     std::os::unix::fs::symlink(&s.agent, &link).unwrap();
     assert_eq!(opened_from(&link), std::slice::from_ref(&s.agent));
+    let tabs = crate::repos::Repos::default();
+    let source = tabs.pick(&link).unwrap();
+    let checked = crate::review_path(&link, &git_path(&s.agent)).unwrap();
+    assert_eq!(tabs.pick_from(Some(&source.id), &checked).unwrap(), source);
+    assert_eq!(tabs.open().repos, [source]);
 }
 
 // macOS volumes usually ignore letter case: a folder picked as `AGENT`

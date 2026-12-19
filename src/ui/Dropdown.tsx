@@ -41,6 +41,8 @@ interface DropdownProps {
   onChange: (key: string) => void;
   /** Shown when nothing is picked, e.g. "Loading…". */
   placeholder?: string;
+  /** Optional tooltip on the closed control, e.g. a long comparison label. */
+  title?: string;
   /**
    * Before the value: a side badge. Decoration only: drawn over the
    * dropdown, outside it, so it is never read as part of the value.
@@ -64,6 +66,7 @@ export function Dropdown({
   value,
   onChange,
   placeholder = "",
+  title,
   leading,
   disabled = false,
   className,
@@ -224,6 +227,7 @@ export function Dropdown({
         ref={button}
         className="dropdown-button"
         role="combobox"
+        title={title}
         tabIndex={enabled ? 0 : -1}
         aria-label={label}
         aria-haspopup="listbox"

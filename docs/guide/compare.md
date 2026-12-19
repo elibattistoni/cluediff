@@ -8,7 +8,8 @@ diff shows what changed from A to B.
 1. **Read the bar from left to right.** A usually starts at your local `main`. B starts at the
    folder you opened, as it is on disk.
 2. **Pick another worktree or branch.** Either side can be any worktree or branch, local or
-   remote. A worktree comes with its uncommitted and new files.
+   remote. To set both sides at once, choose **B → Worktrees → Review a worktree…**.
+   Choose a folder under **Change B only** to keep **A** as it is.
 3. **Opened by an agent? A is the split.** When the `cluediff` command, Claude Code or Codex
    opens the folder, A is usually the commit where the branch split off from its base, or last synced
    with it. [The other cases](#opened-from-a-terminal-or-an-agent) are in the full text.
@@ -25,12 +26,57 @@ diff shows what changed from A to B.
 - **B** starts at the folder you opened, as it is on disk: with its uncommitted changes
   and its new files.
 
+## Review a worktree
+
+If your agent worked in a different folder, open **File → Review a worktree…** (⌘⇧O)
+or choose **Review a worktree…** at the top of **B → Worktrees**. The second way
+also works in the [online demo](https://cluediff.com/demo/).
+
+Each row starts with the branch name or detached commit. Below it, **A** shows
+the starting commit and **B** shows the working folder. The changed file count
+appears below both sides. You can choose a row while the previews load.
+
+The label on A explains how ClueDiff chose the starting commit.
+
+- **Latest commit on** names the folder’s own branch. For example, **Latest
+  commit on main** shows your local edits since the latest commit on `main`.
+  On a new branch with only local edits, you’ll see that branch’s name instead.
+- **Branching point from main** starts where the branch diverged from `main`.
+  You see the branch’s own commits and local edits together.
+- **Last synced with main** starts at the commit from `main` most recently
+  merged into the branch.
+- **Detached commit** means the folder has a commit checked out directly and
+  ClueDiff found no base branch. A is that commit.
+
+If the picker says **Latest commit on main**, the comparison bar shows the
+commit ID and branch, for example `182df24 · main`. Hover over **A** for
+a reminder that this commit stays fixed even when you make another commit.
+Choosing the branch `main` directly for A follows its latest commit instead.
+
+The border and **Current folder** label mark the folder you opened. Press Enter
+to review it or Esc to keep your comparison, even if it’s the only worktree.
+
+![Each worktree shows A above B. Main has no changes. The current folder, agent/fix-login, has 13 changed files.](images/compare-worktree.png)
+
+To review another folder, click it or use Up and Down, then Enter.
+If a folder has disappeared, choose again from the remaining folders.
+
+ClueDiff reuses the current tab if you choose **Current folder**. If you choose
+another worktree, ClueDiff looks for a tab with the path shown in the list.
+If you opened that worktree through a subfolder or a symbolic link, you may
+get a second tab.
+
+**B** includes the branch's commits, local edits and new files. **A** starts at
+the [same commit as when an agent opens the folder](#opened-from-a-terminal-or-an-agent).
+To keep your choice of **A** in the current tab, open **B** and pick a folder
+under **Change B only**.
+
 ## What you can pick
 
 Each dropdown lists:
 
-- **Worktrees:** the folders of the repository, with their uncommitted changes and new
-  files;
+- **Worktrees** (listed under **Change B only** on side B) are the folders of the
+  repository, including uncommitted changes and new files.
 - **Local branches** and **Remote branches:** their last commit.
 
 To look at one commit, click it in [History](history.md): B becomes that commit and A the

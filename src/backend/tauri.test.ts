@@ -33,6 +33,18 @@ describe("tauri backend: listCommits", () => {
   });
 });
 
+it("previews and opens a worktree only in the context of a repository id", async () => {
+  invoke.mockReset();
+  const backend = createTauriBackend();
+  const path = "/work/feature";
+  await backend.changeCount(repo, a, path);
+  await backend.reviewWorktree(repo, path);
+  expect(invoke.mock.calls).toEqual([
+    ["change_count", { repo, a, path }],
+    ["review_worktree", { repo, path }],
+  ]);
+});
+
 describe("tauri backend: changedFiles", () => {
   beforeEach(() => invoke.mockReset());
 

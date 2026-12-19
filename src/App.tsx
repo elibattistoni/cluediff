@@ -33,9 +33,8 @@ import {
   openedFile,
   sideOptions,
   splitPath,
-  startOf,
+  reviewStart,
   visibleText,
-  worktreeRev,
 } from "./compare";
 import type { Asker } from "./AskWhy";
 import { DemoWelcome, PhoneNote } from "./DemoIntro";
@@ -117,6 +116,7 @@ import {
 import { RepoTabRow } from "./RepoTabRow";
 import { useLineCounts } from "./lineCounts";
 import { GitLine, gitLineStays } from "./GitLine";
+import { WorktreePicker } from "./WorktreePicker";
 import { UseWithAgents } from "./UseWithAgents";
 import { type AsyncState, useAsync } from "./useAsync";
 import {
@@ -155,7 +155,8 @@ interface RepoViewProps {
   /** The tab panel's id and its tab's, for screen readers. */
   panelId: string;
   tabId: string;
-  /** Another program asked to open this tab's worktree (see `Backend.listenOpens`), once per ask. */
+  onReview: () => void;
+  /** A worktree opened from the picker or another program, once per ask. */
   openAsked: OpenAsked | null;
   /** ⌘R pressed (see `windowKey`): the tab it names refreshes like on Refresh, once per ask. */
   refreshAsked: { repo: RepoId } | null;
@@ -188,6 +189,7 @@ function RepoView({
   panelId,
   tabId,
   openAsked,
+  onReview,
   refreshAsked,
 }: RepoViewProps) {
   const repo = picked.id;
@@ -268,7 +270,7 @@ function RepoView({
   useEffect(() => {
     if (openAsked === null) return;
     let live = true;
-    const show = (start: ReturnType<typeof startOf>) => {
+    const show = (start: SideOption | null) => {
       if (!live) return;
       // As a tab just opened, but with this A: what the user had chosen goes.
       setCommitA(start);
@@ -287,8 +289,7 @@ function RepoView({
     };
     const find = async () => {
       const worktree = (await backend.listWorktrees(repo)).find((w) => w.opened);
-      const rev = worktree && worktreeRev(worktree);
-      return startOf(worktree, rev ? await backend.branchBase(repo, rev) : null);
+      return reviewStart(backend, repo, worktree);
     };
     // Without it (an error, which the comparison shows too): the default A.
     find().then(show, () => show(null));
@@ -351,7 +352,7 @@ function RepoView({
   const askIgnored = showIgnored && hasWorktree;
   const files = useAsync(
     repo && a && b && !askPending ? () => backend.changedFiles(repo, a, b, { showIgnored: askIgnored }) : null,
-    [backend, repo, optionA?.key, optionB?.key, askIgnored],
+    [backend, repo, optionA?.key, optionB?.key, askIgnored, openAsked, askPending],
     listsReload,
   );
   const fileList = files.status === "ok" ? files.data.files : NO_FILES;
@@ -773,6 +774,16 @@ function RepoView({
     if (viewNow.current === "prs") askPulls();
   }, [refreshAsked, repo, askPulls]);
 
+  // An existing tab can still hold an older diff or even a pull request.
+  // Keep the whole old comparison off screen until both new sides are ready.
+  if (askPending) {
+    return (
+      <div className="repo-view" id={panelId} role="tabpanel" aria-labelledby={tabId} hidden={!active}>
+        <p className="muted pad" role="status">Finding the starting commit…</p>
+      </div>
+    );
+  }
+
   return (
     <div className="repo-view" id={panelId} role="tabpanel" aria-labelledby={tabId} hidden={!active}>
       <Toolbar>
@@ -807,6 +818,7 @@ function RepoView({
               value={optionB}
               other={optionA}
               loading={repoInfo.status === "loading"}
+              onReview={onReview}
               onChange={chooseB}
             />
           </>
@@ -1079,6 +1091,7 @@ function SidePicker({
   value,
   other,
   loading,
+  onReview,
   onChange,
 }: {
   label: "A" | "B";
@@ -1087,13 +1100,14 @@ function SidePicker({
   /** What the other side picked: its option shows that side's badge. */
   other: SideOption | undefined;
   loading: boolean;
+  onReview?: () => void;
   onChange: (key: string) => void;
 }) {
   const otherLabel = label === "A" ? "B" : "A";
   const items: DropdownOption[] = options.map((o) => ({
     key: o.key,
     label: o.label,
-    group: o.group,
+    group: onReview && o.group === "Worktrees" ? "Change B only" : o.group,
     icon:
       o.group === "Commits" ? (
         <CommitIcon size={14} />
@@ -1119,14 +1133,26 @@ function SidePicker({
         </>
       ) : undefined,
   }));
+  const review = "review-worktree";
+  const first = options.findIndex((o) => o.group === "Worktrees");
+  if (onReview && first >= 0) {
+    items.splice(first, 0, {
+      key: review,
+      group: "Worktrees",
+      icon: <ArrowIcon />,
+      label: "Review a worktree…",
+      extra: <span className="tag review-effect">Automatically set A and B</span>,
+    });
+  }
   return (
     <Dropdown
       className="side-picker"
+      title={value?.tooltip ?? value?.label}
       label={`Side ${label}`}
       leading={<SideBadge side={label} />}
       options={items}
       value={value?.key}
-      onChange={onChange}
+      onChange={(key) => key === review ? onReview?.() : onChange(key)}
       placeholder={loading ? "Loading…" : options.length ? "Choose…" : "—"}
       disabled={options.length === 0}
     />
@@ -1418,6 +1444,7 @@ function App() {
   /** Each tab's last ask by another program to open its worktree; and why one couldn't be opened. */
   const [openAsks, setOpenAsks] = useState<ReadonlyMap<RepoId, OpenAsked>>(() => new Map());
   const [openError, setOpenError] = useState<string | null>(null);
+  const [review, setReview] = useState<RepoId | null>(null);
   /** The "Use with Claude Code / Codex" panel is open (ClueDiff menu, CD-399). */
   const [useWithAgents, setUseWithAgents] = useState(false);
   // The folder dialog is open: a second click does nothing. Not a disabled
@@ -1462,6 +1489,7 @@ function App() {
     try {
       const chosen = await backend.pickRepo();
       if (chosen === null) return;
+      setOpenError(null);
       if (file !== undefined) setStartFile({ repo: chosen.id, file });
       // The first tab removes the start screen and its button: a focus on it
       // goes to the "+" that takes its place.
@@ -1478,23 +1506,41 @@ function App() {
       picking.current = false;
     }
   };
+  // Once a pick starts, Rust may already have saved its tab. Apply later
+  // outside opens after it settles so no saved tab is lost and the last
+  // request wins, even when both requests name the same tab.
+  const reviewOrder = useMemo(() => oneAtATime(), []);
+  // Closing the dialog restores its opener. On a successful review (including
+  // an outside file open) focus the destination instead. Escape makes no ask.
+  const asksBeforePick = useRef<typeof openAsks | null>(null);
+  useLayoutEffect(() => {
+    if (asksBeforePick.current && asksBeforePick.current !== openAsks && !review) {
+      tabRow.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus();
+    }
+    asksBeforePick.current = review ? openAsks : null;
+  }, [review, openAsks]);
+
+  // Both entry points reset the comparison, including for an existing tab.
+  const openForReview = useCallback((repo: PickedRepo, file: FileId | null) => {
+    setReview(null);
+    setOpenError(null);
+    setState((before) => withPicked(before, repo));
+    setOpenAsks((before) => new Map(before).set(repo.id, { file }));
+    // Said again, as after a pick (see `openRepo`).
+    inOrder(() => backend.showRepo(repo.id)).catch(() => {});
+  }, [backend, inOrder]);
+
   // What another program asks to open (the `cluediff` command), once the tabs
   // of the last run are known: they would replace the one it opens.
   useEffect(() => {
     if (!ready) return;
     let live = true;
     const onOpen = (opened: OpenedPath) => {
-      if (!live) return;
-      if (opened.kind === "failed") {
-        setOpenError(opened.error);
-        return;
-      }
-      const { repo, file } = opened;
-      setOpenError(null);
-      setState((before) => withPicked(before, repo));
-      setOpenAsks((before) => new Map(before).set(repo.id, { file }));
-      // Said again, as after a pick (see `openRepo`).
-      inOrder(() => backend.showRepo(repo.id)).catch(() => {});
+      void reviewOrder(async () => {
+        if (!live) return;
+        if (opened.kind === "failed") setOpenError(opened.error);
+        else openForReview(opened.repo, opened.file);
+      });
     };
     const stop = backend.listenOpens(onOpen);
     stop.catch(() => {});
@@ -1502,20 +1548,24 @@ function App() {
       live = false;
       stop.then((off) => off(), () => {});
     };
-  }, [backend, inOrder, ready]);
-  // The menu items the page handles: only "Use with Claude Code / Codex…" so far
-  // (in the ClueDiff and Help menus).
+  }, [backend, openForReview, ready, reviewOrder]);
+  const menuRepo = useRef(shown);
+  menuRepo.current = shown;
   useEffect(() => {
+    if (!ready) return;
     let live = true;
     const stop = backend.listenMenu((item) => {
-      if (live && item === "useWithAgents") setUseWithAgents(true);
+      if (!live || document.querySelector("dialog[open]")) return;
+      if (item === "useWithAgents") setUseWithAgents(true);
+      else if (menuRepo.current) setReview(menuRepo.current);
+      else setOpenError("a worktree. Open a repository first.");
     });
     stop.catch(() => {});
     return () => {
       live = false;
       stop.then((off) => off(), () => {});
     };
-  }, [backend]);
+  }, [backend, ready]);
   const showTab = useCallback(
     (id: RepoId) => {
       setState((before) => (before.tabs.some((tab) => tab.id === id) ? { ...before, shown: id } : before));
@@ -1637,6 +1687,7 @@ function App() {
               historyShare={historyShare}
               panelId={panelId(tab.id)}
               tabId={tabId(tab.id)}
+              onReview={() => setReview(tab.id)}
               openAsked={openAsks.get(tab.id) ?? null}
               refreshAsked={refreshAsked}
             />
@@ -1670,6 +1721,17 @@ function App() {
           </div>
           <GitLine backend={backend} corner />
         </div>
+      )}
+      {review && (
+        <WorktreePicker
+          backend={backend}
+          repo={review}
+          onChoose={(path) => reviewOrder(async () => {
+            const picked = await backend.reviewWorktree(review, path);
+            openForReview(picked, null);
+          })}
+          onCancel={() => setReview(null)}
+        />
       )}
       {useWithAgents && <UseWithAgents backend={backend} onClose={() => setUseWithAgents(false)} />}
     </div>
