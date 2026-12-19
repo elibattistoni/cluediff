@@ -65,6 +65,14 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   await page.locator(".demo-start").click();
   const side = (name) => page.getByRole("combobox", { name: "Side " + name });
+  // Both starts can have the same ID and label. Wait for the reason, too.
+  const splitTooltip = "This is where the branch split from main. A stays fixed as you make new commits.";
+  const latestTooltip = "Latest commit on main when you started this review. Stays fixed as you make new commits.";
+  const waitForStart = async (tooltip) => {
+    const start = side("A").and(page.getByTitle(tooltip, { exact: true }));
+    await start.waitFor();
+    assert.match(await start.innerText(), /^[0-9a-f]{7} · main$/);
+  };
   // A text match alone passes when the bar hides the end of the label.
   const checkBar = async (tooltipA) => {
     const original = page.viewportSize();
@@ -160,7 +168,7 @@ try {
     assert.ok(before > 0, "The demo test backend must have compared the initial worktree");
     await page.keyboard.press("Enter");
     await page.waitForFunction((n) => window.compares > n, before);
-    await side("A").filter({ hasText: "Branching point from main" }).waitFor();
+    await waitForStart(splitTooltip);
     assert.ok(await selectedTab.evaluate((el) => el === document.activeElement));
     await page.evaluate(() => window.single = false);
   }
@@ -168,7 +176,7 @@ try {
   await side("A").click();
   await page.getByRole("group", { name: "Local branches" }).getByRole("option", { name: /^main/ }).click();
   await side("B").click();
-  await page.getByRole("group", { name: "Change B only" }).getByRole("option", { name: /^main/ }).click();
+  await page.getByRole("group", { name: "Worktrees (change B only)", exact: true }).getByRole("option", { name: /^main/ }).click();
   assert.equal(await side("A").innerText(), "main");
   assert.match(await side("B").innerText(), /^main/);
 
@@ -184,8 +192,8 @@ try {
   await page.evaluate(() => window.outside());
   await page.evaluate(() => window.finishPick());
   await page.locator(".repo-tabs [role=tab]").nth(1).waitFor();
-  await side("A").filter({ hasText: "Branching point from main" }).waitFor();
-  await checkBar();
+  await waitForStart(splitTooltip);
+  await checkBar(splitTooltip);
   assert.equal(await selectedTab.innerText(), "notes-app-agent");
   assert.equal(await page.evaluate(() => window.shown), agent);
   assert.equal(await page.locator(".repo-tabs [role=tab]").count(), 2);
@@ -199,8 +207,8 @@ try {
   });
   await page.locator(".review-list button:focus").waitFor();
   await page.locator(".review-list button").first().click();
-  await side("A").filter({ hasText: /^[0-9a-f]{7} · main$/ }).waitFor();
-  await checkBar("Latest commit on main when you started this review. Stays fixed as you make new commits.");
+  await waitForStart(latestTooltip);
+  await checkBar(latestTooltip);
   await page.evaluate(() => window.menu());
   await page.locator(".review-list button:focus").waitFor();
   await page.keyboard.press("Escape");
@@ -214,7 +222,7 @@ try {
   assert.equal(await page.locator(".repo-tabs [role=tab]").count(), 2);
   // Stress the layout with two names longer than the demo's. Only the
   // labels should shrink, even at the minimum desktop window width.
-  await side("A").filter({ hasText: "Branching point from main" }).waitFor();
+  await waitForStart(splitTooltip);
   await page.setViewportSize({ width: 800, height: 720 });
   const labels = page.locator(".repo-view:visible .side-picker .dropdown-value");
   assert.equal(await labels.count(), 2);

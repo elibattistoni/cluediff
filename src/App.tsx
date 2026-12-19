@@ -1107,7 +1107,7 @@ function SidePicker({
   const items: DropdownOption[] = options.map((o) => ({
     key: o.key,
     label: o.label,
-    group: onReview && o.group === "Worktrees" ? "Change B only" : o.group,
+    group: onReview && o.group === "Worktrees" ? "Worktrees (change B only)" : o.group,
     icon:
       o.group === "Commits" ? (
         <CommitIcon size={14} />

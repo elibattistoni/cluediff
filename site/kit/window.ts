@@ -289,7 +289,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
   }
 
   /** The two sides as the bar names them, or `null` when no pull request is open. */
-  function sides(): { icon: IconName; name: string; id?: string }[] | null {
+  function sides(): { icon: IconName; name: string; id?: string; tooltip?: string }[] | null {
     const p = pull();
     if (state.view === "pulls") {
       if (!p) return null;
@@ -314,7 +314,13 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     }
     return [
       // Named as in the app (src/compare.ts).
-      state.split ? { icon: "commit", name: `${BASE.id} · Branching point from ${BASE.branch}` } : { icon: "branch", name: BASE.branch },
+      state.split
+        ? {
+            icon: "commit",
+            name: `${BASE.id} · ${BASE.branch}`,
+            tooltip: `This is where the branch split from ${BASE.branch}. A stays fixed as you make new commits.`,
+          }
+        : { icon: "branch", name: BASE.branch },
       { icon: "worktree", name: `${WORKTREE.branch} · ${WORKTREE.folder}` },
     ];
   }
@@ -341,7 +347,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     const label = state.view === "pulls";
     const [a, b] = pair.map(
       (side, i) =>
-        `<span class="kit-side${label ? " is-label" : ""}">${badge(i === 0 ? "A" : "B")}${icon(side.icon, 14)}<span class="kit-cut">${escape(side.name)}</span>${side.id ? `<span class="kit-id">${side.id}</span>` : ""}${label ? "" : icon("chevron", 14)}</span>`,
+        `<span class="kit-side${label ? " is-label" : ""}"${side.tooltip ? ` title="${escape(side.tooltip)}"` : ""}>${badge(i === 0 ? "A" : "B")}${icon(side.icon, 14)}<span class="kit-cut">${escape(side.name)}</span>${side.id ? `<span class="kit-id">${side.id}</span>` : ""}${label ? "" : icon("chevron", 14)}</span>`,
     );
     area("bar").innerHTML =
       `${a}${icon("arrow", 14)}${b}<span class="kit-space"></span>` +

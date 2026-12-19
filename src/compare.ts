@@ -181,8 +181,12 @@ export function startOf(
     };
   }
   const name = visibleText(base.base.replace(/^refs\/(heads|remotes)\//, ""));
-  const how = base.synced ? "Last synced with" : "Branching point from";
-  return commitOf(base.fork, `${how} ${name}`);
+  if (base.synced) return commitOf(base.fork, `Last synced with ${name}`);
+  if (context === "preview") return commitOf(base.fork, `Branching point from ${name}`);
+  return {
+    ...commitOf(base.fork, name),
+    tooltip: `This is where the branch split from ${name}. A stays fixed as you make new commits.`,
+  };
 }
 
 /** The same starting point for the picker preview and an actual open.

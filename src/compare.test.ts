@@ -87,10 +87,12 @@ describe("startOf", () => {
   };
 
   it("is the commit the branch split off from, as an option for A", () => {
+    expect(startOf(agent, base, "preview")?.label).toBe("0123456 · Branching point from origin/main");
     const start = startOf(agent, base);
     expect(start).toEqual({
       key: "rev:0123456789abcdef",
-      label: "0123456 · Branching point from origin/main",
+      label: "0123456 · origin/main",
+      tooltip: "This is where the branch split from origin/main. A stays fixed as you make new commits.",
       group: "Commits",
       side: { kind: "rev", rev: "0123456789abcdef" },
       tags: [],
@@ -138,8 +140,10 @@ describe("startOf", () => {
   });
 
   it("shows no hidden characters of the base's name", () => {
-    const label = startOf(agent, { ...base, base: "refs/heads/a\u202Eb" })?.label;
-    expect(label).toBe("0123456 · Branching point from a⟨U+202E⟩b");
+    const hidden = { ...base, base: "refs/heads/a\u202Eb" };
+    expect(startOf(agent, hidden, "preview")?.label).toBe("0123456 · Branching point from a⟨U+202E⟩b");
+    expect(startOf(agent, hidden)?.label).toBe("0123456 · a⟨U+202E⟩b");
+    expect(startOf(agent, hidden)?.tooltip).toContain("a⟨U+202E⟩b");
   });
 });
 
