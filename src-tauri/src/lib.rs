@@ -182,6 +182,47 @@ async fn list_worktrees(
     request(Request::Listing, move || git::list_worktrees(&repo)).await
 }
 
+/// Accept only an exact match from a fresh, checked listing. Never look
+/// up a path supplied by the page on disk.
+fn review_path(folder: &std::path::Path, path: &str) -> Result<std::path::PathBuf, String> {
+    git::list_worktrees(folder)?
+        .into_iter()
+        .find(|w| w.path == path)
+        .map(|w| std::path::PathBuf::from(w.path))
+        .ok_or_else(|| "That worktree is no longer available. Choose another folder.".to_owned())
+}
+
+#[tauri::command]
+async fn review_worktree(
+    app: tauri::AppHandle,
+    repo: RepoId,
+    path: String,
+) -> Result<PickedRepo, String> {
+    use tauri::Manager;
+    let folder = app.state::<Repos>().path(&repo)?;
+    let checked = request(Request::Listing, move || review_path(&folder, &path)).await?;
+    // Only after the request succeeds: a timeout must never add a tab.
+    blocking(move || app.state::<Repos>().pick_from(Some(&repo), &checked)).await
+}
+
+/// Temporary counts for the picker must never evict a tab's live comparison.
+#[tauri::command]
+async fn change_count(
+    repos: tauri::State<'_, Repos>,
+    repo: RepoId,
+    a: Side,
+    path: String,
+) -> Result<usize, String> {
+    let folder = repos.path(&repo)?;
+    request(Request::Comparison, move || {
+        let b = Side::Worktree { path };
+        Ok(git::compare_with(&folder, &a, &b, git::Options::default())?
+            .files()
+            .len())
+    })
+    .await
+}
+
 /// What `changed_files` returns: the files that differ, the id of the
 /// comparison to read their contents from, and what was left out.
 #[derive(Serialize)]
@@ -936,6 +977,8 @@ pub fn run() {
             branch_base,
             merged_branches,
             list_worktrees,
+            review_worktree,
+            change_count,
             changed_files,
             file_contents,
             line_counts,
@@ -1041,6 +1084,8 @@ mod tests {
                 "allow-branch-base",
                 "allow-merged-branches",
                 "allow-list-worktrees",
+                "allow-review-worktree",
+                "allow-change-count",
                 "allow-changed-files",
                 "allow-file-contents",
                 "allow-line-counts",

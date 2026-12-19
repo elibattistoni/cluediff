@@ -360,6 +360,7 @@
 /* "Use with Claude Code / Codex" (UseWithAgents.tsx, a modal <dialog> opened from
    the ClueDiff menu): a card in the middle of the window, as the ask card
    looks. Closed, the browser hides it. */
+.worktree-picker[open],
 .use-with-agents[open] {
   box-sizing: border-box;
   width: min(560px, calc(100% - 2 * var(--space-24)));
@@ -374,8 +375,84 @@
   color: var(--text);
 }
 
+.worktree-picker::backdrop,
 .use-with-agents::backdrop {
   background: rgb(0 0 0 / 25%);
+}
+
+.worktree-picker[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-16);
+}
+
+.worktree-picker h2 {
+  margin: 0;
+  font: var(--text-title);
+}
+
+.worktree-picker p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.worktree-picker [role="alert"] {
+  color: var(--error);
+}
+
+.review-list {
+  overflow: auto;
+  padding: 3px;
+  margin: -3px;
+}
+
+.review-list button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto 1fr auto;
+  gap: var(--space-4) var(--space-8);
+  align-items: center;
+  padding: var(--space-12);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.review-list button + button {
+  margin-top: var(--space-8);
+}
+
+.review-list button:hover,
+.review-list button:focus {
+  background: var(--selected);
+}
+
+.review-list button:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.review-path,
+.review-detail {
+  grid-column: 2 / -1;
+}
+
+.review-path {
+  font: var(--text-code);
+  color: var(--muted);
+}
+
+.worktree-picker footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--muted);
 }
 
 .use-with-agents-title {

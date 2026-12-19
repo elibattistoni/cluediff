@@ -1,5 +1,5 @@
 import type { Chunk } from "@codemirror/merge";
-import type { Branch, BranchBase, ChangedFile, ChangedFiles, FileContent, FileId, Side, Worktree } from "./backend";
+import type { Backend, RepoId, Branch, BranchBase, ChangedFile, ChangedFiles, FileContent, FileId, Side, Worktree } from "./backend";
 
 /**
  * Helpers for the comparison screen: the A/B choices, their defaults and
@@ -172,6 +172,13 @@ export function startOf(
   const name = visibleText(base.base.replace(/^refs\/(heads|remotes)\//, ""));
   const how = base.synced ? "last synced with" : "split off from";
   return commitOf(base.fork, `${how} ${name}`);
+}
+
+/** The same starting point for the picker preview and an actual open.
+ * Resolve it again on open: the branch may have moved in the meantime. */
+export async function reviewStart(backend: Backend, repo: RepoId, worktree: Worktree | undefined) {
+  const rev = worktree && worktreeRev(worktree);
+  return startOf(worktree, rev ? await backend.branchBase(repo, rev) : null);
 }
 
 /** What a worktree has checked out: its branch's full ref, or its commit; `null` with no commits. */

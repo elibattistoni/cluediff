@@ -944,8 +944,7 @@ export function createDemoBackend(): Backend {
   let chosenAgent: AgentKind = "claude";
   return {
     kind: "demo",
-    // One fake repository, so one tab (Elisa's choice, T170): picking it
-    // again shows its tab. The demo starts with none, at its welcome.
+    // The welcome opens the agent's worktree. Review can also open main.
     pickRepo: async (): Promise<PickedRepo> => ({ id: AGENT_REPO_ID, path: AGENT_WORKTREE }),
     openRepos: async () => ({ repos: [], shown: null }),
     closeRepo: async () => {},
@@ -1004,6 +1003,16 @@ export function createDemoBackend(): Backend {
     listWorktrees: async (repo) => {
       const opened = pickedPath(repo);
       return WORKTREES.map((w) => ({ ...w, opened: w.path === opened }));
+    },
+    reviewWorktree: async (repo, path) => {
+      pickedPath(repo);
+      const id = [DEMO_REPO_ID, AGENT_REPO_ID].find((id) => PICKED[id] === path);
+      if (!id) throw new Error("That worktree is no longer available.");
+      return { id, path };
+    },
+    changeCount: async (repo, a, path) => {
+      pickedPath(repo);
+      return diffSnapshots(snapshotOf(a), snapshotOf({ kind: "worktree", path })).length;
     },
     changedFiles: async (repo, a, b, options) => {
       pickedPath(repo);

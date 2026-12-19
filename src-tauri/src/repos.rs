@@ -9,8 +9,8 @@
 //! settings file (`settings.rs`), with the tab shown last, and opened again
 //! at the next start (T170): a folder stays approved while its tab is open,
 //! across restarts, and closing the tab withdraws it. The page can close a
-//! tab and say which one is shown, but only the folder picker, or another
-//! program through the system (`open.rs`), adds one.
+//! tab, show one, or open a verified worktree of an open repository.
+//! Only the folder picker or the system (`open.rs`) adds a new repository.
 //!
 //! Ids only index folders already approved, so they don't need to be secret
 //! or unguessable: a counter is enough.
@@ -156,11 +156,20 @@ impl Repos {
     /// A failed save doesn't stop the tab from opening: it is just not
     /// remembered.
     pub fn pick(&self, path: &Path) -> Result<PickedRepo, String> {
+        self.pick_from(None, path)
+    }
+
+    /// A worktree checked by the caller must still have an open source
+    /// tab when added. Check and add under the same lock as close.
+    pub fn pick_from(&self, source: Option<&RepoId>, path: &Path) -> Result<PickedRepo, String> {
         let display = path
             .to_str()
             .ok_or_else(|| "the folder's path is not valid UTF-8".to_owned())?
             .to_owned();
         let mut inner = self.lock();
+        if source.is_some_and(|id| inner.path(id).is_none()) {
+            return Err("The repository was closed.".to_owned());
+        }
         let id = inner.add(path.to_path_buf());
         inner.shown = Some(id.clone());
         let picked = path.to_path_buf();
@@ -290,6 +299,22 @@ mod tests {
         );
         let id: RepoId = serde_json::from_str(r#""repo-1""#).unwrap();
         assert_eq!(id, picked.id);
+    }
+
+    #[test]
+    fn a_review_after_the_source_tab_closed_cannot_add_a_tab() {
+        let repos = Repos::default();
+        let source = repos.pick(Path::new("/work/a")).unwrap();
+        let target = Path::new("/work/b");
+        let picked = repos.pick_from(Some(&source.id), target).unwrap();
+        assert_eq!(repos.pick(target).unwrap(), picked);
+        repos.close(&source.id).unwrap();
+        assert!(
+            repos
+                .pick_from(Some(&source.id), Path::new("/work/c"))
+                .is_err()
+        );
+        assert_eq!(repos.open().repos, [picked]);
     }
 
     #[test]
