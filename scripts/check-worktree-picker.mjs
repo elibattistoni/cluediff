@@ -202,8 +202,19 @@ try {
   assert.equal(await selectedTab.innerText(), "notes-app-agent");
   assert.ok(await selectedTab.evaluate((el) => el === document.activeElement), "outside open left focus behind");
   assert.equal(await page.locator(".repo-tabs [role=tab]").count(), 2);
+  // Stress the layout with two names longer than the demo's. Only the
+  // labels should shrink, even at the minimum desktop window width.
+  await side("A").filter({ hasText: "Branching point from main" }).waitFor();
+  await page.setViewportSize({ width: 800, height: 720 });
+  const labels = page.locator(".repo-view:visible .side-picker .dropdown-value");
+  assert.equal(await labels.count(), 2);
+  await labels.evaluateAll(values => {
+    for (const value of values) value.textContent = "long-branch-name".repeat(8);
+  });
+  const refresh = await page.getByRole("button", { name: "Refresh", exact: true }).boundingBox();
+  assert.deepEqual([refresh.width, refresh.height], [30, 30], "Refresh size with long labels");
   assert.deepEqual(errors, []);
-  console.log("Passed picker loading, badges, highlighting, single choice, Escape, focus, manual B and overlapping opens.");
+  console.log("Passed toolbar sizing, picker loading, badges, highlighting, single choice, Escape, focus, manual B and overlapping opens.");
 } finally {
   await browser?.close();
   await server.close();
