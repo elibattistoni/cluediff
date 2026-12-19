@@ -75,6 +75,10 @@ how the guide is written. The sections themselves are written in CD-412.
     appearance, after **Open the agent's worktree**, with the demo's "demo data" label
     hidden. The panel pictures (Files, History) are the left panel, 312 px wide, cut from
     the same window. Take a new one the same way, so they keep matching.
+  - **Worktree picker** (`compare-worktree.png`): use the same demo viewport and
+    a solid panel-colour backdrop for the capture. The centred dialog starts at
+    a half pixel. Align its top to a whole CSS pixel before capturing its bounds
+    so the crop includes the border without a strip of the diff behind it.
   - **The Ask why card** (CD-424) is from the desktop app: a development build with its own app
     data (`npm run tauri dev -- --config '{"identifier":"dev.cluediff.screenshot"}'`), so no saved
     tabs show, on a throwaway repository with one changed file: A is `main`, B the worktree
