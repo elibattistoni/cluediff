@@ -8,7 +8,8 @@ diff shows what changed from A to B.
 1. **Read the bar from left to right.** A usually starts at your local `main`. B starts at the
    folder you opened, as it is on disk.
 2. **Pick another worktree or branch.** Either side can be any worktree or branch, local or
-   remote. A worktree comes with its uncommitted and new files.
+   remote. To set both sides at once, choose **B → Worktrees → Review a worktree…**.
+   Picking a folder directly in **B** keeps **A** as it is.
 3. **Opened by an agent? A is the split.** When the `cluediff` command, Claude Code or Codex
    opens the folder, A is usually the commit where the branch split off from its base, or last synced
    with it. [The other cases](#opened-from-a-terminal-or-an-agent) are in the full text.
@@ -24,6 +25,26 @@ diff shows what changed from A to B.
   repository's main folder, then the first local branch.
 - **B** starts at the folder you opened, as it is on disk: with its uncommitted changes
   and its new files.
+
+## Review a worktree
+
+If your agent worked in a different folder, open **File → Review a worktree…** (⌘⇧O)
+or choose **Review a worktree…** at the top of **B → Worktrees**. The second way
+also works in the [online demo](https://cluediff.com/demo/).
+
+With one worktree, ClueDiff opens it straight away. With more than one, the
+current folder is selected. Check the branch or detached commit and the folder
+path. You can choose while the starting commits and file counts load.
+
+![The worktree picker shows main with no changes and agent/fix-login with 13 changed files. The agent’s folder is selected.](images/compare-worktree.png)
+
+Click a folder or use Up and Down, then Enter. Esc keeps your tab and comparison.
+If a folder has disappeared, choose again from the remaining folders.
+
+ClueDiff opens the chosen folder in its tab, even if it was already open.
+**B** includes the branch's commits, local edits and new files. **A** starts at
+the [same commit as when an agent opens the folder](#opened-from-a-terminal-or-an-agent).
+To compare several folders against a fixed **A**, pick them directly in **B**.
 
 ## What you can pick
 

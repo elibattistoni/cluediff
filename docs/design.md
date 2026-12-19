@@ -968,8 +968,13 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   in every tab.
 - **Closing:** the tab after the closed one is shown, else the one before (as browsers
   do); the last one closed brings back the start screen.
-- **The demo** keeps one tab (Elisa's choice): its one fake repository opens again in the
-  same tab.
+- **The demo** opens the agent's worktree from the welcome screen or **+**.
+  **Review a worktree…** can also open main. Each folder reuses its own tab.
+- **Review a worktree…** (CD-451) opens a modal from File or B → Worktrees.
+  Preview counts run one at a time and discard their snapshots. Keeping them would
+  evict previews the user still needs after Escape. On selection, the normal external
+  open flow computes A again because the branch may have moved during the choice.
+  Ordinary B choices still leave A alone.
 
 ## The PR tab's design (CD-436)
 
