@@ -1558,8 +1558,8 @@ mod tests {
                 let _running = pulls.run().unwrap();
                 list_with(&gh, &repo("octo", "app"), Which::Open, &pulls.quitting)
             });
-            // The request is counted before run() checks whether the app is quitting.
-            // Wait for gh itself to start so quitting exercises cancellation.
+            // running > 0 is seen before run() checks the quitting flag, so
+            // quitting then can fail run(). Wait for gh itself to start.
             while !seen.exists()
                 && !running.is_finished()
                 && started.elapsed() < Duration::from_secs(10)
@@ -1568,7 +1568,9 @@ mod tests {
             }
             let gh_started = seen.exists();
             pulls.quit();
-            assert!(gh_started, "fake GitHub CLI did not start");
+            if !gh_started {
+                panic!("fake GitHub CLI did not start: {:?}", running.join());
+            }
             assert_eq!(pulls.running.load(Ordering::SeqCst), 0);
             assert_eq!(
                 running.join().unwrap().unwrap_err(),
