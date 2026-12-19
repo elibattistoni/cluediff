@@ -1020,6 +1020,33 @@ body {
   display: inline-flex;
 }
 
+/* In the branching example, give the starting commit its own line when
+   both names and the controls won't fit side by side. */
+@container (max-width: 800px) {
+  .guide-scene .kit-bar.is-split {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+
+  .guide-scene .kit-bar.is-split .kit-space {
+    display: none;
+  }
+
+  .guide-scene .kit-bar.is-split .kit-side:first-child {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+
+  .guide-scene .kit-bar.is-split .kit-side {
+    height: auto;
+    min-height: 30px;
+  }
+
+  .guide-scene .kit-bar.is-split .kit-cut {
+    white-space: normal;
+  }
+}
+
 /* Narrower still: Wrap lines only for its own step, as its icon. Its name is still read out. */
 @container (max-width: 400px) {
   .guide-scene .kit-bar .kit-wide-only {

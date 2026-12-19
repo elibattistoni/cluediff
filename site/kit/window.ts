@@ -314,7 +314,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     }
     return [
       // Named as in the app (src/compare.ts).
-      state.split ? { icon: "commit", name: `${BASE.id} split off from ${BASE.branch}` } : { icon: "branch", name: BASE.branch },
+      state.split ? { icon: "commit", name: `${BASE.id} · Branching point from ${BASE.branch}` } : { icon: "branch", name: BASE.branch },
       { icon: "worktree", name: `${WORKTREE.branch} · ${WORKTREE.folder}` },
     ];
   }
@@ -332,6 +332,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
 
   function drawBar() {
     const pair = sides();
+    area("bar").classList.toggle("is-split", state.split && state.view !== "pulls" && !commit());
     if (!pair) {
       area("bar").innerHTML = '<span class="kit-muted">Pick a pull request to see what it changes.</span>';
       return;
