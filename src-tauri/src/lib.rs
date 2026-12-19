@@ -183,12 +183,19 @@ async fn list_worktrees(
 }
 
 /// Accept only an exact match from a fresh, checked listing. Never look
-/// up a path supplied by the page on disk.
+/// up a path supplied by the page on disk. For the current worktree keep
+/// the source tab's spelling (a symlink, another case, or a subfolder).
 fn review_path(folder: &std::path::Path, path: &str) -> Result<std::path::PathBuf, String> {
     git::list_worktrees(folder)?
         .into_iter()
         .find(|w| w.path == path)
-        .map(|w| std::path::PathBuf::from(w.path))
+        .map(|w| {
+            if w.opened {
+                folder.to_owned()
+            } else {
+                w.path.into()
+            }
+        })
         .ok_or_else(|| "That worktree is no longer available. Choose another folder.".to_owned())
 }
 

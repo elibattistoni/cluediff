@@ -674,6 +674,7 @@ fn marks_the_worktree_that_holds_the_opened_folder() {
     let sub = s.agent.join("opened-sub");
     fs::create_dir_all(&sub).unwrap();
     assert_eq!(opened_from(&sub), std::slice::from_ref(&s.agent));
+    assert_eq!(crate::review_path(&sub, &git_path(&s.agent)).unwrap(), sub);
     // Inside the git folder: no worktree holds it.
     assert!(opened_from(&s.repo.join(".git")).is_empty());
 }
@@ -685,6 +686,11 @@ fn marks_the_opened_worktree_through_a_symlink() {
     let link = s.repo.parent().unwrap().join("agent-link");
     std::os::unix::fs::symlink(&s.agent, &link).unwrap();
     assert_eq!(opened_from(&link), std::slice::from_ref(&s.agent));
+    let tabs = crate::repos::Repos::default();
+    let source = tabs.pick(&link).unwrap();
+    let checked = crate::review_path(&link, &git_path(&s.agent)).unwrap();
+    assert_eq!(tabs.pick_from(Some(&source.id), &checked).unwrap(), source);
+    assert_eq!(tabs.open().repos, [source]);
 }
 
 // macOS volumes usually ignore letter case: a folder picked as `AGENT`
