@@ -485,9 +485,12 @@
   color: var(--muted);
 }
 
+.review-detail {
+  color: var(--muted);
+}
+
 .review-path {
   font: var(--text-code);
-  color: var(--muted);
 }
 
 .worktree-picker footer {

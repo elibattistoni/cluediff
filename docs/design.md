@@ -976,7 +976,9 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   while Git lists folders. Show the spinner after 300 ms to avoid a flash.
   Keep the comparison bar's reading order in each preview. Under the branch
   or detached commit, show A (starting commit), B (working folder), then the
-  count for the whole comparison. Use the actual branch name in “Latest commit
+  count for the whole comparison. Use the primary text colour for B so the
+  folder being chosen stands out. Keep A and the file count muted.
+  Use the actual branch name in “Latest commit
   on main” or “Branching point from main”. Qualify “Latest commit” with “at
   review start” outside the picker because A stays fixed as the branch moves.
   The border and label mark the current folder. Mouse movement and arrow keys
