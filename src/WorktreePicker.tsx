@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Backend, PickedRepo, RepoId, Worktree } from "./backend";
+import type { Backend, RepoId, Worktree } from "./backend";
 import { errorMessage, reviewStart, visibleText } from "./compare";
 import { Button, Tag, WorktreeIcon } from "./ui";
 import { nextIndex } from "./ui/keyboard";
@@ -7,7 +7,7 @@ import { nextIndex } from "./ui/keyboard";
 interface Props {
   backend: Backend;
   repo: RepoId;
-  onOpen: (picked: PickedRepo) => void;
+  onChoose: (path: string) => Promise<void>;
   onCancel: () => void;
 }
 
@@ -41,7 +41,7 @@ export async function reviewDetails(
   }
 }
 
-export function WorktreePicker({ backend, repo, onOpen, onCancel }: Props) {
+export function WorktreePicker({ backend, repo, onChoose, onCancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<Worktree[]>([]);
@@ -67,8 +67,7 @@ export function WorktreePicker({ backend, repo, onOpen, onCancel }: Props) {
     if (opening) return;
     setOpening(true);
     try {
-      const picked = await backend.reviewWorktree(repo, w.path);
-      if (live.current) onOpen(picked);
+      await onChoose(w.path);
     } catch (reason) {
       if (!live.current) return;
       setOpening(false);

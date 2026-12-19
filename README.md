@@ -586,6 +586,13 @@ Behind the switch now: nothing. The PR tab (T320) was, until it was finished.
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
 
+For the optional browser check, run `node scripts/check-worktree-picker.mjs`
+from this folder with Playwright and its Chromium already available. If Playwright
+is installed separately, set `NODE_PATH` to the directory containing the
+`playwright` package. This starts and stops a local demo server, delays one
+worktree choice and sends a second open to check both tabs and keyboard focus.
+It uses only sample data. The check is separate from `npm test`.
+
 CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the
 Rust tests (not the advisory scans), then checks that a build with the unfinished features
 off grants none of their commands (see "Unfinished features"), on macOS and Linux with each runner's own

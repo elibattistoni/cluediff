@@ -1505,6 +1505,18 @@ function App() {
       picking.current = false;
     }
   };
+  // Once a pick starts, Rust may already have saved its tab. Apply later
+  // outside opens after it settles so no saved tab is lost and the last
+  // request wins, even when both requests name the same tab.
+  const reviewOrder = useMemo(() => oneAtATime(), []);
+  const focusAfterPick = useRef(false);
+  useLayoutEffect(() => {
+    if (review === null && focusAfterPick.current) {
+      focusAfterPick.current = false;
+      tabRow.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus();
+    }
+  }, [review]);
+
   // Both entry points reset the comparison, including for an existing tab.
   const openForReview = useCallback((repo: PickedRepo, file: FileId | null) => {
     setReview(null);
@@ -1521,12 +1533,11 @@ function App() {
     if (!ready) return;
     let live = true;
     const onOpen = (opened: OpenedPath) => {
-      if (!live) return;
-      if (opened.kind === "failed") {
-        setOpenError(opened.error);
-        return;
-      }
-      openForReview(opened.repo, opened.file);
+      void reviewOrder(async () => {
+        if (!live) return;
+        if (opened.kind === "failed") setOpenError(opened.error);
+        else openForReview(opened.repo, opened.file);
+      });
     };
     const stop = backend.listenOpens(onOpen);
     stop.catch(() => {});
@@ -1534,7 +1545,7 @@ function App() {
       live = false;
       stop.then((off) => off(), () => {});
     };
-  }, [backend, openForReview, ready]);
+  }, [backend, openForReview, ready, reviewOrder]);
   const menuRepo = useRef(shown);
   menuRepo.current = shown;
   useEffect(() => {
@@ -1712,7 +1723,11 @@ function App() {
         <WorktreePicker
           backend={backend}
           repo={review}
-          onOpen={(picked) => openForReview(picked, null)}
+          onChoose={(path) => reviewOrder(async () => {
+            const picked = await backend.reviewWorktree(review, path);
+            focusAfterPick.current = true;
+            openForReview(picked, null);
+          })}
           onCancel={() => setReview(null)}
         />
       )}
