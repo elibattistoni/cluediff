@@ -591,8 +591,9 @@ For the optional browser check, run `node scripts/check-worktree-picker.mjs`
 from this folder with Playwright and its Chromium already available. If Playwright
 is installed separately, set `NODE_PATH` to the directory containing the
 `playwright` package. This starts and stops a local demo server. It checks
-slow loading, a single worktree, row highlights and keyboard focus, including
-an outside open while choosing a folder and one while the choice is saving.
+toolbar label widths and tooltips, slow loading, a single worktree, row
+highlights and keyboard focus. It also checks outside opens while choosing a
+folder and while the choice is saving.
 It uses only sample data. The check is separate from `npm test`.
 
 CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the

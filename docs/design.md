@@ -319,7 +319,9 @@ In short, the comparison screen uses the tokens like this:
 - **Toolbar:** `panel` background, `border` line below. Repository name in 600 weight.
   Two pickers (`raised`, `border`, 10 px corners), each starting with its A or B badge,
   then the branch or worktree icon, the name and a chevron. An arrow icon between them.
-  "Wrap lines" and Refresh on the right.
+  "Wrap lines" and Refresh on the right. Let the starting commit label use the space
+  available up to 48ch. At desktop widths, long names shorten before the controls
+  wrap. Hover either side to read its full label.
 - **File list:** `panel` background. "Changed files" label in `muted` with a count pill.
   Each row: kind badge, file name, folder in `muted`. The open file has the `selected`
   background and 600 weight.

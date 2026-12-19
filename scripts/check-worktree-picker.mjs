@@ -65,6 +65,25 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   await page.locator(".demo-start").click();
   const side = (name) => page.getByRole("combobox", { name: "Side " + name });
+  // A text match alone passes when the bar hides the end of the label.
+  const checkBar = async () => {
+    const original = page.viewportSize();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [800, 1024, 1440]) {
+      await page.setViewportSize({ width, height: original.height });
+      for (const name of ["A", "B"]) {
+        const picker = side(name);
+        const value = picker.locator(".dropdown-value");
+        assert.ok(await value.evaluate(el => el.scrollWidth <= el.clientWidth), `Side ${name} clipped at ${width}px`);
+        assert.equal(await picker.getAttribute("title"), await value.textContent());
+      }
+      const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+      const bar = await side("A").boundingBox();
+      const button = await refresh.boundingBox();
+      assert.ok(button.x + button.width <= width && button.y === bar.y, `Refresh displaced at ${width}px`);
+    }
+    await page.setViewportSize(original);
+  };
   const selectedTab = page.locator('.repo-tabs [role=tab][aria-selected=true]');
   const pick = async () => {
     await side("B").click();
@@ -156,6 +175,7 @@ try {
   await page.evaluate(() => window.finishPick());
   await page.locator(".repo-tabs [role=tab]").nth(1).waitFor();
   await side("A").filter({ hasText: "Branching point from main" }).waitFor();
+  await checkBar();
   assert.equal(await selectedTab.innerText(), "notes-app-agent");
   assert.equal(await page.evaluate(() => window.shown), agent);
   assert.equal(await page.locator(".repo-tabs [role=tab]").count(), 2);
@@ -170,6 +190,7 @@ try {
   await page.locator(".review-list button:focus").waitFor();
   await page.locator(".review-list button").first().click();
   await side("A").filter({ hasText: "Latest commit on main at review start" }).waitFor();
+  await checkBar();
   await page.evaluate(() => window.menu());
   await page.locator(".review-list button:focus").waitFor();
   await page.keyboard.press("Escape");

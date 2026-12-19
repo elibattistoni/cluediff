@@ -117,9 +117,24 @@
   color: var(--muted);
 }
 
-/* Room for a long branch name, without pushing the toolbar off the window. */
+/* Leave room for the review start label. On the desktop, shrink long
+   names before moving Wrap lines or Refresh onto a second row. */
 .side-picker {
-  max-width: 34ch;
+  min-width: 0;
+  max-width: 48ch;
+}
+
+@media (min-width: 800px) {
+  .toolbar:has(> .side-picker) {
+    flex-wrap: nowrap;
+  }
+}
+
+@media (max-width: 860px) {
+  .toolbar:has(> .side-picker) {
+    gap: var(--space-6);
+    padding-inline: var(--space-8);
+  }
 }
 
 /*

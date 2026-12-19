@@ -1147,6 +1147,7 @@ function SidePicker({
   return (
     <Dropdown
       className="side-picker"
+      title={value?.label}
       label={`Side ${label}`}
       leading={<SideBadge side={label} />}
       options={items}
