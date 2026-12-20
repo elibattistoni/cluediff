@@ -40,6 +40,8 @@ export interface FolderNode {
    * Refresh merged it with others stays closed.
    */
   paths: string[];
+  /** The last folder's path as shown (labels, `src-tauri/src/git`), for a tooltip: `path` is for identity. */
+  labelPath: string;
   children: TreeNode[];
   /** How many changed files are below it, at any depth (ignored names don't count). */
   fileCount: number;
@@ -497,7 +499,7 @@ export function buildTree(
     }
   }
 
-  const toNodes = (draft: Draft, dir: string): TreeNode[] => {
+  const toNodes = (draft: Draft, dir: string, dirLabel: string): TreeNode[] => {
     const folders: FolderNode[] = [];
     /** Folders B has (first path of the row), by a listing. */
     const inB = new Set<string>();
@@ -522,13 +524,15 @@ export function buildTree(
         paths.push(path);
         inner = next;
       }
-      const children = toNodes(inner, path);
+      const labelPath = dirLabel ? `${dirLabel}/${label}` : label;
+      const children = toNodes(inner, path, labelPath);
       folders.push({
         type: "folder",
         key: `d:${path}`,
         name: label,
         path,
         paths,
+        labelPath,
         children,
         fileCount: children.reduce(
           (n, c) => n + (c.type === "file" ? 1 : c.type === "folder" ? c.fileCount : 0),
@@ -554,7 +558,7 @@ export function buildTree(
       .sort((x, y) => Number(y.folder) - Number(x.folder) || compareNames(x.name, y.name));
     return [...folders, ...fileNodes, ...ignoredNodes, ...(draft.note ? [draft.note] : [])];
   };
-  return toNodes(root, "");
+  return toNodes(root, "", "");
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });

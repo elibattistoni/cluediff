@@ -722,6 +722,18 @@ describe("two folders with the same label (T184)", () => {
     expect(both).not.toContain(second.children[0].key);
   });
 
+  it("keeps the label path of a row, compact chain included, for its tooltip", () => {
+    const deep: ChangedFile = { kind: "added", id: `top/${slashFolder}/in/z.ts` as FileId, path: `top/${label}/in/z.ts`, oldPath: null };
+    const [top] = buildTree([deep]) as FolderNode[];
+    // `top/a\\xFF/in` is one compact row: its id path differs from what is shown.
+    expect(top.name).toBe(`top/${label}/in`);
+    expect(top.labelPath).toBe(`top/${label}/in`);
+    expect(top.path).toBe(`top/${slashFolder}/in`);
+    const nested = buildTree([x, file("src/lib/k.ts"), file("src/top.ts")]) as FolderNode[];
+    const src = nested.find((node) => node.name === "src") as FolderNode;
+    expect((src.children[0] as FolderNode).labelPath).toBe("src/lib");
+  });
+
   it("lists each folder's own contents under All", () => {
     // The helper `listed` makes labels from ids, so the top folder's entries are made by hand.
     const folder = (id: string): FolderEntry => ({ kind: "folder", id: id as FolderId, path: label });
