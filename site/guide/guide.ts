@@ -211,6 +211,13 @@ function setFull(open: boolean) {
   if (open) full.removeAttribute("hidden");
   else full.setAttribute("hidden", "until-found");
   fold.setAttribute("aria-expanded", String(open));
+  setFoldLabel(fold, open);
+}
+
+/** The button says what pressing it does; the chevron points the way the text goes. */
+function setFoldLabel(fold: HTMLElement, open: boolean) {
+  const label = fold.querySelector(".guide-fold-label");
+  if (label) label.textContent = open ? "Hide full section" : "Show full section";
 }
 
 function open(next: HTMLElement) {
@@ -369,7 +376,20 @@ for (const [at, of] of sections.entries()) {
     const fold = button("guide-fold");
     full.id = `page-full-${of.id}`;
     fold.setAttribute("aria-controls", full.id);
-    fold.textContent = `The full text of this section: ${words} more words`;
+    const label = document.createElement("span");
+    label.className = "guide-fold-label";
+    const count = document.createElement("span");
+    count.className = "guide-fold-count";
+    count.textContent = `${words} more words`;
+    const chevron = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    chevron.setAttribute("class", "guide-fold-chevron");
+    chevron.setAttribute("viewBox", "0 0 16 16");
+    chevron.setAttribute("aria-hidden", "true");
+    const stroke = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    stroke.setAttribute("d", "M3 6l5 5 5-5");
+    chevron.append(stroke);
+    fold.append(chevron, label, count);
+    setFoldLabel(fold, false);
     full.before(fold);
   }
 }
