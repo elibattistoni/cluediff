@@ -1085,20 +1085,46 @@ body {
   background: var(--accent);
 }
 
-/* The full text, behind a bar like the app's folded lines. */
+/* The full text, behind a button that looks like one, apart from the footer. */
 .guide-frame .guide-fold {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   grid-column: 1 / -1;
-  padding: 13px;
-  border-block: 1px solid var(--border);
+  justify-self: center;
+  margin: 28px 20px 24px;
+  padding: 11px 20px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
   background: var(--selected);
   color: var(--site-accent-hover);
-  font: 500 14px var(--mono);
-  text-align: center;
+  font: 600 15px var(--mono);
+  cursor: pointer;
   scroll-margin-top: var(--guide-names);
 }
 
 .guide-frame .guide-fold:hover {
   background: var(--site-selection);
+}
+
+.guide-fold-chevron {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.guide-fold[aria-expanded="true"] .guide-fold-chevron {
+  transform: rotate(180deg);
+}
+
+.guide-fold-count {
+  font-weight: 400;
+  opacity: 0.8;
 }
 
 .is-window .guide-full {
@@ -1243,7 +1269,8 @@ body {
   }
 
   .guide-frame .guide-fold {
-    width: 100%;
+    width: calc(100% - 36px);
+    margin-inline: 18px;
   }
 
   .is-window .guide-full {
