@@ -133,6 +133,13 @@ The History tab guesses what git doesn't record:
   `master`, then local before remote). An older branch merged into it with a real merge
   (not a squash) can win that way: pick the base by hand in the line under the History
   header.
+- Git doesn't record which of two stacked branches was started from the other. A branch
+  that could take this one as its base is skipped for the next best, often `main`
+  (CD-459, see "Which worktree opens (CD-458)" in [codex-opening.md](codex-opening.md));
+  only if that one shares no commit with it is the other branch taken
+  (`find_base` in `src-tauri/src/git/lineage.rs`). The newer branch then shows the older
+  one's commits too, and a change on it that undoes one of the older branch's can
+  disappear from its diff. Pick another **A** to see only its own changes.
 - A squash merge is found by files, not lines: the branch counts as merged while
   `main` (or `master`, local or remote) has the branch's version of every file the
   branch changed: content, mode (executable or not) and submodule pointers, including
@@ -146,7 +153,7 @@ The History tab guesses what git doesn't record:
 - The list and the diff show the worktree as it was when the list was made: press
   **Refresh** to see newer changes.
 
-Ask why (a preview in 1.0):
+Ask why (a preview):
 
 - An ask is about the diff on screen. When the app refreshes on its own, a file that
   changed stays on screen until Reload, and an ask there reads the comparison that

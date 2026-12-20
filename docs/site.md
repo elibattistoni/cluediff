@@ -443,9 +443,10 @@ screen reader.
 
 "Try the demo" is the main button until R1.0 (decided 7 Dec 2026, T220): until the signed
 build exists (T270), the demo is what a visitor can use. "Get it for macOS" in the hero leads
-to the last section, which says that the download opens with version 1.0. At launch (T280),
-the download becomes the main button in both places, with the line
-`ClueDiff 1.0 · macOS, Apple Silicon · <size>` under it.
+to the last section, which says that the download opens with version 1.0 (to become 0.1.0,
+the first release's version: T290's decision of 20 Dec 2026). At launch (T280), the
+download becomes the main button in both places, with the line
+`ClueDiff 0.1.0 · macOS, Apple Silicon · <size>` under it.
 
 ## Before launch (R1.0)
 

@@ -136,7 +136,7 @@ If Codex edited a different worktree from the one attached to the chat,
 [ask Codex](#ask-codex) to open that worktree by name, or open **File → Review a
 worktree…** (⌘⇧O) in ClueDiff and choose it.
 
-**Coming next:** when the action opens the project's main folder and the project has other
+When the action opens the project's main folder and the project has other
 worktrees, ClueDiff says so above the file list, for example "2 other worktrees ·
 **Review a worktree…** (⌘⇧O)". Click it to choose the worktree. Ignore it or click
 **Dismiss** and nothing changes.
