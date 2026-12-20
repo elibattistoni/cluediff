@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-review-worktree"
+description = "Enables the review_worktree command without any pre-configured scope."
+commands.allow = ["review_worktree"]
+
+[[permission]]
+identifier = "deny-review-worktree"
+description = "Denies the review_worktree command without any pre-configured scope."
+commands.deny = ["review_worktree"]

@@ -1,5 +1,5 @@
 import type { Chunk } from "@codemirror/merge";
-import type { Branch, BranchBase, ChangedFile, ChangedFiles, FileContent, FileId, Side, Worktree } from "./backend";
+import type { Backend, RepoId, Branch, BranchBase, ChangedFile, ChangedFiles, FileContent, FileId, Side, Worktree } from "./backend";
 
 /**
  * Helpers for the comparison screen: the A/B choices, their defaults and
@@ -11,6 +11,8 @@ export interface SideOption {
   /** Unique key, used as the `<option>` value. */
   key: string;
   label: string;
+  /** Explain a fixed commit when the toolbar only shows its ID and branch. */
+  tooltip?: string;
   /** "Commits": a commit clicked in the History tab, or its parent. */
   group: "Commits" | "Worktrees" | "Local branches" | "Remote branches";
   side: Side;
@@ -165,13 +167,43 @@ export function defaultSides(
 export function startOf(
   worktree: Worktree | undefined,
   base: BranchBase | null,
+  context: "preview" | "review" = "review",
 ): SideOption | null {
   if (!worktree) return null;
   if (worktree.head === null) return NO_COMMITS;
-  if (base === null) return commitOf(worktree.head, "when opened");
+  if (base === null) {
+    if (worktree.branch === null) return commitOf(worktree.head, "Detached commit");
+    const branch = visibleText(worktree.branch);
+    if (context === "preview") return commitOf(worktree.head, `Latest commit on ${branch}`);
+    return {
+      ...commitOf(worktree.head, branch),
+      tooltip: `Latest commit on ${branch} when you started this review. Stays fixed as you make new commits.`,
+    };
+  }
   const name = visibleText(base.base.replace(/^refs\/(heads|remotes)\//, ""));
-  const how = base.synced ? "last synced with" : "split off from";
-  return commitOf(base.fork, `${how} ${name}`);
+  if (context === "preview") {
+    const reason = base.synced ? "Last synced with" : "Branching point from";
+    return commitOf(base.fork, `${reason} ${name}`);
+  }
+  const reason = base.synced
+    ? `This is the latest commit from ${name} that was merged into this branch.`
+    : `This is where the branch split from ${name}.`;
+  return {
+    ...commitOf(base.fork, name),
+    tooltip: `${reason} A stays fixed as you make new commits.`,
+  };
+}
+
+/** The same starting point for the picker preview and an actual open.
+ * Resolve it again on open: the branch may have moved in the meantime. */
+export async function reviewStart(
+  backend: Backend,
+  repo: RepoId,
+  worktree: Worktree | undefined,
+  context: "preview" | "review" = "review",
+) {
+  const rev = worktree && worktreeRev(worktree);
+  return startOf(worktree, rev ? await backend.branchBase(repo, rev) : null, context);
 }
 
 /** What a worktree has checked out: its branch's full ref, or its commit; `null` with no commits. */
@@ -183,7 +215,7 @@ export function worktreeRev(worktree: Worktree): string | null {
 /** The option for one commit, in a dropdown's "Commits" group. */
 function commitOf(id: string, note: string): SideOption {
   const side: Side = { kind: "rev", rev: id };
-  return { key: sideKey(side), label: `${id.slice(0, 7)} ${note}`, group: "Commits", side, tags: [] };
+  return { key: sideKey(side), label: `${id.slice(0, 7)} · ${note}`, group: "Commits", side, tags: [] };
 }
 
 /**
