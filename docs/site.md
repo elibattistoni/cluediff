@@ -341,7 +341,7 @@ down to 16–32 px the full icon's lines blur. See `docs/design.md`, "App icon".
   updating Lucide in the app, copy the file again.
 - **Fonts and packages:** the site ships the Geist fonts and the demo's npm packages, whose
   licences ask for their notice too. The build publishes the app's `THIRD-PARTY-NOTICES.txt`
-  (README, "Licence notices") as `/third-party-notices.txt`, linked in the page's footer;
+  ([build.md](build.md), "Licence notices") as `/third-party-notices.txt`, linked in the page's footer;
   `site/check-pages.mjs` fails if it's missing.
 - **The page's own icons** are `<symbol>`s at the top of `site/index.html`, so they show
   without JavaScript; `site/page.test.ts` compares them with `site/kit/icons.ts`.
@@ -408,7 +408,7 @@ How it works:
 | On the page | Source |
 | --- | --- |
 | The table by agent | `docs/guide/works-with.md`: `site/page.test.ts` compares every row |
-| The table by system | "Platforms" in the README |
+| The table by system | [platforms.md](platforms.md) |
 | What Ask why sends | `docs/guide/what-ask-why-sends.md`, `sentNote` in `src/ask.ts` |
 | The numbers of the made-up project | `site/kit/project.ts`: tested too |
 
