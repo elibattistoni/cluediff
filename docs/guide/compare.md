@@ -32,6 +32,13 @@ If your agent worked in a different folder, open **File → Review a worktree…
 or choose **Review a worktree…** at the top of **B → Worktrees**. The second way
 also works in the [online demo](https://cluediff.com/demo/).
 
+**Coming next:** when another program opens a repository's main folder (the
+`cluediff` command, an agent, or a Codex action) and the repository has other
+worktrees, a line above the file list says so, for example "2 other worktrees ·
+**Review a worktree…** (⌘⇧O)". Click it to open the same list. It goes away when you
+click **Dismiss**, choose a different A or B, or click a commit in History. It doesn't
+change the comparison.
+
 Each row starts with the branch name or detached commit. Below it, **A** shows
 the starting commit and **B** shows the working folder. The changed file count
 appears below both sides. You can choose a row while the previews load.

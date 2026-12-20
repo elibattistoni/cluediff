@@ -241,6 +241,13 @@ the ChatGPT app 26.1215.41732, Codex CLI 0.179.0 and Claude Code 2.1.353 on macO
 An outside open resets the comparison, also in a tab the user had set by hand
 (`openForReview` in `src/App.tsx`).
 
+**The hint (CD-460).** When an open lands on the **main** worktree and the repository has
+other worktrees, a line above the file list ("2 other worktrees · Review a worktree…
+(⌘⇧O)", `src/WorktreeHint.tsx`) points to the picker. It's set with each open, from the
+worktree list the tab already loads (no extra git call), and cleared by its Dismiss
+button, a choice of A or B, or a History click. It never changes the comparison. The
+picker choosing the main worktree shows it too (same path as an outside open).
+
 ### Decisions
 
 - **No automatic routing for the Codex action.** No variable that identifies the chat
