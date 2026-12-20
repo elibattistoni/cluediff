@@ -307,14 +307,16 @@ commit it, so a new worktree chat has it too.
    opens (the known limit). ⌘⇧O → choose `feat/eight`: `f3.txt` is listed. Press ⌘⇧O
    again, then Escape: the tab and comparison stay as they were.
 
-*With the installed app.* These routes use the installed command and plugin, so each
-adds a tab to the installed app: close it afterwards.
+*With the installed app.* These routes use the installed integrations (the command, the
+plugins, Open with), set up as the README says, so each adds a tab to the installed
+app: close it afterwards.
 
 4. In the local chat of step 3, ask "open this worktree in ClueDiff". `proj-feat` opens.
-5. Codex CLI started in `proj`: `!cluediff .` opens `proj`, even after commands that
-   targeted `../proj-feat`.
-6. Claude Code in `proj`: ask it to edit `../proj-feat/f3.txt`. The button names
-   `feat/eight`, and pressing it opens `proj-feat`.
+5. Codex CLI started in `proj`: run `!git -C ../proj-feat status --short`, then
+   `!cluediff .`. It opens `proj`, not `proj-feat`.
+6. Claude Code in `proj`: ask it to edit `../proj-feat/f3.txt` with its Edit tool, and
+   check that the edit succeeded. The button names `feat/eight`, and pressing it opens
+   `proj-feat`.
 7. In the worktree chat of step 2: Review → right-click the changed file → Open with →
    ClueDiff. That file's diff opens.
 
