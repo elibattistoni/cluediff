@@ -384,7 +384,7 @@ a drawing. Top to bottom:
    tab's text, the real pictures of that button (CD-442): the guide's own files in
    `docs/guide/images/` (CD-432), not copies; Vite makes them files of the build. Each has
    the guide's alt text and its pixel size (`site/page.test.ts` compares both), and shows
-   and hides with its tab. They are at twice the size they show (`.pic-wide`, `.pic-tall`,
+   and hides with its tab. They are at about twice the size they show (`.pic-wide`, `.pic-tall`,
    `.pic-mid` in `page.css`). To change one, change it in the guide: never use the
    uncropped originals, which show account details.
 6. **More reasons:** uncommitted work, refreshing on its own, read-only, nothing to sign up
