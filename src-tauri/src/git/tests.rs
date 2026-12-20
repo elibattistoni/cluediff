@@ -10142,8 +10142,9 @@ fn line_counts_start_a_few_git_calls_for_many_files() {
     assert_eq!(count_calls(&calls, "diff", "--no-index"), 1, "{calls:#?}");
 }
 
-/// Large files are read in groups of at most `FETCH_BUDGET` bytes, so one
-/// request never holds all of its files' content at once.
+/// Large files are read and counted in groups of at most `FETCH_BUDGET`
+/// bytes, so neither ClueDiff nor git holds all of a request's content at
+/// once.
 #[test]
 fn line_counts_read_large_files_in_groups() {
     let s = sample();
@@ -10175,8 +10176,9 @@ fn line_counts_read_large_files_in_groups() {
     let (calls, counts) = line_counts_calls(&c);
     assert_eq!(counts.len(), 3);
     assert!(counts.values().all(|c| *c == lines(1, 1)), "{counts:?}");
+    // One diff per group too: git's diff of two folders holds every pair.
     assert_eq!(count_calls(&calls, "cat-file", "--batch"), 2, "{calls:#?}");
-    assert_eq!(count_calls(&calls, "diff", "--no-index"), 1, "{calls:#?}");
+    assert_eq!(count_calls(&calls, "diff", "--no-index"), 2, "{calls:#?}");
 }
 
 /// Each blob of a batched read is checked against its id, as one read alone:
@@ -10284,6 +10286,8 @@ fn numstat_answers_are_read_as_git_gives_them() {
     for wrong in [
         &b"x\ty\t\0a/0\0b/0\0"[..],
         b"3\t1\ta/0\0",
+        // Cut short: the last record doesn't end with NUL.
+        b"3\t1\t\0a/0\0b/0",
         b"3\t1\t\0a/0\0b/1\0",
         b"3\t1\t\0a/01\0b/01\0",
         b"3\t1\t\0a/x\0b/x\0",

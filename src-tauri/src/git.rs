@@ -1557,10 +1557,12 @@ impl Comparison {
             .collect();
         let mut fetched = self.check_objects(&files);
         let mut counts = vec![None; files.len()];
-        let mut copied = Vec::new();
+        // One group's content at a time, in ClueDiff and in git: git's diff
+        // of two folders holds every pair it compares until it ends.
         for group in fetched.groups(self, &files) {
             request::check()?;
             self.fetch_blobs(&mut fetched, &files[group.clone()]);
+            let mut copied = Vec::new();
             for i in group {
                 request::check()?;
                 // A file that can't be read has no counts; a request that ran
@@ -1572,14 +1574,14 @@ impl Comparison {
                     copied.push(i);
                 }
             }
-            // Only one group's content at a time.
             fetched.blobs.clear();
-        }
-        // A last file cut short by the deadline counted as unreadable.
-        request::check()?;
-        if !copied.is_empty() {
+            // A last file cut short by the deadline counted as unreadable.
+            request::check()?;
+            if copied.is_empty() {
+                continue;
+            }
             let mut found = count_lines(tmp.path(), &git_dir).map_err(|e| self.explain(e))?;
-            for i in copied {
+            for &i in &copied {
                 // Git lists only the pairs that differ.
                 counts[i] = found.remove(&i).unwrap_or(Some(LineCounts {
                     added: 0,
@@ -1589,6 +1591,7 @@ impl Comparison {
             if let Some(n) = found.keys().next() {
                 return Err(format!("git counted a copy that wasn't written: {n}"));
             }
+            remove_copies(tmp.path(), &copied)?;
         }
         Ok(counts)
     }
@@ -1993,8 +1996,9 @@ enum ReadFor<'a> {
 }
 
 /// Most bytes of content (both sides) one group of a line counts request
-/// reads at once (see [`Fetched::groups`]): a request of
-/// [`MAX_COUNTED_FILES`] large files never holds them all in memory.
+/// reads and counts at once (see [`Fetched::groups`]): neither ClueDiff nor
+/// git holds all of a request of [`MAX_COUNTED_FILES`] large files in
+/// memory.
 const FETCH_BUDGET: u64 = 16 * 1024 * 1024;
 
 /// The folders of a line counts request's private copies: `a/<n>` and
@@ -4801,11 +4805,25 @@ fn write_copies(tmp: &Path, n: usize, contents: &FileContents) -> Result<bool, S
     Ok(true)
 }
 
+/// Removes the copies `a/<n>` and `b/<n>` of each `n` in `copied` from the
+/// private folder `tmp` (see [`write_copies`]), so the next group's diff
+/// doesn't compare them again.
+fn remove_copies(tmp: &Path, copied: &[usize]) -> Result<(), String> {
+    for n in copied {
+        for folder in COPY_FOLDERS {
+            std::fs::remove_file(tmp.join(folder).join(n.to_string()))
+                .map_err(|e| format!("temporary file: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// Lines added and removed in each pair of copies `a/<n>` and `b/<n>` in
 /// the private folder `tmp` (see [`write_copies`]; `git_dir` is its git
-/// folder), by `n`: one `git diff --no-index --numstat` of the two folders.
-/// Git lists only the pairs that differ; `None` for a pair it takes for
-/// binary.
+/// folder), by `n`: one `git diff --no-index --numstat` of the two folders,
+/// which holds every pair in memory until it ends (so a request runs it
+/// once per group, see [`Fetched::groups`]). Git lists only the pairs that
+/// differ; `None` for a pair it takes for binary.
 fn count_lines(tmp: &Path, git_dir: &Path) -> Result<HashMap<usize, Option<LineCounts>>, String> {
     // `--no-index` exits with 1 when the files differ, and also when it can't
     // read a file (then it says so on stderr: any stderr fails the call).
@@ -4879,7 +4897,8 @@ fn parse_numstat(out: &[u8]) -> Result<HashMap<usize, Option<LineCounts>>, Strin
             _ => return Err(unexpected()),
         }
     }
-    Ok(counts)
+    // The last record didn't end with NUL: cut short.
+    Err(unexpected())
 }
 
 /// The one rule for "binary": a NUL byte in the first 8000 bytes, the check
