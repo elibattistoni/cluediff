@@ -806,6 +806,41 @@ h3,
   font-weight: 600;
 }
 
+/* The real pictures (CD-442), taken at twice the size they show. Not hidden
+   or shifted by the script: they follow their way's `hidden`. */
+.ways [data-way] {
+  display: grid;
+  gap: 12px;
+}
+
+.ways [hidden] {
+  display: none;
+}
+
+.ways figure {
+  margin: 0;
+}
+
+.ways img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.pic-wide {
+  max-width: 760px;
+}
+
+.pic-tall {
+  max-width: 365px;
+}
+
+.pic-mid {
+  max-width: 515px;
+}
+
 .setup {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1109,7 +1144,7 @@ h3,
   }
 
   .ways [hidden] {
-    display: block !important;
+    display: grid !important;
   }
 
   .steps button {

@@ -380,7 +380,13 @@ a drawing. Top to bottom:
 3. **The app:** the working copy, with five buttons that show something in it, and a quiet
    link to the full demo.
 4. **Ask why:** the four steps, on files or on a pull request, and the list of what is sent.
-5. **With your agent:** where ClueDiff is opened from (A) and what opens (B).
+5. **With your agent:** where ClueDiff is opened from (A) and what opens (B). Under each
+   tab's text, the real pictures of that button (CD-442): the guide's own files in
+   `docs/guide/images/` (CD-432), not copies; Vite makes them files of the build. Each has
+   the guide's alt text and its pixel size (`site/page.test.ts` compares both), and shows
+   and hides with its tab. They are at about twice the size they show (`.pic-wide`, `.pic-tall`,
+   `.pic-mid` in `page.css`). To change one, change it in the guide: never use the
+   uncropped originals, which show account details.
 6. **More reasons:** uncommitted work, refreshing on its own, read-only, nothing to sign up
    for (the "offline" text).
 7. **Works with:** by agent, then by system. Outside the A and B sides, centred, ticks and no
@@ -422,6 +428,10 @@ How it works:
 - **Linux is "planned", never "available".** Windows has no date and no list.
 - **Pull requests aren't marked "Coming next"** (Elisa, 16 Dec 2026): the PR tab is in every
   build since PR #123, so R1.0 has it.
+
+**Pictures checked** on 20 Dec 2026, built with the real policy, in Chromium and WebKit at
+375, 1440 and 1680 px: each tab shows only its own pictures, none is wider than the screen,
+no sideways scroll, no request outside the site. Not at the other sizes.
 
 **Checked** on 16 Dec 2026, built with the real policy, in Chromium and WebKit at 375, 1440
 and 1680 px (the last with reduced motion): every button and step, the line with the mouse
