@@ -1557,12 +1557,15 @@ impl Comparison {
             .collect();
         let mut fetched = self.check_objects(&files);
         let mut counts = vec![None; files.len()];
-        // One group's content at a time, in ClueDiff and in git: git's diff
-        // of two folders holds every pair it compares until it ends.
+        // The copies not counted yet, and their bytes: git's diff of two
+        // folders holds every pair it compares until it ends, so the copies
+        // are counted before they would pass `FETCH_BUDGET`, by their real
+        // size (a file read again from disk isn't in the planned groups).
+        let mut copied = Vec::new();
+        let mut pending = 0;
         for group in fetched.groups(self, &files) {
             request::check()?;
             self.fetch_blobs(&mut fetched, &files[group.clone()]);
-            let mut copied = Vec::new();
             for i in group {
                 request::check()?;
                 // A file that can't be read has no counts; a request that ran
@@ -1570,30 +1573,54 @@ impl Comparison {
                 let Ok(contents) = self.contents_of(files[i], ReadFor::Counts(&fetched)) else {
                     continue;
                 };
-                if write_copies(tmp.path(), i, &contents).map_err(|e| self.explain(e))? {
-                    copied.push(i);
+                let Some((old, new)) = copy_texts(&contents) else {
+                    continue;
+                };
+                let size = (old.len() + new.len()) as u64;
+                if !copied.is_empty() && pending + size > FETCH_BUDGET {
+                    self.count_copies(tmp.path(), &git_dir, &mut copied, &mut counts)?;
+                    pending = 0;
                 }
+                write_copies(tmp.path(), i, old, new).map_err(|e| self.explain(e))?;
+                copied.push(i);
+                pending += size;
             }
             fetched.blobs.clear();
-            // A last file cut short by the deadline counted as unreadable.
-            request::check()?;
-            if copied.is_empty() {
-                continue;
-            }
-            let mut found = count_lines(tmp.path(), &git_dir).map_err(|e| self.explain(e))?;
-            for &i in &copied {
-                // Git lists only the pairs that differ.
-                counts[i] = found.remove(&i).unwrap_or(Some(LineCounts {
-                    added: 0,
-                    removed: 0,
-                }));
-            }
-            if let Some(n) = found.keys().next() {
-                return Err(format!("git counted a copy that wasn't written: {n}"));
-            }
-            remove_copies(tmp.path(), &copied)?;
         }
+        // A last file cut short by the deadline counted as unreadable.
+        request::check()?;
+        self.count_copies(tmp.path(), &git_dir, &mut copied, &mut counts)?;
         Ok(counts)
+    }
+
+    /// Counts the copies `copied` in the private folder `tmp` (see
+    /// [`count_lines`]) into `counts`, by index, then removes them and
+    /// empties `copied`.
+    fn count_copies(
+        &self,
+        tmp: &Path,
+        git_dir: &Path,
+        copied: &mut Vec<usize>,
+        counts: &mut [Option<LineCounts>],
+    ) -> Result<(), String> {
+        if copied.is_empty() {
+            return Ok(());
+        }
+        request::check()?;
+        let mut found = count_lines(tmp, git_dir).map_err(|e| self.explain(e))?;
+        for &i in copied.iter() {
+            // Git lists only the pairs that differ.
+            counts[i] = found.remove(&i).unwrap_or(Some(LineCounts {
+                added: 0,
+                removed: 0,
+            }));
+        }
+        if let Some(n) = found.keys().next() {
+            return Err(format!("git counted a copy that wasn't written: {n}"));
+        }
+        remove_copies(tmp, copied)?;
+        copied.clear();
+        Ok(())
     }
 
     /// The `cat-file --batch-check` answers [`read`](Self::read) would ask
@@ -1995,10 +2022,11 @@ enum ReadFor<'a> {
     Counts(&'a Fetched),
 }
 
-/// Most bytes of content (both sides) one group of a line counts request
-/// reads and counts at once (see [`Fetched::groups`]): neither ClueDiff nor
-/// git holds all of a request of [`MAX_COUNTED_FILES`] large files in
-/// memory.
+/// Most bytes of content (both sides) a line counts request reads ahead in
+/// one group (see [`Fetched::groups`], by the sizes git reports), and about
+/// the most bytes of copies one diff compares (by their real size, see
+/// [`Comparison::counts`]): neither ClueDiff nor git holds all of a request
+/// of [`MAX_COUNTED_FILES`] large files in memory.
 const FETCH_BUDGET: u64 = 16 * 1024 * 1024;
 
 /// The folders of a line counts request's private copies: `a/<n>` and
@@ -4780,13 +4808,11 @@ fn unreadable_submodule(path: &[u8], why: &str) -> String {
     )
 }
 
-/// Writes the two sides of `contents`, the `n`th file of a line counts
-/// request, as `a/<n>` and `b/<n>` in the private folder `tmp` (see
-/// [`count_lines`]); false, writing nothing, when a side is binary or too
-/// large, or holds text that isn't UTF-8 (the preview shows it with
-/// U+FFFD, so two different lines could look the same). A missing side is
-/// written as an empty file.
-fn write_copies(tmp: &Path, n: usize, contents: &FileContents) -> Result<bool, String> {
+/// The two sides of `contents` as texts to count: `None` when a side is
+/// binary or too large, or holds text that isn't UTF-8 (the preview shows
+/// it with U+FFFD, so two different lines could look the same). A missing
+/// side is an empty text.
+fn copy_texts(contents: &FileContents) -> Option<(&str, &str)> {
     fn text_of(c: &FileContent) -> Option<&str> {
         match c {
             FileContent::Missing => Some(""),
@@ -4795,19 +4821,23 @@ fn write_copies(tmp: &Path, n: usize, contents: &FileContents) -> Result<bool, S
             FileContent::Binary { .. } | FileContent::TooLarge { .. } => None,
         }
     }
-    let (Some(old), Some(new)) = (text_of(&contents.old), text_of(&contents.new)) else {
-        return Ok(false);
-    };
+    Some((text_of(&contents.old)?, text_of(&contents.new)?))
+}
+
+/// Writes `old` and `new`, the two sides of the `n`th file of a line counts
+/// request (see [`copy_texts`]), as `a/<n>` and `b/<n>` in the private
+/// folder `tmp` (see [`count_lines`]).
+fn write_copies(tmp: &Path, n: usize, old: &str, new: &str) -> Result<(), String> {
     for (folder, text) in COPY_FOLDERS.into_iter().zip([old, new]) {
         std::fs::write(tmp.join(folder).join(n.to_string()), text)
             .map_err(|e| format!("temporary file: {e}"))?;
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Removes the copies `a/<n>` and `b/<n>` of each `n` in `copied` from the
-/// private folder `tmp` (see [`write_copies`]), so the next group's diff
-/// doesn't compare them again.
+/// private folder `tmp` (see [`write_copies`]), so the next diff doesn't
+/// compare them again.
 fn remove_copies(tmp: &Path, copied: &[usize]) -> Result<(), String> {
     for n in copied {
         for folder in COPY_FOLDERS {
@@ -4822,8 +4852,8 @@ fn remove_copies(tmp: &Path, copied: &[usize]) -> Result<(), String> {
 /// the private folder `tmp` (see [`write_copies`]; `git_dir` is its git
 /// folder), by `n`: one `git diff --no-index --numstat` of the two folders,
 /// which holds every pair in memory until it ends (so a request runs it
-/// once per group, see [`Fetched::groups`]). Git lists only the pairs that
-/// differ; `None` for a pair it takes for binary.
+/// for at most about [`FETCH_BUDGET`] bytes of copies at a time). Git lists
+/// only the pairs that differ; `None` for a pair it takes for binary.
 fn count_lines(tmp: &Path, git_dir: &Path) -> Result<HashMap<usize, Option<LineCounts>>, String> {
     // `--no-index` exits with 1 when the files differ, and also when it can't
     // read a file (then it says so on stderr: any stderr fails the call).

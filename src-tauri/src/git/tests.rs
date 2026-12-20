@@ -10181,6 +10181,53 @@ fn line_counts_read_large_files_in_groups() {
     assert_eq!(count_calls(&calls, "diff", "--no-index"), 2, "{calls:#?}");
 }
 
+/// One diff compares at most about `FETCH_BUDGET` bytes of copies, counted
+/// as written, not as git reported them: a worktree file read again from
+/// disk (its repository copy replaced, after the comparison, by an object
+/// git reports as too large) still counts (Codex review of T186, round 2).
+#[test]
+fn line_counts_bound_each_diff_by_the_copies_written() {
+    let s = sample();
+    let rows: String = (0..)
+        .map(|i| format!("row {i:07} same\n"))
+        .scan(0, |len, row| {
+            *len += row.len();
+            (*len <= 3 * 1024 * 1024).then_some(row)
+        })
+        .collect();
+    let edited = rows.replacen("row 0000005 same\n", "row 5 edited\n", 1);
+    let names = ["big1.txt", "big2.txt", "big3.txt"];
+    for name in names {
+        write(&s.repo.join(name), &rows);
+    }
+    setup_git(&s.repo, &["add", "."]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "big"]);
+    // The repository has the edited content too, so the worktree's snapshot
+    // doesn't copy it: it is read from the repository.
+    setup_git(&s.repo, &["checkout", "-q", "-b", "seen"]);
+    for name in names {
+        write(&s.repo.join(name), &edited);
+    }
+    setup_git(&s.repo, &["commit", "-q", "-am", "seen"]);
+    setup_git(&s.repo, &["checkout", "-q", "main"]);
+    for name in names {
+        write(&s.agent.join(name), &edited);
+    }
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let seen = setup_git(&s.repo, &["rev-parse", "seen:big1.txt"]);
+    let big = "z".repeat(MAX_FILE_SIZE as usize + 1);
+    plant(&s.repo, &seen, &blob(&s.repo, &big), Plant::Loose);
+
+    let ids: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+    GIT_CALLS.set(Some(Vec::new()));
+    let counts = c.line_counts(&ids).unwrap();
+    let calls = GIT_CALLS.take().unwrap();
+    assert_eq!(counts, [lines(1, 1), lines(1, 1), lines(1, 1)]);
+    // Read in one group (git reported 9 MiB), copied 18 MiB: two diffs.
+    assert_eq!(count_calls(&calls, "cat-file", "--batch"), 1, "{calls:#?}");
+    assert_eq!(count_calls(&calls, "diff", "--no-index"), 2, "{calls:#?}");
+}
+
 /// Each blob of a batched read is checked against its id, as one read alone:
 /// one planted under a revision's file gives it no counts (the others still
 /// have theirs), and a worktree file is read again from disk.
@@ -10314,37 +10361,32 @@ fn line_counts_fail_when_a_copy_cannot_be_written() {
         fs::create_dir(tmp.path().join(folder)).unwrap();
     }
     let contents = |old: FileContent, new: FileContent| FileContents { old, new };
-    assert_eq!(
-        write_copies(tmp.path(), 0, &contents(text("one\n"), text("two\n"))),
-        Ok(true)
-    );
-    assert_eq!(
-        write_copies(
-            tmp.path(),
-            1,
-            &contents(FileContent::Missing, text("same\n"))
-        ),
-        Ok(true)
-    );
-    assert_eq!(
-        write_copies(tmp.path(), 2, &contents(text("same\n"), text("same\n"))),
-        Ok(true)
-    );
     let binary = FileContent::Binary { size: 4 };
+    let not_utf8 = text("x\u{FFFD}\n");
     assert_eq!(
-        write_copies(tmp.path(), 3, &contents(text("x\n"), binary)),
-        Ok(false)
+        copy_texts(&contents(FileContent::Missing, text("same\n"))),
+        Some(("", "same\n"))
     );
-    assert!(!tmp.path().join("a/3").exists());
+    assert_eq!(copy_texts(&contents(text("x\n"), binary)), None);
+    assert_eq!(copy_texts(&contents(not_utf8, text("x\n"))), None);
+    for (n, old, new) in [
+        (0, "one\n", "two\n"),
+        (1, "", "same\n"),
+        (2, "same\n", "same\n"),
+    ] {
+        assert_eq!(write_copies(tmp.path(), n, old, new), Ok(()));
+    }
     // Pair 2 is the same on both sides: git doesn't list it.
     assert_eq!(
         count_lines(tmp.path(), &git_dir),
         Ok([(0, lines(1, 1)), (1, lines(1, 0))].into_iter().collect())
     );
+    remove_copies(tmp.path(), &[0, 1, 2]).unwrap();
+    assert_eq!(count_lines(tmp.path(), &git_dir), Ok(HashMap::new()));
     // A folder where a file belongs: the write fails first, so the error
     // comes from our own write, never from an empty answer.
     fs::create_dir(tmp.path().join("b/4")).unwrap();
-    assert!(write_copies(tmp.path(), 4, &contents(text("one\n"), text("two\n"))).is_err());
+    assert!(write_copies(tmp.path(), 4, "one\n", "two\n").is_err());
 }
 
 #[test]
