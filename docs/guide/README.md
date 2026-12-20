@@ -148,8 +148,9 @@ work for the app people can download.
   new ones next to them, marked `**Coming next:**`.
 - **At each release**, search for the markers (`grep -rn "Coming next" docs/guide`): for
   what the release ships, remove the marker, and the old instructions it replaces.
-- **Until R1.0** nothing is marked: there is no release yet, the whole site is a preview,
-  and the guide describes R1.0, with the **Pull requests** view (T320).
+- **From the first release on** (`v0.1.0`, T290), mark every feature merged after the
+  latest release, until a release ships it. Before it, nothing was marked: the guide
+  described the first release, with the **Pull requests** view (T320).
 
 ## The sections
 
