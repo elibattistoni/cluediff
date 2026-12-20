@@ -20,7 +20,8 @@ are already there, never a file or an unpublished commit (see "GitHub through th
 `gh`" under "Architecture").
 
 Status: early development (R0.1). macOS only, run from source or as a local, unsigned
-build (see "Build the macOS app"). Linux is next; Windows is paused (see "Platforms").
+build (see "Build the macOS app"); the signed and notarized build is made on GitHub Actions
+(see "Signed build"). Linux is next; Windows is paused (see "Platforms").
 
 Licence: [GPL-3.0-or-later](LICENSE), open source (see "Licence").
 
@@ -412,12 +413,13 @@ Apple Silicon Mac):
 - `dmg/ClueDiff_<version>_aarch64.dmg` (about 2.1 MB): a disk image with the app
   (`aarch64` = Apple Silicon). `npm run tauri build -- --bundles app` builds only the app.
 
-The build is **not signed with a Developer ID and not notarized** (that needs the paid
-Apple Developer Program; it belongs to R1.0). It only carries the ad hoc signature the
-linker adds. A build made on your own Mac opens normally. A copy downloaded or sent from
-another Mac is blocked the first time, and since macOS 15 right-click → **Open** no
-longer gets past that: try to open the app once, then go to System Settings → Privacy &
-Security and click **Open Anyway** (only for a copy you trust).
+A local build is **not signed with a Developer ID and not notarized**, even on a Mac whose
+keychain has the certificate: only the build of "Signed build" is. It only carries the ad
+hoc signature the linker adds. A build made on your own Mac opens normally. A copy
+downloaded or sent from another Mac is blocked the first time, and since macOS 15
+right-click → **Open** no longer gets past that: try to open the app once, then go to
+System Settings → Privacy & Security and click **Open Anyway** (only for a copy you trust).
+To give the app to someone else, use the signed build.
 
 **No home folder path in the app.** Rust writes the path of each source file into the
 program, for its error messages, and the packages' sources are in your home folder: the app
@@ -516,6 +518,57 @@ It does nothing when the app hasn't changed: the commit an app was built from is
 `Contents/Resources/commit.txt`. When a package changed it stops before building:
 check the new packages, then run `scripts/update-app --packages-checked`.
 
+### Signed build
+
+The build people download is signed with a Developer ID and notarized by Apple, so a
+downloaded copy opens with only macOS's "downloaded from the internet" question, without
+**Open Anyway**. It is made by `.github/workflows/release.yml` on GitHub's macOS runner
+(Apple Silicon), never on a developer's Mac. Two ways to start it:
+
+- **Push a tag `v<version>`** (see "Release"): it builds, then puts the disk image and its
+  SHA-256 file in a **draft** GitHub Release for that tag. The draft is published by hand,
+  after the release checks and only once the run (and any rerun) has finished: a run that
+  finds its tag's release already published fails without changing it.
+- **By hand** (Actions → Release → Run workflow, or `gh workflow run release.yml --ref
+  <branch>`): the same build, kept only as the run's artifact (30 days), to try a change.
+
+What it does, in order:
+
+1. Checks that `tauri.conf.json` and `package.json` have the same version and, for a tag,
+   that the tag is `v` + that version.
+2. Compiles the app (`npm run tauri build -- --no-bundle`, through `scripts/tauri.mjs`)
+   **before** any secret is in the job, so the packages' install and build scripts run
+   without the certificate or the key. They run on the same machine, though, so they could
+   still change files the later steps use: the same trust as any local build from the lock
+   files. No caches: a release is built from scratch.
+3. Loads the certificate into a keychain of this run, with a random password, and writes
+   the notarization key to a private file. Both are deleted at the end, even after a failure.
+4. `npm run tauri bundle -- --bundles app,dmg`: Tauri signs the app with the hardened
+   runtime, has Apple notarize it and staples the ticket to it, then makes the disk image.
+5. Signs the disk image too, has it notarized and staples it, so it opens without a warning
+   even offline.
+6. Checks what a Mac checks when it opens a downloaded copy, on the app and on the copy
+   inside the disk image: the signature (`codesign --verify --strict`), the team, the secure
+   timestamp, the hardened runtime, Gatekeeper's answer (`spctl`, "Notarized Developer
+   ID") and the stapled ticket. It also fails if the runner's home folder path is in the app.
+
+**Secrets**, in the repository's GitHub Actions secrets, never in the repository:
+`APPLE_CERTIFICATE` (the Developer ID Application certificate and its private key, a
+`.p12` in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` (the
+certificate's name, "Developer ID Application: <name> (<team ID>)"), `APPLE_TEAM_ID`, and the
+App Store Connect API key for notarization: `APPLE_API_ISSUER` (issuer ID), `APPLE_API_KEY`
+(key ID) and `APPLE_API_KEY_P8` (the `.p8` file's text). Only this workflow uses them, and
+it never runs for pull requests. The job that writes the GitHub Release gets none of them.
+
+**When the certificate expires** (the current one is valid until 18 January 2028): make a new Developer ID Application certificate in the Apple
+Developer account, export it with its key as `.p12`, and replace `APPLE_CERTIFICATE`,
+`APPLE_CERTIFICATE_PASSWORD` and, if the name changed, `APPLE_SIGNING_IDENTITY`. Apps signed
+before the expiry keep opening: the secure timestamp shows they were signed in time.
+
+**Entitlements:** none. The hardened runtime is on (Tauri's default), and ClueDiff needs
+no exception from it: it runs git, `gh`, the agents and `sandbox-exec` as separate
+programs, loads no other library and sends no Apple Events.
+
 ### Release
 
 The full list is the release task in Notion (T290). One step is specific to ClueDiff:
@@ -533,12 +586,14 @@ public repository (see `src-tauri/src/plugin.rs`). Both installs require the tag
    (`scripts/plugin-version.test.ts`).
 2. Tag the commit the release is built from: `git tag v<version>`, then
    `git push origin v<version>`.
-3. Build the app (`npm run tauri build`) and check that your account name isn't in it:
-   `/usr/bin/grep -racF "$(id -un)" src-tauri/target/release/bundle/macos/ClueDiff.app`.
-   It must list the app's files, `Contents/MacOS/cluediff` among them, each ending in `:0`.
-   Eject any other ClueDiff disk image, open the new one and run the same on its copy,
-   `/Volumes/ClueDiff/ClueDiff.app`.
-4. Check both installs from the tag using the built app's setup panel. With a clean
+3. The tag starts the signed build ("Signed build"), which also checks that no home folder
+   path is in the app. When its run is green, download the disk image from the draft
+   release in a browser (so macOS marks it as downloaded), on a Mac other than the one that
+   pushed the tag if possible, or in another user account. Drag the app to Applications
+   and open it: macOS only asks whether to open an app downloaded from the internet, with
+   no **Open Anyway**. `spctl -a -vv /Applications/ClueDiff.app` says
+   `source=Notarized Developer ID`.
+4. Check both installs from the tag using that app's setup panel. With a clean
    Codex profile, ask Codex to open the task worktree and a changed file's diff.
    Turn on Open with, reopen the ChatGPT app and verify the icon and the selected file's
    diff in two local projects ([checklist](docs/codex-opening.md#open-with)). Once an earlier

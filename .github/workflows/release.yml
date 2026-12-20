@@ -1,0 +1,262 @@
+# The signed and notarized macOS build (see the README, "Signed build").
+#
+# Runs only when started by hand (Actions → Release → Run workflow) or when a
+# tag v<version> is pushed: never for pull requests, so code from a pull
+# request never runs next to the signing secrets. On a tag, the disk image also
+# goes into a draft GitHub Release, published by hand after the release checks.
+#
+# Security: no token permission except where needed (the release job writes,
+# and gets no signing secrets), no pull_request_target, actions pinned to
+# commit SHAs, checkout without stored credentials, no caches (a release is
+# built from scratch). The app is compiled before any secret is in the job, so
+# the packages' install and build scripts run without the signing credentials
+# in their environment (they share the runner, so they are trusted as in any
+# local build); only `tauri bundle`, Apple's tools and our own steps get them.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: signed macOS build
+    runs-on: macos-latest
+    # Apple's first notarizations for a new account can take long.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # On a tag, the tag must be v + the app's version: the app installs its
+      # plugins from that tag (the README, "Release").
+      - name: Read the version
+        id: version
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          npm_version=$(jq -r .version package.json)
+          if [[ $version != "$npm_version" ]]; then
+            echo "::error::tauri.conf.json has $version, package.json has $npm_version"
+            exit 1
+          fi
+          if [[ $REF_TYPE == tag && $REF_NAME != "v$version" ]]; then
+            echo "::error::the tag is $REF_NAME, but the app's version is $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
+
+      - name: Install npm packages
+        run: npm ci
+
+      # Through scripts/tauri.mjs, which keeps the home folder's path out of the
+      # app. The unfinished features are off: a release build's default.
+      - name: Build the app (no secrets yet)
+        run: npm run tauri build -- --no-bundle -- --locked
+
+      # A keychain of this run only, with a random password, holding the
+      # Developer ID certificate. Deleted in the last step.
+      - name: Load the signing certificate
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -base64 32)
+          (umask 077; printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12")
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          # Ours first, then the ones already searched, one quoted path per line.
+          current=$(security list-keychains -d user)
+          keychains=("$keychain")
+          while IFS= read -r line; do
+            line=${line#"${line%%[![:space:]]*}"}
+            line=${line#\"}
+            line=${line%\"}
+            [[ -n $line ]] && keychains+=("$line")
+          done <<< "$current"
+          security list-keychains -d user -s "${keychains[@]}"
+          identities=$(security find-identity -v -p codesigning "$keychain")
+          if [[ $identities != *'"Developer ID Application: '* ]]; then
+            echo "::error::no Developer ID Application identity in the certificate"
+            exit 1
+          fi
+
+      # Tauri notarizes with the App Store Connect API key, read from a file.
+      - name: Write the notarization key
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          dir="$RUNNER_TEMP/private_keys"
+          mkdir -m 700 "$dir"
+          (umask 077; printf '%s\n' "$APPLE_API_KEY_P8" > "$dir/AuthKey_$APPLE_API_KEY.p8")
+          echo "APPLE_API_KEY_PATH=$dir/AuthKey_$APPLE_API_KEY.p8" >> "$GITHUB_ENV"
+
+      # Signs the app with the hardened runtime, has Apple notarize it and
+      # staples the ticket to it, then puts it in the disk image.
+      - name: Sign, notarize and package
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: npm run tauri bundle -- --bundles app,dmg
+
+      # The disk image too, so it opens without a warning even offline.
+      - name: Sign and notarize the disk image
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dmg="src-tauri/target/release/bundle/dmg/ClueDiff_${VERSION}_aarch64.dmg"
+          codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
+          xcrun notarytool submit "$dmg" --wait --timeout 30m \
+            --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
+          xcrun stapler staple "$dmg"
+
+      # What a Mac checks when a downloaded copy is opened, plus no path of
+      # the runner's home folder in the app (as the README's release step 3).
+      - name: Check the signatures
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          app=src-tauri/target/release/bundle/macos/ClueDiff.app
+          dmg="src-tauri/target/release/bundle/dmg/ClueDiff_${VERSION}_aarch64.dmg"
+          mnt="$RUNNER_TEMP/dmg"
+          # Fails unless the text in $2 has the line $3 (a pattern).
+          has() {
+            if ! grep -q -- "$3" <<< "$2"; then
+              echo "::error::$1: no line matching $3"
+              exit 1
+            fi
+          }
+          check_app() {
+            codesign --verify --deep --strict --verbose=2 "$1"
+            info=$(codesign -dvv "$1" 2>&1)
+            echo "$info"
+            has "$1" "$info" "^TeamIdentifier=$TEAM_ID$"
+            has "$1" "$info" '^Timestamp='
+            has "$1" "$info" 'flags=0x[0-9a-f]*(runtime)'
+            gatekeeper=$(spctl --assess --type execute --verbose=2 "$1" 2>&1)
+            echo "$gatekeeper"
+            has "$1" "$gatekeeper" '^source=Notarized Developer ID$'
+            xcrun stapler validate "$1"
+            # grep: 0 a match, 1 none, more an error. Only "none" passes.
+            status=0
+            grep -rlF "$HOME" "$1" || status=$?
+            if [[ $status == 0 ]]; then
+              echo "::error::the runner's home folder path is in $1"
+              exit 1
+            elif [[ $status != 1 ]]; then
+              echo "::error::could not search $1 for the home folder path"
+              exit 1
+            fi
+          }
+          check_app "$app"
+          codesign --verify --strict --verbose=2 "$dmg"
+          gatekeeper=$(spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg" 2>&1)
+          echo "$gatekeeper"
+          has "$dmg" "$gatekeeper" '^source=Notarized Developer ID$'
+          xcrun stapler validate "$dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          check_app "$mnt/ClueDiff.app"
+          hdiutil detach "$mnt"
+          mkdir "$RUNNER_TEMP/out"
+          cp "$dmg" "$RUNNER_TEMP/out/"
+          (cd "$RUNNER_TEMP/out" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
+
+      - name: Remove the certificate and the key
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/private_keys" "$RUNNER_TEMP/certificate.p12"
+
+      - name: Keep the disk image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ClueDiff-${{ steps.version.outputs.version }}-macos
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 30
+
+  # A draft only: the release is published by hand after the release checks
+  # (T290). A published release is never changed.
+  release:
+    name: draft GitHub Release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Get the disk image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ClueDiff-${{ needs.build.outputs.version }}-macos
+          path: out
+
+      - name: Add it to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # Only "release not found" means there is none: any other error stops.
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> err.txt); then
+            :
+          elif [[ $(cat err.txt) == 'release not found' ]]; then
+            draft=missing
+          else
+            cat err.txt
+            echo "::error::could not look up release $TAG"
+            exit 1
+          fi
+          if [[ $draft == missing ]]; then
+            gh release create "$TAG" --draft --verify-tag --title "ClueDiff $VERSION" \
+              --notes "Signed and notarized build. Write the change note before publishing." out/*
+          elif [[ $draft == true ]]; then
+            gh release upload "$TAG" --clobber out/*
+          else
+            echo "::error::release $TAG is already published: the workflow doesn't change its files"
+            exit 1
+          fi
