@@ -28,8 +28,8 @@ with** instead.
 - The base is found on its own (**Automatic**). Pick another branch in the base dropdown
   if the guess is wrong, or **Automatic** to go back. ClueDiff remembers your choice.
 - If a branch was started from another one, and that one then got new commits, ClueDiff
-  can't tell which branch came first. Neither is picked as the other's base: both count
-  from the branch before them, often `main`.
+  can't tell which branch came first. It picks a base the two share, often `main`, and
+  takes the other branch only if there is none.
 - On `main` or `master` there is no base line, unless you picked a base.
 - A branch already merged into `main` or `master` gets a note instead: **Merged into
   main: all its commits are there.** (or **Squash-merged into main: all its changes are

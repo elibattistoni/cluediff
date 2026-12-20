@@ -273,8 +273,9 @@ picker choosing the main worktree shows it too (same path as an outside open).
 
 Found during the review: when a branch was started from another one and the first then
 got more commits, each looked like the other's base, and A hid most of the first
-branch's changes. Fixed in CD-459: a branch that would take this one as its own base is
-skipped for the next best, often `main` (`find_base` in `src-tauri/src/git/lineage.rs`).
+branch's changes. Fixed in CD-459: a branch that could take this one as its own base, or
+could take such a branch (a grandchild), is skipped for the next best, often `main`
+(`find_base` in `src-tauri/src/git/lineage.rs`).
 A branch this one was built on is always kept. Git records nothing that tells parent from
 child, so the child then shows the parent's commits too. If the child undid a change of
 the parent's, its diff from `main` no longer shows that change: A can be picked by hand.
