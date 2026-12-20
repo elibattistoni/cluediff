@@ -20,20 +20,22 @@
 ## What it does
 
 - **Compares two versions of a repository.** A is where you started, usually `main`; B is
-  the worktree or branch your agent works in, with its uncommitted and new files. The changed
-  files sit in a folder tree, and each diff is side by side.
+  where your agent works: a worktree, with its uncommitted and new files, or a branch. The
+  changed files sit in a folder tree, and each diff is side by side.
 - **Only reads.** It never edits, stages, commits, checks out or merges, so you can keep it
   open next to a running agent. It refreshes on its own as the agent works.
-- **Asks why.** Select lines in a diff and ask a question: your own Claude Code or Codex
-  explains the change. Nothing is sent until you press the button (a preview in 1.0).
-- **Shows the history.** The commits of a branch since it split off, on a git graph, and each
-  one against its parent.
+- **Asks why.** Select lines in a diff and ask a question: a fresh Claude Code or Codex,
+  your own, works out the most likely reason from the diff. It isn't the session that made
+  the change and doesn't remember it. Nothing is sent until you press the button (a preview
+  in 1.0).
+- **Shows the history.** A branch's commits on a git graph, with the commits only on that
+  branch and the one it split off from marked; click one to compare it with its parent.
 - **Opens from your agent.** The `cluediff` command, a Claude Code plugin with an
   **Open in ClueDiff** button, and a Codex plugin open the worktree your agent is working in.
 - **Reviews pull requests** from GitHub, through your own GitHub CLI.
 
 <p align="center">
-  <img src="docs/guide/images/ask-why-card.png" width="640" alt="The Ask why card: a question about the selected lines, and the answer">
+  <img src="docs/guide/images/ask-why-card.png" width="640" alt="The Ask why card under selected lines in a diff: the question field and the choice between Claude Code and Codex">
 </p>
 
 ## Get it
@@ -47,9 +49,17 @@ ClueDiff runs on macOS with Apple Silicon. Linux is next.
 - **Build from source:** see [docs/development.md](docs/development.md) and
   [docs/build.md](docs/build.md).
 
-Comparing and History work offline; your code stays on your Mac. Ask why and Pull requests
-use the network only when you start them: the guide's
-[What Ask why sends](https://cluediff.com/guide/#what-ask-why-sends) lists every part.
+Comparing and History work offline; your code stays on your Mac. These connect only when
+you start them:
+
+- **Ask why** sends your question, the selected lines, the file they're in (or the part
+  around them) and its diff through your own Claude Code (and so to Anthropic) or Codex (and
+  so to OpenAI). [What Ask why sends](https://cluediff.com/guide/#what-ask-why-sends) lists
+  every part.
+- **Pull requests** asks GitHub for the list through your own GitHub CLI, and downloads the
+  commits of the one you open
+  ([when ClueDiff asks GitHub](https://cluediff.com/guide/#pull-requests-when-cluediff-asks-github)).
+- Installing or updating the Claude Code and Codex plugins downloads them.
 
 ## Documentation
 
