@@ -10597,17 +10597,22 @@ fn skips_a_base_that_picks_the_branch_back() {
 
 /// CD-459 without a trunk: when every branch picks it back, the nearest
 /// is still better than no base (only the uncommitted changes).
-#[test]
-fn keeps_the_nearest_base_when_no_trunk_is_left() {
+/// An empty repository whose first branch is `first`, for the CD-459 cases.
+fn small_lineage(first: &str) -> Lineage {
     let tmp = TempDir::new("cluediff-test").unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
-    setup_git(&root, &["init", "-q", "-b", "dev", "repo"]);
-    let l = Lineage {
+    setup_git(&root, &["init", "-q", "-b", first, "repo"]);
+    Lineage {
         _tmp: tmp,
         repo: root.join("repo"),
         m2: String::new(),
         m3: String::new(),
-    };
+    }
+}
+
+#[test]
+fn keeps_the_nearest_base_when_no_trunk_is_left() {
+    let l = small_lineage("dev");
     l.commit("d1", "dev.txt");
     l.git(&["checkout", "-q", "-b", "feat/p"]);
     l.commit("p1", "p.txt");
@@ -10627,6 +10632,94 @@ fn keeps_the_nearest_base_when_no_trunk_is_left() {
         .unwrap()
         .unwrap();
     assert_eq!(p.base, "refs/heads/feat/c");
+}
+
+/// CD-459 with two children: each child may pick the other by name, but
+/// the parent still must not take either.
+#[test]
+fn skips_a_child_that_ties_with_its_parent() {
+    let l = small_lineage("main");
+    l.commit("m1", "main.txt");
+    l.git(&["checkout", "-q", "-b", "feat/z-parent"]);
+    l.commit("p1", "p1.txt");
+    l.commit("p2", "p2.txt");
+    for child in ["feat/a-child", "feat/b-child"] {
+        l.git(&["checkout", "-q", "-b", child, "feat/z-parent"]);
+        l.commit(child, &format!("{}.txt", &child[5..]));
+    }
+    l.git(&["checkout", "-q", "feat/z-parent"]);
+    l.commit("p3", "p3.txt");
+    let parent = branch_base(&l.repo, "refs/heads/feat/z-parent", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(parent.base, "refs/heads/main");
+    assert_eq!(parent.only.len(), 3, "p3, p2, p1");
+}
+
+/// A child rebased onto its moved parent, its pushed copy left behind:
+/// the parent is still its base. The stale copy makes the parent look
+/// like it picks the child, but the child was built on the parent.
+#[test]
+fn keeps_the_parent_of_a_rebased_child() {
+    let l = small_lineage("main");
+    l.commit("m1", "main.txt");
+    l.git(&["checkout", "-q", "-b", "feat/parent"]);
+    l.commit("p1", "p.txt");
+    l.git(&["checkout", "-q", "-b", "feat/child"]);
+    l.commit("c1", "c.txt");
+    l.git(&["update-ref", "refs/remotes/origin/feat/child", "HEAD"]);
+    l.git(&["checkout", "-q", "feat/parent"]);
+    l.commit("p2", "p.txt");
+    l.git(&["checkout", "-q", "feat/child"]);
+    l.git(&["rebase", "-q", "feat/parent"]);
+    let child = branch_base(&l.repo, "refs/heads/feat/child", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(child.base, "refs/heads/feat/parent");
+    assert_eq!(child.only, [l.id("feat/child")]);
+}
+
+/// A trunk that shares no commit is no base: the skipped child, which
+/// does, is better than none.
+#[test]
+fn skips_a_trunk_of_another_history() {
+    let l = small_lineage("main");
+    l.commit("m1", "main.txt");
+    l.git(&["checkout", "-q", "--orphan", "feat/parent"]);
+    l.git(&["rm", "-rfq", "."]);
+    l.commit("r0", "docs.txt");
+    let p1 = l.commit("p1", "docs.txt");
+    l.git(&["checkout", "-q", "-b", "feat/child"]);
+    l.commit("c1", "c.txt");
+    l.git(&["checkout", "-q", "feat/parent"]);
+    l.commit("p2", "p2.txt");
+    let parent = branch_base(&l.repo, "refs/heads/feat/parent", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(parent.base, "refs/heads/feat/child");
+    assert_eq!(parent.fork, p1);
+}
+
+/// Past `MAX_CHECKED` children, the unchecked ones count as picking the
+/// parent back: the trunk after them wins.
+#[test]
+fn a_trunk_beats_children_past_the_check_limit() {
+    let l = small_lineage("main");
+    l.commit("m1", "main.txt");
+    l.git(&["checkout", "-q", "-b", "feat/a-parent"]);
+    l.commit("p1", "p.txt");
+    for i in 0..9 {
+        let child = format!("feat/c{i}");
+        l.git(&["checkout", "-q", "-b", &child, "feat/a-parent"]);
+        l.commit(&child, &format!("c{i}.txt"));
+    }
+    l.git(&["checkout", "-q", "feat/a-parent"]);
+    l.commit("p2", "p.txt");
+    let parent = branch_base(&l.repo, "refs/heads/feat/a-parent", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(parent.base, "refs/heads/main");
+    assert_eq!(parent.only.len(), 2, "p2, p1");
 }
 
 #[test]
