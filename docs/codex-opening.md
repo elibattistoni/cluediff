@@ -275,8 +275,9 @@ Found during the review: when a branch was started from another one and the firs
 got more commits, each looked like the other's base, and A hid most of the first
 branch's changes. Fixed in CD-459: a branch that would take this one as its own base is
 skipped for the next best, often `main` (`find_base` in `src-tauri/src/git/lineage.rs`).
-Git records nothing that tells parent from child, so the child then shows the parent's
-commits too: more than its own, never fewer. A can still be picked by hand.
+A branch this one was built on is always kept. Git records nothing that tells parent from
+child, so the child then shows the parent's commits too. If the child undid a change of
+the parent's, its diff from `main` no longer shows that change: A can be picked by hand.
 
 Not explained: in the ChatGPT app, a long test action (about 200 characters) launched
 nothing on the first click in four chats, and worked on the next click in the two
