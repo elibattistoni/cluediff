@@ -115,10 +115,11 @@ one `git diff --no-index --numstat` of two private folders, `a/<n>` and `b/<n>` 
 hashed to its id, in the app). What the batch didn't return is read file by file as a
 preview reads it; a blob that fails the check is handled like one that fails a single read
 (a worktree file is read again from disk, a revision's file gets no counts). Content is read
-and counted in groups of at most 16 MiB (`FETCH_BUDGET`), one diff per group, its copies
-removed after it: git's diff of two folders holds every pair until it ends (50 pairs of
-5 MiB took about 500 MB, Codex review of T186), so neither ClueDiff nor git holds a request
-of 50 large files at once. Small files make one group. A file that is binary, too large (over 5 MiB) or unreadable has no
+ahead in groups of at most 16 MiB (`FETCH_BUDGET`) by the sizes git reports. Git's diff of
+two folders holds every pair until it ends (50 pairs of 5 MiB took about 500 MB, Codex
+review of T186), so the copies are counted, then removed, before they would pass 16 MiB by
+their real size, which also covers a file read again from disk that the reported sizes
+missed (round 2). A request of small files makes one diff. A file that is binary, too large (over 5 MiB) or unreadable has no
 counts. `line_counts_start_a_few_git_calls_for_many_files` checks the number of calls.
 
 `line_counts_cost` (in `src-tauri/src/git/tests.rs`, ignored by default) times it:
