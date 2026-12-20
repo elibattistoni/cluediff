@@ -131,8 +131,7 @@ fn resolve(path: &Path, private: &dyn Fn(u32) -> bool) -> Result<PathBuf, Found>
 ///
 /// A group may write when its members are administrators, or when it is the
 /// user's own private group (`private`) and only that group can use its
-/// permission bits (see [`bits_are_the_groups`]). macOS's lists aren't read (README,
-/// "Known limits"), and a volume that ignores ownership is refused apart
+/// permission bits (see [`bits_are_the_groups`]). macOS's lists aren't read (docs/known-limits.md), and a volume that ignores ownership is refused apart
 /// (see [`without_owners`]).
 fn unguarded(at: &Path, meta: &std::fs::Metadata, private: &dyn Fn(u32) -> bool) -> Option<String> {
     use std::os::unix::fs::MetadataExt;

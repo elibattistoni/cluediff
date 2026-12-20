@@ -8,7 +8,7 @@ const host = process.env.TAURI_DEV_HOST;
  * Whether features still being built are in this build of the page (T291),
  * as `CLUEDIFF_UNFINISHED` says (`1` or `0`), else only in development and
  * in tests, never in a page built for an app. `src-tauri/build.rs` decides
- * for the Rust side; see the README, "Unfinished features", also for the
+ * for the Rust side; see docs/build.md, "Unfinished features", also for the
  * two commands where the sides differ unless the variable is set.
  */
 function unfinished(command: "build" | "serve"): boolean {
@@ -24,7 +24,7 @@ export default defineConfig(({ command }) => ({
 
   define: { "import.meta.env.VITE_UNFINISHED": JSON.stringify(unfinished(command)) },
 
-  // The Claude Code plugin's tests run with `claude plugin test` (README).
+  // The Claude Code plugin's tests run with `claude plugin test` (docs/testing.md).
   test: { exclude: [...configDefaults.exclude, "claude-code-plugin/**"] },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

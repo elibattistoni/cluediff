@@ -191,7 +191,7 @@ const REASONS = { commit: "B's commit message", pull: "the pull request's title 
 /**
  * What an ask sends and where, said before it is sent, in few words: the
  * card's header names the lines and says it is a preview. Of a
- * large file only the part around the lines goes (see the README): "the
+ * large file only the part around the lines goes (see docs/architecture.md, "Ask why"): "the
  * file" says more, never less. The path is named because it can hold private
  * names the code doesn't (CD-420); a renamed file's old path goes too, which
  * the guide says ("Learn more").

@@ -239,7 +239,7 @@ impl OpenWorktree {
     /// symlink `checked` describes (with one name) after it was read; else a
     /// "changed" error. On Unix the name is resolved twice, so an agent that
     /// swaps it for another symlink and back in between can still win (see
-    /// the README's known limits); one swap is caught. On Windows the target
+    /// docs/known-limits.md); one swap is caught. On Windows the target
     /// is read from a handle that is checked to be that very link first.
     pub(super) fn read_link(&mut self, path: &Path, checked: &Stat) -> Result<PathBuf, String> {
         super::request::check()?;
@@ -679,7 +679,7 @@ impl Folder {
     /// Git writes these pointers from the real paths, which always stay on
     /// the approved ones, unless it was given another spelling of the same
     /// folder as an explicit `--git-dir` (macOS: `/System/Volumes/Data/…`):
-    /// that one is refused (see the README's worktree point). Before Linux
+    /// that one is refused (see docs/known-limits.md). Before Linux
     /// 5.8 the system doesn't give a mount id: two mounts of one folder
     /// (bind mounts) are then told apart by nothing, so the walk can go on
     /// in the other one. That can read a name through the other mount,

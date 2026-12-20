@@ -1,4 +1,4 @@
-# The signed and notarized macOS build (see the README, "Signed build").
+# The signed and notarized macOS build (see docs/build.md, "Signed build").
 #
 # Runs only when started by hand (Actions → Release → Run workflow) or when a
 # tag v<version> is pushed: never for pull requests, so code from a pull
@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
 
       # On a tag, the tag must be v + the app's version: the app installs its
-      # plugins from that tag (the README, "Release").
+      # plugins from that tag (docs/build.md, "Release").
       - name: Read the version
         id: version
         shell: bash
@@ -152,7 +152,7 @@ jobs:
           xcrun stapler staple "$dmg"
 
       # What a Mac checks when a downloaded copy is opened, plus no path of
-      # the runner's home folder in the app (as the README's release step 3).
+      # the runner's home folder in the app (as docs/build.md, "Release", step 3).
       - name: Check the signatures
         env:
           VERSION: ${{ steps.version.outputs.version }}

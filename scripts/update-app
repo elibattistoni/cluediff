@@ -1,6 +1,6 @@
 #!/bin/sh
 # Updates the installed ClueDiff app (macOS) to the latest main.
-# The README, "Update the installed app", says what it does.
+# docs/build.md, "Update the installed app", says what it does.
 #
 # Exit codes: 0 updated or already up to date, 1 couldn't, 2 wrong use.
 
@@ -87,7 +87,7 @@ main() {
       fi
     done
   fi
-  [ -n "$app" ] || fail "ClueDiff isn't in your Applications folder: see the README, \"Build the macOS app\""
+  [ -n "$app" ] || fail "ClueDiff isn't in your Applications folder: see docs/build.md\""
   [ -d "$app" ] || fail "no app at $app"
 
   # 1. The folder is on main, with nothing of its own.

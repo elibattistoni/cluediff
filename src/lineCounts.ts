@@ -5,7 +5,7 @@ import type { Backend, ChangedFile, ComparisonId, FileId, LineCounts } from "./b
 export const LINE_COUNT_BATCH = 25;
 /**
  * Files that get counts, the first ones of the list: a file costs the app
- * about 0.12 s (see the README's "Line counts"), so a very long list shows
+ * about 0.12 s (see docs/testing.md, "Line counts"), so a very long list shows
  * counts only for its first files.
  */
 export const LINE_COUNT_LIMIT = 300;

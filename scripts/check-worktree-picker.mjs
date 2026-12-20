@@ -1,4 +1,4 @@
-// Optional browser regression check. See README, "Test". Only the local
+// Optional browser regression check. See docs/testing.md. Only the local
 // test server replaces the backend. No delays or test hooks ship in the app.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";

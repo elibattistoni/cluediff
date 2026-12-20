@@ -1,5 +1,5 @@
 // `npm run tauri`: Tauri's own command, with the home folder's path kept out
-// of what `build` makes (see build-flags.mjs, and the README, "Build the
+// of what `build` makes (see build-flags.mjs, and docs/build.md, "Build the
 // macOS app").
 import { homedir } from "node:os";
 import process from "node:process";

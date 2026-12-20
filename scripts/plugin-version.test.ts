@@ -2,7 +2,7 @@
  * The Open in ClueDiff plugin has two manifests, one for Claude Code and one
  * for Codex, that ship the same skill. Each tool gives users a new copy only
  * when its manifest's version changes, so both must carry one shared version
- * (README, "Release"). The tests live here because Vitest skips
+ * (docs/build.md, "Release"). The tests live here because Vitest skips
  * claude-code-plugin/ (vite.config.ts).
  */
 // @ts-expect-error type error without @types/node package (as in vite.config.ts)

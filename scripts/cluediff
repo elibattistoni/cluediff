@@ -1,6 +1,6 @@
 #!/bin/sh
 # Opens a git worktree, or one of its files, in the ClueDiff app (macOS).
-# The README, "Open from the terminal", says how to install and use it.
+# docs/opening.md, "Open from the terminal", says how to install and use it.
 #
 # Exit codes: 0 sent to ClueDiff, 1 couldn't be sent, 2 wrong use.
 
@@ -49,7 +49,7 @@ fi
 
 # ClueDiff looks for the worktree too; here the answer reaches the terminal.
 # Without git, which would read the repository's own config: only the app's
-# hardened calls run it there (README, "One hardened git runner").
+# hardened calls run it there (docs/architecture.md, "One hardened git runner").
 # In a subshell: what runs after it must not run from inside the repository,
 # where a relative entry in PATH would find the repository's own `open`.
 (
