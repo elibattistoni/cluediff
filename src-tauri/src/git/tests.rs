@@ -10722,6 +10722,57 @@ fn a_trunk_beats_children_past_the_check_limit() {
     assert_eq!(parent.only.len(), 2, "p2, p1");
 }
 
+/// A grandchild that picks the skipped child is skipped too: it was
+/// started from a branch started from the parent.
+#[test]
+fn skips_a_grandchild_of_the_parent() {
+    let l = small_lineage("main");
+    l.commit("m1", "main.txt");
+    l.git(&["checkout", "-q", "-b", "feat/a-parent"]);
+    l.commit("p1", "p1.txt");
+    l.commit("p2", "p2.txt");
+    l.git(&["checkout", "-q", "-b", "feat/b-child"]);
+    l.commit("c1", "c.txt");
+    l.git(&["checkout", "-q", "-b", "feat/c-grandchild"]);
+    l.commit("g1", "g.txt");
+    l.git(&["checkout", "-q", "feat/a-parent"]);
+    l.commit("p3", "p3.txt");
+    let parent = branch_base(&l.repo, "refs/heads/feat/a-parent", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(parent.base, "refs/heads/main");
+    assert_eq!(parent.only.len(), 3, "p3, p2, p1");
+    // The grandchild keeps the child it was built on.
+    let grandchild = branch_base(&l.repo, "refs/heads/feat/c-grandchild", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(grandchild.base, "refs/heads/feat/b-child");
+}
+
+/// A history of its own costs at most two `merge-base` calls, however
+/// many branches of another history the repository has.
+#[test]
+fn another_history_costs_at_most_two_merge_bases() {
+    let l = small_lineage("main");
+    l.commit("m1", "main.txt");
+    for i in 0..6 {
+        l.git(&["update-ref", &format!("refs/remotes/origin/b{i}"), "HEAD"]);
+    }
+    l.git(&["branch", "feat/x"]);
+    l.git(&["checkout", "-q", "--orphan", "pages"]);
+    l.git(&["rm", "-rfq", "."]);
+    l.commit("p1", "index.html");
+    GIT_CALLS.set(Some(Vec::new()));
+    let base = branch_base(&l.repo, "refs/heads/pages", None).unwrap();
+    let calls = GIT_CALLS.take().unwrap();
+    assert_eq!(base, None);
+    let merge_bases = calls
+        .iter()
+        .filter(|call| call.args.iter().any(|a| a == "merge-base"))
+        .count();
+    assert!(merge_bases <= 2, "{merge_bases} merge-base calls");
+}
+
 #[test]
 fn no_base_for_a_trunk_a_merged_branch_or_another_history() {
     let l = lineage();
