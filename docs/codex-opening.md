@@ -219,3 +219,126 @@ or `~/.local/bin`, since ClueDiff checks those paths directly.
    file's diff in ClueDiff. Repeat with a different file in a second local project.
 3. Reopen setup. Check that the entry is enabled once and other settings remain.
    Check the agent sections with only Claude Code and only Codex installed.
+
+## Which worktree opens (CD-458)
+
+Reviewed on 20 Dec 2026 at `4d30d5f`, after the worktree picker (CD-451). Checked with
+the ChatGPT app 26.1215.41732, Codex CLI 0.179.0 and Claude Code 2.1.353 on macOS
+27.2.1 (arm64), using a separate test build and throwaway repositories (script below).
+
+### What each route opens
+
+| Route | Folder it opens | Checked |
+| --- | --- | --- |
+| Environment action (⌥⇧D) in a **worktree** chat | The chat's worktree: the app runs `cd <worktree> && <command>` | By hand |
+| Environment action in a **local** chat | The project folder, also when the chat edited a sibling worktree | By hand (the PR #133 case) |
+| Asking Codex or Claude Code "open this in ClueDiff" | The absolute path the skill resolves | CD-396 live checks; not repeated |
+| `!cluediff .` in Codex CLI | The session folder | CD-396 |
+| Claude Code button | The worktree of the last Edit, Write or NotebookEdit, or one a shell command created; otherwise the session folder. A shell-only edit elsewhere doesn't move it ([details](../README.md#open-from-claude-code)) | Plugin tests |
+| Review → Open with → ClueDiff | The selected file | CD-419; not repeated |
+| File → Review a worktree… (⌘⇧O) | The worktree chosen in the picker | By hand; Escape keeps the tab and comparison |
+
+An outside open resets the comparison, also in a tab the user had set by hand
+(`openForReview` in `src/App.tsx`).
+
+### Decisions
+
+- **No automatic routing for the Codex action.** No variable that identifies the chat
+  is documented for actions: the Codex docs (hooks, local environments, integrated
+  terminal) name none. None was found by name either: four chats in one project
+  showed the same variable names (ChatGPT app 26.1215.41732). Values weren't compared,
+  since they can hold tokens; an undocumented value would be no supported interface.
+  Hooks receive a `session_id`, but an action can't tell which session invoked it.
+  Revisit only if Codex documents a chat or thread variable for actions.
+- **No `cluediff --pick` for now.** In-app, ⌘⇧O already opens the picker with the
+  current folder preselected. A launcher option would need a new way to reach a
+  running app: `open --args` reaches only an app that is starting, and a `cluediff://`
+  link stays ruled out (`src-tauri/src/open.rs`). If it's ever needed, the smallest
+  mechanism found is a small request file sent through the existing open channel.
+  Not prototyped; size unknown.
+- **Agents keep asking in chat** when the target is unclear (the shared skill), rather
+  than opening a picker: the agent knows the conversation and needs no new launcher
+  option.
+- **The Claude Code button counts from `main`**, the app from the branch's own base
+  (`look` in `claude-code-plugin/hooks/register.tsx` vs `branch_base` in
+  `src-tauri/src/git/lineage.rs`). The counts differ for stacked branches. Accepted:
+  the count is a hint, and the button opens the right folder, where the app sets A.
+
+Found during the review: when a branch was started from another one and the first then
+got more commits, each looks like the other's base, and A hides most of the first
+branch's changes (CD-459).
+
+Not explained: in the ChatGPT app, a long test action (about 200 characters) launched
+nothing on the first click in four chats, and worked on the next click in the two
+chats where it was repeated. The same command always worked from a terminal, and the
+short real action worked. If an action seems to do nothing, check its terminal.
+
+### Sizes (baseline)
+
+Release build of `4d30d5f`, macOS arm64: app bundle 6.41 MiB (main binary 5,992 KB on
+disk), launcher `scripts/cluediff` 2,626 bytes, plugin `hooks/register.tsx` 9,774 bytes
+and `skills/open-in-cluediff/SKILL.md` 3,526 bytes.
+
+### Check after an update
+
+Run after a ClueDiff, plugin, Codex or Claude Code update.
+
+**Automated**, from the repository: `npm test`, `npm run test:rust`,
+`claude plugin test claude-code-plugin`, and the browser check
+`node scripts/check-worktree-picker.mjs` (see the README).
+
+**By hand** (about 15 minutes, record the versions). Make the throwaway repositories
+with the script below, in an empty folder.
+
+*With a test build.* Build an app with its own settings, so the installed app and its
+tabs stay untouched:
+`npm run tauri build -- --bundles app --config '{"identifier":"dev.cluediff.test"}'`.
+Add `proj` as a ChatGPT app project with an action that runs
+`CLUEDIFF_APP='<test app>' '<this repo>/scripts/cluediff' "$PWD"` (absolute paths), and
+commit it, so a new worktree chat has it too.
+
+1. Before any edit, open `proj-feat` in the test build (run the same command with that
+   path). Until CD-459 is fixed, the picker preview (⌘⇧O) for `feat/eight` says
+   "Branching point from feat/stacked", and the review lists 1 file (`f1.txt`). Fixed,
+   it lists 8 (`f1.txt` to `f8.txt`).
+2. Worktree chat (choose the environment): edit a file, run the action. The chat's
+   worktree opens, with that file.
+3. Local chat: ask it to edit `../proj-feat/f3.txt`, run the action. The project folder
+   opens (the known limit). ⌘⇧O → choose `feat/eight`: `f3.txt` is listed. Press ⌘⇧O
+   again, then Escape: the tab and comparison stay as they were.
+
+*With the installed app.* These routes use the installed integrations (the command, the
+plugins, Open with), set up as the README says, so each adds a tab to the installed
+app: close it afterwards.
+
+4. In the local chat of step 3, ask "open this worktree in ClueDiff". `proj-feat` opens.
+5. Codex CLI started in `proj`: run `!git -C ../proj-feat status --short`, then
+   `!cluediff .`. It opens `proj`, not `proj-feat`.
+6. Claude Code in `proj`: ask it to edit `../proj-feat/f3.txt` with its Edit tool, and
+   check that the edit succeeded. The button names `feat/eight`, and pressing it opens
+   `proj-feat`.
+7. In the worktree chat of step 2: Review → right-click the changed file → Open with →
+   ClueDiff. That file's diff opens.
+
+```sh
+#!/bin/sh
+# Throwaway repositories for the check above. Usage: make-repos.sh <empty folder>
+set -eu
+mkdir -p "$1" && cd "$1"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
+export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+git init -q -b main proj && cd proj
+for i in 1 2 3 4 5 6 7 8 9 10; do echo "base $i" > "f$i.txt"; done
+git add . && git commit -qm base
+# feat/eight: two commits, eight files.
+git worktree add -q -b feat/eight ../proj-feat && cd ../proj-feat
+for i in 1 2 3 4; do echo "eight $i" >> "f$i.txt"; done; git commit -qam "eight 1"
+for i in 5 6 7 8; do echo "eight $i" >> "f$i.txt"; done; git commit -qam "eight 2"
+# feat/stacked: started from feat/eight, one commit.
+git worktree add -q -b feat/stacked ../proj-stacked && cd ../proj-stacked
+echo stacked >> f9.txt; echo stacked >> f10.txt; git commit -qam "stacked 1"
+# feat/eight moves on after feat/stacked started (the CD-459 case).
+cd ../proj-feat && echo "eight 3" >> f1.txt && git commit -qam "eight 3"
+# main moves on too.
+cd ../proj && echo "main later" >> f10.txt && git commit -qm "main later" f10.txt
+```
