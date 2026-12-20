@@ -870,6 +870,31 @@ Decisions:
          `auth.json` (0.177.4's way; a fake Codex does the same in a test, a real refresh
          wasn't tried).
 
+       Beyond files (CD-463, 20 Dec 2026), the rules also refuse:
+       - to start any program but the Codex program itself (`process-exec`; a copy, a hard
+         link or a script naming it as interpreter is refused too, a symbolic link to it
+         isn't, as it resolves to the same file);
+       - to send Apple Events, to open anything through LaunchServices (`lsopen`) and to
+         create a launchd job (`job-creation`);
+       - to reach the services of LaunchServices and the clipboard (`mach-lookup`,
+         `SERVICES`);
+       - to connect to a local socket, but the system's DNS service
+         (`/private/var/run/mDNSResponder`), or to `localhost`.
+
+       Other system services stay reachable: the rules block the ones
+       known to start or open things, not every service (an allow-list of what Codex needs
+       wasn't tried). Tried on macOS 27.2 with codex-cli 0.179.0: `/usr/bin/true`,
+       `/usr/bin/open` and `pbpaste` refused and only shell built-ins ran
+       (`codex_cant_start_another_program`); a local socket and a `localhost` listener
+       refused, DNS and HTTPS to the internet fine; Codex signed in and answered
+       (`asks_the_real_codex`, 4.4 s). The fake Codex of the tests is a shell script, so
+       its tests may start the shell and, except in that one test, the tools in `/bin` and
+       `/usr/bin` (`codex_sandbox`, test code only). That test only shows that programs
+       can't start; the unit test pins the text of every rule. The clipboard, LaunchServices
+       and network rules are checked by hand, the Apple Event and launchd job rules only by
+       that text (see "When updating the tested
+       Codex version" below).
+
        Everything else in `~/.codex` stays closed: past sessions, `history.jsonl`, its
        databases (also Codex Desktop's `sqlite/`), memories, settings, `.env`,
        `AGENTS.md`, worktrees. A file's details (that it exists, its size) can be read
@@ -883,8 +908,9 @@ Decisions:
        `~/development`, `~/.ssh` and Codex's history, databases and `.env`, also from a
        child shell; through ClueDiff's code, Codex signed in and answered (5.1 s). Still
        readable: Codex's sign-in (`auth.json`), its installation's random id and system
-       files. The network stays open, since Codex needs it: if safeguards 1 and 3 both
-       failed, a tool could at most send those somewhere. A test with every tool on and
+       files. The network beyond this Mac stays open, since Codex needs it: if safeguards
+       1 and 3 both failed, a tool could send those somewhere, or use a system service the
+       rules don't block (see above). A test with every tool on and
        Codex's own sandbox off wasn't run (the session's safety check refused it).
        `sandbox-exec` is deprecated by Apple but still shipped and used (Codex itself uses
        its rules for its shell); there is no such sandbox on Linux, so ClueDiff offers
@@ -906,15 +932,29 @@ Decisions:
     turn has no last event, and what it wrote on the way isn't shown as an answer. When
     updating the tested Codex version, repeat the trial: list its features (`codex
     features list`), turn off any new one that adds a tool, check from an empty folder
-    that a file in the home folder can't be read, and if an ask fails with "Operation not
-    permitted", find the file the new version needs (in `~/.codex` or a system folder)
-    and add it to the sandbox's lists (`CODEX_FILES`, `SYSTEM_READS`). Decided on 13 Dec 2026 (CD-403), instead
+    that a file in the home folder can't be read and that `asks_the_real_codex` still
+    answers (a new version that starts a helper program would be refused it, CD-463), and
+    if an ask fails with "Operation not permitted", find the file the new version needs (in `~/.codex` or a system folder)
+    and add it to the sandbox's lists (`CODEX_FILES`, `SYSTEM_READS`). Also check by hand
+    the rules no automatic test runs for real (CD-463): take the rules
+    `sandbox_profile` writes (the unit test shows them), put `/bin/bash` in place of the
+    program (and `/bin/sh`, which starts `/bin/bash`), and under
+    `sandbox-exec -p '<rules>' /bin/bash -c '…'` check that `/usr/bin/true` is refused.
+    Then allow one tool at a time, with an extra line
+    `(allow process-exec (literal "<tool>"))`, so each check tests its own rule rather
+    than the one on programs: `/usr/bin/pbpaste >/dev/null` must fail (it works with the
+    `mach-lookup` line removed), `/usr/bin/open -g -j -a Calculator` must say it can't
+    find the app, `/usr/bin/nc` must reach neither a Unix socket nor a listener on
+    `127.0.0.1` you started yourself, and `/usr/bin/curl https://example.com` must still
+    answer. Tried on 20 Dec 2026: as expected. `osascript` is no check for Apple Events:
+    refused, it waits two minutes for an answer. Decided on 13 Dec 2026 (CD-403), instead
     of keeping Codex for 1.1: it can't run without tools, but with these safeguards a
     steered Codex can't open the user's files. What it can still reach is what the
     sandbox allows above: Codex's sign-in (read and write), its installation id and system
-    files, with the network open; if safeguards 1 and 3 both failed, a tool could send
-    those somewhere. The system sandbox was added after the review of PR #88, and narrowed
-    over four review rounds.
+    files, the network beyond this Mac and the system services the rules don't block; if
+    safeguards 1 and 3 both failed, a tool could send those somewhere. The system sandbox
+    was added after the review of PR #88, narrowed over four review rounds, and tightened
+    beyond files before the first release (CD-463).
   - **Which agent:** `Agent::find` looks for each (`ask_agents`, each time a card opens,
     so one installed while the app runs counts). One found: the card asks it. Both: the
     card shows a "Claude Code | Codex" switch, and the choice is saved in the settings file

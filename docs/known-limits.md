@@ -192,7 +192,9 @@ Ask why (a preview in 1.0):
   `~/.agents/skills` aren't read either. A `~/.codex` that is itself a link (e.g. into a
   dotfiles folder) means no Codex asks: the card says why.
 - A later Codex may need a file that the sandbox doesn't allow: its asks then fail with
-  "Operation not permitted" until ClueDiff adds it.
+  "Operation not permitted" until ClueDiff adds it. The same goes for a Codex that starts
+  another program or connects to something on this Mac (a local socket, `localhost`),
+  which the sandbox refuses (CD-463).
 - Codex is offered on macOS only: it runs inside the system sandbox, which ClueDiff
   sets up with `sandbox-exec` (see [architecture.md](architecture.md)). A Codex that keeps its sign-in in
   the macOS keychain rather than in `~/.codex` wasn't tried inside the sandbox.

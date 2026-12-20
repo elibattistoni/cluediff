@@ -20,12 +20,17 @@
 //!    [`sandbox_profile`]): Codex runs under `sandbox-exec`, which refuses
 //!    every read and write of a file but in a few system folders, the ask's
 //!    empty folder (where its databases and logs go too), the program file
-//!    and its sign-in in `~/.codex`. Whatever Codex or anything it starts
-//!    runs, it can't open a repository, `~/.ssh`, a file in `/tmp`, Codex's
-//!    own history or databases, or `~/.codex/.env`. Tried under the same
-//!    rules: refused, also from a child shell; Codex signed in and answered.
-//!    Still readable: Codex's sign-in, its installation id and system files;
-//!    the network is open.
+//!    and its sign-in in `~/.codex`. It also refuses to start any program
+//!    but Codex itself, to send Apple Events, to open anything through
+//!    LaunchServices or create a launchd job, to reach the clipboard, and to
+//!    connect to a local socket (but DNS's) or to `localhost` (CD-463). So
+//!    Codex can't open a repository, `~/.ssh`, a file in `/tmp`, its own
+//!    history or databases, or `~/.codex/.env`; other system services stay
+//!    reachable (no allow-list). Tried under the same rules (20 Dec 2026,
+//!    macOS 27.2, codex-cli 0.179.0): reads, `/usr/bin/open`, `pbpaste`, a
+//!    local socket and a `localhost` listener refused, DNS and HTTPS fine;
+//!    Codex signed in and answered. Still readable: Codex's sign-in, its
+//!    installation id and system files; the network beyond this Mac is open.
 //! 3. **ClueDiff allows only messages.** [`check_event`] reads each event
 //!    as it arrives and refuses all but the run's own start, end and
 //!    errors and the agent's messages and reasoning: the run is then
@@ -189,16 +194,27 @@ const CODEX_FILES: [&str; 4] = [
     "installation_id",
 ];
 
+/// The system services a run can't reach (`mach-lookup`): LaunchServices,
+/// which opens apps and documents, and the clipboard.
+const SERVICES: &str = "(global-name \"com.apple.coreservices.launchservicesd\") \
+     (global-name-prefix \"com.apple.lsd.\") (global-name-prefix \"com.apple.pasteboard.\")";
+
 /// The `sandbox-exec` rules for a run (macOS). Every read and write of a file
 /// is refused, then allowed back only for: [`SYSTEM_READS`],
 /// [`DEVICE_READS`] and `program` (read), `/dev/null` (write), `folder`, the ask's empty folder, which holds Codex's temporary
 /// files, databases and logs (read and write), and in `codex_home`
 /// (`~/.codex`) only [`CODEX_FILES`] and the `.auth-<random>` files a sign-in
 /// refresh writes (read and write). A file's details (that it exists, its
-/// size) can be read anywhere. The network stays open: Codex needs it to
-/// answer. Real paths: the rules match the path the system resolves. A path
-/// with a control character or a `"`, or that isn't UTF-8, is refused rather
-/// than escaped.
+/// size) can be read anywhere. Then, beyond files (CD-463): no program can be
+/// started but `program` itself, no Apple Event sent, nothing opened through
+/// LaunchServices (`lsopen`, and its services), no launchd job created, the
+/// clipboard's services can't be reached, and no connection made to a local
+/// socket (but the system's DNS service) or to `localhost`. Other system
+/// services stay reachable (an
+/// allow-list wasn't tried). The network beyond this Mac stays open: Codex
+/// needs it to answer. Real paths: the rules match
+/// the path the system resolves. A path with a control character or a `"`, or
+/// that isn't UTF-8, is refused rather than escaped.
 pub(crate) fn sandbox_profile(
     codex_home: &Path,
     folder: &Path,
@@ -239,9 +255,18 @@ pub(crate) fn sandbox_profile(
          (allow file-read* (literal \"/\") {system} {})\n\
          (allow file-write* (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))\n\
          (allow file-read* file-write* {})\n\
-         (allow file-read* file-write* {codex_files} {refresh})\n",
+         (allow file-read* file-write* {codex_files} {refresh})\n\
+         (deny process-exec)\n\
+         (allow process-exec {program})\n\
+         (deny appleevent-send)\n\
+         (deny lsopen job-creation)\n\
+         (deny mach-lookup {SERVICES})\n\
+         (deny network-outbound (remote unix-socket))\n\
+         (allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n\
+         (deny network-outbound (remote ip \"localhost:*\"))\n",
         rule("literal", program)?,
         rule("subpath", folder)?,
+        program = rule("literal", program)?,
     ))
 }
 
@@ -557,7 +582,22 @@ mod tests {
              (literal \"/Users/some.one/.codex/installation_id\") \
              (regex #\"^/Users/some\\.one/\\.codex/\\.auth-[^/]+$\"))"
         );
-        assert_eq!(lines.len(), 8);
+        // No other program, no Apple Event, no LaunchServices or clipboard
+        // (CD-463).
+        assert_eq!(
+            lines[8..],
+            [
+                "(deny process-exec)",
+                "(allow process-exec (literal \"/opt/homebrew/Caskroom/codex/0.177.4/bin/codex\"))",
+                "(deny appleevent-send)",
+                "(deny lsopen job-creation)",
+                "(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\") \
+                 (global-name-prefix \"com.apple.lsd.\") (global-name-prefix \"com.apple.pasteboard.\"))",
+                "(deny network-outbound (remote unix-socket))",
+                "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))",
+                "(deny network-outbound (remote ip \"localhost:*\"))",
+            ]
+        );
         // Never the folders that hold installed programs' data, the home
         // folder, or all of ~/.codex.
         for never in [

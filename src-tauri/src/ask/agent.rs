@@ -358,6 +358,14 @@ fn codex_sandbox(agent: &Agent, folder: &Path) -> Result<(String, PathBuf), Stri
                 "(allow file-read* file-write* (subpath \"{}\"))\n",
                 records.display()
             ));
+            // The fake Codex is a shell script: its shell may start, and,
+            // unless a test checks what a run may start, the tools it uses.
+            profile
+                .push_str("(allow process-exec (literal \"/bin/sh\") (literal \"/bin/bash\"))\n");
+            if !tests::ONLY_ITS_SHELL.get() {
+                profile
+                    .push_str("(allow process-exec (subpath \"/bin\") (subpath \"/usr/bin\"))\n");
+            }
         }
     });
     Ok((profile, folder))
@@ -668,6 +676,11 @@ mod tests {
         /// started; the run's sandbox allows it (see `codex_sandbox`).
         pub(super) static RECORDS: std::cell::RefCell<Option<PathBuf>> =
             const { std::cell::RefCell::new(None) };
+        /// Whether a fake Codex may start only its shell, as the real one may
+        /// start only itself; otherwise also the tools in `/bin` and
+        /// `/usr/bin` its script uses (see `codex_sandbox`).
+        pub(super) static ONLY_ITS_SHELL: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
     }
 
     #[test]
@@ -737,7 +750,7 @@ mod tests {
     #[cfg(unix)]
     mod with_a_fake_agent {
         use super::super::*;
-        use super::RECORDS;
+        use super::{ONLY_ITS_SHELL, RECORDS};
         use std::fs;
 
         /// A stand-in for `claude` (or `codex`, with [`fake_codex`]): a
@@ -1056,6 +1069,33 @@ echo '{"type":"turn.completed"}'"#,
             );
             assert!(!fake.seen.join("wrote-elsewhere").exists());
             assert_eq!(fake.seen("folder"), "ok\n");
+        }
+
+        /// Codex's sandbox lets it start no other program (CD-463): not a
+        /// tool, not `open`, not `pbpaste`. Only shell built-ins run here.
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn codex_cant_start_another_program() {
+            let fake = fake_codex(
+                r#"printf '#!/bin/sh\necho ran > "%s/ran"\n' "$seen" > probe.command
+for p in /usr/bin/true /usr/bin/pbpaste /usr/bin/env "/usr/bin/open -g -j probe.command"; do
+  $p >/dev/null 2>&1 && echo "started $p" >> "$seen/started"
+done
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Because."}}'
+echo '{"type":"turn.completed"}'"#,
+            );
+            // The records the fake helper writes need `ls` and `env`: here
+            // they fail quietly, only the lines below matter.
+            ONLY_ITS_SHELL.set(true);
+            let answer = fake.run("why?", Duration::from_secs(30), &AtomicBool::new(false));
+            ONLY_ITS_SHELL.set(false);
+            assert_eq!(answer.unwrap(), "Because.");
+            assert!(
+                !fake.seen.join("started").exists(),
+                "{}",
+                fake.seen("started")
+            );
+            assert!(!fake.seen.join("ran").exists());
         }
 
         #[test]
