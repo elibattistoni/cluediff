@@ -74,21 +74,26 @@ describe("the product page", () => {
     for (const [, id] of read("./page.ts").matchAll(/byId\("([^"]+)"\)/g)) expect(ids).toContain(id);
   });
 
-  it("shows the guide's real pictures of the ways to open ClueDiff, with their alt text and size", () => {
-    const pictures = [...html.matchAll(/<img src="\.\.\/docs\/guide\/images\/([\w-]+\.png)"([^>]*)>/g)];
-    expect(pictures.map(([, file]) => file).sort()).toEqual([
-      "claude-code-button-app.png",
-      "claude-code-button-terminal.png",
-      "codex-environment-action.png",
-      "codex-open-with.png",
-    ]);
+  it("shows the guide's real pictures under the tab they belong to, with their alt text and size", () => {
+    const expected: Record<string, string[]> = {
+      terminal: ["claude-code-button-terminal.png"],
+      desktop: ["claude-code-button-app.png"],
+      chatgpt: ["codex-open-with.png", "codex-environment-action.png"],
+      shell: [],
+    };
     const guide = read("../docs/guide/claude-code.md") + read("../docs/guide/codex.md");
-    for (const [, file, attributes] of pictures) {
-      const png = readFileSync(new URL(`../docs/guide/images/${file}`, import.meta.url));
-      const alt = /\salt="([^"]+)"/.exec(attributes)?.[1] ?? "";
-      expect(alt.length).toBeGreaterThan(40);
-      expect(guide).toContain(`![${alt}](images/${file})`);
-      expect(attributes).toContain(`width="${png.readUInt32BE(16)}" height="${png.readUInt32BE(20)}"`);
+    for (const [way, files] of Object.entries(expected)) {
+      const block = new RegExp(`<div data-way="${way}"[^>]*>([\\s\\S]*?)\\n            </div>`).exec(html)?.[1] ?? "";
+      expect(block, way).toContain("<p>");
+      const pictures = [...block.matchAll(/<img src="\.\.\/docs\/guide\/images\/([\w-]+\.png)"([^>]*)>/g)];
+      expect(pictures.map(([, file]) => file), way).toEqual(files);
+      for (const [, file, attributes] of pictures) {
+        const png = readFileSync(new URL(`../docs/guide/images/${file}`, import.meta.url));
+        const alt = /\salt="([^"]+)"/.exec(attributes)?.[1] ?? "";
+        expect(alt.length).toBeGreaterThan(40);
+        expect(guide).toContain(`![${alt}](images/${file})`);
+        expect(attributes).toContain(`width="${png.readUInt32BE(16)}" height="${png.readUInt32BE(20)}"`);
+      }
     }
   });
 
