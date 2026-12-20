@@ -107,15 +107,18 @@ them after the list is shown, 25 files at a time, for the first 300 files of the
 (`src/lineCounts.ts`), so the list never waits; a Refresh shows the last numbers until the
 new ones arrive, and a spinner by the Files heading shows that counting is running.
 
-A request costs a few git calls for all its files (T186), not about 7 for each as before:
+A request costs a few git calls for all its files (T186, more for a request of large files), not about 7 for each as before:
 one `cat-file --batch-check` per object store (a worktree side's private snapshot folder,
 then the repository), one `cat-file --batch` per store for the blobs of up to 5 MiB, and
 one `git diff --no-index --numstat` of two private folders, `a/<n>` and `b/<n>` for the
 `n`th file. Each blob of a batched read gets the same check as one read alone (its content
-hashed to its id, in the app); what the batch didn't return, or a blob that fails the check,
-is read file by file as a preview reads it (e.g. a worktree file read again from disk).
-Content is read in groups of at most 16 MiB (`FETCH_BUDGET`), so a request of 50 large files
-never holds them all. A file that is binary, too large (over 5 MiB) or unreadable has no
+hashed to its id, in the app). What the batch didn't return is read file by file as a
+preview reads it; a blob that fails the check is handled like one that fails a single read
+(a worktree file is read again from disk, a revision's file gets no counts). Content is read
+and counted in groups of at most 16 MiB (`FETCH_BUDGET`), one diff per group, its copies
+removed after it: git's diff of two folders holds every pair until it ends (50 pairs of
+5 MiB took about 500 MB, Codex review of T186), so neither ClueDiff nor git holds a request
+of 50 large files at once. Small files make one group. A file that is binary, too large (over 5 MiB) or unreadable has no
 counts. `line_counts_start_a_few_git_calls_for_many_files` checks the number of calls.
 
 `line_counts_cost` (in `src-tauri/src/git/tests.rs`, ignored by default) times it:
