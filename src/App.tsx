@@ -407,8 +407,8 @@ function RepoView({
     files.status === "ok" && askedFile !== null && chosenFile === askedFile && !chosenChanged && !unchanged;
   const selected = unchanged ? undefined : (chosenChanged ?? firstFile(tree));
   const rows = useMemo(
-    () => visibleRows(tree, closed, allFiles ? openedFor(opened, unchanged?.path) : undefined),
-    [tree, closed, allFiles, opened, unchanged?.path],
+    () => visibleRows(tree, closed, allFiles ? openedFor(opened, unchanged?.id) : undefined),
+    [tree, closed, allFiles, opened, unchanged?.id],
   );
   // Stable handlers, so the memoized file list doesn't draw again while the
   // panel is dragged wider (only the width changes then).
