@@ -18,22 +18,30 @@ export type TreeNode = FolderNode | FileNode | UnchangedNode | IgnoredNode | Not
 
 export interface FolderNode {
   type: "folder";
-  /** Unique among the rows: `d:` and the folder's path. */
+  /** Unique among the rows: `d:` and the folder's key path (see `path`). */
   key: string;
   /**
    * What the row says: the folder's name, or a chain of folders that each
    * hold only the next one, joined by `/` (`src-tauri/src/git`).
    */
   name: string;
-  /** The last folder's path (`src-tauri/src/git`). */
+  /**
+   * The last folder's key path (`src-tauri/src/git`): its parts are the
+   * folders' ids (names written as `FolderId` does), so two folders whose
+   * labels look the same (see `ChangedFile.path`) have different ones. A
+   * folder known only by an ignored name has its label there. The row's
+   * `name` is the label.
+   */
   path: string;
   /**
-   * The path of every folder the row stands for, outermost first
+   * The key path of every folder the row stands for, outermost first
    * (`src-tauri`, `src-tauri/src`, `src-tauri/src/git`): the row is closed
    * when any of them is (see `visibleRows`), so a folder closed before a
    * Refresh merged it with others stays closed.
    */
   paths: string[];
+  /** The last folder's path as shown (labels, `src-tauri/src/git`), for a tooltip: `path` is for identity. */
+  labelPath: string;
   children: TreeNode[];
   /** How many changed files are below it, at any depth (ignored names don't count). */
   fileCount: number;
@@ -197,15 +205,15 @@ export function outermostFirst(ids: readonly FolderId[]): FolderId[] {
 }
 
 /**
- * `opened` with the folders of the file at `path` (its label): a folder that
+ * `opened` with the folders of the file `fileId` (a folder's key path is its
+ * id, see `FolderNode.path`): a folder that
  * opened only because it held changed files stays open for the file shown
  * from it after those changes are gone. A folder the user closed stays closed
  * (see `visibleRows`).
  */
-export function openedFor(opened: ReadonlySet<string>, path: string | undefined): ReadonlySet<string> {
-  if (path === undefined) return opened;
-  const parts = path.split("/").slice(0, -1);
-  const folders = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+export function openedFor(opened: ReadonlySet<string>, fileId: string | undefined): ReadonlySet<string> {
+  if (fileId === undefined) return opened;
+  const folders = folderIdsOfId(fileId);
   if (folders.every((folder) => opened.has(folder))) return opened;
   return new Set([...opened, ...folders]);
 }
@@ -312,9 +320,19 @@ export const CUT_SHORT_NOTE = "Some entries aren't shown: this folder has too ma
  * rename or copy. A deleted file's folders may be gone from B.
  */
 export function folderIdsOf(file: ChangedFile): FolderId[] {
-  const nul = file.id.indexOf("\u0000");
-  const parts = (nul >= 0 ? file.id.slice(nul + 1) : file.id).split("/");
+  return folderIdsOfId(file.id);
+}
+
+/** `folderIdsOf` for a file's id. */
+function folderIdsOfId(fileId: string): FolderId[] {
+  const nul = fileId.indexOf("\u0000");
+  const parts = (nul >= 0 ? fileId.slice(nul + 1) : fileId).split("/");
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/") as FolderId);
+}
+
+/** The last part of a folder's id: the folder's name as `FolderId` writes it. */
+function lastPart(id: string): string {
+  return id.slice(id.lastIndexOf("/") + 1);
 }
 
 /**
@@ -368,10 +386,12 @@ export function buildTree(
     /** Its whole listing is here: under "All", only then may it share a row with its one folder. */
     complete: boolean;
     note: NoteNode | null;
-    /** Its path (labels), `""` at the top. */
+    /** Its key path (see `FolderNode.path`), `""` at the top. */
     path: string;
+    /** Its name as shown (the label). */
+    label: string;
   }
-  const draft = (path: string): Draft => ({
+  const draft = (path: string, label: string): Draft => ({
     folders: new Map(),
     files: [],
     unchanged: [],
@@ -381,27 +401,32 @@ export function buildTree(
     complete: false,
     note: null,
     path,
+    label,
   });
-  const root = draft("");
+  const root = draft("", "");
   root.id = "" as FolderId;
   const byId = new Map<FolderId, Draft>([[root.id, root]]);
   /**
-   * The folder draft for the folders of `parts`, made as needed; `ids`,
-   * when given, are their ids, part by part.
+   * The folder draft for the folders of `parts` (labels), made as needed.
+   * `ids`, when given, are their ids, part by part: a folder is told apart
+   * by its id, so two with the same label stay two; `keepIds` also keeps
+   * each id on its draft (under "All"). Without ids (ignored names), a
+   * folder is told apart by its label.
    */
-  const folderOf = (parts: readonly string[], ids?: readonly FolderId[]): Draft => {
+  const folderOf = (parts: readonly string[], ids?: readonly FolderId[], keepIds = false): Draft => {
     let at = root;
     // An empty part (a path with `//`) can't come from git; it would only
     // make an unnamed folder, so it is skipped.
     parts.forEach((part, i) => {
       if (part === "") return;
-      let next = at.folders.get(part);
-      if (!next) {
-        next = draft(at.path ? `${at.path}/${part}` : part);
-        at.folders.set(part, next);
-      }
       const id = ids?.length === parts.length ? ids[i] : undefined;
-      if (id !== undefined && next.id === null) {
+      const seg = id === undefined ? part : lastPart(id);
+      let next = at.folders.get(seg);
+      if (!next) {
+        next = draft(at.path ? `${at.path}/${seg}` : seg, part);
+        at.folders.set(seg, next);
+      }
+      if (keepIds && id !== undefined && next.id === null) {
         next.id = id;
         byId.set(id, next);
       }
@@ -410,7 +435,7 @@ export function buildTree(
     return at;
   };
   for (const file of files) {
-    folderOf(file.path.split("/").slice(0, -1), listings && folderIdsOf(file)).files.push(file);
+    folderOf(file.path.split("/").slice(0, -1), folderIdsOf(file), listings !== undefined).files.push(file);
   }
 
   // B's listed folders, outer ones first: a folder's draft (and id) comes
@@ -438,10 +463,11 @@ export function buildTree(
       const name = parts[parts.length - 1];
       if (name === "") continue;
       if (entry.kind === "folder") {
-        let child = at.folders.get(name);
+        const seg = lastPart(entry.id);
+        let child = at.folders.get(seg);
         if (!child) {
-          child = draft(at.path ? `${at.path}/${name}` : name);
-          at.folders.set(name, child);
+          child = draft(at.path ? `${at.path}/${seg}` : seg, name);
+          at.folders.set(seg, child);
         }
         child.inB = true;
         if (child.id === null) {
@@ -473,13 +499,13 @@ export function buildTree(
     }
   }
 
-  const toNodes = (draft: Draft, dir: string): TreeNode[] => {
+  const toNodes = (draft: Draft, dir: string, dirLabel: string): TreeNode[] => {
     const folders: FolderNode[] = [];
     /** Folders B has (first path of the row), by a listing. */
     const inB = new Set<string>();
-    for (const [name, child] of draft.folders) {
-      let label = name;
-      let path = dir ? `${dir}/${name}` : name;
+    for (const [seg, child] of draft.folders) {
+      let label = child.label;
+      let path = dir ? `${dir}/${seg}` : seg;
       const paths = [path];
       let inner = child;
       // Merge a chain of folders that each hold only one folder (under
@@ -492,19 +518,21 @@ export function buildTree(
         inner.folders.size === 1 &&
         (!listings || inner.complete)
       ) {
-        const [nextName, next] = inner.folders.entries().next().value as [string, Draft];
-        label = `${label}/${nextName}`;
-        path = `${path}/${nextName}`;
+        const [nextSeg, next] = inner.folders.entries().next().value as [string, Draft];
+        label = `${label}/${next.label}`;
+        path = `${path}/${nextSeg}`;
         paths.push(path);
         inner = next;
       }
-      const children = toNodes(inner, path);
+      const labelPath = dirLabel ? `${dirLabel}/${label}` : label;
+      const children = toNodes(inner, path, labelPath);
       folders.push({
         type: "folder",
         key: `d:${path}`,
         name: label,
         path,
         paths,
+        labelPath,
         children,
         fileCount: children.reduce(
           (n, c) => n + (c.type === "file" ? 1 : c.type === "folder" ? c.fileCount : 0),
@@ -514,7 +542,8 @@ export function buildTree(
       });
       if (child.inB) inB.add(paths[0]);
     }
-    folders.sort((x, y) => compareNames(x.name, y.name));
+    // Two folders with the same label: a fixed order by key path.
+    folders.sort((x, y) => compareNames(x.name, y.name) || (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
     // Changed and unchanged files together, by name.
     const fileNodes: (FileNode | UnchangedNode)[] = [
       ...draft.files.map((file): FileNode => ({ type: "file", key: `f:${file.id}`, file })),
@@ -525,11 +554,11 @@ export function buildTree(
       folders.filter((f) => f.fileCount > 0 || inB.has(f.paths[0])).map((f) => f.paths[0]),
     );
     const ignoredNodes = [...draft.ignored.values()]
-      .filter((node) => !(node.folder && shown.has(node.path.slice(0, -1))))
+      .filter((node) => !(node.folder && shown.has(dir ? `${dir}/${node.name.slice(0, -1)}` : node.name.slice(0, -1))))
       .sort((x, y) => Number(y.folder) - Number(x.folder) || compareNames(x.name, y.name));
     return [...folders, ...fileNodes, ...ignoredNodes, ...(draft.note ? [draft.note] : [])];
   };
-  return toNodes(root, "");
+  return toNodes(root, "", "");
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });

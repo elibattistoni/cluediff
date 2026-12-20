@@ -694,3 +694,73 @@ describe("openedFor", () => {
     expect(visibleRows(tree, new Set(["docs"]), opened).map((row) => row.key)).not.toContain("u:docs/guide.md");
   });
 });
+
+describe("two folders with the same label (T184)", () => {
+  // A folder named `a` and the byte FF, and one really named `a\xFF`: the label
+  // is the same, the ids differ (an id writes a `\` as `\\`).
+  const byteFolder = "a\\xFF";
+  const slashFolder = "a\\\\xFF";
+  const label = "a\\xFF";
+  const x: ChangedFile = { kind: "modified", id: `${byteFolder}/x.ts` as FileId, path: `${label}/x.ts`, oldPath: null };
+  const y: ChangedFile = { kind: "added", id: `${slashFolder}/y.ts` as FileId, path: `${label}/y.ts`, oldPath: null };
+
+  it("shows two rows, each with its own file", () => {
+    const tree = buildTree([x, y]);
+    // Same label: a fixed order by key path (`a\\xFF` before `a\xFF`).
+    expect(outline(tree)).toEqual([`${label}/ (1)`, "  y.ts", `${label}/ (1)`, "  x.ts"]);
+    expect(new Set(tree.map((node) => node.key)).size).toBe(2);
+  });
+
+  it("closes and opens one without the other", () => {
+    const tree = buildTree([x, y]);
+    const [first, second] = tree as FolderNode[];
+    const rows = visibleRows(tree, toggleClosed(new Set(), first, false)).map((row) => row.key);
+    expect(rows).not.toContain(first.children[0].key);
+    expect(rows).toContain(second.children[0].key);
+    const both = visibleRows(tree, toggleClosed(new Set(), second, false)).map((row) => row.key);
+    expect(both).toContain(first.children[0].key);
+    expect(both).not.toContain(second.children[0].key);
+  });
+
+  it("keeps the label path of a row, compact chain included, for its tooltip", () => {
+    const deep: ChangedFile = { kind: "added", id: `top/${slashFolder}/in/z.ts` as FileId, path: `top/${label}/in/z.ts`, oldPath: null };
+    const [top] = buildTree([deep]) as FolderNode[];
+    // `top/a\\xFF/in` is one compact row: its id path differs from what is shown.
+    expect(top.name).toBe(`top/${label}/in`);
+    expect(top.labelPath).toBe(`top/${label}/in`);
+    expect(top.path).toBe(`top/${slashFolder}/in`);
+    const nested = buildTree([x, file("src/lib/k.ts"), file("src/top.ts")]) as FolderNode[];
+    const src = nested.find((node) => node.name === "src") as FolderNode;
+    expect((src.children[0] as FolderNode).labelPath).toBe("src/lib");
+  });
+
+  it("lists each folder's own contents under All", () => {
+    // The helper `listed` makes labels from ids, so the top folder's entries are made by hand.
+    const folder = (id: string): FolderEntry => ({ kind: "folder", id: id as FolderId, path: label });
+    const top: FolderState = {
+      status: "ok",
+      listing: { folder: "" as FolderId, entries: [folder(byteFolder), folder(slashFolder)], cutShort: false, missing: false, later: false },
+    };
+    const listings = new Map<FolderId, FolderState>([
+      ["" as FolderId, top],
+      listed(byteFolder, ["one.ts"]),
+      listed(slashFolder, ["two.ts"]),
+    ]);
+    const tree = buildTree([], undefined, listings);
+    expect(outline(tree)).toEqual([`${label}/ (0)`, "  = two.ts", `${label}/ (0)`, "  = one.ts"]);
+    expect((tree as FolderNode[]).map((folder) => folder.id)).toEqual([slashFolder, byteFolder]);
+  });
+
+  it("keeps a changed file and a listed folder of one id together", () => {
+    const listings = new Map<FolderId, FolderState>([
+      listed("", [`${byteFolder}/`, `${slashFolder}/`]),
+      listed(byteFolder, ["one.ts"]),
+    ]);
+    const tree = buildTree([x, y], undefined, listings);
+    expect(outline(tree)).toEqual([`${label}/ (1)`, "  y.ts", `${label}/ (1)`, "  = one.ts", "  x.ts"]);
+  });
+
+  it("opens the folders of an unchanged file by id", () => {
+    expect([...openedFor(new Set(), `${slashFolder}/two.ts`)]).toEqual([slashFolder]);
+  });
+});

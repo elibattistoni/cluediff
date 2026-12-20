@@ -107,7 +107,7 @@ export const FileList = memo(function FileList({
         onToggle={(row, open) => row.node.type === "folder" && onToggle(row.node, open)}
         rowTitle={(row) =>
           row.node.type === "folder"
-            ? visibleText(row.node.path)
+            ? visibleText(row.node.labelPath)
             : row.node.type === "ignored"
               ? `${visibleText(row.node.path)} (${ignoredLabel(row.node.sides, bothWorktrees)})`
               : row.node.type === "unchanged"
