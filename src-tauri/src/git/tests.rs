@@ -10075,6 +10075,183 @@ fn line_counts_refuse_other_ids_and_long_lists() {
     );
 }
 
+/// The git calls of one `line_counts` request, and its counts by id.
+fn line_counts_calls(c: &Comparison) -> (Vec<GitCall>, BTreeMap<String, Option<LineCounts>>) {
+    GIT_CALLS.set(Some(Vec::new()));
+    let counts = line_counts(c);
+    (GIT_CALLS.take().unwrap(), counts)
+}
+
+/// How many of `calls` run git command `command` (e.g. `diff`) with
+/// argument `arg`.
+fn count_calls(calls: &[GitCall], command: &str, arg: &str) -> usize {
+    calls
+        .iter()
+        .filter(|c| c.args.iter().any(|a| a == command) && c.args.iter().any(|a| a == arg))
+        .count()
+}
+
+/// Counting costs a few git calls for all the files of a request, not some
+/// for each (T186): one `--batch-check` and one `--batch` per object store,
+/// one `diff` for all.
+#[test]
+fn line_counts_start_a_few_git_calls_for_many_files() {
+    let s = sample();
+    let names: Vec<String> = (0..40).map(|i| format!("f{i}.txt")).collect();
+    for name in &names {
+        write(&s.repo.join(name), format!("{name}\nsame\n"));
+    }
+    setup_git(&s.repo, &["add", "."]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "forty"]);
+    setup_git(&s.repo, &["checkout", "-q", "-b", "forty"]);
+    for name in &names {
+        write(&s.repo.join(name), format!("{name} changed\nsame\nmore\n"));
+    }
+    setup_git(&s.repo, &["commit", "-q", "-am", "forty changed"]);
+    setup_git(&s.repo, &["checkout", "-q", "main"]);
+
+    let c = compare(&s.repo, &rev("main"), &rev("forty")).unwrap();
+    assert_eq!(c.files.len(), 40);
+    let (calls, counts) = line_counts_calls(&c);
+    assert_eq!(counts, numstat(&s.repo, "main", "forty"));
+    assert_eq!(counts["f7.txt"], lines(2, 1));
+    assert_eq!(
+        count_calls(&calls, "cat-file", "--batch-check"),
+        1,
+        "{calls:#?}"
+    );
+    assert_eq!(count_calls(&calls, "cat-file", "--batch"), 1, "{calls:#?}");
+    assert_eq!(count_calls(&calls, "diff", "--no-index"), 1, "{calls:#?}");
+    // And the private git folder of the copies.
+    assert_eq!(calls.len(), 4, "{calls:#?}");
+
+    // A worktree side: its private snapshot folder, then the repository.
+    for name in &names {
+        write(&s.agent.join(name), format!("{name}\nsame\nagent\n"));
+    }
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let (calls, counts) = line_counts_calls(&c);
+    assert_eq!(counts["f7.txt"], lines(1, 0));
+    assert_eq!(counts["a.txt"], lines(1, 1));
+    assert_eq!(
+        count_calls(&calls, "cat-file", "--batch-check"),
+        2,
+        "{calls:#?}"
+    );
+    assert_eq!(count_calls(&calls, "cat-file", "--batch"), 2, "{calls:#?}");
+    assert_eq!(count_calls(&calls, "diff", "--no-index"), 1, "{calls:#?}");
+}
+
+/// Large files are read and counted in groups of at most `FETCH_BUDGET`
+/// bytes, so neither ClueDiff nor git holds all of a request's content at
+/// once.
+#[test]
+fn line_counts_read_large_files_in_groups() {
+    let s = sample();
+    // Three files of 3 MiB a side: 12 MiB fit in a group, 18 don't.
+    let rows = |tag: &str| -> String {
+        (0..)
+            .map(|i| format!("row {i:07} {tag}\n"))
+            .scan(0, |len, row| {
+                *len += row.len();
+                (*len <= 3 * 1024 * 1024).then_some(row)
+            })
+            .collect()
+    };
+    let names = ["big1.txt", "big2.txt", "big3.txt"];
+    for name in names {
+        write(&s.repo.join(name), rows("same"));
+    }
+    setup_git(&s.repo, &["add", "."]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "big"]);
+    setup_git(&s.repo, &["checkout", "-q", "-b", "big"]);
+    for name in names {
+        let edited = rows("same").replacen("row 0000005 same\n", "row 5 edited\n", 1);
+        write(&s.repo.join(name), edited);
+    }
+    setup_git(&s.repo, &["commit", "-q", "-am", "big edits"]);
+    setup_git(&s.repo, &["checkout", "-q", "main"]);
+
+    let c = compare(&s.repo, &rev("main"), &rev("big")).unwrap();
+    let (calls, counts) = line_counts_calls(&c);
+    assert_eq!(counts.len(), 3);
+    assert!(counts.values().all(|c| *c == lines(1, 1)), "{counts:?}");
+    // One diff per group too: git's diff of two folders holds every pair.
+    assert_eq!(count_calls(&calls, "cat-file", "--batch"), 2, "{calls:#?}");
+    assert_eq!(count_calls(&calls, "diff", "--no-index"), 2, "{calls:#?}");
+}
+
+/// One diff compares at most about `FETCH_BUDGET` bytes of copies, counted
+/// as written, not as git reported them: a worktree file read again from
+/// disk (its repository copy replaced, after the comparison, by an object
+/// git reports as too large) still counts (Codex review of T186, round 2).
+#[test]
+fn line_counts_bound_each_diff_by_the_copies_written() {
+    let s = sample();
+    let rows: String = (0..)
+        .map(|i| format!("row {i:07} same\n"))
+        .scan(0, |len, row| {
+            *len += row.len();
+            (*len <= 3 * 1024 * 1024).then_some(row)
+        })
+        .collect();
+    let edited = rows.replacen("row 0000005 same\n", "row 5 edited\n", 1);
+    let names = ["big1.txt", "big2.txt", "big3.txt"];
+    for name in names {
+        write(&s.repo.join(name), &rows);
+    }
+    setup_git(&s.repo, &["add", "."]);
+    setup_git(&s.repo, &["commit", "-q", "-m", "big"]);
+    // The repository has the edited content too, so the worktree's snapshot
+    // doesn't copy it: it is read from the repository.
+    setup_git(&s.repo, &["checkout", "-q", "-b", "seen"]);
+    for name in names {
+        write(&s.repo.join(name), &edited);
+    }
+    setup_git(&s.repo, &["commit", "-q", "-am", "seen"]);
+    setup_git(&s.repo, &["checkout", "-q", "main"]);
+    for name in names {
+        write(&s.agent.join(name), &edited);
+    }
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let seen = setup_git(&s.repo, &["rev-parse", "seen:big1.txt"]);
+    let big = "z".repeat(MAX_FILE_SIZE as usize + 1);
+    plant(&s.repo, &seen, &blob(&s.repo, &big), Plant::Loose);
+
+    let ids: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+    GIT_CALLS.set(Some(Vec::new()));
+    let counts = c.line_counts(&ids).unwrap();
+    let calls = GIT_CALLS.take().unwrap();
+    assert_eq!(counts, [lines(1, 1), lines(1, 1), lines(1, 1)]);
+    // Read in one group (git reported 9 MiB), copied 18 MiB: two diffs.
+    assert_eq!(count_calls(&calls, "cat-file", "--batch"), 1, "{calls:#?}");
+    assert_eq!(count_calls(&calls, "diff", "--no-index"), 2, "{calls:#?}");
+}
+
+/// Each blob of a batched read is checked against its id, as one read alone:
+/// one planted under a revision's file gives it no counts (the others still
+/// have theirs), and a worktree file is read again from disk.
+#[test]
+fn line_counts_check_each_batched_blob() {
+    let s = sample();
+    let listed = setup_git(&s.repo, &["rev-parse", "feature:a.txt"]);
+    plant(&s.repo, &listed, &blob(&s.repo, "forged\n"), Plant::Loose);
+    let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+    let counts = line_counts(&c);
+    assert_eq!(counts["a.txt"], None);
+    assert_eq!(counts["c.txt"], lines(1, 0));
+    assert_eq!(counts["b.txt"], lines(0, 1));
+
+    let s = sample();
+    write(&s.agent.join("a.txt"), "bravo\n");
+    let c = compare(&s.repo, &rev("main"), &wt(&s.agent)).unwrap();
+    let bravo = setup_git(&s.repo, &["rev-parse", "main:b.txt"]);
+    plant(&s.repo, &bravo, &blob(&s.repo, "fake!\n"), Plant::Loose);
+    let counts = line_counts(&c);
+    assert_eq!(counts["a.txt"], lines(1, 1));
+    assert_eq!(counts["b.txt"], None);
+}
+
 /// Times `line_counts` after a comparison of `CLUEDIFF_BENCH_A` (default
 /// `HEAD~50`) and `CLUEDIFF_BENCH_B` (default `HEAD`) in the repository
 /// `CLUEDIFF_BENCH_REPO`: the comparison, then the counts of the first 25
@@ -10146,11 +10323,31 @@ fn line_counts_skip_text_that_is_not_utf8() {
 
 #[test]
 fn numstat_answers_are_read_as_git_gives_them() {
-    assert_eq!(parse_numstat(b""), Ok(lines(0, 0)));
-    assert_eq!(parse_numstat(b"3\t1\ta => b\n"), Ok(lines(3, 1)));
-    // Git takes the file for binary (e.g. a `-diff` attribute): no counts.
-    assert_eq!(parse_numstat(b"-\t-\ta => b\n"), Ok(None));
-    assert!(parse_numstat(b"x\ty\tz\n").is_err());
+    let found = |pairs: &[(usize, Option<LineCounts>)]| Ok(pairs.iter().copied().collect());
+    assert_eq!(parse_numstat(b""), found(&[]));
+    assert_eq!(
+        parse_numstat(b"3\t1\t\0a/0\0b/0\0-\t-\t\0a/12\0b/12\0"),
+        // Git takes the pair for binary (e.g. a NUL byte): no counts.
+        found(&[(0, lines(3, 1)), (12, None)])
+    );
+    for wrong in [
+        &b"x\ty\t\0a/0\0b/0\0"[..],
+        b"3\t1\ta/0\0",
+        // Cut short: the last record doesn't end with NUL.
+        b"3\t1\t\0a/0\0b/0",
+        b"3\t1\t\0a/0\0b/1\0",
+        b"3\t1\t\0a/01\0b/01\0",
+        b"3\t1\t\0a/x\0b/x\0",
+        b"3\t1\t\0b/0\0a/0\0",
+        b"3\t1\t\0a/0\0b/0\0\0x",
+        b"3\t1\t\0a/0\0b/0\x003\t1\t\0a/0\0b/0\0",
+    ] {
+        assert!(
+            parse_numstat(wrong).is_err(),
+            "{:?}",
+            String::from_utf8_lossy(wrong)
+        );
+    }
 }
 
 #[test]
@@ -10160,19 +10357,69 @@ fn line_counts_fail_when_a_copy_cannot_be_written() {
     // can't provoke without breaking git itself.)
     let tmp = TempDir::new("cluediff-test").unwrap();
     let git_dir = private_git_dir("sha1", tmp.path(), "git").unwrap();
-    let contents = FileContents {
-        old: text("one\n"),
-        new: text("two\n"),
-    };
+    for folder in COPY_FOLDERS {
+        fs::create_dir(tmp.path().join(folder)).unwrap();
+    }
+    let contents = |old: FileContent, new: FileContent| FileContents { old, new };
+    let binary = FileContent::Binary { size: 4 };
+    let not_utf8 = text("x\u{FFFD}\n");
     assert_eq!(
-        count_lines(tmp.path(), &git_dir, &contents),
-        Ok(lines(1, 1))
+        copy_texts(&contents(FileContent::Missing, text("same\n"))),
+        Some(("", "same\n"))
     );
+    assert_eq!(copy_texts(&contents(text("x\n"), binary)), None);
+    assert_eq!(copy_texts(&contents(not_utf8, text("x\n"))), None);
+    for (n, old, new) in [
+        (0, "one\n", "two\n"),
+        (1, "", "same\n"),
+        (2, "same\n", "same\n"),
+    ] {
+        assert_eq!(write_copies(tmp.path(), n, old, new), Ok(()));
+    }
+    // Pair 2 is the same on both sides: git doesn't list it.
+    assert_eq!(
+        count_lines(tmp.path(), &git_dir),
+        Ok([(0, lines(1, 1)), (1, lines(1, 0))].into_iter().collect())
+    );
+    remove_copies(tmp.path(), &[0, 1, 2]).unwrap();
+    assert_eq!(count_lines(tmp.path(), &git_dir), Ok(HashMap::new()));
     // A folder where a file belongs: the write fails first, so the error
     // comes from our own write, never from an empty answer.
-    fs::remove_file(tmp.path().join("a")).unwrap();
-    fs::create_dir(tmp.path().join("a")).unwrap();
-    assert!(count_lines(tmp.path(), &git_dir, &contents).is_err());
+    fs::create_dir(tmp.path().join("b/4")).unwrap();
+    assert!(write_copies(tmp.path(), 4, "one\n", "two\n").is_err());
+}
+
+#[test]
+fn batched_cat_file_answers_are_split_by_id() {
+    let ids = ["aa".to_string(), "bb".to_string(), "cc".to_string()];
+    let out = b"aa blob 3\nxyz\nbb missing\ncc blob 0\n\n";
+    assert_eq!(
+        split_batch(out, &ids),
+        [&b"aa blob 3\nxyz\n"[..], b"bb missing\n", b"cc blob 0\n\n"]
+    );
+    // Each answer reads as one answer alone.
+    assert_eq!(
+        parse_batch(split_batch(out, &ids)[0], "aa"),
+        Answer::Blob(b"xyz".to_vec())
+    );
+    assert_eq!(
+        parse_batch(split_batch(out, &ids)[1], "bb"),
+        Answer::Missing
+    );
+    // Cut short, or an answer for another id: the rest is left out.
+    assert_eq!(split_batch(&out[..12], &ids), Vec::<&[u8]>::new());
+    assert_eq!(
+        split_batch(b"aa blob 3\nxyzQbb missing\n", &ids),
+        Vec::<&[u8]>::new()
+    );
+    assert_eq!(
+        split_batch(b"aa blob 3\nxyz\ncc missing\n", &ids),
+        [&b"aa blob 3\nxyz\n"[..]]
+    );
+    assert_eq!(
+        split_batch(b"aa blob 99999999999999999999\n", &ids),
+        Vec::<&[u8]>::new()
+    );
 }
 
 // --- Ask why: what an ask may send (T330) ----------------------------------

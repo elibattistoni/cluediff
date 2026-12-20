@@ -348,7 +348,7 @@ pub struct LineCounts {
 }
 
 /// Most files one `line_counts` request counts: the page asks for the rows
-/// it shows, and each file costs one git call.
+/// it shows, and the request holds their content (see [`FETCH_BUDGET`]).
 pub const MAX_COUNTED_FILES: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1498,6 +1498,11 @@ impl Comparison {
         let Some(file) = self.files.iter().find(|f| f.id() == id) else {
             return Err(format!("{id:?} is not a changed file of this comparison"));
         };
+        self.contents_of(file, purpose)
+    }
+
+    /// [`contents`](Self::contents) of `file`, one of [`files`](Self::files).
+    fn contents_of(&self, file: &ChangedFile, purpose: ReadFor) -> Result<FileContents, String> {
         self.view.mark_in_use().map_err(|_| snapshot_gone())?;
         for side in [&self.a, &self.b] {
             side.keep_snapshot()?;
@@ -1516,10 +1521,11 @@ impl Comparison {
     /// the same order: `None` for a binary or too large file, and for one that
     /// can't be read now (the preview says why). The files are read as a
     /// preview reads them (so checked against git's object ids), then
-    /// counted by `git diff --no-index --numstat` on two private copies: git's
-    /// own counting, but without `.gitattributes`, filters or textconv. One
-    /// request (see [`request`]), with a deadline of its own; at most
-    /// [`MAX_COUNTED_FILES`] files.
+    /// counted by `git diff --no-index --numstat` on private copies: git's
+    /// own counting, but without `.gitattributes`, filters or textconv. A
+    /// few git calls for all the files, not some for each (see
+    /// [`Fetched`] and [`count_lines`]). One request (see [`request`]), with
+    /// a deadline of its own; at most [`MAX_COUNTED_FILES`] files.
     pub fn line_counts(&self, ids: &[String]) -> Result<Vec<Option<LineCounts>>, String> {
         request::scoped(Request::Preview, || self.counts(ids))
     }
@@ -1541,22 +1547,205 @@ impl Comparison {
         let tmp = TempDir::new_in(&private_dir()?, SNAPSHOT_PREFIX)
             .map_err(|e| format!("temporary folder: {e}"))?;
         let git_dir = private_git_dir(self.view.object_format(), tmp.path(), "git")?;
-        let counts = ids
+        for folder in COPY_FOLDERS {
+            fs::create_dir(tmp.path().join(folder))
+                .map_err(|e| format!("temporary folder: {e}"))?;
+        }
+        let files: Vec<&ChangedFile> = ids
             .iter()
-            .map(|id| {
+            .filter_map(|id| self.files.iter().find(|f| &f.id() == id))
+            .collect();
+        let mut fetched = self.check_objects(&files);
+        let mut counts = vec![None; files.len()];
+        // The copies not counted yet, and their bytes: git's diff of two
+        // folders holds every pair it compares until it ends, so the copies
+        // are counted before they would pass `FETCH_BUDGET`, by their real
+        // size (a file read again from disk isn't in the planned groups).
+        let mut copied = Vec::new();
+        let mut pending = 0;
+        for group in fetched.groups(self, &files) {
+            request::check()?;
+            self.fetch_blobs(&mut fetched, &files[group.clone()]);
+            for i in group {
                 request::check()?;
                 // A file that can't be read has no counts; a request that ran
                 // out of time fails at the next check.
-                match self.contents(id, ReadFor::Counts) {
-                    Ok(contents) => count_lines(tmp.path(), &git_dir, &contents),
-                    Err(_) => Ok(None),
+                let Ok(contents) = self.contents_of(files[i], ReadFor::Counts(&fetched)) else {
+                    continue;
+                };
+                let Some((old, new)) = copy_texts(&contents) else {
+                    continue;
+                };
+                let size = (old.len() + new.len()) as u64;
+                if !copied.is_empty() && pending + size > FETCH_BUDGET {
+                    self.count_copies(tmp.path(), &git_dir, &mut copied, &mut counts)?;
+                    pending = 0;
                 }
-                .map_err(|e| self.explain(e))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+                write_copies(tmp.path(), i, old, new).map_err(|e| self.explain(e))?;
+                copied.push(i);
+                pending += size;
+            }
+            fetched.blobs.clear();
+        }
         // A last file cut short by the deadline counted as unreadable.
         request::check()?;
+        self.count_copies(tmp.path(), &git_dir, &mut copied, &mut counts)?;
         Ok(counts)
+    }
+
+    /// Counts the copies `copied` in the private folder `tmp` (see
+    /// [`count_lines`]) into `counts`, by index, then removes them and
+    /// empties `copied`.
+    fn count_copies(
+        &self,
+        tmp: &Path,
+        git_dir: &Path,
+        copied: &mut Vec<usize>,
+        counts: &mut [Option<LineCounts>],
+    ) -> Result<(), String> {
+        if copied.is_empty() {
+            return Ok(());
+        }
+        request::check()?;
+        let mut found = count_lines(tmp, git_dir).map_err(|e| self.explain(e))?;
+        for &i in copied.iter() {
+            // Git lists only the pairs that differ.
+            counts[i] = found.remove(&i).unwrap_or(Some(LineCounts {
+                added: 0,
+                removed: 0,
+            }));
+        }
+        if let Some(n) = found.keys().next() {
+            return Err(format!("git counted a copy that wasn't written: {n}"));
+        }
+        remove_copies(tmp, copied)?;
+        copied.clear();
+        Ok(())
+    }
+
+    /// The `cat-file --batch-check` answers [`read`](Self::read) would ask
+    /// for to read both sides of `files`, in one call per store (see
+    /// [`object_info`](Self::object_info)): each worktree side's private
+    /// snapshot folder first, then the repository plus the snapshots for the
+    /// ids not found there. A call that fails leaves its answers out: the
+    /// read then asks file by file, as a preview does.
+    fn check_objects(&self, files: &[&ChangedFile]) -> Fetched {
+        let mut fetched = Fetched::default();
+        let mut private: Vec<(PathBuf, Vec<String>)> = Vec::new();
+        for (side, blob) in self.blobs_of(files) {
+            if let Some(dir) = side.objects_dir() {
+                match private.iter_mut().find(|(d, _)| *d == dir) {
+                    Some((_, oids)) => push_new(oids, &blob.oid),
+                    None => private.push((dir, vec![blob.oid.clone()])),
+                }
+            }
+        }
+        for (dir, oids) in &private {
+            fetched.add_info(Some(dir), oids, self.batch_info(Some(dir), oids));
+        }
+        let mut shared = Vec::new();
+        for (side, blob) in self.blobs_of(files) {
+            let in_private = side.objects_dir().is_some_and(|dir| {
+                matches!(
+                    fetched.info.get(&(Some(dir), blob.oid.clone())),
+                    Some(Info::Blob(_))
+                )
+            });
+            if !in_private {
+                push_new(&mut shared, &blob.oid);
+            }
+        }
+        fetched.add_info(None, &shared, self.batch_info(None, &shared));
+        fetched
+    }
+
+    /// Each side of `files` that [`read`](Self::read) reads from an object
+    /// store: neither a missing side nor a submodule.
+    fn blobs_of<'a>(
+        &'a self,
+        files: &'a [&'a ChangedFile],
+    ) -> impl Iterator<Item = (&'a Resolved, &'a Blob)> + 'a {
+        files
+            .iter()
+            .flat_map(|f| [(&self.a, &f.old), (&self.b, &f.new)])
+            .filter(|(_, blob)| !matches!(blob.mode.as_str(), NO_MODE | "160000"))
+    }
+
+    /// `cat-file --batch-check`'s answers for `oids` in `store`, in that
+    /// order (see [`object_info`](Self::object_info)); `None` when git
+    /// fails or answers for other ids.
+    fn batch_info(&self, store: Option<&Path>, oids: &[String]) -> Option<Vec<Info>> {
+        if oids.is_empty() {
+            return None;
+        }
+        let input: String = oids.iter().map(|oid| format!("{oid}\n")).collect();
+        let out = self
+            .git_in(store)
+            .args(["cat-file", "--batch-check"])
+            .stdin(input.into_bytes())
+            .run()
+            .ok()?;
+        let out = out.strip_suffix(b"\n")?;
+        let lines: Vec<&[u8]> = out.split(|b| *b == b'\n').collect();
+        if lines.len() != oids.len() {
+            return None;
+        }
+        let infos: Vec<Info> = lines
+            .into_iter()
+            .zip(oids)
+            .map(|(line, oid)| parse_info(String::from_utf8_lossy(line).into_owned(), oid))
+            .collect();
+        // An answer for another id means the lines are out of step.
+        if infos.iter().any(|i| matches!(i, Info::Other(_))) {
+            return None;
+        }
+        Some(infos)
+    }
+
+    /// Reads into `fetched` the blobs [`read`](Self::read) would read for
+    /// `files` (at most [`MAX_FILE_SIZE`] bytes each, as their
+    /// `--batch-check` answer says), in one `cat-file --batch` call per
+    /// store. Each blob is checked as [`read_blob`](Self::read_blob) checks
+    /// one (see [`checked_blob`]); a call that fails, or an answer that is
+    /// cut short, leaves the rest out: the read asks for those file by file.
+    fn fetch_blobs(&self, fetched: &mut Fetched, files: &[&ChangedFile]) {
+        let mut stores: Vec<(Option<PathBuf>, Vec<String>, u64)> = Vec::new();
+        for (side, blob) in self.blobs_of(files) {
+            let Some((store, size)) = fetched.store_of(side, &blob.oid) else {
+                continue;
+            };
+            match stores.iter_mut().find(|(s, _, _)| *s == store) {
+                Some((_, oids, total)) => {
+                    if !oids.contains(&blob.oid) {
+                        oids.push(blob.oid.clone());
+                        *total += size;
+                    }
+                }
+                None => stores.push((store, vec![blob.oid.clone()], size)),
+            }
+        }
+        for (store, oids, total) in stores {
+            let input: String = oids.iter().map(|oid| format!("{oid}\n")).collect();
+            // "<oid> <type> <size>\n<content>\n" each; a header is under 100
+            // bytes.
+            let Ok(out) = self
+                .git_in(store.as_deref())
+                .args(["cat-file", "--batch"])
+                .stdin(input.into_bytes())
+                .max_output(total as usize + 256 * oids.len())
+                .run()
+            else {
+                continue;
+            };
+            for (answer, oid) in split_batch(&out, &oids).into_iter().zip(&oids) {
+                let format = self.view.object_format();
+                // Only a request out of time fails: the read then fails too.
+                let Ok(answer) = checked_blob(format, answer.to_vec(), oid, MAX_FILE_SIZE) else {
+                    break;
+                };
+                fetched.blobs.insert((store.clone(), oid.clone()), answer);
+            }
+        }
     }
 
     /// The error `e` of a request that read this comparison's temporary
@@ -1607,7 +1796,7 @@ impl Comparison {
         let mut store = None;
         let mut info = None;
         if let Some(dir) = &private
-            && let found @ Info::Blob(_) = self.object_info(Some(dir), &blob.oid)?
+            && let found @ Info::Blob(_) = self.info_for(purpose, Some(dir), &blob.oid)?
         {
             store = Some(dir.as_path());
             info = Some(found);
@@ -1656,7 +1845,7 @@ impl Comparison {
     ) -> Result<FileContent, String> {
         let info = match info {
             Some(info) => info,
-            None => self.object_info(store, &blob.oid)?,
+            None => self.info_for(purpose, store, &blob.oid)?,
         };
         let size = match info {
             Info::Blob(size) => size,
@@ -1664,7 +1853,7 @@ impl Comparison {
             Info::Missing => return Err(not_available(path)),
             Info::Other(line) => return Err(format!("unexpected git cat-file output: {line:?}")),
         };
-        if size > MAX_FILE_SIZE && purpose == ReadFor::Counts {
+        if size > MAX_FILE_SIZE && matches!(purpose, ReadFor::Counts(_)) {
             // An error, not a size: the size is unchecked. A small worktree
             // file is still read again from disk (see `read`).
             return Err(format!("{}: too large to count", label(path)));
@@ -1678,7 +1867,15 @@ impl Comparison {
             MAX_FILE_SIZE
         };
         let changed = || format!("{} changed while being read; press Refresh", label(path));
-        match self.read_blob(store, &blob.oid, limit)? {
+        let fetched = match purpose {
+            ReadFor::Counts(fetched) if limit == MAX_FILE_SIZE => fetched.blob(store, &blob.oid),
+            _ => None,
+        };
+        let answer = match fetched {
+            Some(answer) => answer,
+            None => self.read_blob(store, &blob.oid, limit)?,
+        };
+        match answer {
             // Checked: its real size.
             Answer::Blob(bytes) if bytes.len() as u64 > MAX_FILE_SIZE => {
                 Ok(FileContent::TooLarge {
@@ -1729,60 +1926,36 @@ impl Comparison {
             .args(["cat-file", "--batch-check"])
             .stdin(format!("{oid}\n").into_bytes())
             .run()?;
-        let line = output_line(&out);
-        Ok(match line.split(' ').collect::<Vec<_>>()[..] {
-            [found, "blob", size] if found == oid => match size.parse() {
-                Ok(size) => Info::Blob(size),
-                Err(_) => Info::Other(line),
+        Ok(parse_info(output_line(&out), oid))
+    }
+
+    /// [`object_info`](Self::object_info), from the answers a line counts
+    /// request already has if `purpose` is one (see [`Fetched`]).
+    fn info_for(&self, purpose: ReadFor, store: Option<&Path>, oid: &str) -> Result<Info, String> {
+        match purpose {
+            ReadFor::Counts(fetched) => match fetched.info(store, oid) {
+                Some(info) => Ok(info),
+                None => self.object_info(store, oid),
             },
-            [found, "missing"] if found == oid => Info::Missing,
-            _ => Info::Other(line),
-        })
+            ReadFor::Preview => self.object_info(store, oid),
+        }
     }
 
     /// The content of blob `oid` from `store` (see [`object_info`]), only
     /// if it really is that blob: [`Answer::Invalid`] when git returns
     /// another type, more than `limit` bytes, or bytes that don't hash to
-    /// `oid`; an error when git fails.
-    ///
-    /// Git doesn't check that an object's content matches its id when it
-    /// reads it, and it looks in the repository's own object store before
-    /// the snapshots': the repository (an agent) can put other bytes under
-    /// the same id, also after the size was checked. `cat-file --batch`
-    /// returns type, size and content in one answer and never follows a tag
-    /// (`cat-file blob` would); hashing the content again proves it is the
-    /// object the comparison listed. The hash is ClueDiff's own (as for a
-    /// file read from disk, see [`disk::blob_id`]): no copy of up to
-    /// `limit` bytes for another git, and content crafted to collide is
-    /// refused.
+    /// `oid`; an error when git fails. Checked by [`checked_blob`].
     ///
     /// [`object_info`]: Self::object_info
     fn read_blob(&self, store: Option<&Path>, oid: &str, limit: u64) -> Result<Answer, String> {
         // "<oid> <type> <size>\n<content>\n"; the header is under 100 bytes.
-        let mut out = self
+        let out = self
             .git_in(store)
             .args(["cat-file", "--batch"])
             .stdin(format!("{oid}\n").into_bytes())
             .max_output(limit as usize + 256)
             .run()?;
-        let content = match batch_payload(&out, oid, limit) {
-            Ok(content) => content,
-            Err(other) => return Ok(other),
-        };
-        // Within the request's deadline, like any git call.
-        let mut timed = request::Timed::new(&out[content.clone()]);
-        let len = content.len() as u64;
-        match disk::blob_id(self.view.object_format(), len, &mut timed) {
-            Ok(hashed) if hashed == oid => {
-                // The content, in git's own output: no second copy.
-                out.truncate(content.end);
-                out.drain(..content.start);
-                Ok(Answer::Blob(out))
-            }
-            Err(e) if e.kind() == io::ErrorKind::TimedOut => Err(e.to_string()),
-            // Another object, or content crafted to collide.
-            _ => Ok(Answer::Invalid),
-        }
+        checked_blob(self.view.object_format(), out, oid, limit)
     }
 
     /// Git in the repository's view, also reading the snapshots' objects.
@@ -1803,16 +1976,195 @@ impl Comparison {
     }
 }
 
+/// `out`, one `cat-file --batch` answer for blob `oid` in object format
+/// `format`, only if it really is that blob: [`Answer::Invalid`] when git
+/// returned another type, more than `limit` bytes, or bytes that don't
+/// hash to `oid`; an error only when the request ran out of time.
+///
+/// Git doesn't check that an object's content matches its id when it
+/// reads it, and it looks in the repository's own object store before the
+/// snapshots': the repository (an agent) can put other bytes under the same
+/// id, also after the size was checked. `cat-file --batch` returns type,
+/// size and content in one answer and never follows a tag (`cat-file blob`
+/// would); hashing the content again proves it is the object the
+/// comparison listed. The hash is ClueDiff's own (as for a file read from
+/// disk, see [`disk::blob_id`]): no copy of up to `limit` bytes for another
+/// git, and content crafted to collide is refused.
+fn checked_blob(format: &str, mut out: Vec<u8>, oid: &str, limit: u64) -> Result<Answer, String> {
+    let content = match batch_payload(&out, oid, limit) {
+        Ok(content) => content,
+        Err(other) => return Ok(other),
+    };
+    // Within the request's deadline, like any git call.
+    let mut timed = request::Timed::new(&out[content.clone()]);
+    let len = content.len() as u64;
+    match disk::blob_id(format, len, &mut timed) {
+        Ok(hashed) if hashed == oid => {
+            // The content, in git's own output: no second copy.
+            out.truncate(content.end);
+            out.drain(..content.start);
+            Ok(Answer::Blob(out))
+        }
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => Err(e.to_string()),
+        // Another object, or content crafted to collide.
+        _ => Ok(Answer::Invalid),
+    }
+}
+
 /// What a file's content is read for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ReadFor {
+#[derive(Clone, Copy)]
+enum ReadFor<'a> {
     /// A preview: a file too large to show gets its checked size.
     Preview,
     /// Line counts: a file too large to show has none, so it isn't read.
-    Counts,
+    /// Git's answers come from the request's batched calls where it has
+    /// them.
+    Counts(&'a Fetched),
+}
+
+/// Most bytes of content (both sides) a line counts request reads ahead in
+/// one group (see [`Fetched::groups`], by the sizes git reports), and about
+/// the most bytes of copies one diff compares (by their real size, see
+/// [`Comparison::counts`]): neither ClueDiff nor git holds all of a request
+/// of [`MAX_COUNTED_FILES`] large files in memory.
+const FETCH_BUDGET: u64 = 16 * 1024 * 1024;
+
+/// The folders of a line counts request's private copies: `a/<n>` and
+/// `b/<n>` are the two sides of its `n`th file (see [`count_lines`]).
+const COPY_FOLDERS: [&str; 2] = ["a", "b"];
+
+/// Git's answers for one line counts request, from a few batched
+/// `cat-file` calls (see [`Comparison::check_objects`] and
+/// [`Comparison::fetch_blobs`]), so that reading each file starts no git
+/// of its own. Only a shortcut: an answer that isn't here is asked for
+/// file by file, as a preview does, and every blob here passed the same
+/// check as one read alone (see [`checked_blob`]). Keys: the store (see
+/// [`Comparison::object_info`]) and the object id.
+#[derive(Default)]
+struct Fetched {
+    /// `cat-file --batch-check` answers.
+    info: HashMap<(Option<PathBuf>, String), Info>,
+    /// Checked `cat-file --batch` answers, read with the limit
+    /// [`MAX_FILE_SIZE`].
+    blobs: HashMap<(Option<PathBuf>, String), Answer>,
+}
+
+impl Fetched {
+    fn info(&self, store: Option<&Path>, oid: &str) -> Option<Info> {
+        self.info
+            .get(&(store.map(Path::to_path_buf), oid.to_owned()))
+            .cloned()
+    }
+
+    fn blob(&self, store: Option<&Path>, oid: &str) -> Option<Answer> {
+        self.blobs
+            .get(&(store.map(Path::to_path_buf), oid.to_owned()))
+            .cloned()
+    }
+
+    /// Keeps `answers`, `cat-file --batch-check`'s for `oids` in `store`.
+    fn add_info(&mut self, store: Option<&Path>, oids: &[String], answers: Option<Vec<Info>>) {
+        for (oid, info) in oids.iter().zip(answers.into_iter().flatten()) {
+            self.info
+                .insert((store.map(Path::to_path_buf), oid.clone()), info);
+        }
+    }
+
+    /// Where [`Comparison::read`] reads blob `oid` of `side` from, and its
+    /// size as git reported it (unchecked: only to plan the reads), when
+    /// it is a blob of at most [`MAX_FILE_SIZE`] bytes: the side's private
+    /// snapshot folder if git found it there, else the repository.
+    fn store_of(&self, side: &Resolved, oid: &str) -> Option<(Option<PathBuf>, u64)> {
+        let private = side.objects_dir();
+        let (store, info) = match private.as_deref().and_then(|dir| self.info(Some(dir), oid)) {
+            Some(found @ Info::Blob(_)) => (private, found),
+            _ => (None, self.info(None, oid)?),
+        };
+        match info {
+            Info::Blob(size) if size <= MAX_FILE_SIZE => Some((store, size)),
+            _ => None,
+        }
+    }
+
+    /// `files` split into runs whose blobs to read come to at most
+    /// [`FETCH_BUDGET`] bytes (a run of one file may come to more), by
+    /// index into `files`.
+    fn groups(
+        &self,
+        comparison: &Comparison,
+        files: &[&ChangedFile],
+    ) -> Vec<std::ops::Range<usize>> {
+        let mut groups = Vec::new();
+        let (mut start, mut total) = (0, 0);
+        for (i, file) in files.iter().enumerate() {
+            let size: u64 = comparison
+                .blobs_of(std::slice::from_ref(file))
+                .filter_map(|(side, blob)| self.store_of(side, &blob.oid))
+                .map(|(_, size)| size)
+                .sum();
+            if i > start && total + size > FETCH_BUDGET {
+                groups.push(start..i);
+                (start, total) = (i, 0);
+            }
+            total += size;
+        }
+        groups.push(start..files.len());
+        groups
+    }
+}
+
+/// Adds `oid` to `oids` unless it is there already.
+fn push_new(oids: &mut Vec<String>, oid: &str) {
+    if !oids.iter().any(|o| o == oid) {
+        oids.push(oid.to_owned());
+    }
+}
+
+/// Parses `line`, `cat-file --batch-check`'s answer for `oid`.
+fn parse_info(line: String, oid: &str) -> Info {
+    match line.split(' ').collect::<Vec<_>>()[..] {
+        [found, "blob", size] if found == oid => match size.parse() {
+            Ok(size) => Info::Blob(size),
+            Err(_) => Info::Other(line),
+        },
+        [found, "missing"] if found == oid => Info::Missing,
+        _ => Info::Other(line),
+    }
+}
+
+/// `out`, `cat-file --batch`'s answers for `oids` in that order, split into
+/// one answer each (as [`batch_payload`] reads one). Stops at the first
+/// that isn't for its id or is cut short: those after it are left out.
+fn split_batch<'a>(out: &'a [u8], oids: &[String]) -> Vec<&'a [u8]> {
+    let mut answers = Vec::new();
+    let mut rest = out;
+    for oid in oids {
+        let Some(newline) = rest.iter().position(|b| *b == b'\n') else {
+            break;
+        };
+        let Ok(header) = std::str::from_utf8(&rest[..newline]) else {
+            break;
+        };
+        let end = match header.split(' ').collect::<Vec<_>>()[..] {
+            [found, "missing"] if found == oid => newline + 1,
+            [found, _, size] if found == oid => match size.parse::<usize>() {
+                // The content, then a newline.
+                Ok(size) => match newline.checked_add(size).and_then(|e| e.checked_add(2)) {
+                    Some(end) if end <= rest.len() && rest[end - 1] == b'\n' => end,
+                    _ => break,
+                },
+                Err(_) => break,
+            },
+            _ => break,
+        };
+        answers.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    answers
 }
 
 /// What `cat-file --batch-check` says about an object.
+#[derive(Clone)]
 enum Info {
     Blob(u64),
     Missing,
@@ -1821,7 +2173,7 @@ enum Info {
 }
 
 /// What `cat-file --batch` returned for an object.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Answer {
     /// A blob within the size limit asked for, complete.
     Blob(Vec<u8>),
@@ -4456,16 +4808,11 @@ fn unreadable_submodule(path: &[u8], why: &str) -> String {
     )
 }
 
-/// Lines added and removed between the two sides of `contents`, counted by
-/// git in the private folder `tmp` (`git_dir` is its git folder). `None` when
-/// a side is binary or too large, or holds text that isn't UTF-8 (the preview
-/// shows it with U+FFFD, so two different lines could look the same). A
-/// missing side counts as an empty file.
-fn count_lines(
-    tmp: &Path,
-    git_dir: &Path,
-    contents: &FileContents,
-) -> Result<Option<LineCounts>, String> {
+/// The two sides of `contents` as texts to count: `None` when a side is
+/// binary or too large, or holds text that isn't UTF-8 (the preview shows
+/// it with U+FFFD, so two different lines could look the same). A missing
+/// side is an empty text.
+fn copy_texts(contents: &FileContents) -> Option<(&str, &str)> {
     fn text_of(c: &FileContent) -> Option<&str> {
         match c {
             FileContent::Missing => Some(""),
@@ -4474,11 +4821,40 @@ fn count_lines(
             FileContent::Binary { .. } | FileContent::TooLarge { .. } => None,
         }
     }
-    let (Some(old), Some(new)) = (text_of(&contents.old), text_of(&contents.new)) else {
-        return Ok(None);
-    };
-    std::fs::write(tmp.join("a"), old).map_err(|e| format!("temporary file: {e}"))?;
-    std::fs::write(tmp.join("b"), new).map_err(|e| format!("temporary file: {e}"))?;
+    Some((text_of(&contents.old)?, text_of(&contents.new)?))
+}
+
+/// Writes `old` and `new`, the two sides of the `n`th file of a line counts
+/// request (see [`copy_texts`]), as `a/<n>` and `b/<n>` in the private
+/// folder `tmp` (see [`count_lines`]).
+fn write_copies(tmp: &Path, n: usize, old: &str, new: &str) -> Result<(), String> {
+    for (folder, text) in COPY_FOLDERS.into_iter().zip([old, new]) {
+        std::fs::write(tmp.join(folder).join(n.to_string()), text)
+            .map_err(|e| format!("temporary file: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Removes the copies `a/<n>` and `b/<n>` of each `n` in `copied` from the
+/// private folder `tmp` (see [`write_copies`]), so the next diff doesn't
+/// compare them again.
+fn remove_copies(tmp: &Path, copied: &[usize]) -> Result<(), String> {
+    for n in copied {
+        for folder in COPY_FOLDERS {
+            std::fs::remove_file(tmp.join(folder).join(n.to_string()))
+                .map_err(|e| format!("temporary file: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Lines added and removed in each pair of copies `a/<n>` and `b/<n>` in
+/// the private folder `tmp` (see [`write_copies`]; `git_dir` is its git
+/// folder), by `n`: one `git diff --no-index --numstat` of the two folders,
+/// which holds every pair in memory until it ends (so a request runs it
+/// for at most about [`FETCH_BUDGET`] bytes of copies at a time). Git lists
+/// only the pairs that differ; `None` for a pair it takes for binary.
+fn count_lines(tmp: &Path, git_dir: &Path) -> Result<HashMap<usize, Option<LineCounts>>, String> {
     // `--no-index` exits with 1 when the files differ, and also when it can't
     // read a file (then it says so on stderr: any stderr fails the call).
     // The user's attributes (`* -diff`) would make git print "-  -" for
@@ -4487,7 +4863,8 @@ fn count_lines(
     // there, and git then warns on stderr for every file ("LF will be
     // replaced by CRLF"), which fails the call; `core.safecrlf=false` would
     // hide a line-ending-only change, `core.bigFileThreshold` can make text
-    // binary.
+    // binary. `--no-renames`: every copy has its pair, by name.
+    let [a, b] = COPY_FOLDERS;
     let out = Git::new(tmp)
         .env("GIT_DIR", git_dir)
         .env("GIT_ATTR_NOSYSTEM", "1")
@@ -4495,34 +4872,63 @@ fn count_lines(
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["-c", "core.attributesFile=/dev/null", "diff"])
         .args(DIFF_FLAGS)
-        .args(["--no-index", "--numstat", "--", "a", "b"])
+        .args(["--no-index", "--no-renames", "--numstat", "-z", "--", a, b])
         .success_codes(&[0, 1])
         .fail_on_stderr()
         .run()?;
     parse_numstat(&out)
 }
 
-/// Parses `git diff --numstat` of one file: "<added>\t<removed>\t<path>"
-/// (`-` for both when git takes the file for binary: no counts), or nothing
-/// when the files are the same.
-fn parse_numstat(out: &[u8]) -> Result<Option<LineCounts>, String> {
-    let line = String::from_utf8_lossy(out);
-    let line = line.lines().next().unwrap_or("");
-    if line.is_empty() {
-        return Ok(Some(LineCounts {
-            added: 0,
-            removed: 0,
-        }));
+/// Parses `git diff --no-index --numstat -z` of the folders `a` and `b`:
+/// for each pair that differs, "<added>\t<removed>\t\0a/<n>\0b/<n>\0"
+/// (`-` for both when git takes the pair for binary: no counts), by `n`.
+fn parse_numstat(out: &[u8]) -> Result<HashMap<usize, Option<LineCounts>>, String> {
+    let unexpected = || {
+        format!(
+            "unexpected git numstat output: {:?}",
+            String::from_utf8_lossy(&out[..out.len().min(200)])
+        )
+    };
+    let [a, b] = COPY_FOLDERS;
+    let number = |field: &[u8], folder: &str| -> Option<usize> {
+        let name = std::str::from_utf8(field).ok()?;
+        let n = name.strip_prefix(folder)?.strip_prefix('/')?;
+        // Only the names `write_copies` gives: no sign, no leading zero.
+        (n == "0" || !n.starts_with('0')).then_some(())?;
+        n.bytes().all(|b| b.is_ascii_digit()).then_some(())?;
+        n.parse().ok()
+    };
+    let mut counts = HashMap::new();
+    let mut fields = out.split(|b| *b == 0);
+    while let Some(stats) = fields.next() {
+        if stats.is_empty() {
+            // Only after the last record, which ends with NUL.
+            return match fields.next() {
+                None => Ok(counts),
+                Some(_) => Err(unexpected()),
+            };
+        }
+        let stats = std::str::from_utf8(stats).map_err(|_| unexpected())?;
+        let (Some(old), Some(new)) = (fields.next(), fields.next()) else {
+            return Err(unexpected());
+        };
+        let found = match stats.split('\t').collect::<Vec<_>>()[..] {
+            ["-", "-", ""] => None,
+            [added, removed, ""] => match (added.parse(), removed.parse()) {
+                (Ok(added), Ok(removed)) => Some(LineCounts { added, removed }),
+                _ => return Err(unexpected()),
+            },
+            _ => return Err(unexpected()),
+        };
+        match (number(old, a), number(new, b)) {
+            (Some(n), Some(m)) if n == m && !counts.contains_key(&n) => {
+                counts.insert(n, found);
+            }
+            _ => return Err(unexpected()),
+        }
     }
-    let mut fields = line.split('\t');
-    match (fields.next(), fields.next()) {
-        (Some("-"), Some("-")) => Ok(None),
-        (Some(added), Some(removed)) => match (added.parse(), removed.parse()) {
-            (Ok(added), Ok(removed)) => Ok(Some(LineCounts { added, removed })),
-            _ => Err(format!("unexpected git numstat output: {line:?}")),
-        },
-        _ => Err(format!("unexpected git numstat output: {line:?}")),
-    }
+    // The last record didn't end with NUL: cut short.
+    Err(unexpected())
 }
 
 /// The one rule for "binary": a NUL byte in the first 8000 bytes, the check
