@@ -2029,3 +2029,13 @@ p.history-line {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The hint after an outside open of the main folder (CD-460). */
+.worktree-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: 0 var(--space-16) var(--space-8);
+  font-size: var(--font-small, 0.9em);
+}

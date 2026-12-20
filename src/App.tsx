@@ -117,6 +117,7 @@ import { RepoTabRow } from "./RepoTabRow";
 import { useLineCounts } from "./lineCounts";
 import { GitLine, gitLineStays } from "./GitLine";
 import { WorktreePicker } from "./WorktreePicker";
+import { WorktreeHint, otherWorktrees } from "./WorktreeHint";
 import { UseWithAgents } from "./UseWithAgents";
 import { type AsyncState, useAsync } from "./useAsync";
 import {
@@ -267,11 +268,19 @@ function RepoView({
    */
   const [askDone, setAskDone] = useState<OpenAsked | null>(null);
   const askPending = openAsked !== null && askDone !== openAsked;
+  /**
+   * How many other worktrees the hint points to (CD-460): set when an outside
+   * open lands on the main one; gone with any choice of A or B, a History
+   * click, the close button, or the next outside open (which sets it again).
+   */
+  const [hintOthers, setHintOthers] = useState(0);
+  const hintMac = useMemo(() => onMac(navigator.platform), []);
   useEffect(() => {
     if (openAsked === null) return;
     let live = true;
-    const show = (start: SideOption | null) => {
+    const show = (start: SideOption | null, others: number) => {
       if (!live) return;
+      setHintOthers(others);
       // As a tab just opened, but with this A: what the user had chosen goes.
       setCommitA(start);
       setChosenA(start?.key ?? null);
@@ -288,11 +297,12 @@ function RepoView({
       setAskDone(openAsked);
     };
     const find = async () => {
-      const worktree = (await backend.listWorktrees(repo)).find((w) => w.opened);
-      return reviewStart(backend, repo, worktree);
+      const worktrees = await backend.listWorktrees(repo);
+      const start = await reviewStart(backend, repo, worktrees.find((w) => w.opened));
+      return { start, others: otherWorktrees(worktrees) };
     };
     // Without it (an error, which the comparison shows too): the default A.
-    find().then(show, () => show(null));
+    find().then(({ start, others }) => show(start, others), () => show(null, 0));
     return () => {
       live = false;
     };
@@ -464,6 +474,7 @@ function RepoView({
   const pickCommit = useCallback((commit: Commit, parent: Commit | undefined) => {
     const { a, b } = commitOptions(commit, parent);
     setBack((before) => before ?? currentRef.current);
+    setHintOthers(0);
     setCommitA(a);
     setCommitB(b);
     setChosenA(a.key);
@@ -471,11 +482,13 @@ function RepoView({
     setPickedCommit(commit);
   }, []);
   const chooseA = (key: string) => {
+    setHintOthers(0);
     setChosenA(key);
     if (key !== commitA?.key) setCommitA(null);
     setBack(null);
   };
   const chooseB = (key: string) => {
+    setHintOthers(0);
     setChosenB(key);
     if (key !== commitB?.key) setCommitB(null);
     setBack(null);
@@ -946,6 +959,14 @@ function RepoView({
                       <span className="back-label">{backText}</span>
                     </Button>
                   </div>
+                )}
+                {hintOthers > 0 && (
+                  <WorktreeHint
+                    others={hintOthers}
+                    shortcut={hintMac ? "⌘⇧O" : "Ctrl+Shift+O"}
+                    onReview={onReview}
+                    onDismiss={() => setHintOthers(0)}
+                  />
                 )}
                 {a && b && (
                   <div className="files-controls">
