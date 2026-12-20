@@ -787,7 +787,7 @@ Decisions:
   tested on plain `EditorState`s (the tests have no DOM, which `EditorView` needs).
 
 - **Ask why: the user's own Claude Code or Codex, without tools, outside the repository** (T330;
-  Codex since CD-403; a preview in 1.0, T292: the card says "Preview"). Selecting lines in a diff offers "Ask why"; the answer is a
+  Codex since CD-403; a preview, T292: the card says "Preview"). Selecting lines in a diff offers "Ask why"; the answer is a
   reconstruction from what the agent is sent, not the memory of the agent that wrote the
   change, and the card says so.
   - **What is sent**, read by the backend from the kept comparison (`git/context.rs`),

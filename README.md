@@ -26,8 +26,8 @@
   open next to a running agent. It refreshes on its own as the agent works.
 - **Asks why.** Select lines in a diff and ask a question: a fresh Claude Code or Codex,
   your own, works out the most likely reason from the diff. It isn't the session that made
-  the change and doesn't remember it. Nothing is sent until you press the button (a preview
-  in 1.0).
+  the change and doesn't remember it. Nothing is sent until you press the button (a preview:
+  how it works may change).
 - **Shows the history.** A branch's commits on a git graph, with the commits only on that
   branch and the one it split off from marked; click one to compare it with its parent.
 - **Opens from your agent.** The `cluediff` command, a Claude Code plugin with an
@@ -43,7 +43,7 @@
 ClueDiff runs on macOS with Apple Silicon. Linux is next.
 
 - **Download:** the signed app opens for download on [cluediff.com](https://cluediff.com) with
-  version 1.0.
+  version 0.1.0, the first release.
 - **Try it now:** the [online demo](https://cluediff.com/demo/) runs in a browser, with a
   sample repository.
 - **Build from source:** see [docs/development.md](docs/development.md) and

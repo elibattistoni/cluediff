@@ -146,7 +146,7 @@ The History tab guesses what git doesn't record:
 - The list and the diff show the worktree as it was when the list was made: press
   **Refresh** to see newer changes.
 
-Ask why (a preview in 1.0):
+Ask why (a preview):
 
 - An ask is about the diff on screen. When the app refreshes on its own, a file that
   changed stays on screen until Reload, and an ask there reads the comparison that

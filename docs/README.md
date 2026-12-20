@@ -33,7 +33,7 @@ and, when B is a commit, its commit message (for a whole pull request, its title
 description instead), to the user's own Claude Code (and so to Anthropic) or Codex (and so
 to OpenAI), whichever the user chose in the card. ClueDiff asks Claude Code for Sonnet with no tools, and Codex with its tools turned off,
 inside a macOS sandbox that keeps it away from the user's files, and stopped at any tool call.
-Ask why is a preview in 1.0 (see "Ask why" in [architecture.md](architecture.md)).
+Ask why is a preview (see "Ask why" in [architecture.md](architecture.md)).
 **Pull requests** asks GitHub for a repository's pull requests, through the user's own GitHub
 CLI, when the user opens or refreshes that tab, and downloads the commits of the one opened
 into a private folder. For that download GitHub hears which commits of the repository's remotes
