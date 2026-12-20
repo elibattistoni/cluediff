@@ -23,8 +23,8 @@ export function WorktreeHint({
   onDismiss,
 }: {
   others: number;
-  /** "⌘⇧O" or "Ctrl+Shift+O". */
-  shortcut: string;
+  /** "⌘⇧O" or "Ctrl+Shift+O"; none where the key isn't handled (the demo). */
+  shortcut?: string;
   onReview: () => void;
   onDismiss: () => void;
 }) {
@@ -35,7 +35,7 @@ export function WorktreeHint({
         <button type="button" className="link-button" onClick={onReview}>
           Review a worktree…
         </button>{" "}
-        <span className="muted">({shortcut})</span>
+        {shortcut && <span className="muted">({shortcut})</span>}
       </span>
       <IconButton icon={<CloseIcon />} label="Dismiss" onClick={onDismiss} />
     </div>

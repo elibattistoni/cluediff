@@ -269,18 +269,19 @@ function RepoView({
   const [askDone, setAskDone] = useState<OpenAsked | null>(null);
   const askPending = openAsked !== null && askDone !== openAsked;
   /**
-   * How many other worktrees the hint points to (CD-460): set when an outside
-   * open lands on the main one; gone with any choice of A or B, a History
-   * click, the close button, or the next outside open (which sets it again).
+   * Whether the hint (CD-460) may show: set by each outside open; gone with any
+   * choice of A or B, a History click or its close button. It shows only while
+   * the worktree list says the opened folder is the main one and others exist
+   * (`hintOthers`), so a Refresh corrects its count.
    */
-  const [hintOthers, setHintOthers] = useState(0);
+  const [hintOn, setHintOn] = useState(false);
   const hintMac = useMemo(() => onMac(navigator.platform), []);
   useEffect(() => {
     if (openAsked === null) return;
     let live = true;
-    const show = (start: SideOption | null, others: number) => {
+    const show = (start: SideOption | null) => {
       if (!live) return;
-      setHintOthers(others);
+      setHintOn(true);
       // As a tab just opened, but with this A: what the user had chosen goes.
       setCommitA(start);
       setChosenA(start?.key ?? null);
@@ -297,12 +298,11 @@ function RepoView({
       setAskDone(openAsked);
     };
     const find = async () => {
-      const worktrees = await backend.listWorktrees(repo);
-      const start = await reviewStart(backend, repo, worktrees.find((w) => w.opened));
-      return { start, others: otherWorktrees(worktrees) };
+      const worktree = (await backend.listWorktrees(repo)).find((w) => w.opened);
+      return reviewStart(backend, repo, worktree);
     };
     // Without it (an error, which the comparison shows too): the default A.
-    find().then(({ start, others }) => show(start, others), () => show(null, 0));
+    find().then(show, () => show(null));
     return () => {
       live = false;
     };
@@ -328,6 +328,7 @@ function RepoView({
     () => (mergedInfo.status === "ok" ? new Map(mergedInfo.data.map((m) => [m.refname, m])) : NO_MERGED),
     [mergedInfo],
   );
+  const hintOthers = hintOn && repoInfo.status === "ok" ? otherWorktrees(repoInfo.data[0]) : 0;
   const options = useMemo(
     () => (repoInfo.status === "ok" ? sideOptions(...repoInfo.data, merged) : []),
     [repoInfo, merged],
@@ -474,7 +475,7 @@ function RepoView({
   const pickCommit = useCallback((commit: Commit, parent: Commit | undefined) => {
     const { a, b } = commitOptions(commit, parent);
     setBack((before) => before ?? currentRef.current);
-    setHintOthers(0);
+    setHintOn(false);
     setCommitA(a);
     setCommitB(b);
     setChosenA(a.key);
@@ -482,13 +483,13 @@ function RepoView({
     setPickedCommit(commit);
   }, []);
   const chooseA = (key: string) => {
-    setHintOthers(0);
+    setHintOn(false);
     setChosenA(key);
     if (key !== commitA?.key) setCommitA(null);
     setBack(null);
   };
   const chooseB = (key: string) => {
-    setHintOthers(0);
+    setHintOn(false);
     setChosenB(key);
     if (key !== commitB?.key) setCommitB(null);
     setBack(null);
@@ -941,7 +942,7 @@ function RepoView({
                 </section>
               )}
               <section className="files-section" aria-labelledby={filesHeading} hidden={showsPulls}>
-                <h2 className="files-header" id={filesHeading}>
+                <h2 className="files-header" id={filesHeading} tabIndex={-1}>
                   Files
                   {files.status === "ok" && (
                     <CountPill
@@ -963,9 +964,13 @@ function RepoView({
                 {hintOthers > 0 && (
                   <WorktreeHint
                     others={hintOthers}
-                    shortcut={hintMac ? "⌘⇧O" : "Ctrl+Shift+O"}
+                    // The demo has no menu to carry the key.
+                    shortcut={backend.kind !== "tauri" ? undefined : hintMac ? "⌘⇧O" : "Ctrl+Shift+O"}
                     onReview={onReview}
-                    onDismiss={() => setHintOthers(0)}
+                    onDismiss={() => {
+                      setHintOn(false);
+                      document.getElementById(filesHeading)?.focus();
+                    }}
                   />
                 )}
                 {a && b && (

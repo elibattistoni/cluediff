@@ -38,3 +38,16 @@ it("shows in the demo when its main folder is opened, not its agent worktree", a
   const main = await backend.reviewWorktree(AGENT_REPO_ID, rows[0].path);
   expect(otherWorktrees(await backend.listWorktrees(main.id))).toBe(1);
 });
+
+it("leaves out the shortcut where the key isn't handled", () => {
+  const markup = renderToStaticMarkup(<WorktreeHint others={1} onReview={() => {}} onDismiss={() => {}} />);
+  expect(markup).toContain("1 other worktree");
+  expect(markup).toContain("Review a worktree…");
+  expect(markup).not.toContain("(");
+});
+
+it("follows the refreshed list: nothing once the last other worktree is gone", () => {
+  const before = [wt("/r", true, true), wt("/r-a", false, false)];
+  expect(otherWorktrees(before)).toBe(1);
+  expect(otherWorktrees(before.slice(0, 1))).toBe(0);
+});
