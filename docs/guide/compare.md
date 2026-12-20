@@ -111,6 +111,10 @@ between would look like the agent's changes.
 
 - If ClueDiff finds no base (for example, the branch is already merged into `main`), A
   is the branch's last commit: you see only the uncommitted changes.
+- If a branch was started from another one, and that one then got new commits, ClueDiff
+  can't tell which branch came first. Neither becomes the other's base: A is where they
+  split from the branch before them, often `main`. The newer branch then also shows the
+  older one's commits, but never fewer than its own.
 - A folder without commits still gets **Nothing (no commits yet)**, as
   [above](compare.md#a-folder-without-commits).
 - A and B you had picked by hand in that tab are replaced.
