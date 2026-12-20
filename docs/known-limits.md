@@ -41,8 +41,7 @@ The git core is a prototype:
   line counts, one comparison); it starts no new ones from its watch or poll. Ask why on
   a diff whose comparison was dropped meanwhile (4 are kept for all tabs) says "press
   Refresh", which works.
-- Line counts in the Files tab are shown for the first 300 changed files only (see "Line
-  counts"); a file past that, a binary or a too large file shows none.
+- Line counts in the Files tab are shown for the first 300 changed files only (see [Line counts](testing.md#line-counts)); a file past that, a binary or a too large file shows none.
 - Content is compared without clean filters: Git LFS files compare as their real
   content, not the pointer.
 - Folder paths and branch names must be UTF-8: a picked folder that isn't is refused,
@@ -57,7 +56,7 @@ The git core is a prototype:
   shown, only the commit it has checked out: ClueDiff never reads a submodule's files.
 - On Windows, an initialized submodule of a worktree side always shows as changed: its
   checked-out commit isn't read there yet (see "A submodule shows the commit it has
-  checked out").
+  checked out" in [architecture.md](architecture.md)).
 - A submodule whose git folder isn't inside the worktree's `modules` folder (e.g. a
   custom `submodule.<name>.gitdir`), whose `.git` path has a `..` after a folder name,
   that git can read only by following a symlink, or whose folder was renamed only in
@@ -72,7 +71,7 @@ The git core is a prototype:
   deleted; `git status` shows it as unchanged.
 - A file git reports as over 64 MiB shows no size, only that there is no preview:
   ClueDiff can't check a size it doesn't read (see "A preview shows only the object the
-  comparison listed"). A small worktree file under such an object is still read again
+  comparison listed" in [architecture.md](architecture.md)). A small worktree file under such an object is still read again
   from disk and shown.
 - A repository can make two unrelated files show as one rename (git scores renames by
   content, which the repository can swap). The preview still shows both real files.

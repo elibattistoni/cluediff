@@ -764,7 +764,7 @@ Decisions:
   `index.html` a random nonce on each load and adds it to `style-src`, so `index.html`
   has an empty `<style></style>`; `src/cspNonce.ts` reads its nonce and CodeMirror puts
   it on its own tags. Keep that empty tag. `tauri dev` doesn't show a missing nonce (its
-  `devCsp` allows inline styles): check with the debug build above.
+  `devCsp` allows inline styles): check with the debug build in [opening.md](opening.md) (`--debug --no-bundle`).
 - **Diff renderer: CodeMirror 6 merge view** (`@codemirror/merge`), not Monaco: about
   1.5 MB installed instead of about 80 MB, no web workers, and it works under the strict
   CSP. Both sides are read-only editors that keep a real selection: "ask why" reads
@@ -950,8 +950,8 @@ Decisions:
     first file or folder that isn't safe and, when others may write to it, the `chmod`
     that stops that.
     `git` goes through the same check (`git/which.rs`), the one the user chose too.
-    This doesn't cover a `PATH` folder of the user's own inside a checkout (see "Known
-    limits").
+    This doesn't cover a `PATH` folder of the user's own inside a checkout (see
+    [known-limits.md](known-limits.md)).
   - **The user's private group (Linux, CD-425):** Ubuntu gives each user a main group of
     their own and lets it write to every new folder (umask 002), so Claude Code's
     installer leaves `~/.local/share/claude` writable by that group. `private_group.rs`
