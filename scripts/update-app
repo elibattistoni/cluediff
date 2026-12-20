@@ -87,7 +87,7 @@ main() {
       fi
     done
   fi
-  [ -n "$app" ] || fail "ClueDiff isn't in your Applications folder: see docs/build.md\""
+  [ -n "$app" ] || fail "ClueDiff isn't in your Applications folder: see docs/build.md, \"Build the macOS app\""
   [ -d "$app" ] || fail "no app at $app"
 
   # 1. The folder is on main, with nothing of its own.
