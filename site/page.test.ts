@@ -74,6 +74,24 @@ describe("the product page", () => {
     for (const [, id] of read("./page.ts").matchAll(/byId\("([^"]+)"\)/g)) expect(ids).toContain(id);
   });
 
+  it("shows the guide's real pictures of the ways to open ClueDiff, with their alt text and size", () => {
+    const pictures = [...html.matchAll(/<img src="\.\.\/docs\/guide\/images\/([\w-]+\.png)"([^>]*)>/g)];
+    expect(pictures.map(([, file]) => file).sort()).toEqual([
+      "claude-code-button-app.png",
+      "claude-code-button-terminal.png",
+      "codex-environment-action.png",
+      "codex-open-with.png",
+    ]);
+    const guide = read("../docs/guide/claude-code.md") + read("../docs/guide/codex.md");
+    for (const [, file, attributes] of pictures) {
+      const png = readFileSync(new URL(`../docs/guide/images/${file}`, import.meta.url));
+      const alt = /\salt="([^"]+)"/.exec(attributes)?.[1] ?? "";
+      expect(alt.length).toBeGreaterThan(40);
+      expect(guide).toContain(`![${alt}](images/${file})`);
+      expect(attributes).toContain(`width="${png.readUInt32BE(16)}" height="${png.readUInt32BE(20)}"`);
+    }
+  });
+
   it("tells the made-up project's numbers as they are", () => {
     const committed = new Set(HISTORY.filter((c) => c.own).flatMap((c) => c.files.map((f) => f.path)));
     expect(html).toContain(`${FILES.length} files changed`);
