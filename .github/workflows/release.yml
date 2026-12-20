@@ -17,8 +17,6 @@ name: Release
 on:
   push:
     tags: ['v*']
-    # TEMPORARY (T270): try the signed build before merging. Reverted before the merge.
-    branches: [feat/signed-macos-build]
   workflow_dispatch:
 
 permissions: {}
