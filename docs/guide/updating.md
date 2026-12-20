@@ -43,7 +43,7 @@ not set. Did you install a plugin with one of them set? Read
    ```
 
    Go on only if `cluediff` points to ClueDiff's repository on GitHub
-   (`elibattistoni/cluediff`). A `ref` such as `v1.0.0` is the release it's pinned to.
+   (`elibattistoni/cluediff`). A `ref` such as `v0.1.0` is the release it's pinned to.
    If it points somewhere else (a folder of your own, say), leave it: that isn't the one
    ClueDiff installed.
 
