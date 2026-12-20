@@ -28,11 +28,12 @@ even the index. Files come from git objects (`git cat-file`) or from the worktre
 
 Nothing leaves the computer, with two exceptions the user starts. **Ask why** sends the
 user's question and the selected lines of a diff, with that file's path (and its
-old path, if it was renamed) and diff, the file (or, if it's large, the part around them)
+old path, if it was renamed, or its source, if it was copied) and diff, the file (or, if it's large, the part around them)
 and, when B is a commit, its commit message (for a whole pull request, its title and
 description instead), to the user's own Claude Code (and so to Anthropic) or Codex (and so
 to OpenAI), whichever the user chose in the card. ClueDiff asks Claude Code for Sonnet with no tools, and Codex with its tools turned off,
-inside a macOS sandbox that keeps it away from the user's files, and stopped at any tool call.
+inside a macOS sandbox that keeps it away from the user's files; if Codex reports a tool call
+anyway, ClueDiff stops the run (Codex reports it after the fact).
 Ask why is a preview (see "Ask why" in [architecture.md](architecture.md)).
 **Pull requests** asks GitHub for a repository's pull requests, through the user's own GitHub
 CLI, when the user opens or refreshes that tab, and downloads the commits of the one opened
