@@ -41,6 +41,8 @@ it on in `/plugin`, or with the command the panel shows.
 When there are changes, a button shows above the prompt, for example
 `Open in ClueDiff: feat/login · 3 files`. It opens that worktree in ClueDiff.
 
+![In a terminal, Claude Code shows the button Open in ClueDiff: feat/login · 3 files on its own line above the prompt box.](images/claude-code-button-terminal.png)
+
 - **To press it in a terminal:** Ctrl+X, then Tab, then Enter. The down arrow doesn't
   reach it.
 - **With the mouse:** a click works in the Claude desktop app; in a terminal, only in
@@ -61,6 +63,8 @@ to open its worktree. A branch opens only through its worktree.
 **In the Claude desktop app** (Code tab), the button and the skill work as in a
 terminal, with the same plugin. Click the button, or press Tab until it's selected (it
 comes after the app's own controls), then Enter.
+
+![In the Claude desktop app's Code tab, a box above the message field holds the button Open in ClueDiff: feat/login · 3 files. Below the field are the folder notes-app, Local and the branch feat/login.](images/claude-code-button-app.png)
 
 **In VS Code:** not checked yet.
 

@@ -91,6 +91,8 @@ app uses a different `CODEX_HOME`, the entry won't apply to that profile.
 2. Quit and reopen the ChatGPT app.
 3. In **Review**, right-click a changed file and choose **Open with → ClueDiff**.
 
+![In the ChatGPT app's Review file list, the right-click menu of a changed file is open on Open with. Its list of apps ends with ClueDiff, which is highlighted.](images/codex-open-with.png)
+
 It works in every local project, for files that exist: a deleted file can't be opened
 this way. Not in the menu yet? Quit and reopen the ChatGPT app.
 
@@ -112,6 +114,8 @@ Codex CLI.
    ```
 
 3. Run it from the same **Environment** menu.
+
+   ![In the ChatGPT app, the chat's menu is open on Environment. Its Actions list shows Open in ClueDiff, with a check mark and a keyboard shortcut, above Add action and Change environment.](images/codex-environment-action.png)
 
 The action opens the chat's own folder: for a Worktree chat its worktree, for a Local
 chat the project's folder. To check which folder that is, click in the chat, then press ⌘⇧C
