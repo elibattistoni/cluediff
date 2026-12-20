@@ -105,10 +105,18 @@ none.
 The Files tree shows `+added −removed` next to each changed file (T181). The page asks for
 them after the list is shown, 25 files at a time, for the first 300 files of the list
 (`src/lineCounts.ts`), so the list never waits; a Refresh shows the last numbers until the
-new ones arrive, and a spinner by the Files heading shows that counting is running. Each
-file costs about 7 git calls: the preview's reads (size, content, and a hash check of the content against its object id, per
-side) and `git diff --no-index --numstat` on two private copies of the content. A file that
-is binary, too large (over 5 MiB) or unreadable has no counts.
+new ones arrive, and a spinner by the Files heading shows that counting is running.
+
+A request costs a few git calls for all its files (T186), not about 7 for each as before:
+one `cat-file --batch-check` per object store (a worktree side's private snapshot folder,
+then the repository), one `cat-file --batch` per store for the blobs of up to 5 MiB, and
+one `git diff --no-index --numstat` of two private folders, `a/<n>` and `b/<n>` for the
+`n`th file. Each blob of a batched read gets the same check as one read alone (its content
+hashed to its id, in the app); what the batch didn't return, or a blob that fails the check,
+is read file by file as a preview reads it (e.g. a worktree file read again from disk).
+Content is read in groups of at most 16 MiB (`FETCH_BUDGET`), so a request of 50 large files
+never holds them all. A file that is binary, too large (over 5 MiB) or unreadable has no
+counts. `line_counts_start_a_few_git_calls_for_many_files` checks the number of calls.
 
 `line_counts_cost` (in `src-tauri/src/git/tests.rs`, ignored by default) times it:
 
@@ -117,23 +125,18 @@ cd src-tauri
 CLUEDIFF_BENCH_REPO=<worktree> cargo test --release --lib -- --ignored --nocapture line_counts_cost
 ```
 
-On `rust-lang/rust` (`git clone --depth 100`), `HEAD~50` vs `HEAD` (2,264 changed files),
-Apple M3, git 2.54, 6 Dec 2026:
+On `rust-lang/rust` (`git clone --depth 100`), `HEAD~50` vs `HEAD` (2,018 changed files),
+Apple M3, git 2.54, 20 Dec 2026, two alternating runs of each version:
 
-| | Time |
-| --- | --- |
-| The comparison, as before (no counts) | 0.44 to 0.65 s |
-| Counts of the first 25 files (the page's first call) | 3.0 s |
-| Counts of the first 300 files, 12 calls | 29 s |
-| Per file | 0.1 to 0.13 s |
+| | Before (7 calls a file) | After (T186) |
+| --- | --- | --- |
+| The comparison (no counts) | 0.68 to 0.73 s | 0.65 to 0.69 s |
+| Counts of the first 25 files (the page's first call) | 1.3 to 2.2 s | 0.11 to 0.12 s |
+| Counts of the first 300 files, 12 calls | 17 to 22 s | 1.1 to 1.3 s |
 
-Counting every file this way would have taken 228 s for 2,000 (a first try: 200 files per
-call, 25 s per call), too long for a background job: hence the limit of 300 (in the
-tree's order, folders first). Cost per file
-is git processes starting, not counting: doing the hash check inside the app instead of
-in a git call would save 2 of the 7 (not tried). The 60 s
-request limit holds: a call of 25 files took about 3 s, and the backend allows at most 50
-per call (about 6 s at this speed).
+The cost per file was git processes starting, not counting. The limit of 300 files (in the
+tree's order, folders first) and of 50 per call stay: on 6 Dec 2026, before T186, 2,000
+files took 228 s. The 60 s request limit is far off.
 
 Counts match `git diff --numstat` (tested, including CRLF, empty files, a missing final
 newline and renames), but without `.gitattributes`, filters or textconv, like the rest of
