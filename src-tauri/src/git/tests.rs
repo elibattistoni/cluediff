@@ -10544,6 +10544,91 @@ fn finds_the_base_a_branch_split_off_from() {
     assert_eq!(base(&l.id("feat/b")).unwrap().base, "refs/heads/feat/a");
 }
 
+/// CD-459: a branch started from another one that then moved on. Each
+/// looks like the other's base; neither may hide the other's changes.
+#[test]
+fn skips_a_base_that_picks_the_branch_back() {
+    let l = lineage();
+    let base = |rev: &str| branch_base(&l.repo, rev, None).unwrap().unwrap();
+    // `feat/eight` (e1, e2), `feat/stacked` from it (st1), then e3.
+    l.git(&["checkout", "-q", "-b", "feat/eight", "main"]);
+    l.commit("e1", "e1.txt");
+    let e2 = l.commit("e2", "e2.txt");
+    l.git(&["checkout", "-q", "-b", "feat/stacked"]);
+    l.commit("st1", "st.txt");
+    l.git(&["checkout", "-q", "feat/eight"]);
+    l.commit("e3", "e3.txt");
+
+    let eight = base("refs/heads/feat/eight");
+    assert_eq!(eight.base, "refs/heads/main");
+    assert_eq!(eight.only.len(), 3, "e3, e2, e1: all its own, not only e3");
+    // The child counts from `main` too: more than its own, never fewer.
+    let stacked = base("refs/heads/feat/stacked");
+    assert_eq!(stacked.base, "refs/heads/main");
+    assert_eq!(stacked.only.len(), 3, "st1, e2, e1");
+    // A detached worktree at `feat/eight`'s commit gets the same base.
+    assert_eq!(base(&l.id("feat/eight")).base, "refs/heads/main");
+
+    // Three deep: `feat/x` (x1), `feat/y` from it (y1), `feat/z` from
+    // `feat/y` (z1), then y2. Only `feat/y` and `feat/z` pick each other:
+    // both fall back to `feat/x`, not to `main`.
+    l.git(&["checkout", "-q", "-b", "feat/x", "main"]);
+    l.commit("x1", "x.txt");
+    l.git(&["checkout", "-q", "-b", "feat/y"]);
+    l.commit("y1", "y.txt");
+    l.git(&["checkout", "-q", "-b", "feat/z"]);
+    l.commit("z1", "z.txt");
+    l.git(&["checkout", "-q", "feat/y"]);
+    l.commit("y2", "y.txt");
+    for rev in ["refs/heads/feat/y", "refs/heads/feat/z"] {
+        let b = base(rev);
+        assert_eq!(b.base, "refs/heads/feat/x", "{rev}");
+        assert_eq!(b.fork, l.id("feat/x"), "{rev}");
+    }
+
+    // The parent before it moved on is still the child's base.
+    l.git(&["branch", "-f", "feat/eight", &e2]);
+    assert_eq!(
+        base("refs/heads/feat/stacked").base,
+        "refs/heads/feat/eight"
+    );
+    assert_eq!(base("refs/heads/feat/stacked").only.len(), 1);
+}
+
+/// CD-459 without a trunk: when every branch picks it back, the nearest
+/// is still better than no base (only the uncommitted changes).
+#[test]
+fn keeps_the_nearest_base_when_no_trunk_is_left() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    setup_git(&root, &["init", "-q", "-b", "dev", "repo"]);
+    let l = Lineage {
+        _tmp: tmp,
+        repo: root.join("repo"),
+        m2: String::new(),
+        m3: String::new(),
+    };
+    l.commit("d1", "dev.txt");
+    l.git(&["checkout", "-q", "-b", "feat/p"]);
+    l.commit("p1", "p.txt");
+    l.git(&["checkout", "-q", "-b", "feat/c"]);
+    l.commit("c1", "c.txt");
+    l.git(&["checkout", "-q", "feat/p"]);
+    l.commit("p2", "p.txt");
+    // `dev` is no trunk, but nearer than nothing: `feat/p` skips `feat/c`.
+    let p = branch_base(&l.repo, "refs/heads/feat/p", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(p.base, "refs/heads/dev");
+    // Without `dev`, both pick each other and nothing else is left.
+    l.git(&["checkout", "-q", "--detach"]);
+    l.git(&["branch", "-D", "dev"]);
+    let p = branch_base(&l.repo, "refs/heads/feat/p", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(p.base, "refs/heads/feat/c");
+}
+
 #[test]
 fn no_base_for_a_trunk_a_merged_branch_or_another_history() {
     let l = lineage();
