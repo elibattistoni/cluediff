@@ -272,8 +272,11 @@ picker choosing the main worktree shows it too (same path as an outside open).
   the count is a hint, and the button opens the right folder, where the app sets A.
 
 Found during the review: when a branch was started from another one and the first then
-got more commits, each looks like the other's base, and A hides most of the first
-branch's changes (CD-459).
+got more commits, each looked like the other's base, and A hid most of the first
+branch's changes. Fixed in CD-459: a branch that would take this one as its own base is
+skipped for the next best, often `main` (`find_base` in `src-tauri/src/git/lineage.rs`).
+Git records nothing that tells parent from child, so the child then shows the parent's
+commits too: more than its own, never fewer. A can still be picked by hand.
 
 Not explained: in the ChatGPT app, a long test action (about 200 characters) launched
 nothing on the first click in four chats, and worked on the next click in the two
@@ -305,9 +308,9 @@ Add `proj` as a ChatGPT app project with an action that runs
 commit it, so a new worktree chat has it too.
 
 1. Before any edit, open `proj-feat` in the test build (run the same command with that
-   path). Until CD-459 is fixed, the picker preview (⌘⇧O) for `feat/eight` says
-   "Branching point from feat/stacked", and the review lists 1 file (`f1.txt`). Fixed,
-   it lists 8 (`f1.txt` to `f8.txt`).
+   path). The picker preview (⌘⇧O) for `feat/eight` says "Branching point from main",
+   and the review lists 8 files (`f1.txt` to `f8.txt`). Before CD-459 it said
+   "Branching point from feat/stacked" and listed 1 (`f1.txt`).
 2. Worktree chat (choose the environment): edit a file, run the action. The chat's
    worktree opens, with that file.
 3. Local chat: ask it to edit `../proj-feat/f3.txt`, run the action. The project folder
