@@ -32,6 +32,10 @@ const server = await createServer({
               return () => {};
             },
             async showRepo(repo) { window.shown = repo; },
+            async branchBase(...args) {
+              const base = await demo.branchBase(...args);
+              return window.synced && base ? { ...base, synced: true } : base;
+            },
             async listWorktrees(repo) {
               const rows = await demo.listWorktrees(repo);
               if (window.holdList) await new Promise(resolve => window.finishList = resolve);
@@ -172,6 +176,14 @@ try {
     assert.ok(await selectedTab.evaluate((el) => el === document.activeElement));
     await page.evaluate(() => window.single = false);
   }
+
+  // A merge can change the reason without changing the displayed commit.
+  await page.evaluate(() => window.synced = true);
+  await pick();
+  await current.locator(".review-detail").filter({ hasText: /^[0-9a-f]{7} · Last synced with main$/ }).waitFor();
+  await page.keyboard.press("Enter");
+  await waitForStart("This is the latest commit from main that was merged into this branch. A stays fixed as you make new commits.");
+  await page.evaluate(() => window.synced = false);
 
   await side("A").click();
   await page.getByRole("group", { name: "Local branches" }).getByRole("option", { name: /^main/ }).click();

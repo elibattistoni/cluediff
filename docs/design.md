@@ -982,9 +982,9 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   or detached commit, show A (starting commit), B (working folder), then the
   count for the whole comparison. Use the primary text colour for B so the
   folder being chosen stands out. Keep A and the file count muted.
-  Use the actual branch name in “Latest commit on main” or “Branching point
-  from main”. For both, keep just the ID and branch on the toolbar. The
-  tooltip explains why ClueDiff chose that commit and that A stays fixed
+  Use the actual branch name in “Latest commit on main”, “Branching point
+  from main” and “Last synced with main”. Keep just the ID and branch on the
+  toolbar. The tooltip explains why ClueDiff chose that commit and that A stays fixed
   as the branch moves. In B, separate “Review a worktree…” (sets both sides)
   from the individual folders under “Worktrees (change B only)”.
   The border and label mark the current folder. Mouse movement and arrow keys

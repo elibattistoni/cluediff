@@ -48,8 +48,8 @@ The label on A explains how ClueDiff chose the starting commit.
 - **Detached commit** means the folder has a commit checked out directly and
   ClueDiff found no base branch. A is that commit.
 
-For both **Latest commit on main** and **Branching point from main**, the
-comparison bar shows the commit ID and branch, for example `24e4c49 · main`.
+When the picker names a branch, the comparison bar shows just the commit ID
+and branch, for example `24e4c49 · main`.
 Hover over **A** to see why ClueDiff chose that commit. It stays fixed as
 you make new commits.
 Choosing the branch `main` directly for A follows its latest commit instead.

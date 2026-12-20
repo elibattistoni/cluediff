@@ -181,11 +181,16 @@ export function startOf(
     };
   }
   const name = visibleText(base.base.replace(/^refs\/(heads|remotes)\//, ""));
-  if (base.synced) return commitOf(base.fork, `Last synced with ${name}`);
-  if (context === "preview") return commitOf(base.fork, `Branching point from ${name}`);
+  if (context === "preview") {
+    const reason = base.synced ? "Last synced with" : "Branching point from";
+    return commitOf(base.fork, `${reason} ${name}`);
+  }
+  const reason = base.synced
+    ? `This is the latest commit from ${name} that was merged into this branch.`
+    : `This is where the branch split from ${name}.`;
   return {
     ...commitOf(base.fork, name),
-    tooltip: `This is where the branch split from ${name}. A stays fixed as you make new commits.`,
+    tooltip: `${reason} A stays fixed as you make new commits.`,
   };
 }
 

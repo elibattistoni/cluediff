@@ -99,8 +99,15 @@ describe("startOf", () => {
     });
   });
 
-  it("says when the base was merged in since", () => {
-    expect(startOf(agent, { ...base, synced: true })?.label).toBe("0123456 · Last synced with origin/main");
+  it("explains the last sync in the preview and tooltip while keeping A on the merged commit", () => {
+    const synced = { ...base, synced: true };
+    expect(startOf(agent, synced, "preview")?.label).toBe("0123456 · Last synced with origin/main");
+    expect(startOf(agent, synced)).toMatchObject({
+      key: "rev:0123456789abcdef",
+      label: "0123456 · origin/main",
+      tooltip: "This is the latest commit from origin/main that was merged into this branch. A stays fixed as you make new commits.",
+      side: { kind: "rev", rev: base.fork },
+    });
   });
 
   it("is the commit checked out when nothing is committed on the branch, so only uncommitted changes show", () => {
