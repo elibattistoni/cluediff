@@ -7,6 +7,16 @@
 //!   (`origin/feat/x` for `feat/x`) are never its base, nor is a branch
 //!   that already holds all of it. One `for-each-ref` call with
 //!   `%(ahead-behind:…)` counts this for every branch at once.
+//!   A branch that could take this one as its own base, or could take such
+//!   a branch, is skipped for the next best (CD-459): when `feat/b` was started from `feat/a` and
+//!   `feat/a` then moved on, each looks like the other's base, and git
+//!   records nothing that tells parent from child. Taking either would hide
+//!   most of the parent's commits; the next base, often a trunk, adds the
+//!   child's instead. A branch this one was built on (no commits this one
+//!   lacks) is never skipped. If the next best shares no commit, the
+//!   nearest skipped one is kept. One more `for-each-ref`, only when a
+//!   branch with commits of its own is nearer than every trunk, and at most
+//!   two `merge-base` calls.
 //! - **Merged:** a branch is merged into a trunk when the trunk holds all of
 //!   its commits (ancestry), or when the trunk has the branch's version of
 //!   every file the branch changed since it split off (a squash merge). A
@@ -35,6 +45,11 @@ use std::path::Path;
 /// Most commits [`branch_base`] lists as only on the branch: about 410 KB
 /// of ids. A branch with more gets its marker on the newest ones.
 pub const MAX_ONLY: usize = 10_000;
+
+/// Most commits of branches nearer than any trunk that [`branch_base`]
+/// checks for picking the branch back; branches past it count as picking
+/// it back. Each adds one count to a `for-each-ref` call.
+const MAX_CHECKED: usize = 8;
 
 /// Branch names that other branches are merged into.
 const TRUNKS: [&str; 2] = ["main", "master"];
@@ -137,37 +152,119 @@ fn find_base(repo: &Path, rev: &str, base: Option<&str>) -> Result<Option<Branch
         return fork_from(&view, &tip, base, &commit);
     }
     let refs = list_refs(&view, &[tip.as_str()])?;
-    match pick_base(&refs, rev) {
-        Some(found) => fork_from(&view, &tip, &found.refname, &found.commit),
-        None => Ok(None),
+    let ranked = ranked_bases(&refs, rev, 0);
+    // `ahead`: the commits of a branch that `rev` lacks. With none, `rev` was
+    // built on it: a base for sure.
+    let ahead = |r: &Ref| r.counts.first().map_or(0, |&(ahead, _)| ahead);
+    // The other branches nearer than any trunk may each be one started from
+    // `rev` that `rev` then moved past (CD-459). Their counts come in one
+    // more call, only when there are some.
+    let mut commits: Vec<&str> = Vec::new();
+    for r in ranked.iter().take_while(|r| !r.trunk()) {
+        if ahead(r) > 0 && !commits.contains(&r.commit.as_str()) && commits.len() < MAX_CHECKED {
+            commits.push(&r.commit);
+        }
     }
+    let counted = if commits.is_empty() {
+        Vec::new()
+    } else {
+        list_refs(&view, &commits)?
+    };
+    // Doubtful: a checked branch that could take `rev` as its base, or one
+    // that could take a doubtful one (a branch started from a branch started
+    // from `rev`), until nothing changes. Tracked by commit, like the counts.
+    let mut doubtful: Vec<&str> = Vec::new();
+    loop {
+        let before = doubtful.len();
+        for (at, commit) in commits.iter().enumerate() {
+            let Some(of) = ranked.iter().find(|r| r.commit == *commit) else {
+                continue;
+            };
+            if !doubtful.contains(commit)
+                && picks(&counted, &of.refname, at, |r| {
+                    is_own(&r.refname, rev)
+                        || r.commit == tip
+                        || doubtful.contains(&r.commit.as_str())
+                })
+            {
+                doubtful.push(commit);
+            }
+        }
+        if doubtful.len() == before {
+            break;
+        }
+    }
+    // Trusted: a trunk, a branch `rev` was built on, or one checked and not
+    // doubtful. Unchecked ones (past `MAX_CHECKED`) are doubtful.
+    let is_trusted = |r: &Ref| {
+        r.trunk()
+            || ahead(r) == 0
+            || (commits.contains(&r.commit.as_str()) && !doubtful.contains(&r.commit.as_str()))
+    };
+    let (trusted, doubtful): (Vec<&Ref>, Vec<&Ref>) =
+        ranked.iter().copied().partition(|r| is_trusted(r));
+    // The nearest trusted base; if it shares no commit with `rev`, the
+    // nearest doubtful one, which still shows more than no base (only the
+    // uncommitted changes). Only the first of each can share one: both lists
+    // are ranked by the commits of `rev` they lack, and one that shares none
+    // lacks them all, as every later one then does.
+    for r in [trusted.first(), doubtful.first()].into_iter().flatten() {
+        if let Some(found) = fork_from(&view, &tip, &r.refname, &r.commit)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
-/// The base [`branch_base`] picks for the branch `rev`, from `refs` counted
-/// against its tip (one count each). `None` when `rev` is a trunk, or when a
-/// trunk (other than its own copies) holds all of it.
-fn pick_base<'a>(refs: &'a [Ref], rev: &str) -> Option<&'a Ref> {
+/// `refname` is the branch `rev` itself or one of its copies
+/// (`origin/feat/x` for `feat/x`).
+fn is_own(refname: &str, rev: &str) -> bool {
+    refname == rev || branch_name(rev).is_some_and(|own| branch_name(refname) == Some(own))
+}
+
+/// Whether the branch `of` could take a branch that `target` accepts as its
+/// base: one is among the bases `of` ranks nearest, before the local and
+/// name tiebreaks, and no trunk is. `refs` are counted against `of`'s commit
+/// at count `at`.
+fn picks(refs: &[Ref], of: &str, at: usize, target: impl Fn(&Ref) -> bool) -> bool {
+    let ranked = ranked_bases(refs, of, at);
+    let Some(first) = ranked.first() else {
+        return false;
+    };
+    if first.trunk() {
+        return false;
+    }
+    let behind = |r: &Ref| r.counts.get(at).map_or(0, |&(_, behind)| behind);
+    ranked
+        .iter()
+        .take_while(|r| behind(r) == behind(first))
+        .any(|r| target(r))
+}
+
+/// The bases the branch `rev` could take, best first, from `refs` counted
+/// against its tip (count `at` of each). Empty when `rev` is a trunk, or
+/// when a trunk (other than its own copies) holds all of it.
+fn ranked_bases<'a>(refs: &'a [Ref], rev: &str, at: usize) -> Vec<&'a Ref> {
     let own = branch_name(rev);
     if own.is_some_and(|name| TRUNKS.contains(&name)) {
-        return None;
+        return Vec::new();
     }
-    let others: Vec<&Ref> = refs
-        .iter()
-        .filter(|r| r.refname != rev && (own.is_none() || branch_name(&r.refname) != own))
-        .collect();
+    let others: Vec<&Ref> = refs.iter().filter(|r| !is_own(&r.refname, rev)).collect();
     // `behind`: the commits of `rev` this branch lacks.
-    let behind = |r: &Ref| r.counts.first().map_or(0, |&(_, behind)| behind);
+    let behind = |r: &Ref| r.counts.get(at).map_or(0, |&(_, behind)| behind);
     if others.iter().any(|r| r.trunk() && behind(r) == 0) {
-        return None;
+        return Vec::new();
     }
-    others.into_iter().filter(|r| behind(r) > 0).min_by(|a, b| {
+    let mut ranked: Vec<&Ref> = others.into_iter().filter(|r| behind(r) > 0).collect();
+    ranked.sort_by(|a, b| {
         (behind(a), !a.trunk(), a.remote(), &a.refname).cmp(&(
             behind(b),
             !b.trunk(),
             b.remote(),
             &b.refname,
         ))
-    })
+    });
+    ranked
 }
 
 /// The fork point of `tip` and the branch `base` (at `base_commit`), and the
@@ -740,6 +837,12 @@ fn parse_refs(out: &[u8], counted: usize) -> Result<Vec<Ref>, String> {
 mod tests {
     use super::*;
 
+    /// The base `rev` would take before the check for branches that pick
+    /// each other.
+    fn pick_base<'a>(refs: &'a [Ref], rev: &str, at: usize) -> Option<&'a Ref> {
+        ranked_bases(refs, rev, at).into_iter().next()
+    }
+
     fn r(refname: &str, behind: u64) -> Ref {
         Ref {
             refname: refname.to_string(),
@@ -766,13 +869,13 @@ mod tests {
             r("refs/heads/main", 3),
             r("refs/heads/old", 9),
         ];
-        let pick = |rev| pick_base(&refs, rev).map(|r| r.refname.as_str());
+        let pick = |rev| pick_base(&refs, rev, 0).map(|r| r.refname.as_str());
         // Its own remote copy is nearer, but never its base; the tie goes
         // to a trunk, local first.
         assert_eq!(pick("refs/heads/feat/x"), Some("refs/heads/main"));
         let nearer = [r("refs/heads/feat/a", 2), r("refs/heads/main", 3)];
         assert_eq!(
-            pick_base(&nearer, "refs/heads/feat/x").map(|r| r.refname.as_str()),
+            pick_base(&nearer, "refs/heads/feat/x", 0).map(|r| r.refname.as_str()),
             Some("refs/heads/feat/a")
         );
         // A trunk has no base.
@@ -781,9 +884,38 @@ mod tests {
     }
 
     #[test]
+    fn ranks_by_the_count_asked_for() {
+        let two = |refname: &str, first: u64, second: u64| Ref {
+            counts: vec![(1, first), (1, second)],
+            ..r(refname, 0)
+        };
+        let refs = [
+            two("refs/heads/feat/a", 1, 4),
+            two("refs/heads/feat/b", 2, 1),
+            two("refs/heads/main", 3, 3),
+        ];
+        let names = |at| -> Vec<&str> {
+            ranked_bases(&refs, "refs/heads/feat/x", at)
+                .iter()
+                .map(|r| r.refname.as_str())
+                .collect()
+        };
+        assert_eq!(
+            names(0),
+            ["refs/heads/feat/a", "refs/heads/feat/b", "refs/heads/main"]
+        );
+        assert_eq!(
+            names(1),
+            ["refs/heads/feat/b", "refs/heads/main", "refs/heads/feat/a"]
+        );
+        assert!(is_own("refs/remotes/origin/feat/x", "refs/heads/feat/x"));
+        assert!(!is_own("refs/heads/feat/xy", "refs/heads/feat/x"));
+    }
+
+    #[test]
     fn no_base_when_a_trunk_holds_the_branch() {
         let refs = [r("refs/heads/main", 0), r("refs/heads/feat/a", 2)];
-        assert!(pick_base(&refs, "refs/heads/feat/x").is_none());
+        assert!(pick_base(&refs, "refs/heads/feat/x", 0).is_none());
         // Its own copies holding it don't count; branches holding it are
         // never the base.
         let refs = [
@@ -792,7 +924,7 @@ mod tests {
             r("refs/heads/main", 2),
         ];
         assert_eq!(
-            pick_base(&refs, "refs/heads/feat/x").map(|r| r.refname.as_str()),
+            pick_base(&refs, "refs/heads/feat/x", 0).map(|r| r.refname.as_str()),
             Some("refs/heads/main")
         );
     }
