@@ -41,7 +41,7 @@ sha1-checked = { version = "=0.10.0", default-features = false }
 # its own (T160): FSEvents on macOS, ReadDirectoryChangesW on Windows; on
 # Linux only its event types (see src/watch/linux.rs). Only a signal: nothing
 # is read because of an event. The 8.2
-# line rather than 9.0 (21 Nov 2026), which was too new; see README.
+# line rather than 9.0 (21 Nov 2026), which was too new; see docs/architecture.md.
 notify = { version = "=8.2.2", default-features = false, features = ["macos_fsevent"] }
 
 # Unix system calls for safe file reads (no-follow, non-blocking opens),

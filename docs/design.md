@@ -671,7 +671,7 @@ Elisa's choices of 6 Dec 2026 (Notion T190):
 The lists of open and closed ones, the description with the commits beside it, what one
 changes, whole or a commit at a time, Ask why on both, and the line about new commits. In
 every build and in the online demo since 16 Dec 2026; until then it was behind the switch
-for unfinished features (README, "Unfinished features").
+for unfinished features ([build.md](build.md), "Unfinished features").
 
 - **List** (`PullsPanel`, `src/PullsPanel.tsx`), in the place of the Files part: the header
   "Pull requests" and its count, the switch Open | Closed, the GitHub repository's name under

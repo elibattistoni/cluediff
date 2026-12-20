@@ -478,7 +478,7 @@ fn read_user_rules(disk: &mut OpenWorktree, raw: &[u8]) -> Result<Option<Vec<u8>
 /// `\\?\` on Windows, a symlink of the user's to it), and nothing below
 /// the worktree's top is resolved here. One gap: a symlink of the user's
 /// into a worktree folder that the agent has since swapped for a symlink
-/// resolves outside, and isn't caught (see the README's known limits).
+/// resolves outside, and isn't caught (see docs/known-limits.md).
 fn below_worktree(path: &Path, root: &Path) -> Option<PathBuf> {
     let ancestors: Vec<&Path> = path.ancestors().collect();
     for ancestor in ancestors.into_iter().rev() {

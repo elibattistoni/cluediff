@@ -8,7 +8,7 @@
 // plus the helpers Vite and Rolldown write into it), scripts/extra-notices.txt and the
 // Rust crates (`cargo about`, config in src-tauri/about.toml).
 // Needs `npm ci` and cargo-about 0.9.3 (`cargo install cargo-about --locked --version
-// 0.9.3 --features cli`). See the README, "Licence notices".
+// 0.9.3 --features cli`). See docs/build.md, "Licence notices".
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

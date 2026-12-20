@@ -1395,7 +1395,7 @@ enum ObjectLinks {
     Files,
     /// Symlinks to the repository's own folders, where hard links can't be
     /// made (another disk, or a file system without them): git reads the
-    /// live folders, checked just before (see the README's open points).
+    /// live folders, checked just before (see docs/architecture.md, "Still open").
     Folders,
 }
 
@@ -1761,7 +1761,7 @@ fn objects_folder(git_folder: &MetaFolder, budget: &Budget) -> Result<MetaFolder
 /// too. On Unix the view then hard-links their files, each checked again
 /// once linked (see [`link_objects`]); where it links the folders
 /// themselves, or on Windows where git reads them in place, a file swapped
-/// for a link after this check is still followed (see the README).
+/// for a link after this check is still followed (see docs/known-limits.md).
 fn object_folders(objects: &MetaFolder, budget: &Budget) -> Result<Vec<String>, String> {
     let names = std::iter::once("pack".to_owned()).chain((0..=255u8).map(|n| format!("{n:02x}")));
     let mut folders = Vec::new();

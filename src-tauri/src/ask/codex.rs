@@ -93,7 +93,7 @@ pub(crate) const OPTIONS: &[&str] = &[
 /// (Elisa's decision, 13 Dec 2026). The card names it "GPT-6.2-Sol"
 /// (`agentWithModel` in `src/ask.ts`). Codex has no alias that follows a
 /// family, as `sonnet` does: when OpenAI retires this one, asks fail with
-/// [`MODEL_GONE`] until it is moved to the next one (see the README).
+/// [`MODEL_GONE`] until it is moved to the next one (see docs/architecture.md, "Ask why").
 pub(crate) const MODEL: &str = "gpt-6.2-sol";
 
 /// The configuration of every run (`-c <key=value>`), after the features:

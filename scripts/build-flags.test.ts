@@ -1,4 +1,4 @@
-/** The compiler flags `npm run tauri build` adds (README, "Build the macOS app"). */
+/** The compiler flags `npm run tauri build` adds (docs/build.md, "Build the macOS app"). */
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a plain script, without types
 import { buildFlags, isBuild } from "./build-flags.mjs";

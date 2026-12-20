@@ -1,8 +1,8 @@
 // Windows is paused (10 Dec 2026): the Windows-only security work (T300) isn't
 // finished, so a Windows build is refused rather than shipped half-hardened.
-// The cfg(windows) code stays, unmaintained; see the README, "Platforms".
+// The cfg(windows) code stays, unmaintained; see docs/platforms.md.
 #[cfg(windows)]
-compile_error!("ClueDiff doesn't support Windows yet: see the README, \"Platforms\".");
+compile_error!("ClueDiff doesn't support Windows yet: see docs/platforms.md.");
 
 mod ask;
 #[cfg(unix)]

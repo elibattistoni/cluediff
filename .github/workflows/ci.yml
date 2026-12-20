@@ -1,5 +1,5 @@
 # Tests and build on macOS and Linux for every pull request to main (Windows is
-# paused: see the README, "Platforms"),
+# paused: see docs/platforms.md),
 # plus one Linux run with the oldest git ClueDiff supports, built from source,
 # and on Linux a test with a second user account (temporary folder owner).
 # Security: read-only token, no pull_request_target, actions pinned to commit
@@ -160,7 +160,7 @@ jobs:
       - name: Install npm packages
         run: npm ci
 
-      # THIRD-PARTY-NOTICES.txt must match the dependencies (see the README,
+      # THIRD-PARTY-NOTICES.txt must match the dependencies (see docs/build.md,
       # "Licence notices"). One OS is enough: the file doesn't depend on it.
       # cargo-about is a tool, built from crates.io with the lock file it ships
       # with, and cached by version.
@@ -189,7 +189,7 @@ jobs:
       - name: Rust tests
         run: npm run test:rust
 
-      # The Rust tests above have the unfinished features (the README,
+      # The Rust tests above have the unfinished features (docs/build.md,
       # "Unfinished features"). A release build must have none: no command
       # granted. None is behind the switch now: the next one adds a check that
       # the page built without them has none of its texts.

@@ -44,7 +44,7 @@ const COMMANDS: &[&str] = &[
 /// Whether features still being built are in this build (T291): as
 /// `CLUEDIFF_UNFINISHED` says (`1` or `0`), else only in a debug build, so
 /// a release build never has them by accident. `vite.config.ts` decides the
-/// same for the page; see the README, "Unfinished features".
+/// same for the page; see docs/build.md, "Unfinished features".
 fn unfinished() -> bool {
     println!("cargo:rerun-if-env-changed=CLUEDIFF_UNFINISHED");
     match std::env::var("CLUEDIFF_UNFINISHED").as_deref() {

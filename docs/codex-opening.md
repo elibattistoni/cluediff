@@ -18,7 +18,7 @@ separate Codex app for macOS (February 2026) is gone, and its chats moved into t
 ChatGPT app.
 
 CD-401 packages the public skill that picks the worktree. See
-[Open from Codex](../README.md#open-from-codex) for installation and updates.
+[Open from Codex](opening.md#open-from-codex) for installation and updates.
 
 ## What the Claude Code plugin needs
 
@@ -130,7 +130,7 @@ On 12 Dec 2026, a manual test ran **Open in ClueDiff (test)** in a detached Work
 with two uncommitted edits using the ChatGPT app 26.1209.22210 on macOS. ClueDiff
 opened that chat’s worktree. The menu was **chat header sliders → Detached worktree
 → Environment**. The documented **⌘⇧D** default opened the microphone on the test Mac,
-so the README points users to the shortcut editor.
+so [opening.md](opening.md) points users to the shortcut editor.
 
 On 18 Dec 2026, the macOS shortcut editor listed the reference’s **Run environment
 action 1** as **Environment action 1** under **Coding**.
@@ -234,7 +234,7 @@ the ChatGPT app 26.1215.41732, Codex CLI 0.179.0 and Claude Code 2.1.353 on macO
 | Environment action in a **local** chat | The project folder, also when the chat edited a sibling worktree | By hand (the PR #133 case) |
 | Asking Codex or Claude Code "open this in ClueDiff" | The absolute path the skill resolves | CD-396 live checks; not repeated |
 | `!cluediff .` in Codex CLI | The session folder | CD-396 |
-| Claude Code button | The worktree of the last Edit, Write or NotebookEdit, or one a shell command created; otherwise the session folder. A shell-only edit elsewhere doesn't move it ([details](../README.md#open-from-claude-code)) | Plugin tests |
+| Claude Code button | The worktree of the last Edit, Write or NotebookEdit, or one a shell command created; otherwise the session folder. A shell-only edit elsewhere doesn't move it ([details](opening.md#open-from-claude-code)) | Plugin tests |
 | Review → Open with → ClueDiff | The selected file | CD-419; not repeated |
 | File → Review a worktree… (⌘⇧O) | The worktree chosen in the picker | By hand; Escape keeps the tab and comparison |
 
@@ -292,7 +292,7 @@ Run after a ClueDiff, plugin, Codex or Claude Code update.
 
 **Automated**, from the repository: `npm test`, `npm run test:rust`,
 `claude plugin test claude-code-plugin`, and the browser check
-`node scripts/check-worktree-picker.mjs` (see the README).
+`node scripts/check-worktree-picker.mjs` (see [testing.md](testing.md)).
 
 **By hand** (about 15 minutes, record the versions). Make the throwaway repositories
 with the script below, in an empty folder.
@@ -315,7 +315,7 @@ commit it, so a new worktree chat has it too.
    again, then Escape: the tab and comparison stay as they were.
 
 *With the installed app.* These routes use the installed integrations (the command, the
-plugins, Open with), set up as the README says, so each adds a tab to the installed
+plugins, Open with), set up as [opening.md](opening.md) says, so each adds a tab to the installed
 app: close it afterwards.
 
 4. In the local chat of step 3, ask "open this worktree in ClueDiff". `proj-feat` opens.

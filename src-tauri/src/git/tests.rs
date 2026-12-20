@@ -5651,7 +5651,7 @@ fn view_cost_with_many_loose_objects() {
 
 /// Time of each step of a comparison on a large repository, and of
 /// dropping it a second later (what quit does for each kept comparison). The repository
-/// is a worktree named by `CLUEDIFF_BENCH_REPO` (the README says which).
+/// is a worktree named by `CLUEDIFF_BENCH_REPO` (docs/testing.md says which).
 /// Run with `CLUEDIFF_BENCH_REPO=<path> cargo test --release -- --ignored
 /// --nocapture large_repo_cost`.
 #[test]

@@ -340,8 +340,8 @@ pub(crate) fn counts(event: &Event, targets: &WatchTargets) -> bool {
 /// reads it; what really changes in a folder (a file written, added,
 /// removed or renamed) comes as an event of its own. Looked up through the
 /// watched folders ([`git::is_watched_folder`]), never by path.
-/// A folder's permissions changed alone are missed (see README "Known
-/// limits").
+/// A folder's permissions changed alone are missed (see
+/// docs/known-limits.md).
 fn folder_touched(event: &Event, roots: &[PathBuf]) -> bool {
     matches!(
         event.kind,
