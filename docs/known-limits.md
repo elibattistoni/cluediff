@@ -12,13 +12,12 @@ The git core is a prototype:
 - The PR tab finds only a GitHub sign-in in `gh`'s usual settings folder
   (`~/.config/gh`), not one made with `GH_CONFIG_DIR` or `XDG_CONFIG_HOME` set: an app opened
   from the Finder doesn't get those variables. Run `gh auth login` without them.
-- The Files tree groups files by their display label, so two folders whose labels match
-  show as one folder row: `a` followed by the byte FF (not UTF-8, shown as `\xFF`; a
-  commit made on any system can hold such a name) and a folder really named `a\xFF`.
-  The files stay apart (each opens its own diff); only their folder row is shared.
-  Ignored names are labels only, so two of them with matching labels share one row too,
-  and an ignored name whose label matches a changed file's isn't shown. Under "All" such
-  a shared folder row lists only the first folder's contents.
+- Ignored names in the Files tree are labels only (the app has no id for them), so two
+  ignored names with matching labels (`a` followed by the byte FF, shown as `\xFF`, and
+  a name really `a\xFF`) share one row, and an ignored name with a `\` in it isn't
+  matched with the folder row of a folder the other side tracks. An ignored name whose
+  label matches a changed file's isn't shown. Changed files and listed folders are told
+  apart by id, so two folders with matching labels get two rows.
 - Refreshing on its own counts changes in ignored folders too (`node_modules`, `target`):
   a build in the worktree refreshes at most every 10 s. Filtering them would need the
   ignore rules (see `git/ignore.rs`) for every change; not done until measured to matter.
