@@ -12,7 +12,7 @@ import type { GuideSection } from "../guide";
  * `installPlugin`, `enableCodexHandler`) change the user's computer, each from its own button.
  * `pickRepo` only opens a folder picker; `askWhy` sends lines of a file to
  * the user's own Claude Code and returns its answer.
- * `repo` is the id `pickRepo` or `openRepos` returned, never a path: the
+ * `repo` is an open tab id, never a path: the
  * backend only reads folders the user opened (the app's tabs).
  * The types mirror the Rust ones in `src-tauri/src/git.rs` and `repos.rs`.
  */
@@ -118,6 +118,10 @@ export interface Backend {
   mergedBranches(repo: RepoId): Promise<MergedBranch[]>;
   /** Worktrees of the repository, main worktree first. */
   listWorktrees(repo: RepoId): Promise<Worktree[]>;
+  /** Open a worktree verified against a fresh listing of this open repository. */
+  reviewWorktree(repo: RepoId, path: string): Promise<PickedRepo>;
+  /** Count without displacing any preview the user may return to. */
+  changeCount(repo: RepoId, a: Side, path: string): Promise<number>;
   /**
    * Files that differ between A and B, and the id of this comparison: the
    * backend keeps it, so previews show the same state as the list. With
@@ -272,7 +276,7 @@ export type OpenedPath =
   | { kind: "failed"; error: string };
 
 /** An app menu item the page handles (Rust `menu::Item`). */
-export type MenuItem = "useWithAgents";
+export type MenuItem = "useWithAgents" | "reviewWorktree";
 
 /** What is where the `cluediff` command goes (Rust `install::CommandState`). */
 export type CommandState =

@@ -76,6 +76,8 @@ export function createTauriBackend(): Backend {
     branchBase: (repo, rev, base) => invoke<BranchBase | null>("branch_base", { repo, rev, base }),
     mergedBranches: (repo) => invoke<MergedBranch[]>("merged_branches", { repo }),
     listWorktrees: (repo) => invoke<Worktree[]>("list_worktrees", { repo }),
+    reviewWorktree: (repo, path) => invoke<PickedRepo>("review_worktree", { repo, path }),
+    changeCount: (repo, a, path) => invoke<number>("change_count", { repo, a, path }),
     changedFiles: (repo, a, b, options) =>
       invoke<ChangedFiles>("changed_files", {
         repo,

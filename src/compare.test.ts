@@ -87,24 +87,37 @@ describe("startOf", () => {
   };
 
   it("is the commit the branch split off from, as an option for A", () => {
+    expect(startOf(agent, base, "preview")?.label).toBe("0123456 · Branching point from origin/main");
     const start = startOf(agent, base);
     expect(start).toEqual({
       key: "rev:0123456789abcdef",
-      label: "0123456 split off from origin/main",
+      label: "0123456 · origin/main",
+      tooltip: "This is where the branch split from origin/main. A stays fixed as you make new commits.",
       group: "Commits",
       side: { kind: "rev", rev: "0123456789abcdef" },
       tags: [],
     });
   });
 
-  it("says when the base was merged in since", () => {
-    expect(startOf(agent, { ...base, synced: true })?.label).toBe("0123456 last synced with origin/main");
+  it("explains the last sync in the preview and tooltip while keeping A on the merged commit", () => {
+    const synced = { ...base, synced: true };
+    expect(startOf(agent, synced, "preview")?.label).toBe("0123456 · Last synced with origin/main");
+    expect(startOf(agent, synced)).toMatchObject({
+      key: "rev:0123456789abcdef",
+      label: "0123456 · origin/main",
+      tooltip: "This is the latest commit from origin/main that was merged into this branch. A stays fixed as you make new commits.",
+      side: { kind: "rev", rev: base.fork },
+    });
   });
 
   it("is the commit checked out when nothing is committed on the branch, so only uncommitted changes show", () => {
-    expect(startOf(agent, null)).toMatchObject({ key: "rev:bbbbbbbb", label: "bbbbbbb when opened" });
+    expect(startOf(agent, null)).toMatchObject({
+      key: "rev:bbbbbbbb",
+      label: "bbbbbbb · agent/x",
+      tooltip: "Latest commit on agent/x when you started this review. Stays fixed as you make new commits.",
+    });
     expect(startOf(onMain, null)?.key).toBe("rev:aaaaaaaa");
-    expect(startOf(detached, null)?.key).toBe("rev:cccccccc");
+    expect(startOf(detached, null)).toMatchObject({ key: "rev:cccccccc", label: "ccccccc · Detached commit" });
   });
 
   it("stays that commit once the changes are committed, so they stay in the comparison", () => {
@@ -114,6 +127,8 @@ describe("startOf", () => {
     const options = sideOptions(moved, [branch("agent/x"), branch("main")]);
     const shown = shownOption(start?.key ?? null, start, options, "rev:refs/heads/main");
     expect(shown?.side).toEqual({ kind: "rev", rev: "bbbbbbbb" });
+    expect(shown?.label).toBe("bbbbbbb · agent/x");
+    expect(shown?.tooltip).toBe(start?.tooltip);
   });
 
   it("is nothing when the worktree has no commits", () => {
@@ -124,9 +139,18 @@ describe("startOf", () => {
     expect(startOf(undefined, null)).toBeNull();
   });
 
+  it("makes hidden characters in the worktree branch visible in the preview", () => {
+    const row = { ...onMain, branch: "a\u202Eb" };
+    expect(startOf(row, null, "preview")?.label).toBe("aaaaaaa · Latest commit on a⟨U+202E⟩b");
+    expect(startOf(row, null)?.label).toBe("aaaaaaa · a⟨U+202E⟩b");
+    expect(startOf(row, null)?.tooltip).toContain("a⟨U+202E⟩b");
+  });
+
   it("shows no hidden characters of the base's name", () => {
-    const label = startOf(agent, { ...base, base: "refs/heads/a\u202Eb" })?.label;
-    expect(label).toBe("0123456 split off from a⟨U+202E⟩b");
+    const hidden = { ...base, base: "refs/heads/a\u202Eb" };
+    expect(startOf(agent, hidden, "preview")?.label).toBe("0123456 · Branching point from a⟨U+202E⟩b");
+    expect(startOf(agent, hidden)?.label).toBe("0123456 · a⟨U+202E⟩b");
+    expect(startOf(agent, hidden)?.tooltip).toContain("a⟨U+202E⟩b");
   });
 });
 
