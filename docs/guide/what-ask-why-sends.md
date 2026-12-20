@@ -8,8 +8,9 @@ feature that sends some of it out, and only when you start it.
 1. **Nothing leaves until you ask.** Opening the card, typing and choosing the agent send nothing.
    **Ask Claude Code**, **Ask Codex** or Enter in the question does.
 2. **See what always goes.** Your question; the lines, with their side and line numbers; the file's
-   path (and its old one, if it was renamed) and what happened to it; its diff, with text from A and
-   B; and the file, or the part around your lines when it's long, with its line numbers.
+   path (and its old one, if it was renamed, or the one it was copied from) and what happened to it;
+   its diff, with text from A and B; and the file, or the part around your lines when it's long,
+   with its line numbers.
 3. **See what depends on B.** A branch or a commit adds its commit message. A worktree adds none.
    A whole [pull request](pull-requests.md) adds its title and description instead.
 4. **See what never goes.** No other file, no list of folders, no other commit.
@@ -31,8 +32,9 @@ question). Opening the card, typing and choosing the agent send nothing.
 For each question, ClueDiff sends:
 
 - **your question** (up to 2,000 characters);
-- **the file's path** in the repository, its old path if it was renamed, and what
-  happened to it (for example added, deleted, renamed, or its type changed);
+- **the file's path** in the repository, its old path if it was renamed or the path of
+  the file it was copied from, and what happened to it (for example added, deleted,
+  renamed, copied, or its type changed);
 - **the lines you selected**, with their side (A or B) and line numbers: at most 400
   lines and 32 KiB;
 - **the file's text diff**, with a few lines of context around each change: up to
