@@ -2,14 +2,15 @@
 
 ## The online demo
 
-cluediff.com/demo/ is rebuilt and redeployed from `main` with every merge that changes the app
-(see docs/site.md).
+cluediff.com/demo/ is published with the rest of the site from `main`, only when the Site
+workflow is run by hand (see docs/site.md). A merge deploys nothing.
 
 - Before opening a pull request for a feature, check whether the demo needs new fake data
   (`src/backend/demo.ts`) to show it. Tell Elisa whether the PR updates the demo, and add the
   data in the same PR.
-- Before a PR that changes the app is merged, tell Elisa that the merge redeploys the public
-  demo.
+- After a PR that changes the app, the site or the guide is merged, ask Elisa whether to deploy
+  the public site, which publishes everything on `main`. After a yes, run
+  `gh workflow run site.yml --ref main`.
 
 ## The user guide
 

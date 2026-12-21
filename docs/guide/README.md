@@ -95,7 +95,7 @@ how the guide is written. The sections themselves are written in CD-412.
 - **All the text is in the page's HTML:** the Markdown becomes HTML when the site is built,
   with the `marked` package (CD-413), and can be read without JavaScript. With it, the page is
   a ClueDiff window (CD-443): the steps on the left, what they look like on the right. A change
-  to `docs/guide/` redeploys the page (`.github/workflows/site.yml`).
+  to `docs/guide/` reaches the website with the next deploy (`docs/site.md`, "Run, build, deploy").
 - **See it as on the website:** `npm run site:dev`, then http://localhost:1430/guide/; it
   reloads on every change to a file here. `npx vitest run site` builds the guide and
   stops on the problems above. How the page is built: `docs/site.md`, "The guide page".
@@ -135,7 +135,7 @@ Installed apps link to the sections, so a section's anchor stays the same for go
 
 ### Features that aren't released yet
 
-The site is deployed from `main` on every merge that changes it, so the guide can
+The site is deployed from `main`, and `main` can be ahead of the last release, so the guide can
 describe a feature that the downloadable app doesn't have yet. The guide always has to
 work for the app people can download.
 
