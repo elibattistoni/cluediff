@@ -169,8 +169,13 @@ programs, loads no other library and sends no Apple Events.
 
 ## Release
 
-The full list is the release task in Notion (T290). One step is specific to ClueDiff:
-**every release pushes the tag `v<version>`** (the `version` in
+The full list is the release task in Notion (T290). Two steps are specific to ClueDiff.
+
+**Deploy the website before publishing a release** ([site.md](site.md), "Run, build,
+deploy"): a merge doesn't deploy it, and the app's "Learn more" links point at sections of
+the guide that must be online.
+
+**Every release pushes the tag `v<version>`** (the `version` in
 `src-tauri/tauri.conf.json`, e.g. `v0.1.0`) **before the build is published**. The app's
 "Use with Claude Code / Codex" panel installs both plugins from that tag of the
 public repository (see `src-tauri/src/plugin.rs`). Both installs require the tag to exist.

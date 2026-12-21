@@ -28,9 +28,16 @@ blank page.
 **Deploy:** `.github/workflows/site.yml` runs every TypeScript test and builds the page and
 the demo (`npm run pages:build`) on every pull request that touches what they are built from
 (`site/`, `docs/guide/`, all of `src/`, the app's `index.html`, `vite.demo.config.ts`,
-`tsconfig.json`, the icon, the npm files, the workflow). On `main` it also deploys both to GitHub Pages, at
+`tsconfig.json`, the icon, the npm files, the workflow).
+
+**A merge deploys nothing** (decided 21 Dec 2026, CD-468: coding agents may merge without
+asking, so publishing is its own step). To publish what is on `main`, run the workflow by hand:
+on GitHub, **Actions → Site → Run workflow** on `main`, or
+`gh workflow run site.yml --ref main`. It tests, builds and deploys both to GitHub Pages, at
 https://cluediff.com (see "Domain"), as one artifact: every deploy holds the page and the
-demo. The deploy job alone has the Pages rights.
+demo. A run on another branch builds but doesn't deploy. The deploy job alone has the Pages
+rights. Since nothing runs on a merge, two pull requests that only clash once both are on
+`main` show it at the next deploy, which stops before publishing.
 `ci.yml` (the app's tests) skips changes that touch only `site/`. That is safe while `main`
 requires no status checks: a required check that is skipped blocks the merge.
 
@@ -116,10 +123,11 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   with `showModal()` only while the screen is that narrow, so the app behind it can't take
   the keyboard focus; Esc or the button closes it for the visit and focuses the welcome
   button.
-- **Kept up to date:** every merge to `main` that changes the app redeploys the demo (decided
-  7 Dec 2026). A feature that needs new fake data to show in the demo adds it to
+- **Kept up to date:** each deploy of the site rebuilds the demo from `main` (by hand since
+  21 Dec 2026, see "Run, build, deploy"; before, every merge redeployed it). A feature
+  that needs new fake data to show in the demo adds it to
   `src/backend/demo.ts` in the same pull request; `AGENTS.md` tells agents to say so before
-  the PR, and to say before the merge that it redeploys the public demo. Between releases the
+  the PR, and to ask after the merge whether to deploy. Between releases the
   demo can show features the downloadable app doesn't have yet.
 - **Not indexed** until R1.0, like the page (see "Before launch").
 - **Checked** on 8 Dec 2026 in Chromium and WebKit (Playwright), at 1440 and 375 px: no
