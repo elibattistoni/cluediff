@@ -1223,8 +1223,11 @@ fn accepts_only_worktree_paths_spelled_as_listed() {
 fn removes_only_stale_snapshot_folders() {
     let tmp = TempDir::new("cluediff-test").unwrap();
     let base = tmp.path();
-    fs::create_dir(base.join("cluediff-snapshot-1-2-3")).unwrap();
-    write(&base.join("cluediff-snapshot-1-2-3/objects/ab"), "x");
+    // Made by a process that still runs (this one): only their age counts.
+    let pid = std::process::id();
+    let unused = base.join(format!("cluediff-snapshot-{pid}-2-3"));
+    fs::create_dir(&unused).unwrap();
+    write(&unused.join("objects/ab"), "x");
     write(&base.join("cluediff-snapshot-file"), "not a folder");
     fs::create_dir(base.join("other-folder")).unwrap();
     let outside = base.join("outside");
@@ -1238,11 +1241,11 @@ fn removes_only_stale_snapshot_folders() {
         remove_stale_dirs(base, "cluediff-snapshot", age, SystemTime::now()),
         0
     );
-    assert!(base.join("cluediff-snapshot-1-2-3").exists());
+    assert!(unused.exists());
 
     // A folder made long ago but marked as used recently is kept: its
     // comparison is still open in a window.
-    let used = base.join("cluediff-snapshot-4-5-6");
+    let used = base.join(format!("cluediff-snapshot-{pid}-5-6"));
     fs::create_dir(&used).unwrap();
     let later = SystemTime::now() + Duration::from_secs(2 * 3600);
     write(&used.join("in-use"), "");
@@ -1255,10 +1258,54 @@ fn removes_only_stale_snapshot_folders() {
 
     // Two hours later the unused folder is a leftover; nothing else is touched.
     assert_eq!(remove_stale_dirs(base, "cluediff-snapshot", age, later), 1);
-    assert!(!base.join("cluediff-snapshot-1-2-3").exists());
+    assert!(!unused.exists());
     assert!(used.exists());
     assert!(base.join("cluediff-snapshot-file").exists());
     assert!(base.join("other-folder").exists());
+    assert!(outside.join("keep.txt").exists());
+}
+
+/// A folder left by a crash a moment ago can hold copies of the user's files:
+/// it goes at the next start, not an hour later (CD-467).
+#[cfg(unix)]
+#[test]
+fn removes_the_fresh_folders_of_an_ended_process_only() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = tmp.path();
+    // No process has it: macOS and Linux give out far smaller ids. (One that
+    // just ended could be given to a new process during the test.)
+    let ended = i32::MAX;
+
+    let left = base.join(format!("ask-{ended}-2-3"));
+    write(&left.join("a"), "a copy of a file");
+    // Used a moment ago, but by a process that is gone.
+    write(&left.join("in-use"), "");
+    let kept = [
+        // This process, and the system's first (another user's, usually).
+        format!("ask-{}-2-3", std::process::id()),
+        "ask-1-2-3".to_owned(),
+        // No process id in the name; 0 and -1 mean groups to `kill`.
+        "ask-".to_owned(),
+        "ask-x-2-3".to_owned(),
+        "ask-0-2-3".to_owned(),
+        "ask--1-2-3".to_owned(),
+        "ask-99999999999-2-3".to_owned(),
+        // Another prefix.
+        format!("other-{ended}-2-3"),
+    ];
+    for name in &kept {
+        fs::create_dir(base.join(name)).unwrap();
+    }
+    let outside = base.join("outside");
+    write(&outside.join("keep.txt"), "keep");
+    std::os::unix::fs::symlink(&outside, base.join(format!("ask-{ended}-link"))).unwrap();
+
+    let age = Duration::from_secs(3600);
+    assert_eq!(remove_stale_dirs(base, "ask", age, SystemTime::now()), 1);
+    assert!(!left.exists());
+    for name in &kept {
+        assert!(base.join(name).exists(), "{name} was deleted");
+    }
     assert!(outside.join("keep.txt").exists());
 }
 

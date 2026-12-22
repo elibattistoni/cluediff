@@ -974,8 +974,8 @@ pub fn run() {
     #[cfg(unix)]
     let _ = git::raise_open_files_limit();
 
-    // Leftover snapshot folders from a crash; in the background so the
-    // window doesn't wait for it.
+    // Leftover temporary folders from a crash (they can hold copies of the
+    // user's files); in the background so the window doesn't wait for it.
     std::thread::spawn(git::remove_stale_snapshots);
 
     let app = tauri::Builder::default()
@@ -1051,8 +1051,8 @@ pub fn run() {
             open::on_opened(app, urls);
         }
         // Dropping the kept comparisons deletes their snapshot folders.
-        // Without this a normal quit left them behind until a later
-        // start removed them (unused for over an hour).
+        // Without this a normal quit left them behind until the next
+        // start removed them.
         if let tauri::RunEvent::Exit = event {
             drop(app.state::<Comparisons<Comparison>>().clear());
             drop(app.state::<Watching>().clear());

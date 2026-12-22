@@ -117,6 +117,19 @@ The git core is a prototype:
   worktree, so any spelling of the worktree's path counts. One gap: a symlink of the
   user's into a worktree subfolder that the agent has swapped for a symlink leads
   outside before the worktree is recognised, and the file there is read.
+- After a crash or a force quit, ClueDiff's temporary folders stay on disk until it is
+  opened again. They can hold plain copies of your files: the two versions of a file Ask
+  why was asked about or of the changed files whose lines were being counted, a
+  comparison's new files, a pull request's downloaded commits. They are in a folder only
+  your account can open (`~/Library/Caches/cluediff-<uid>` on macOS, usually
+  `~/.cache/cluediff-<uid>` on Linux; see "Temporary folders" in
+  [architecture.md](architecture.md)), and the next start deletes them, whatever their age
+  (one that can't be deleted is tried again at each start). Two exceptions: if the system
+  has meanwhile given the old ClueDiff's process id to another program, they go at a start
+  when they have been unused for over an hour; and with a cache folder shared between
+  computers (a home folder on a network disk) or Linux containers, which don't see each
+  other's processes, a start in one deletes the folders in use in another: a comparison
+  there then asks for a Refresh, and a pull request being downloaded or an ask can fail.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
