@@ -1272,16 +1272,16 @@ fn removes_only_stale_snapshot_folders() {
 fn removes_the_fresh_folders_of_an_ended_process_only() {
     let tmp = TempDir::new("cluediff-test").unwrap();
     let base = tmp.path();
-    let mut child = std::process::Command::new("true").spawn().unwrap();
-    let ended = child.id();
-    child.wait().unwrap();
+    // No process has it: macOS and Linux give out far smaller ids. (One that
+    // just ended could be given to a new process during the test.)
+    let ended = i32::MAX;
 
     let left = base.join(format!("ask-{ended}-2-3"));
     write(&left.join("a"), "a copy of a file");
     // Used a moment ago, but by a process that is gone.
     write(&left.join("in-use"), "");
     let kept = [
-        // This process, and one of another user (the system's first).
+        // This process, and the system's first (another user's, usually).
         format!("ask-{}-2-3", std::process::id()),
         "ask-1-2-3".to_owned(),
         // No process id in the name; 0 and -1 mean groups to `kill`.
