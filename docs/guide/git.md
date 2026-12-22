@@ -34,7 +34,9 @@ Press **Change git…** on the start screen and pick a git program. In the file 
 ⌘⇧G lets you type a folder, such as `/opt/homebrew/bin`.
 
 **Change git…** also shows under **Couldn't read the repository**, and the repository
-is read again with the git you pick.
+is read again with the git you pick. If the git you pick can't be used, a message says why.
+When the repository has started reading fine again in the meantime, press **Dismiss** to
+close the message.
 
 When you pick the git that Homebrew's usual link (`/opt/homebrew/bin/git`) leads to,
 ClueDiff remembers the link, so your choice survives `brew upgrade`. Another git is kept
