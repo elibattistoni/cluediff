@@ -25,6 +25,12 @@ The reason comes after it. Check that the folder is a git repository or one of i
 worktrees, and that git can read it. The git ClueDiff uses may be the cause: **Change
 git…** right there picks another, and the repository is read again.
 
+### "This folder is gone"
+
+The tab's folder no longer exists: for example, a worktree that was removed, or a drive
+that isn't connected. **Close tab** closes it. If the folder is back, **Try again** reads
+it.
+
 ### A note says the folders can't be watched
 
 Nothing to fix: ClueDiff checks for changes every 10 seconds instead. Everything else

@@ -328,6 +328,17 @@
   letter-spacing: -0.01em;
 }
 
+/* A tab whose folder was deleted (FolderGone.tsx). */
+.folder-gone p {
+  overflow-wrap: anywhere;
+}
+
+.folder-gone-actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-8);
+}
+
 /* The git line (GitLine.tsx): which git, and its buttons. */
 /* A long path without spaces breaks rather than pass the window's edge. */
 .git-line p {

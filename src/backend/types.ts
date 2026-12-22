@@ -118,6 +118,8 @@ export interface Backend {
   mergedBranches(repo: RepoId): Promise<MergedBranch[]>;
   /** Worktrees of the repository, main worktree first. */
   listWorktrees(repo: RepoId): Promise<Worktree[]>;
+  /** Whether the repository's folder no longer exists: asked when it can't be read. */
+  folderGone(repo: RepoId): Promise<boolean>;
   /** Open a worktree verified against a fresh listing of this open repository. */
   reviewWorktree(repo: RepoId, path: string): Promise<PickedRepo>;
   /** Count without displacing any preview the user may return to. */
