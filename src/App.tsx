@@ -333,10 +333,12 @@ function RepoView({
   // Branches merged into `main` or `master`: tagged in the pickers, noted in
   // History. Without them (an error) the tags just don't show.
   const mergedInfo = useAsync(repo ? () => backend.mergedBranches(repo) : null, [backend, repo], listsReload);
-  // The git line under the repository's error stays through retries (see
-  // `gitLineStays`). Adjusted while rendering, so it is never removed for a frame.
+  // The git line under the repository's error stays through retries, and while
+  // it holds a change or why it failed (see `gitLineStays`). Adjusted while
+  // rendering, so it is never removed for a frame.
   const [gitLineShown, setGitLineShown] = useState(false);
-  const showGitLine = gitLineStays(gitLineShown, repoInfo.status);
+  const [gitLineHolds, setGitLineHolds] = useState(false);
+  const showGitLine = gitLineStays(gitLineShown, repoInfo.status, gitLineHolds);
   if (showGitLine !== gitLineShown) setGitLineShown(showGitLine);
   const merged = useMemo(
     () => (mergedInfo.status === "ok" ? new Map(mergedInfo.data.map((m) => [m.refname, m])) : NO_MERGED),
@@ -893,7 +895,12 @@ function RepoView({
             <p className="error">Couldn't read the repository: {repoInfo.error}</p>
           )}
           {/* The git in use may be the cause: it can be changed here, and the repository is read again. */}
-          <GitLine backend={backend} onChanged={refreshLocal} />
+          <GitLine
+            backend={backend}
+            onChanged={refreshLocal}
+            readsAgain={repoInfo.status === "ok"}
+            onHold={setGitLineHolds}
+          />
         </div>
       )}
 

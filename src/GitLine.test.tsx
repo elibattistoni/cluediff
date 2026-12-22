@@ -29,14 +29,20 @@ function buttons(markup: string): string[] {
 describe("git line under a repository's error", () => {
   it("stays from the first error until the repository reads fine", () => {
     // Not shown while the first read runs, or after it succeeds.
-    expect(gitLineStays(false, "loading")).toBe(false);
-    expect(gitLineStays(false, "ok")).toBe(false);
+    expect(gitLineStays(false, "loading", false)).toBe(false);
+    expect(gitLineStays(false, "ok", false)).toBe(false);
     // An error shows it, and a retry keeps it (a picker may be open).
-    expect(gitLineStays(false, "error")).toBe(true);
-    expect(gitLineStays(true, "loading")).toBe(true);
-    expect(gitLineStays(true, "error")).toBe(true);
+    expect(gitLineStays(false, "error", false)).toBe(true);
+    expect(gitLineStays(true, "loading", false)).toBe(true);
+    expect(gitLineStays(true, "error", false)).toBe(true);
     // A read that succeeds removes it.
-    expect(gitLineStays(true, "ok")).toBe(false);
+    expect(gitLineStays(true, "ok", false)).toBe(false);
+  });
+
+  it("stays after a read that succeeds while it holds a change or its error", () => {
+    expect(gitLineStays(true, "ok", true)).toBe(true);
+    // Holding never brings back a line that isn't shown.
+    expect(gitLineStays(false, "ok", true)).toBe(false);
   });
 });
 
@@ -81,6 +87,27 @@ describe("git line", () => {
     expect(markup).toContain("git version 2.54.0");
     expect(buttons(markup)).toEqual([]);
     expect(markup).not.toContain("git-actions");
+  });
+
+  it("leaves only the change once the repository reads again", () => {
+    const after = (problem: string | null, busy = false) =>
+      renderToStaticMarkup(
+        <GitLineView
+          info={{ ...found, chosen: true, error: "the chosen git is gone" }}
+          problem={problem}
+          busy={busy}
+          onChange={nothing}
+          onAutomatic={nothing}
+          onDismiss={nothing}
+        />,
+      );
+    const refused = after("it is too old");
+    expect(refused).toContain('<p class="error">it is too old</p>');
+    expect(refused).not.toContain("the chosen git is gone");
+    expect(refused).not.toContain("muted path");
+    expect(buttons(refused)).toEqual(["Change git…", "Dismiss"]);
+    // While the picker is still open there is nothing to dismiss.
+    expect(buttons(after(null, true))).toEqual(["Change git…"]);
   });
 
   it("shows a failed change and waits during one", () => {
