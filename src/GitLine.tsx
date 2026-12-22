@@ -104,7 +104,8 @@ export function GitLine({ backend, onChanged, readsAgain, onHold, corner }: GitL
     let current = true;
     backend.gitInfo().then(
       (loaded) => current && setInfo(loaded),
-      (error: unknown) => current && setProblem(errorMessage(error)),
+      // Never over why a change was refused: that one is still to be read.
+      (error: unknown) => current && setProblem((shown) => shown ?? errorMessage(error)),
     );
     return () => {
       current = false;
