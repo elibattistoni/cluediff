@@ -494,9 +494,9 @@ Decisions:
   pull requests) whose ClueDiff has ended, whatever their age, as they can hold copies of
   the user's files (CD-467). A folder's name holds the process id of the ClueDiff that made
   it; it has ended when no process has that id. That needs no lock file, works while another
-  ClueDiff is open and spares its folders, and those of a test run. The system can give
-  the id to a new process: then the folder goes at a start when it has been unused for over
-  an hour. The OS doesn't reliably clean its temp folder (macOS and Windows' Storage Sense
+  ClueDiff is open and spares the folders it used in the last hour, and those of a test
+  run. The system can give the id to a new process: then the folder goes at a start when it
+  has been unused for over an hour. The OS doesn't reliably clean its temp folder (macOS and Windows' Storage Sense
   only sometimes do).
   If the start-up cleanup removes the folder of a comparison another window still shows,
   its previews ask for a Refresh. Deleting at quit is synchronous: 8 to 29 ms per kept
