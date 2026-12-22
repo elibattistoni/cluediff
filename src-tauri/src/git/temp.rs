@@ -298,8 +298,10 @@ pub(crate) fn remove_stale_dirs(
     removed
 }
 
-/// True if the process that made a temporary folder has ended, so nothing
-/// uses the folder any more. `id` is the folder's name after its prefix,
+/// True if the process that made a temporary folder has ended, so nobody
+/// needs the folder any more. A git or an agent it started can outlive a
+/// crash for a moment and still write there: if deleting the folder then
+/// fails, a later start does it. `id` is the folder's name after its prefix,
 /// `<pid>-<time>-<counter>` (see [`TempDir::new_in`]). False when that can't
 /// be told: no process id there, or a process with that id runs, be it the
 /// maker or a later one given the same id.

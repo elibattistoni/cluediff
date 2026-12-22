@@ -119,14 +119,15 @@ The git core is a prototype:
   outside before the worktree is recognised, and the file there is read.
 - After a crash or a force quit, ClueDiff's temporary folders stay on disk until it is
   opened again. They can hold plain copies of your files: the two versions of a file Ask
-  why was asked about, a comparison's new files, a pull request's downloaded commits. They
-  are in a folder only your account can open (`~/Library/Caches/cluediff-<uid>` on macOS,
+  why was asked about or of the changed files whose lines were being counted, a
+  comparison's new files, a pull request's downloaded commits. They are in a folder only
+  your account can open (`~/Library/Caches/cluediff-<uid>` on macOS,
   `~/.cache/cluediff-<uid>` on Linux), and the next start deletes them, whatever their
   age. Two exceptions: if the system has meanwhile given the old ClueDiff's process id to
   another program, they go at a start when they have been unused for over an hour; and with
   a cache folder shared between computers (a home folder on a network disk), a start on one
-  computer deletes the folders in use on another, where the comparison then asks for a
-  Refresh.
+  computer deletes the folders in use on another: a comparison there then asks for a
+  Refresh, and a pull request being downloaded or an ask can fail.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:
