@@ -24,16 +24,20 @@ const NO_WINDOW: &str = "macOS couldn't open the file window. Try again. \
 /// An error to show if macOS can't create the file window now. AppKit makes
 /// windows only on the main thread, hence the marker.
 pub fn check(_main_thread: MainThreadMarker) -> Result<(), String> {
-    check_class(class!(NSOpenPanel))
+    // SAFETY: AppKit's `openPanel`, on the main thread.
+    unsafe { check_class(class!(NSOpenPanel)) }
 }
 
-/// [`check`] on `class`, which must have an `openPanel` class method that
-/// returns an object or nil.
-fn check_class(class: &AnyClass) -> Result<(), String> {
+/// [`check`] on `class`.
+///
+/// # Safety
+///
+/// `class` must have an `openPanel` class method that takes no arguments and
+/// returns an autoreleased object or nil, callable on this thread.
+unsafe fn check_class(class: &AnyClass) -> Result<(), String> {
     // The pool lets go of the window at once, not at the end of the event.
     autoreleasepool(|_| {
-        // SAFETY: `openPanel` takes no arguments and returns an autoreleased
-        // object or nil, which `Option` allows. `check` is on the main thread.
+        // SAFETY: as the caller promises; `Option` allows the nil.
         let panel: Option<Retained<AnyObject>> = unsafe { msg_send![class, openPanel] };
         panel.map(drop).ok_or_else(|| NO_WINDOW.to_owned())
     })
@@ -75,11 +79,14 @@ mod tests {
 
     #[test]
     fn no_window_from_macos_is_an_error_not_a_panic() {
-        assert_eq!(check_class(NoPanel::class()), Err(NO_WINDOW.to_owned()));
+        // SAFETY: its `openPanel` is above, and works on any thread.
+        let result = unsafe { check_class(NoPanel::class()) };
+        assert_eq!(result, Err(NO_WINDOW.to_owned()));
     }
 
     #[test]
     fn a_window_from_macos_is_fine() {
-        assert_eq!(check_class(SomePanel::class()), Ok(()));
+        // SAFETY: its `openPanel` is above, and works on any thread.
+        assert_eq!(unsafe { check_class(SomePanel::class()) }, Ok(()));
     }
 }
