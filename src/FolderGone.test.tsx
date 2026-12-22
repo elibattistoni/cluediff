@@ -43,7 +43,7 @@ describe("a tab whose folder is gone", () => {
 
   it("says so once, with the path, and offers to close or try again", () => {
     const markup = renderToStaticMarkup(
-      <FolderGone path="/work/gone" checking={false} onClose={() => {}} onRetry={() => {}} />,
+      <FolderGone path="/work/gone" onClose={() => {}} onRetry={() => {}} />,
     );
     expect(markup).toContain("This folder is gone: <code>/work/gone</code>");
     expect(markup).toContain("Close tab");

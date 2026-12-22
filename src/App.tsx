@@ -325,7 +325,11 @@ function RepoView({
   // rendering, so no other message shows for a frame.
   const [gone, setGone] = useState(false);
   const isGone = staysGone(gone, repoInfo);
-  if (isGone !== gone) setGone(isGone);
+  if (isGone !== gone) {
+    setGone(isGone);
+    // Or it shows for a frame when the folder is back.
+    if (isGone) setWatchProblem(null);
+  }
   // Branches merged into `main` or `master`: tagged in the pickers, noted in
   // History. Without them (an error) the tags just don't show.
   const mergedInfo = useAsync(repo ? () => backend.mergedBranches(repo) : null, [backend, repo], listsReload);
@@ -804,7 +808,6 @@ function RepoView({
       <div className="repo-view" id={panelId} role="tabpanel" aria-labelledby={tabId} hidden={!active}>
         <FolderGone
           path={picked.path}
-          checking={repoInfo.status === "loading"}
           onClose={onClose}
           onRetry={refreshLocal}
         />
@@ -873,7 +876,8 @@ function RepoView({
         />
       </Toolbar>
 
-      {watchProblem !== null && (
+      {/* Not while the repository is first read: the folder may turn out to be gone. */}
+      {watchProblem !== null && repoInfo.status !== "loading" && (
         <p className="notice watch-problem" role="status">
           Not watching for changes: {watchProblem}. Refreshing every {POLL_MS / 1000} s.
         </p>

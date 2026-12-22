@@ -37,13 +37,10 @@ export function staysGone(gone: boolean, read: AsyncState<unknown>): boolean {
 
 export function FolderGone({
   path,
-  checking,
   onClose,
   onRetry,
 }: {
   path: string;
-  /** Reading the folder again. */
-  checking: boolean;
   onClose: (fromKeyboard: boolean) => void;
   onRetry: () => void;
 }) {
@@ -58,7 +55,8 @@ export function FolderGone({
         <Button variant="primary" onClick={(event) => onClose(event.detail === 0)}>
           Close tab
         </Button>
-        <Button disabled={checking} onClick={onRetry}>
+        {/* Never disabled: a disabled button would lose the keyboard focus. */}
+        <Button onClick={onRetry}>
           Try again
         </Button>
       </p>
