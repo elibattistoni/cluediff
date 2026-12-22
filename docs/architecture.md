@@ -490,9 +490,14 @@ Decisions:
   (`RunEvent::Exit` in `lib.rs`, on the main thread). This cleanup is best effort: a
   folder can stay behind after a crash or force quit, for a comparison still being built
   or a preview still reading when the app quits (the process can end first), or when
-  deleting fails. So at start the app deletes snapshot folders unused for over an hour;
-  a folder left by a quit a moment ago waits for a later start. The OS doesn't
-  reliably clean its temp folder (macOS and Windows' Storage Sense only sometimes do).
+  deleting fails. So at start the app deletes the folders (snapshots, asks and downloaded
+  pull requests) whose ClueDiff has ended, whatever their age, as they can hold copies of
+  the user's files (CD-467). A folder's name holds the process id of the ClueDiff that made
+  it; it has ended when no process has that id. That needs no lock file, works while another
+  ClueDiff is open and spares its folders, and those of a test run. The system can give
+  the id to a new process: then the folder goes at a start when it has been unused for over
+  an hour. The OS doesn't reliably clean its temp folder (macOS and Windows' Storage Sense
+  only sometimes do).
   If the start-up cleanup removes the folder of a comparison another window still shows,
   its previews ask for a Refresh. Deleting at quit is synchronous: 8 to 29 ms per kept
   comparison of `rust-lang/rust` (see [Speed on a large repository](testing.md#speed-on-a-large-repository)), as a snapshot
@@ -1024,8 +1029,9 @@ Decisions:
     2,000 characters. One ask at a time: the page numbers its asks, a new ask stops the
     one before, and `stop_ask` stops only the ask it names. The backend tells its asks
     apart by their stop flag, not the page's number: a page loaded again starts
-    numbering from 1 while an older ask may still be ending. A stale `ask-…` folder is
-    removed at the next start, with the stale snapshots.
+    numbering from 1 while an older ask may still be ending. An `ask-…` folder left by a
+    crash is removed at the next start, with the leftover snapshots (see "Temporary
+    folders").
   - **The answer is short, and shown as text.** The fixed instructions ask for the most
     likely reason first, in 80 words at most, with code in backticks and no other
     formatting: the first answers ran to several paragraphs with bold labels. The agent

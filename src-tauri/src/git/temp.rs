@@ -23,10 +23,12 @@ pub(crate) const ASK_PREFIX: &str = "ask";
 /// Name prefix of the folders that hold a pull request's downloaded commits
 /// (see [`super::pull`]).
 pub(crate) const PULL_PREFIX: &str = "pull";
-/// A snapshot folder unused for longer than this is a leftover. A snapshot
-/// lives as long as the app keeps its comparison (the last few), and each
-/// file preview marks it as used (see [`TempDir::mark_in_use`]). Building
-/// one is bounded by the git timeouts (minutes at most).
+/// A folder unused for longer than this is a leftover, even if a process with
+/// its maker's id runs (see [`maker_has_ended`]): the system gives the ids of
+/// ended processes to new ones. A snapshot lives as long as the app keeps its
+/// comparison (the last few), and each file preview marks it as used (see
+/// [`TempDir::mark_in_use`]). Building one is bounded by the git timeouts
+/// (minutes at most).
 const STALE_SNAPSHOT_AGE: Duration = Duration::from_secs(60 * 60);
 /// File in a temporary folder whose modification time says when the folder
 /// was last used.
@@ -186,7 +188,8 @@ impl TempDir {
         Self::new_in(&std::env::temp_dir(), prefix)
     }
 
-    /// A new folder `<prefix>-<pid>-<time>-<counter>` inside `base`.
+    /// A new folder `<prefix>-<pid>-<time>-<counter>` inside `base`. The
+    /// clean-up at start reads the process id (see [`maker_has_ended`]).
     pub(crate) fn new_in(base: &Path, prefix: &str) -> io::Result<Self> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let nanos = SystemTime::now()
@@ -238,9 +241,9 @@ pub(crate) fn remove_in_background(path: PathBuf) {
 /// Deletes snapshot folders (and agent folders, see [`ASK_PREFIX`], and
 /// downloaded commits, see [`PULL_PREFIX`]) left
 /// behind, e.g. by a crash or a force quit in the middle of a comparison
-/// (then `Drop` never runs). Called once at app
-/// start; returns how many folders were deleted. Not every OS cleans its
-/// temp folder (Windows doesn't), so the app does.
+/// (then `Drop` never runs): they can hold copies of the user's files. Called
+/// once at app start; returns how many folders were deleted. Not every OS
+/// cleans its temp folder (Windows doesn't), so the app does.
 pub fn remove_stale_snapshots() -> usize {
     let Ok(dir) = private_dir() else {
         return 0;
@@ -252,10 +255,11 @@ pub fn remove_stale_snapshots() -> usize {
         + remove_stale_dirs(&dir, PULL_PREFIX, STALE_SNAPSHOT_AGE, now)
 }
 
-/// Deletes the folders in `base` named `<prefix>-…` not used for longer than
-/// `max_age` at `now`: the later of the folder's time and its in-use mark's.
-/// Symlinks and files are left alone, and folders that can't be deleted are
-/// skipped.
+/// Deletes the folders in `base` named `<prefix>-…` whose maker has ended
+/// (see [`maker_has_ended`]), whatever their age, and those not used for
+/// longer than `max_age` at `now`: the later of the folder's time and its
+/// in-use mark's. Symlinks and files are left alone, and folders that can't
+/// be deleted are skipped.
 pub(crate) fn remove_stale_dirs(
     base: &Path,
     prefix: &str,
@@ -268,9 +272,11 @@ pub(crate) fn remove_stale_dirs(
     let prefix = format!("{prefix}-");
     let mut removed = 0;
     for entry in entries.flatten() {
-        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(id) = name.strip_prefix(&prefix) else {
             continue;
-        }
+        };
         let path = entry.path();
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
@@ -285,11 +291,35 @@ pub(crate) fn remove_stale_dirs(
             .max()
             .and_then(|used| now.duration_since(used).ok())
             .is_some_and(|age| age > max_age);
-        if meta.is_dir() && stale && fs::remove_dir_all(&path).is_ok() {
+        if meta.is_dir() && (stale || maker_has_ended(id)) && fs::remove_dir_all(&path).is_ok() {
             removed += 1;
         }
     }
     removed
+}
+
+/// True if the process that made a temporary folder has ended, so nothing
+/// uses the folder any more. `id` is the folder's name after its prefix,
+/// `<pid>-<time>-<counter>` (see [`TempDir::new_in`]). False when that can't
+/// be told: no process id there, or a process with that id runs, be it the
+/// maker or a later one given the same id.
+#[cfg(unix)]
+fn maker_has_ended(id: &str) -> bool {
+    let pid = id.split('-').next().and_then(|pid| pid.parse().ok());
+    // 0 and negative numbers mean process groups to `kill`.
+    let Some(pid) = pid.filter(|&pid: &i32| pid > 0) else {
+        return false;
+    };
+    // SAFETY: signal 0 sends nothing, it only checks that the process exists.
+    let found = unsafe { libc::kill(pid, 0) } == 0;
+    // Any other error (`EPERM`: another user's process) means it exists.
+    !found && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// Not checked on Windows (paused, see docs/platforms.md): only the age counts.
+#[cfg(not(unix))]
+fn maker_has_ended(_id: &str) -> bool {
+    false
 }
 
 #[cfg(all(test, unix))]
