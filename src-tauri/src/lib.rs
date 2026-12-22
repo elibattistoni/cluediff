@@ -182,6 +182,14 @@ async fn list_worktrees(
     request(Request::Listing, move || git::list_worktrees(&repo)).await
 }
 
+/// Whether the tab's folder no longer exists (see `repos::folder_gone`):
+/// the page asks when the repository can't be read.
+#[tauri::command]
+async fn folder_gone(repos: tauri::State<'_, Repos>, repo: RepoId) -> Result<bool, String> {
+    let repo = repos.path(&repo)?;
+    request(Request::Listing, move || Ok(repos::folder_gone(&repo))).await
+}
+
 /// Accept only an exact match from a fresh, checked listing. Never look
 /// up a path supplied by the page on disk. For the current worktree keep
 /// the source tab's spelling (a symlink, another case, or a subfolder).
@@ -984,6 +992,7 @@ pub fn run() {
             branch_base,
             merged_branches,
             list_worktrees,
+            folder_gone,
             review_worktree,
             change_count,
             changed_files,
@@ -1091,6 +1100,7 @@ mod tests {
                 "allow-branch-base",
                 "allow-merged-branches",
                 "allow-list-worktrees",
+                "allow-folder-gone",
                 "allow-review-worktree",
                 "allow-change-count",
                 "allow-changed-files",

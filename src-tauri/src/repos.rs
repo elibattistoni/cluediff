@@ -235,6 +235,13 @@ impl Repos {
     }
 }
 
+/// Whether nothing is at `path` any more. Only the system saying so counts:
+/// a folder that can't be looked at (e.g. no permission) isn't gone, and
+/// reading it says why.
+pub fn folder_gone(path: &Path) -> bool {
+    matches!(std::fs::metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// A tab as the page gets it; `None` for a path that isn't UTF-8 (never
 /// approved, see `restore`).
 fn picked(id: &RepoId, path: &Path) -> Option<PickedRepo> {
@@ -251,6 +258,16 @@ mod tests {
 
     fn add(repos: &Repos, path: &str) -> RepoId {
         repos.lock().add(PathBuf::from(path))
+    }
+
+    #[test]
+    fn a_folder_is_gone_only_when_nothing_is_there() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-repos").unwrap();
+        let folder = dir.path().join("worktree");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(!folder_gone(&folder));
+        std::fs::remove_dir(&folder).unwrap();
+        assert!(folder_gone(&folder));
     }
 
     #[test]

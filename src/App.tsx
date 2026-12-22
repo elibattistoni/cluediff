@@ -114,6 +114,7 @@ import {
   withPicked,
 } from "./repoTabs";
 import { RepoTabRow } from "./RepoTabRow";
+import { FolderGone, readOrGone, staysGone } from "./FolderGone";
 import { useLineCounts } from "./lineCounts";
 import { GitLine, gitLineStays } from "./GitLine";
 import { WorktreePicker } from "./WorktreePicker";
@@ -157,6 +158,8 @@ interface RepoViewProps {
   panelId: string;
   tabId: string;
   onReview: () => void;
+  /** Closes this tab: offered when its folder is gone. */
+  onClose: (fromKeyboard: boolean) => void;
   /** A worktree opened from the picker or another program, once per ask. */
   openAsked: OpenAsked | null;
   /** ⌘R pressed (see `windowKey`): the tab it names refreshes like on Refresh, once per ask. */
@@ -192,6 +195,7 @@ function RepoView({
   openAsked,
   onReview,
   refreshAsked,
+  onClose,
 }: RepoViewProps) {
   const repo = picked.id;
   /**
@@ -311,11 +315,17 @@ function RepoView({
   // Branches and worktrees of the repository: the A/B choices.
   const repoInfo = useAsync(
     repo
-      ? () => Promise.all([backend.listWorktrees(repo), backend.listBranches(repo)])
+      ? () => readOrGone(backend, repo, () => Promise.all([backend.listWorktrees(repo), backend.listBranches(repo)]))
       : null,
     [backend, repo],
     listsReload,
   );
+  // The folder was deleted (e.g. a removed worktree): the tab says only that
+  // (see `FolderGone`), and nothing watches or refreshes it. Adjusted while
+  // rendering, so no other message shows for a frame.
+  const [gone, setGone] = useState(false);
+  const isGone = staysGone(gone, repoInfo);
+  if (isGone !== gone) setGone(isGone);
   // Branches merged into `main` or `master`: tagged in the pickers, noted in
   // History. Without them (an error) the tags just don't show.
   const mergedInfo = useAsync(repo ? () => backend.mergedBranches(repo) : null, [backend, repo], listsReload);
@@ -720,7 +730,8 @@ function RepoView({
     [...new Set([a, b].flatMap((side) => (side?.kind === "worktree" ? [side.path] : [])))].sort(),
   );
   useEffect(() => {
-    if (!active) return;
+    // Back from gone, this runs again and watches the folder anew.
+    if (!active || gone) return;
     const watched = (JSON.parse(watchKey) as string[]).map((path): Side => ({ kind: "worktree", path }));
     let live = true;
     let stop: (() => void) | undefined;
@@ -753,13 +764,13 @@ function RepoView({
       live = false;
       stop?.();
     };
-  }, [backend, repo, active, watchKey, autoStep]);
+  }, [backend, repo, active, gone, watchKey, autoStep]);
   // Without a (complete) watch: every 10 s, while the tab is shown.
   useEffect(() => {
-    if (!active || watchProblem === null) return;
+    if (!active || gone || watchProblem === null) return;
     const timer = setInterval(() => autoStep("signal"), POLL_MS);
     return () => clearInterval(timer);
-  }, [active, watchProblem, autoStep]);
+  }, [active, gone, watchProblem, autoStep]);
   // "Reload" goes away once clicked: the focus goes to the file it shows.
   const viewer = useRef<HTMLElement>(null);
   const reloadHeld = () => {
@@ -787,6 +798,19 @@ function RepoView({
     setRefresh((n) => n + 1);
     if (viewNow.current === "prs") askPulls();
   }, [refreshAsked, repo, askPulls]);
+
+  if (gone) {
+    return (
+      <div className="repo-view" id={panelId} role="tabpanel" aria-labelledby={tabId} hidden={!active}>
+        <FolderGone
+          path={picked.path}
+          checking={repoInfo.status === "loading"}
+          onClose={onClose}
+          onRetry={refreshLocal}
+        />
+      </div>
+    );
+  }
 
   // An existing tab can still hold an older diff or even a pull request.
   // Keep the whole old comparison off screen until both new sides are ready.
@@ -1716,6 +1740,7 @@ function App() {
               onReview={() => setReview(tab.id)}
               openAsked={openAsks.get(tab.id) ?? null}
               refreshAsked={refreshAsked}
+              onClose={(fromKeyboard) => closeTab(tab.id, fromKeyboard)}
             />
           ),
       )}

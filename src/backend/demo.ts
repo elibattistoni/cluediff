@@ -1000,6 +1000,10 @@ export function createDemoBackend(): Backend {
       pickedPath(repo);
       return demoMergedBranches();
     },
+    folderGone: async (repo) => {
+      pickedPath(repo);
+      return false;
+    },
     listWorktrees: async (repo) => {
       const opened = pickedPath(repo);
       return WORKTREES.map((w) => ({ ...w, opened: w.path === opened }));
