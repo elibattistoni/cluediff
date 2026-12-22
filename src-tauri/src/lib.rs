@@ -14,6 +14,8 @@ mod guide;
 mod install;
 mod menu;
 mod open;
+#[cfg(target_os = "macos")]
+mod panel;
 #[cfg(unix)]
 mod plugin;
 #[cfg(target_os = "linux")]
@@ -911,7 +913,8 @@ impl Drop for PickerOpen {
 }
 
 /// Creates a picker on the main thread and returns it, to be awaited
-/// anywhere. `None` when the window is no longer open.
+/// anywhere. `None` when the window is no longer open; an error when macOS
+/// can't create the picker (see `panel.rs`).
 ///
 /// rfd reads the parent window as soon as the picker is created (on macOS it
 /// asks the window's view for its `NSWindow`, and panics if there is none).
@@ -923,9 +926,14 @@ async fn start_picker(window: tauri::WebviewWindow, pick: Pick) -> Result<Option
     let parent = window.clone();
     window
         .run_on_main_thread(move || {
-            let picker = matches!(parent.is_visible(), Ok(true)).then(|| {
+            let create = || {
+                if !matches!(parent.is_visible(), Ok(true)) {
+                    return Ok(None);
+                }
+                #[cfg(target_os = "macos")]
+                panel::check(objc2::MainThreadMarker::new().ok_or("not on the main thread")?)?;
                 let dialog = rfd::AsyncFileDialog::new().set_parent(&parent);
-                match pick {
+                Ok(Some(match pick {
                     Pick::Repo => {
                         Box::pin(dialog.set_title("Open a git repository").pick_folder()) as Picker
                     }
@@ -937,17 +945,17 @@ async fn start_picker(window: tauri::WebviewWindow, pick: Pick) -> Result<Option
                         };
                         Box::pin(dialog.pick_file()) as Picker
                     }
-                }
-            });
+                }))
+            };
             // The receiver is waiting below; if it's gone, there is no one to tell.
-            let _ = sender.send(picker);
+            let _ = sender.send(create());
         })
         .map_err(|e| format!("couldn't open the picker: {e}"))?;
     // Waiting for the main thread is short, but blocking: off the async workers.
     tauri::async_runtime::spawn_blocking(move || receiver.recv())
         .await
         .map_err(|e| format!("couldn't open the picker: {e}"))?
-        .map_err(|_| "the picker didn't start".to_owned())
+        .map_err(|_| "the picker didn't start".to_owned())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

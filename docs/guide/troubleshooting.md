@@ -30,6 +30,12 @@ git…** right there picks another, and the repository is read again.
 Nothing to fix: ClueDiff checks for changes every 10 seconds instead. Everything else
 works.
 
+### "macOS couldn't open the file window"
+
+**Open repository…** and **Change git…** use a window that macOS draws, and macOS didn't
+give one. Try again. If it still doesn't open, quit ClueDiff and open it again. This happens,
+for example, when the app is deleted while it's open: then install it again first.
+
 ## Ask why
 
 ### "Ask why needs Claude Code or Codex."

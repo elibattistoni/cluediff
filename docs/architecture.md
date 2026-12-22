@@ -62,6 +62,7 @@ src-tauri/            Tauri 2 app (Rust)
   src/testing.rs      Tests only: write_script, for scripts a test runs (see testing.md)
   src/repos.rs        Open repositories (the repo tabs) behind opaque ids, saved for the next start
   src/open.rs         Folders and files another program asks to open (the cluediff command)
+  src/panel.rs        macOS: whether the system can create the file window, asked before rfd does
   src/menu.rs         The app's menu: Tauri's default, with Close Window on ⌘⇧W (⌘W closes a repo tab)
   src/comparisons.rs  The latest comparisons behind opaque ids, for the previews
   src/watch.rs        Watches the compared worktrees and the git folder; which changes count, and when to tell
@@ -684,6 +685,16 @@ Decisions:
   `tauri-plugin-dialog`, which would add `tauri-plugin-fs` and a dialog API whose options
   the page controls. Add individual core permissions (e.g. `core:event:allow-listen`) only when
   the UI needs them, never `core:default`.
+- **macOS is asked for a file window before `rfd` is** (CD-434, `src-tauri/src/panel.rs`).
+  When macOS can't create one, `rfd` 0.18.0 panics, which quits the app. So `start_picker`
+  first creates one itself, in a way that allows "none", and shows a message instead. To see
+  it: delete the app's file while it runs, before its first file window
+  ([rfd#361](https://github.com/PolyMeilex/rfd/pull/361)); no try works then until the app is
+  opened again, and each one after the first holds the app for about 10 s, inside macOS. The
+  cost is a second window created and dropped at each opening, about 0.15 s (0.5 s for the
+  first, which `rfd`'s then doesn't pay again). Left out: a patched `rfd`, or a file window of
+  our own, which would also cover macOS failing between the two. Remove the check when `rfd`
+  handles it and lets us tell it from Cancel.
 - **Refreshing on its own** (T160, `src-tauri/src/watch.rs`, `src/autoRefresh.ts`). The
   app stays open while agents work, so it watches what it compares: the worktrees of the
   worktree sides, checked as a comparison checks them, and the repository's shared git
