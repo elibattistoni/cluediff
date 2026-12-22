@@ -106,6 +106,11 @@ describe("git line", () => {
     expect(refused).not.toContain("the chosen git is gone");
     expect(refused).not.toContain("muted path");
     expect(buttons(refused)).toEqual(["Change git…", "Dismiss"]);
+    // It can be dismissed even if git was never known.
+    const unknown = renderToStaticMarkup(
+      <GitLineView info={null} problem="no answer" busy={false} onChange={nothing} onAutomatic={nothing} onDismiss={nothing} />,
+    );
+    expect(buttons(unknown)).toEqual(["Dismiss"]);
     // While the picker is still open there is nothing to dismiss.
     expect(buttons(after(null, true))).toEqual(["Change git…"]);
   });

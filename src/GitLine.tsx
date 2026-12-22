@@ -61,14 +61,14 @@ export function GitLineView(props: GitLineViewProps) {
       )}
       {!onDismiss && info?.error && <p className="error">{info.error}</p>}
       {problem && <p className="error">{problem}</p>}
-      {info && (info.canChoose || info.chosen || onDismiss) && (
+      {((info && (info.canChoose || info.chosen)) || (onDismiss && problem)) && (
         <p className="git-actions">
-          {info.canChoose && (
+          {info?.canChoose && (
             <Button onClick={onChange} disabled={busy}>
               Change git…
             </Button>
           )}
-          {!onDismiss && info.chosen && (
+          {!onDismiss && info?.chosen && (
             <Button onClick={onAutomatic} disabled={busy} title="Let ClueDiff find git again">
               Use automatic
             </Button>
@@ -97,7 +97,10 @@ export function GitLine({ backend, onChanged, readsAgain, onHold, corner }: GitL
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Asked again when the repository stops reading again, under a line that
+  // stayed: git may have changed since (e.g. from another tab).
   useEffect(() => {
+    if (readsAgain) return;
     let current = true;
     backend.gitInfo().then(
       (loaded) => current && setInfo(loaded),
@@ -106,7 +109,7 @@ export function GitLine({ backend, onChanged, readsAgain, onHold, corner }: GitL
     return () => {
       current = false;
     };
-  }, [backend]);
+  }, [backend, readsAgain]);
 
   const holding = busy || problem !== null;
   useEffect(() => onHold?.(holding), [onHold, holding]);

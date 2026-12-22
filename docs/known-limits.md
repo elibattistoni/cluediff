@@ -238,6 +238,9 @@ Ask why (a preview):
   the `PATH` it was started with. A `PATH` folder inside a checkout the user owns (an activated
   `.venv/bin`, say) is the user's own, so a program an agent put there would be
   started. From Finder or the Dock the `PATH` is the system's only.
+- If another program asks ClueDiff to open a worktree in a tab, or the tab's folder is
+  deleted, while the file picker of **Change git…** under that tab's error is open, a git
+  picked then that can't be used is refused without a message.
 - The check of who could replace `claude`, `codex` or `git` reads owners, permission bits and whether
   the volume ignores ownership. It doesn't read macOS access-control lists: an ACL
   entry that gives another account write access to the program or a folder on the way
