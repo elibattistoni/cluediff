@@ -1095,6 +1095,19 @@ mod tests {
     /// The panel words Ask why's advice for itself; other messages pass as
     /// they are (CD-407).
     #[cfg(unix)]
+    #[test]
+    fn the_panel_says_to_come_back_not_to_ask_again() {
+        assert_eq!(
+            for_panel(
+                "Install Codex with Homebrew (`brew install --cask codex`), then ask again."
+                    .to_owned()
+            ),
+            "Install Codex with Homebrew (`brew install --cask codex`), then come back to this panel."
+        );
+        let other = "ClueDiff doesn't start the Codex at /x: someone else could replace it.";
+        assert_eq!(for_panel(other.to_owned()), other);
+    }
+
     /// A page loaded again after the clock went back numbers its watches below
     /// the one kept: it must hear that nothing watches, not that all is well.
     #[test]
@@ -1108,19 +1121,6 @@ mod tests {
         };
         assert!(answer(100).is_ok());
         assert!(answer(5).is_err());
-    }
-
-    #[test]
-    fn the_panel_says_to_come_back_not_to_ask_again() {
-        assert_eq!(
-            for_panel(
-                "Install Codex with Homebrew (`brew install --cask codex`), then ask again."
-                    .to_owned()
-            ),
-            "Install Codex with Homebrew (`brew install --cask codex`), then come back to this panel."
-        );
-        let other = "ClueDiff doesn't start the Codex at /x: someone else could replace it.";
-        assert_eq!(for_panel(other.to_owned()), other);
     }
 
     /// Ignored names are collected only when the page turns the option

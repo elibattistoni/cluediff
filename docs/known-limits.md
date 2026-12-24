@@ -29,9 +29,7 @@ The git core is a prototype:
   page poll. A folder above a watched worktree that is moved isn't noticed, nor a disk
   mounted over a folder already watched: the next Refresh shows it. A change made while the watch is still starting (on Linux, adding a watch to
   each folder can take a few seconds in a large repository) shows at the next change or
-  Refresh. If the computer's clock goes back and the page is then loaded again, new watches
-  are refused until the clock catches up or ClueDiff restarts: the page polls meanwhile.
-  On Windows a watch the system stops
+  Refresh. On Windows a watch the system stops
   silently isn't noticed, nor a folder whose permissions alone change.
 - A repo tab is remembered by its folder's path, approved again at the next start and
   resolved again by each request, as a folder picked in the same run already was: if

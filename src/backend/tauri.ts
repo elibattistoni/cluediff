@@ -27,11 +27,28 @@ import type {
 } from "./types";
 
 /**
- * The number of the last watch asked for. It only grows, so that Rust can
- * drop a call that starts after a newer one: the clock keeps it growing when
- * the page is loaded again, `+ 1` when the clock doesn't move or goes back.
+ * Each watch is numbered higher than the last, so that Rust can drop a call
+ * that starts after a newer one. The window's session storage carries the
+ * last number to a page loaded again, whatever the clock did meanwhile (the
+ * old page's call may still be on its way); without it, the clock alone.
  */
+const WATCH_ORDER_KEY = "cluediff.watchOrder";
 let watchOrder = 0;
+
+function nextWatchOrder(): number {
+  try {
+    watchOrder = Math.max(watchOrder, Number(sessionStorage.getItem(WATCH_ORDER_KEY)) || 0);
+  } catch {
+    // No storage: the number kept here and the clock.
+  }
+  watchOrder = Math.max(Date.now(), watchOrder + 1);
+  try {
+    sessionStorage.setItem(WATCH_ORDER_KEY, String(watchOrder));
+  } catch {
+    // As above.
+  }
+  return watchOrder;
+}
 
 /**
  * Backend for the desktop app: each method calls one Rust command.
@@ -128,8 +145,7 @@ export function createTauriBackend(): Backend {
       const onChange = new Channel<WatchSignal>((signal) => {
         if (listening) onSignal(signal);
       });
-      watchOrder = Math.max(Date.now(), watchOrder + 1);
-      await invoke<void>("watch_sides", { repo, sides, order: watchOrder, onChange });
+      await invoke<void>("watch_sides", { repo, sides, order: nextWatchOrder(), onChange });
       return () => {
         listening = false;
       };

@@ -221,6 +221,31 @@ describe("tauri backend: watch", () => {
     }
   });
 
+  // An old page's call may still be on its way to Rust: the new page's must win.
+  it("numbers a reloaded page's watches after the old page's, also when the clock went back", async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+    });
+    vi.useFakeTimers();
+    try {
+      const load = async () => {
+        vi.resetModules();
+        return (await import("./tauri")).createTauriBackend();
+      };
+      const now = Date.UTC(2200, 0, 1);
+      vi.setSystemTime(now);
+      await (await load()).watch(repo, [b], () => {});
+      vi.setSystemTime(now - 60_000);
+      await (await load()).watch(repo, [b], () => {});
+      expect(invoke.mock.calls.map(([, args]) => args.order)).toEqual([now, now + 1]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("rejects when nothing can be watched", async () => {
     invoke.mockRejectedValueOnce("couldn't watch /wt: too many folders");
     await expect(createTauriBackend().watch(repo, [b], () => {})).rejects.toBe(
