@@ -120,7 +120,7 @@ function sharedEnds(a: string, b: string): [number, number] {
 }
 
 /** What the line diff may still spend on one file. */
-interface Budget {
+export interface Budget {
   steps: number;
   deadline: number;
 }
@@ -128,9 +128,10 @@ interface Budget {
 /**
  * Myers' diff of lines `a[fromA, toA)` and `b[fromB, toB)`: the changed
  * groups, or null past `limit` steps or the deadline. The steps taken are
- * charged to `budget` either way.
+ * charged to `budget` either way: `limit` and one more at most. Exported for
+ * its test.
  */
-function myers(
+export function myers(
   a: number[],
   fromA: number,
   toA: number,
@@ -156,7 +157,9 @@ function myers(
       let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
       let y = x - k;
       const startX = x;
-      while (x < n && y < m && a[fromA + x] === b[fromB + y]) {
+      // Up to the end of a side, or as many equal lines as there are steps left.
+      const stop = Math.min(n, m + k, x + limit - steps);
+      while (x < stop && a[fromA + x] === b[fromB + y]) {
         x++;
         y++;
       }

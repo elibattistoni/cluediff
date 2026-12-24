@@ -1,7 +1,7 @@
 import { type Change, Chunk, presentableDiff } from "@codemirror/merge";
 import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import { lineFirstDiff } from "./lineDiff";
+import { lineFirstDiff, myers } from "./lineDiff";
 
 const LINE_FIRST = { override: lineFirstDiff };
 /** The config `DiffView.tsx` had before: CodeMirror's character diff alone. */
@@ -280,6 +280,18 @@ describe("lineFirstDiff", () => {
     let changes: readonly Change[] = [];
     expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expectValid(a, b, changes);
+  });
+
+  it("stops a Myers run at its step limit inside a long run of equal lines (T268)", () => {
+    // 995 different lines, 490,000 equal ones, then different last lines. The
+    // limit was checked only after each run of equal lines: 986,506 steps.
+    const same = Array.from({ length: 490_000 }, () => 0);
+    const side = (first: number) => [...Array.from({ length: 995 }, (_, i) => first + i), ...same, first + 995];
+    const [a, b] = [side(1), side(2000)];
+    const limit = 500_000;
+    const budget = { steps: 2_000_000, deadline: Infinity };
+    expect(myers(a, 0, a.length, b, 0, b.length, limit, budget)).toBeNull();
+    expect(2_000_000 - budget.steps).toBe(limit + 1);
   });
 
   it("tells apart more distinct lines than a 16-bit number holds", () => {
