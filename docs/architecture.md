@@ -232,16 +232,31 @@ Decisions:
   loose object or pack that an agent swaps for a link while the review runs (git follows
   links in the live object store); an agent that can
   mount a file system (a disk image on macOS, FUSE on Linux) over a folder above the git
-  folder can force that fallback; a metadata file that is a hard link to a file outside,
-  whose name in the repository an agent removes between ClueDiff's open and its check of
-  the link count: the checks don't tie the count to that name still being there. On Unix
-  (`unlink`) the open file then has one name, the outside one, and passes; on Windows a
-  name marked for deletion is refused, and whether a name removed with POSIX deletion
-  still shows as marked on the open file is unverified; on
+  folder can force that fallback; on Windows, a metadata file that is a hard link to a
+  file outside, whose name in the repository an agent removes between ClueDiff's open and
+  its check of the link count (a name marked for deletion is refused; whether one removed
+  with POSIX deletion still shows as marked on the open file is unverified); the same on
+  a system whose change times move in steps (Linux before 6.13: a few ms; some network
+  disks), if the name also comes back and goes again within one step, around ClueDiff's
+  second lookup (see "A metadata file's one name" below); on
   Windows, every metadata read needs the file system's file ids, so a repository on a
   share that gives none can't be opened (FAT gives 64-bit ones); and a drive that stops
   answering in the middle of a copy: the request ends at its deadline, but its helper
   thread stays blocked until the system call returns (see "One time limit per request").
+- **A metadata file's one name is the repository's (T363).** A metadata file with a second
+  name is refused, since the other name can be outside the repository. But the count alone
+  doesn't say whose name it counts: if an agent removes the repository's name after
+  ClueDiff opened the file, the outside name is the only one left. So on Unix ClueDiff
+  opens the file, reads its count and change time (`ctime`) from the handle, then looks the
+  name up again in the same folder handle and accepts only the same file, one name and the
+  same change time (`Stat::only_name` in `git/disk.rs`). Adding or removing a name always
+  sets the change time, and no program can choose it, so none came or went between the two
+  reads, and the lookup in between found the name there: the one name is the repository's.
+  A second lookup without the change time would only make the race harder to win. A file
+  that git replaces meanwhile is opened again, up to 10 times, then the request fails with
+  "changed while being read". Measured on APFS with a small C program that does the same
+  calls against a thread adding and removing the name in a loop: the count alone accepted
+  the outside file in 4,300 of 8,876 opens, this check in none. A picked folder's own `.git` file, read by its path, has only the count.
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
