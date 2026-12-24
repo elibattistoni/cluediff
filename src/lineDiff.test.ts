@@ -283,11 +283,11 @@ describe("lineFirstDiff", () => {
   });
 
   it("stops a Myers run at its step limit inside a long run of equal lines (T268)", () => {
-    // 995 different lines, 490,000 equal ones, then different last lines. The
+    // 995 lines only in A, 490,000 equal ones, then different last lines. The
     // limit was checked only after each run of equal lines: 986,506 steps.
     const same = Array.from({ length: 490_000 }, () => 0);
-    const side = (first: number) => [...Array.from({ length: 995 }, (_, i) => first + i), ...same, first + 995];
-    const [a, b] = [side(1), side(2000)];
+    const a = [...Array.from({ length: 995 }, (_, i) => i + 1), ...same, 1000];
+    const b = [...same, 2000];
     const limit = 500_000;
     const budget = { steps: 2_000_000, deadline: Infinity };
     expect(myers(a, 0, a.length, b, 0, b.length, limit, budget)).toBeNull();
