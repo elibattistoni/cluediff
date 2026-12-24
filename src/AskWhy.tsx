@@ -462,7 +462,16 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     if (!asked) return;
     let current = true;
     askerNow.current.kept().then(
-      (kept) => current && setDropped(kept ? null : comparison),
+      (kept) => {
+        if (!current) return;
+        setDropped(kept ? null : comparison);
+        // Why an ask failed, if it was this: gone once the diff is read again.
+        if (!kept) {
+          setCard((now) =>
+            now?.phase.kind === "error" ? { ...now, phase: { kind: "compose" } } : now,
+          );
+        }
+      },
       () => {},
     );
     return () => {

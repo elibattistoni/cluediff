@@ -674,13 +674,19 @@ function RepoView({
     setHeld(null);
     setRefresh((n) => n + 1);
   }, []);
+  const viewer = useRef<HTMLElement>(null);
+  // The card may go with the diff it was about: the focus stays in the diff.
+  const reloadDropped = useCallback(() => {
+    refreshLocal();
+    viewer.current?.focus();
+  }, [refreshLocal]);
   // A held diff has the same sides (see `choice`): B is the one chosen now.
   const bIsCommit = b?.kind === "rev";
   const asker = useMemo<Asker | undefined>(
     () =>
       shownFrom && shownFile && shownPath !== undefined
         ? {
-            ...askerFor(backend, shownFrom, shownFile, shownPath, refreshLocal),
+            ...askerFor(backend, shownFrom, shownFile, shownPath, reloadDropped),
             reason: bIsCommit ? "commit" : null,
             // For "Copy for agent" (CD-390).
             place:
@@ -703,7 +709,7 @@ function RepoView({
     if (!opened || !file || commits.status !== "ok" || diff.status !== "ok") return undefined;
     const sides = pullSides(opened.pull, commits.data, commit);
     return {
-      ...askerFor(backend, diff.data.from, file.id, file.path, refreshLocal),
+      ...askerFor(backend, diff.data.from, file.id, file.path, review.reread),
       reason: commit === null ? "pull" : "commit",
       place: {
         opened: picked.path,
@@ -804,7 +810,6 @@ function RepoView({
     return () => clearInterval(timer);
   }, [active, gone, watchProblem, autoStep]);
   // "Reload" goes away once clicked: the focus goes to the file it shows.
-  const viewer = useRef<HTMLElement>(null);
   const reloadHeld = () => {
     setHeld(null);
     // After a failed refresh or read there is nothing new to show: compare again.

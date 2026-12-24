@@ -422,6 +422,7 @@ describe("the opened pull request's panel", () => {
       close: nothing,
       commits: ok(three),
       retry: nothing,
+      reread: nothing,
       commit: null,
       chooseCommit: nothing,
       files: idle,
