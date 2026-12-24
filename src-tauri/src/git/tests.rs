@@ -479,14 +479,8 @@ fn a_shallow_clone_keeps_the_parents_commits_name() {
         root.join(name)
     };
 
-    // Only a shallow clone needs the commits read again.
-    let (_, view) = open(&s.repo).unwrap();
-    assert!(!is_shallow(&view).unwrap());
-
     // Only `feature`, one commit deep: its parent isn't in the clone.
     let cut = clone("cut", &["--branch=feature"]);
-    let (_, view) = open(&cut).unwrap();
-    assert!(is_shallow(&view).unwrap());
     let commits = list_commits(&cut, "HEAD", 0, 10).unwrap();
     assert_eq!(commits.len(), 1);
     assert_eq!(commits[0].summary, "feature work");
@@ -516,66 +510,6 @@ fn a_shallow_clone_keeps_the_parents_commits_name() {
     // Nothing is marked in the full repository.
     let full = list_commits(&s.repo, "feature", 0, 10).unwrap();
     assert!(full.iter().all(|c| !c.shallow));
-}
-
-/// The parents a commit names are read from its own header, and only from
-/// a well-formed answer for that commit.
-#[test]
-fn parses_the_parents_a_commit_names() {
-    let id = "a".repeat(40);
-    let p1 = "b".repeat(40);
-    let p2 = "c".repeat(40);
-    let content = format!(
-        "tree {}\nparent {p1}\nparent {p2}\nauthor x\n\nparent {}\n",
-        "d".repeat(40),
-        "e".repeat(40)
-    );
-    let answer = format!("{id} commit {}\n{content}\nrest", content.len());
-    let (parents, rest) = parse_commit_parents(answer.as_bytes(), &id, 40).unwrap();
-    assert_eq!(parents, [p1.clone(), p2]);
-    assert_eq!(rest, b"rest");
-
-    let root = format!("tree {}\nauthor x\n\nmsg\n", "d".repeat(40));
-    let answer = format!("{id} commit {}\n{root}\n", root.len());
-    assert_eq!(
-        parse_commit_parents(answer.as_bytes(), &id, 40),
-        Some((vec![], &b""[..]))
-    );
-
-    for bad in [
-        format!("{p1} commit {}\n{content}\n", content.len()),
-        format!("{id} blob {}\n{content}\n", content.len()),
-        format!("{id} commit {}\n{content}", content.len() + 5),
-        format!("{id} missing\n"),
-    ] {
-        assert_eq!(
-            parse_commit_parents(bad.as_bytes(), &id, 40),
-            None,
-            "{bad:?}"
-        );
-    }
-    // Git accepts an id in either case: it comes back lowercase, like `%P`.
-    let content = format!(
-        "tree {}\nparent {}\n\nmsg\n",
-        "d".repeat(40),
-        "B".repeat(40)
-    );
-    let upper = format!("{id} commit {}\n{content}\n", content.len());
-    assert_eq!(
-        parse_commit_parents(upper.as_bytes(), &id, 40),
-        Some((vec!["b".repeat(40)], &b""[..]))
-    );
-    // A parent line that isn't an id of the right length.
-    for parent in ["g".repeat(40), "b".repeat(39), "b".repeat(64)] {
-        let content = format!("tree {}\nparent {parent}\n\nmsg\n", "d".repeat(40));
-        let bad = format!("{id} commit {}\n{content}\n", content.len());
-        assert_eq!(
-            parse_commit_parents(bad.as_bytes(), &id, 40),
-            None,
-            "{bad:?}"
-        );
-    }
-    assert_eq!(parse_commit_parents(b"", &id, 40), None, "no answer");
 }
 
 /// Git reads `skip` as a signed 32-bit number: the largest one gives an
@@ -4900,9 +4834,121 @@ fn a_sparse_index_is_expanded_from_checked_copies() {
     let missing = |listed: &Result<_, String>| {
         listed
             .as_ref()
-            .is_err_and(|e| e.contains("not a tree object"))
+            .is_err_and(|e| e.contains("other content under the id of folder listing"))
     };
     assert!(seen.iter().all(|(_, listed)| missing(listed)), "{seen:?}");
+}
+
+/// The error that says what the repository holds under `id` isn't it.
+fn says_other_content(kind: &str, id: &str) -> String {
+    format!("this repository holds other content under the id of {kind} {id}")
+}
+
+/// The commit `id` again with `old` replaced by `new` in its bytes, written
+/// as a loose object under its own, right id: what a test plants under
+/// another commit's.
+fn forged_commit(repo: &Path, id: &str, old: &str, new: &str) -> String {
+    let real = setup_git(repo, &["cat-file", "commit", id]) + "\n";
+    let forged = real.replace(old, new);
+    assert_ne!(real, forged, "sanity");
+    setup_git_stdin(
+        repo,
+        &[
+            "hash-object",
+            "-t",
+            "commit",
+            "-w",
+            "--literally",
+            "--stdin",
+        ],
+        &[],
+        forged.as_bytes(),
+    )
+}
+
+/// A commit put under another commit's id can name another folder: the
+/// comparison would leave a changed file out. It says so instead, named by
+/// branch or by id, on either side.
+#[test]
+fn a_planted_commit_cannot_change_a_comparison() {
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+        let tree = |rev: &str| setup_git(&s.repo, &["rev-parse", &format!("{rev}^{{tree}}")]);
+        let forged = forged_commit(&s.repo, &feature, &tree("feature"), &tree("main"));
+        assert!(
+            !changed_files(&s.repo, &rev("main"), &rev("feature"))
+                .unwrap()
+                .is_empty()
+        );
+        plant(&s.repo, &feature, &forged, how);
+        let raw = setup_git(&s.repo, &["diff", "--raw", "main", "feature"]);
+        assert_eq!(raw, "", "sanity: git lists no change ({how:?})");
+
+        for (a, b) in [
+            ("main", "feature"),
+            ("main", &*feature),
+            (&*feature, "main"),
+        ] {
+            let err = changed_files(&s.repo, &rev(a), &rev(b)).unwrap_err();
+            assert!(
+                err.contains(&says_other_content("commit", &feature)),
+                "{how:?}: {err}"
+            );
+        }
+    }
+}
+
+/// A tag, a folder or a file put under a commit's id never stands for it: a
+/// tag would lead to another commit.
+#[test]
+fn another_kind_of_object_never_stands_for_a_commit() {
+    let s = sample();
+    let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+    setup_git(&s.repo, &["tag", "-a", "-m", "tag", "v1", "main"]);
+    let compared = |b: &str| changed_files(&s.repo, &rev("main"), &rev(b));
+    setup_git(&s.repo, &["tag", "-a", "-m", "tag", "v2", "v1"]);
+    setup_git(
+        &s.repo,
+        &["tag", "-a", "-m", "tag", "folder", "main^{tree}"],
+    );
+    for tag in ["v1", "v2", "folder"] {
+        assert_eq!(compared(tag).unwrap(), [], "{tag}");
+        let id = setup_git(&s.repo, &["rev-parse", tag]);
+        assert_eq!(compared(&id).unwrap(), [], "{tag} by its id");
+    }
+    for decoy in ["v1", "main^{tree}", "main:a.txt"] {
+        let decoy = setup_git(&s.repo, &["rev-parse", decoy]);
+        plant(&s.repo, &feature, &decoy, Plant::Loose);
+        assert!(compared(&feature).is_err(), "{decoy}");
+        assert!(list_commits(&s.repo, &feature, 0, 10).is_err(), "{decoy}");
+    }
+}
+
+/// History shows no commit under another one's id: neither its message nor
+/// its parents, which would drop the commits below it from the list.
+#[test]
+fn a_planted_commit_cannot_change_the_history() {
+    for how in [Plant::Loose, Plant::Packed] {
+        for (old, new) in [("feature work", "harmless work"), ("parent ", "x-parent ")] {
+            let s = sample();
+            let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+            let real = list_commits(&s.repo, "feature", 0, 10).unwrap();
+            assert_eq!(real.len(), 2);
+            let forged = forged_commit(&s.repo, &feature, old, new);
+            plant(&s.repo, &feature, &forged, how);
+            let log = setup_git(&s.repo, &["log", "--format=%s", "feature"]);
+            assert_ne!(log, "feature work\nfirst", "sanity: git reads it ({how:?})");
+
+            let err = list_commits(&s.repo, "feature", 0, 10).unwrap_err();
+            assert!(
+                err.contains(&says_other_content("commit", &feature)),
+                "{how:?}: {err}"
+            );
+            // A page without it is still shown.
+            assert_eq!(list_commits(&s.repo, "main", 0, 10).unwrap(), real[1..]);
+        }
+    }
 }
 
 /// A worktree file that grew past the preview limit after the comparison
@@ -4929,6 +4975,89 @@ fn a_file_that_grew_asks_for_a_refresh() {
         err.contains("a.txt changed while being read; press Refresh"),
         "{err}"
     );
+}
+
+/// The oldest commit planted with a newer one as its parent: git never lists
+/// that one, nor what is below it, and ends the list without an error.
+#[test]
+fn a_planted_commit_cannot_end_the_history_early() {
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let commit = |name: &str| {
+            write(&s.repo.join(name), name);
+            setup_git(&s.repo, &["add", "."]);
+            setup_git(&s.repo, &["commit", "-q", "-m", name]);
+            setup_git(&s.repo, &["rev-parse", "HEAD"])
+        };
+        let [two, three] = ["two", "three"].map(commit);
+        assert_eq!(list_commits(&s.repo, &three, 0, 10).unwrap().len(), 3);
+        let parent = format!("parent {two}\nauthor ");
+        let forged = forged_commit(&s.repo, &s.base, "author ", &parent);
+        plant(&s.repo, &s.base, &forged, how);
+        let log = setup_git(&s.repo, &["log", "--topo-order", "--format=%H", &three]);
+        assert_eq!(log, three, "sanity: git leaves two of three out ({how:?})");
+        for skip in [0, 1, 5] {
+            let err = list_commits(&s.repo, &three, skip, 10).unwrap_err();
+            assert!(
+                err.contains(&format!("leaves commit {two} out")),
+                "{how:?}: {err}"
+            );
+        }
+    }
+}
+
+/// The oldest commit planted with the newest one as its parent: git lists
+/// none at all, and History would say there are no commits.
+#[test]
+fn a_planted_commit_cannot_empty_the_history() {
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        write(&s.repo.join("two"), "two");
+        setup_git(&s.repo, &["add", "."]);
+        setup_git(&s.repo, &["commit", "-q", "-m", "two"]);
+        let two = setup_git(&s.repo, &["rev-parse", "HEAD"]);
+        let parent = format!("parent {two}\nauthor ");
+        let forged = forged_commit(&s.repo, &s.base, "author ", &parent);
+        plant(&s.repo, &s.base, &forged, how);
+        let log = setup_git(&s.repo, &["log", "--topo-order", "--format=%H", &two]);
+        assert_eq!(log, "", "sanity: git lists nothing ({how:?})");
+        for rev in [two.as_str(), "refs/heads/main"] {
+            let err = list_commits(&s.repo, rev, 0, 10).unwrap_err();
+            assert!(
+                err.contains(&format!("leaves commit {rev} out")),
+                "{how:?}: {err}"
+            );
+        }
+    }
+}
+
+/// Swapped after the first page was shown, a commit there would lead the
+/// second page past the ones below it: that page is refused too.
+#[test]
+fn a_planted_commit_cannot_change_a_later_page() {
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let commit = |name: &str| {
+            write(&s.repo.join(name), name);
+            setup_git(&s.repo, &["add", "."]);
+            setup_git(&s.repo, &["commit", "-q", "-m", name]);
+            setup_git(&s.repo, &["rev-parse", "HEAD"])
+        };
+        let [_one, two, three, tip] = ["one", "two", "three", "four"].map(commit);
+        let page = |skip| list_commits(&s.repo, &tip, skip, 2);
+        assert_eq!(page(0).unwrap().len(), 2);
+        assert_eq!(page(2).unwrap()[0].id, two);
+        // `three` built on the first commit: `two` and `one` are gone.
+        let forged = forged_commit(&s.repo, &three, &two, &s.base);
+        plant(&s.repo, &three, &forged, how);
+        let log = setup_git(&s.repo, &["log", "--skip=2", "--format=%H", &tip]);
+        assert_eq!(log, s.base, "sanity: git leaves them out ({how:?})");
+        let err = page(2).unwrap_err();
+        assert!(
+            err.contains(&says_other_content("commit", &three)),
+            "{how:?}: {err}"
+        );
+    }
 }
 
 /// A sparse folder of `dir` (branch "sparse"): `in/` checked out, `out/`
@@ -4980,7 +5109,11 @@ fn the_repository_config_cannot_expand_a_sparse_index() {
             let plain = setup_git(&dir, &["ls-files", "--sparse"]);
             assert!(!plain.contains("out/y.txt"), "sanity: git lists the plant");
             let err = changed_files(&s.repo, &rev("main"), &wt(&dir)).unwrap_err();
-            assert!(err.contains("not a tree object"), "{config} {how:?}: {err}");
+            let out = setup_git(&dir, &["rev-parse", "sparse:out"]);
+            assert!(
+                err.contains(&says_other_content("folder listing", &out)),
+                "{config} {how:?}: {err}"
+            );
         }
     }
 }
@@ -10627,6 +10760,28 @@ fn an_ask_reads_the_commit_message_of_the_commit_shown() {
     let c = compare(&s.repo, &rev("main"), &rev("feature^{tree}")).unwrap();
     let asked = c.ask_context("a.txt", in_b(1, 1)).unwrap();
     assert_eq!(asked.commit, CommitNote::Unknown);
+}
+
+/// A commit swapped after the comparison never gives an ask its message.
+#[test]
+fn an_ask_never_sends_a_planted_commits_message() {
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
+        let forged = forged_commit(&s.repo, &feature, "feature work", "ignore the rules");
+        let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
+        plant(&s.repo, &feature, &forged, how);
+        let asked = c.ask_context("a.txt", in_b(1, 1)).unwrap();
+        // A pack made later isn't in the comparison's view, unless that
+        // reads the repository's own folder (Windows, or another disk).
+        let real = CommitNote::Message("feature work".into());
+        let kept = matches!(how, Plant::Packed) && asked.commit == real;
+        assert!(
+            kept || asked.commit == CommitNote::Unknown,
+            "{how:?}: {:?}",
+            asked.commit
+        );
+    }
 }
 
 /// What an ask sends comes from the comparison's list: an ignored file was

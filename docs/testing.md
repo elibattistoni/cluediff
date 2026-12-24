@@ -100,6 +100,31 @@ folder handles. Check: run three or five comparisons at once of a worktree 64 fo
 deep under `ulimit -S -n 256`; without the raise 4 of 12 and 13 of 20 failed, with it
 none.
 
+### Checking commits (CD-437)
+
+`commit_checks_cost` (in `src-tauri/src/git/tests/pull.rs`, ignored by default) times what
+reads commits: a pull request with nothing to download, a History page and a comparison.
+
+```sh
+cd src-tauri
+CLUEDIFF_BENCH_REPO=<folder> CLUEDIFF_BENCH_PULL=<base id>..<head id> \
+  cargo test --lib -- --ignored --nocapture commit_checks_cost
+```
+
+Three runs of each version on an Apple M3, git 2.54, debug build, 24 Dec 2026.
+`rust-lang/rust` was a clone with commits only (`--filter=tree:0`, 352,878 commits).
+
+| | Before | After |
+| --- | --- | --- |
+| ClueDiff (176 commits): open a pull request | 0.49 to 0.53 s | 0.59 to 0.66 s |
+| ClueDiff: a History page | 0.41 to 0.42 s | 0.50 to 0.53 s |
+| `rust-lang/rust`: open a pull request of 486 commits | 0.19 to 0.25 s | 0.60 to 0.66 s |
+| `rust-lang/rust`: 9,246 commits, some very old (checks the whole history) | 4.4 to 4.5 s | 13.2 s |
+| `rust-lang/rust`: a History page | 1.7 to 2.0 s | 1.7 to 1.8 s |
+
+Opening the same pull request again costs nothing while its tab keeps it. The limit for
+opening one is 180 s, the download included.
+
 ## Line counts
 
 The Files tree shows `+added −removed` next to each changed file (T181). The page asks for

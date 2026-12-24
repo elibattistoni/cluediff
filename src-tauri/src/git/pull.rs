@@ -29,9 +29,10 @@
 //!   they are when the app quits.
 //!
 //! What was downloaded is a stranger's: it is read like the repository's own
-//! objects, by the hardened runner, and each file is hashed again before it
-//! is shown (see `Comparison::read`).
+//! objects, by the hardened runner, and each file and commit is hashed again
+//! before it is shown (see `Comparison::read` and [`super::commits`]).
 
+use super::commits::{CommitCopy, MOST_WEIGHED};
 use super::runner::{DEFAULT_TIMEOUT, Git, HARDENED_ENV, ensure_supported_git};
 use super::temp::{PULL_PREFIX, TempDir, private_dir};
 use super::view::View;
@@ -158,8 +159,12 @@ impl Pulled {
                 .env("GIT_DIR", &git_dir)
                 .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", view.objects_folder())
         };
+        // The ids are GitHub's: the answers come from a checked copy of
+        // the history, not from what the repository holds under them.
+        let history = CommitCopy::between(git, view.object_format(), base, head, MOST_WEIGHED)?;
         // Exit code 1: no common commit.
-        let out = git()
+        let out = history
+            .git()
             .args(["merge-base", base, head])
             .success_codes(&[0, 1])
             .run()?;
@@ -173,12 +178,12 @@ impl Pulled {
         // Like GitHub's list: without the commits a merge brought in from the
         // base branch.
         let range = format!("{base}..{head}");
-        let out = git().args(["rev-list", "--count", &range]).run()?;
+        let out = history.git().args(["rev-list", "--count", &range]).run()?;
         let counted = output_line(&out);
         let total = counted
             .parse()
             .map_err(|_| format!("unexpected git rev-list output: {counted:?}"))?;
-        let mut commits = super::logged(git().args([
+        let mut commits = super::logged(history.git().args([
             "log",
             "--no-show-signature",
             "--topo-order",

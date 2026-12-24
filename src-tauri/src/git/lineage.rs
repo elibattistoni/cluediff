@@ -753,7 +753,7 @@ fn parse_lookups(out: &[u8]) -> Result<Vec<Option<String>>, String> {
 }
 
 /// The commit `rev` names (`git rev-parse --verify <rev>^{commit}`).
-fn commit_of(view: &View, rev: &str) -> Result<String, String> {
+pub(super) fn commit_of(view: &View, rev: &str) -> Result<String, String> {
     peeled(view, rev, "commit")
 }
 

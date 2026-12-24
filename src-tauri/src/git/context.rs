@@ -14,6 +14,8 @@
 //! agent: past it the part is cut to what is nearest to the selection, and
 //! says so.
 
+use super::commits::CommitCopy;
+use super::lineage::commit_of;
 use super::runner::{DIFF_FLAGS, Git};
 use super::temp::{SNAPSHOT_PREFIX, TempDir, private_dir};
 use super::{
@@ -286,28 +288,30 @@ impl Comparison {
     }
 
     /// B's commit message, if B is a commit whose tree is the one this
-    /// comparison shows. Read in the view, like the commit list.
+    /// comparison shows.
     fn commit_note(&self) -> Result<CommitNote, String> {
         let rev = match &self.b_side {
             Side::Rev { rev } => rev,
             Side::Worktree { .. } => return Ok(CommitNote::Uncommitted),
             Side::Empty => return Ok(CommitNote::Unknown),
         };
-        // NUL between the tree and the message: neither can hold one.
-        let out = self
-            .view
-            .git()
-            .args([
-                "log",
-                "--no-show-signature",
-                "--max-count=1",
-                "--format=format:%T%x00%B",
-                "--end-of-options",
-                rev,
-                "--",
-            ])
-            .max_output(MAX_MESSAGE_OUTPUT)
-            .run();
+        // From a checked copy of the commit. NUL between the tree and the
+        // message: neither can hold one.
+        let out = commit_of(&self.view, rev).and_then(|id| {
+            CommitCopy::of(self.view.git(), self.view.object_format(), &[&id])?
+                .git()
+                .args([
+                    "log",
+                    "--no-show-signature",
+                    "--no-walk",
+                    "--format=format:%T%x00%B",
+                    "--end-of-options",
+                    &id,
+                    "--",
+                ])
+                .max_output(MAX_MESSAGE_OUTPUT)
+                .run()
+        });
         let Ok(out) = out else {
             // B names a tree, or the message is larger than the cap: asked
             // without it. Not when the request ran out of time.

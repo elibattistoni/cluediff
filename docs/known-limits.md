@@ -75,6 +75,12 @@ The git core is a prototype:
   ClueDiff can't check a size it doesn't read (see "A preview shows only the object the
   comparison listed" in [architecture.md](architecture.md)). A small worktree file under such an object is still read again
   from disk and shown.
+- ClueDiff checks that a commit, a folder listing and a file are what their ids say, not
+  where the repository's branches point: whoever can write in its `.git` folder can move
+  `main` or `origin/main`, and the branch's base, the commits marked as only on it and
+  "merged" are worked out from there. A pull request's ids come from GitHub, not from the
+  branches (see "A commit is checked against its id too" in
+  [architecture.md](architecture.md)).
 - A repository can make two unrelated files show as one rename (git scores renames by
   content, which the repository can swap). The preview still shows both real files.
 - Comparisons copy the revision sides' trees (and a sparse index's folders) through
@@ -133,6 +139,10 @@ The git core is a prototype:
   computers (a home folder on a network disk) or Linux containers, which don't see each
   other's processes, a start in one deletes the folders in use in another: a comparison
   there then asks for a Refresh, and a pull request being downloaded or an ask can fail.
+- Quitting while a pull request opens stops its download, not the check of its commits that
+  follows: the git command running then ends by itself, a few seconds later (the whole check
+  takes about 0.1 s for a repository like ClueDiff's, up to 13 s for `rust-lang/rust`). Its
+  temporary folder can stay until the next start.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:

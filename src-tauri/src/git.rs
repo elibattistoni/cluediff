@@ -26,6 +26,7 @@
 //! [`submodule`]).
 
 mod browse;
+mod commits;
 mod context;
 mod disk;
 mod ignore;
@@ -52,6 +53,7 @@ pub use which::{
     folder as git_folder, info as git_info, load_settings, use_automatic as use_automatic_git,
 };
 
+use commits::CommitCopy;
 use disk::{Kind, OpenWorktree, Stat};
 use runner::{DEFAULT_TIMEOUT, DIFF_FLAGS, Git, ensure_supported_git};
 use serde::{Deserialize, Serialize};
@@ -423,8 +425,9 @@ fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
 /// 83,000 commits (docs/git-graph.md; accepted for now, T211 would walk
 /// once per tip). To page
 /// through a branch's history while it may grow, pass the first page's
-/// newest commit id as `rev`. That works only for a `rev` naming one commit
-/// (a branch, tag or commit), not for a range like `a..b` or `HEAD^!`.
+/// newest commit id as `rev`. `rev` names one commit (a branch, tag or
+/// commit), never a range like `a..b` or `HEAD^!`: that leaves out parents,
+/// which is an error here.
 pub fn list_commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>, String> {
     request::scoped(Request::Listing, || commits(repo, rev, skip, limit))
 }
@@ -438,41 +441,100 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
     }
     let limit = limit.clamp(1, MAX_COMMITS);
     let (_, view) = open(repo)?;
-    let mut commits = logged(view.git().args([
-        "log",
-        "--no-show-signature",
-        "--topo-order",
-        "-z",
-        &format!("--skip={skip}"),
-        &format!("--max-count={limit}"),
-        LOG_FORMAT,
-        "--end-of-options",
-        rev,
-        "--",
-    ]))?;
-    // Git hides the parents of a commit where a shallow clone cut the
-    // history, as if it were a first commit: the commit itself still
-    // names them. Outside a shallow clone, a commit without parents is a
-    // first commit: no need to read it.
-    if !is_shallow(&view)? {
-        return Ok(commits);
+    // Only the order comes from here: the ids, how short git shows them in
+    // this repository, and the parents the walk followed. With the commits
+    // before the page: another one under an id there would lead the walk
+    // past some of the page's, in silence.
+    let skip = skip as usize;
+    let most = (skip + limit as usize).min(MAX_COMMIT_SKIP as usize);
+    let out = view
+        .git()
+        .args([
+            "log",
+            "--no-show-signature",
+            "--topo-order",
+            &format!("--max-count={most}"),
+            "--format=tformat:%h %H %P",
+            "--end-of-options",
+            rev,
+            "--",
+        ])
+        .max_output(commits::MAX_LISTED)
+        .run()?;
+    let out = std::str::from_utf8(&out).map_err(|_| "unexpected git log output".to_owned())?;
+    // How short each id is shown, the id and the parents.
+    let walked: Vec<(&str, &str, &str)> = out
+        .lines()
+        .map(|line| {
+            let mut fields = line.splitn(3, ' ');
+            Some((fields.next()?, fields.next()?, fields.next()?))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| "unexpected git log output".to_owned())?;
+    let mut ids: Vec<&str> = walked.iter().map(|(_, id, _)| *id).collect();
+    // An id asked for is checked with them: the walk starts there, and a tag
+    // put in its place would lead to another commit, a tree to none.
+    ids.extend(is_oid(rev).then_some(rev));
+    let left_out = |id: &str| {
+        format!(
+            "git leaves commit {id} out of this repository's history: the repository is \
+             damaged, or someone changed its files. `git fsck` in it says more"
+        )
+    };
+    // What the page shows comes from checked copies (see [`commits`]).
+    let copy = CommitCopy::of(view.git(), view.object_format(), &ids)?;
+    ids.truncate(walked.len());
+    // The commit asked for always comes first, unless one below it names it
+    // as a parent: git then lists none at all, without an error.
+    if ids.is_empty() {
+        return Err(left_out(rev));
     }
-    let parentless: Vec<&str> = commits
-        .iter()
-        .filter(|c| c.parents.is_empty())
-        .map(|c| c.id.as_str())
-        .collect();
-    if parentless.is_empty() {
-        return Ok(commits);
+    let named = copy.parents(&ids)?;
+    let named = String::from_utf8_lossy(&named);
+    let mut cut = HashSet::new();
+    let mut lines = named.lines();
+    for (_, id, parents) in &walked {
+        let real = lines
+            .next()
+            .and_then(|line| line.strip_prefix(id)?.strip_prefix(' '))
+            .ok_or_else(|| "git log answered with other commits".to_owned())?;
+        if real == *parents {
+            continue;
+        }
+        // Git hides the parents of a commit where a shallow clone cut the
+        // history, as if it were a first commit. Any other difference: the
+        // walk read another commit under this id.
+        if !(parents.is_empty() && view.is_shallow()) {
+            return Err(other_content("commit", id));
+        }
+        cut.insert(*id);
     }
-    let named = named_parents(&view, &parentless)?;
-    for (commit, parents) in commits
-        .iter_mut()
-        .filter(|c| c.parents.is_empty())
-        .zip(named)
-    {
-        commit.shallow = !parents.is_empty();
-        commit.parents = parents;
+    // The walk came to its end: every parent must be in it. Another commit
+    // further down, under an id the list doesn't get to, can name a newer one
+    // as its parent; git then waits for it, and leaves out both and all that
+    // is only below them, in silence.
+    if walked.len() < most {
+        let listed: HashSet<&str> = ids.iter().copied().collect();
+        let missing = named
+            .lines()
+            .zip(&ids)
+            .filter(|(_, id)| !cut.contains(*id))
+            .flat_map(|(line, _)| line.split(' ').skip(1))
+            .find(|parent| !parent.is_empty() && !listed.contains(parent));
+        if let Some(id) = missing {
+            return Err(left_out(id));
+        }
+    }
+    let page = ids.get(skip..).unwrap_or_default();
+    if page.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut commits = copy.read(page)?;
+    for (commit, (short_id, ..)) in commits.iter_mut().zip(&walked[skip..]) {
+        if commit.id.starts_with(short_id) {
+            commit.short_id = (*short_id).to_owned();
+        }
+        commit.shallow = cut.contains(commit.id.as_str());
     }
     Ok(commits)
 }
@@ -515,88 +577,6 @@ fn logged(log: Git) -> Result<Vec<Commit>, String> {
             shallow: false,
         })
         .collect())
-}
-
-/// Whether the repository is a shallow clone (`git rev-parse
-/// --is-shallow-repository`, in the view: its copy of the `shallow` file).
-fn is_shallow(view: &View) -> Result<bool, String> {
-    let out = view
-        .git()
-        .args(["rev-parse", "--is-shallow-repository"])
-        .run()?;
-    match output_line(&out).as_str() {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        other => Err(format!("unexpected git rev-parse output: {other:?}")),
-    }
-}
-
-/// The parents each commit of `ids` names in its own header, in order:
-/// what git shows without a shallow clone's cut. One `cat-file --batch`
-/// call; its output stays under the runner's cap.
-fn named_parents(view: &View, ids: &[&str]) -> Result<Vec<Vec<String>>, String> {
-    let mut input = ids.join("\n");
-    input.push('\n');
-    let out = view
-        .git()
-        .args(["cat-file", "--batch"])
-        .stdin(input.into_bytes())
-        .run()?;
-    let hex_len = if view.object_format() == "sha256" {
-        64
-    } else {
-        40
-    };
-    let mut rest = &out[..];
-    ids.iter()
-        .map(|id| {
-            let (parents, after) = parse_commit_parents(rest, id, hex_len)
-                .ok_or_else(|| format!("unexpected git cat-file output for {id}"))?;
-            rest = after;
-            Ok(parents)
-        })
-        .collect()
-}
-
-/// Parses one `cat-file --batch` answer for commit `id` at the start of
-/// `out` ("<id> commit <size>\n", the content, "\n"): the parent ids its
-/// header names, and the rest of `out`. `None` for anything else (another
-/// id or type, a cut answer, a malformed parent line).
-fn parse_commit_parents<'a>(
-    out: &'a [u8],
-    id: &str,
-    hex_len: usize,
-) -> Option<(Vec<String>, &'a [u8])> {
-    let newline = out.iter().position(|b| *b == b'\n')?;
-    let header = std::str::from_utf8(&out[..newline]).ok()?;
-    let size = match header.split(' ').collect::<Vec<_>>()[..] {
-        [found, "commit", size] if found == id => size.parse::<usize>().ok()?,
-        _ => return None,
-    };
-    let start = newline + 1;
-    let end = start.checked_add(size)?;
-    let content = out.get(start..end)?;
-    let rest = out.get(end..)?.strip_prefix(b"\n")?;
-    // The header ends at the first empty line; "tree" comes first, then
-    // one "parent" line per parent.
-    let head_end = content
-        .windows(2)
-        .position(|w| w == b"\n\n")
-        .unwrap_or(content.len());
-    let mut parents = Vec::new();
-    for line in content[..head_end].split(|b| *b == b'\n').skip(1) {
-        let Some(parent) = line.strip_prefix(b"parent ") else {
-            break;
-        };
-        let parent = std::str::from_utf8(parent).ok()?;
-        // Git accepts either case in a commit it reads; `%H` and `%P` print
-        // lowercase.
-        if parent.len() != hex_len || !parent.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        parents.push(parent.to_ascii_lowercase());
-    }
-    Some((parents, rest))
 }
 
 /// The repository that holds the folder `dir`, found by ClueDiff itself,
@@ -2319,8 +2299,8 @@ impl Trees {
 /// `view` (no file content) into the private git folder `git_dir`. Git makes the
 /// copy from the repository's objects, and each copied object gets the id
 /// of the bytes it holds: a tree the repository holds under another id is
-/// missing from the copy, so reading it there fails instead of listing
-/// other files.
+/// missing from the copy, which is an error that names it (26 ms to look
+/// for one among 5,000 trees).
 fn copy_trees(view: &View, git_dir: &Path, trees: &[&str]) -> Result<(), String> {
     if trees.is_empty() {
         return Ok(());
@@ -2337,6 +2317,9 @@ fn copy_trees(view: &View, git_dir: &Path, trees: &[&str]) -> Result<(), String>
             "--stdout",
             "--revs",
             "--filter=blob:none",
+            // A delta names its base by its place in the pack, not by the
+            // id the repository claims for it.
+            "--delta-base-offset",
         ])
         .stdin(revs.into_bytes())
         .timeout(SNAPSHOT_TIMEOUT)
@@ -2347,7 +2330,36 @@ fn copy_trees(view: &View, git_dir: &Path, trees: &[&str]) -> Result<(), String>
         .stdin(pack)
         .timeout(SNAPSHOT_TIMEOUT)
         .run()?;
-    Ok(())
+    // "?<id>" for each tree that is missing.
+    let out = Git::new(git_dir)
+        .env("GIT_DIR", git_dir)
+        .args([
+            "rev-list",
+            "--objects",
+            "--no-object-names",
+            "--filter=blob:none",
+            "--missing=print",
+        ])
+        .args(trees)
+        .arg("--")
+        .timeout(SNAPSHOT_TIMEOUT)
+        .run()?;
+    match String::from_utf8_lossy(&out)
+        .lines()
+        .find_map(|line| line.strip_prefix('?'))
+    {
+        Some(id) => Err(other_content("folder listing", id)),
+        None => Ok(()),
+    }
+}
+
+/// The error for the object `id` when the repository holds other content
+/// under it. `kind` is what the page calls the object.
+fn other_content(kind: &str, id: &str) -> String {
+    format!(
+        "this repository holds other content under the id of {kind} {id}: it is damaged, or \
+         someone changed its files. `git fsck` in it says more"
+    )
 }
 
 /// `listed` (from [`private_diff`]), with the renames that `hints` (the
@@ -2527,13 +2539,8 @@ fn resolve(
     match side {
         Side::Rev { rev } => {
             check_rev(rev)?;
-            let out = view
-                .git()
-                .args(["rev-parse", "--verify", "--end-of-options"])
-                .arg(format!("{rev}^{{tree}}"))
-                .run()?;
             Ok(Resolved {
-                tree: String::from_utf8_lossy(&out).trim().to_string(),
+                tree: commits::tree_of_revision(view, rev)?,
                 snapshot: None,
                 nested: Vec::new(),
                 linked: Vec::new(),
