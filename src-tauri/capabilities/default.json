@@ -22,6 +22,7 @@
     "allow-line-counts",
     "allow-folder-entries",
     "allow-unchanged-file",
+    "allow-comparison-kept",
     "allow-ask-agents",
     "allow-choose-ask-agent",
     "allow-ask-why",

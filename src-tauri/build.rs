@@ -18,6 +18,7 @@ const COMMANDS: &[&str] = &[
     "line_counts",
     "folder_entries",
     "unchanged_file",
+    "comparison_kept",
     "ask_agents",
     "choose_ask_agent",
     "ask_why",
