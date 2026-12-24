@@ -430,7 +430,7 @@ pub struct Watching(Mutex<Current>);
 
 #[derive(Default)]
 struct Current {
-    /// The last ticket handed out.
+    /// The newest order a call has started with.
     started: u64,
     /// The ticket of the call `watch` belongs to.
     kept: u64,
@@ -439,16 +439,16 @@ struct Current {
     watch: Option<Watch>,
 }
 
-/// When a `watch_sides` call started: later tickets are newer.
+/// When the page made a `watch_sides` call: later tickets are newer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ticket(u64);
 
 impl Watching {
     /// Call when a `watch_sides` call starts.
-    pub fn start(&self) -> Ticket {
+    pub fn start(&self, order: u64) -> Ticket {
         let mut current = self.lock();
-        current.started += 1;
-        Ticket(current.started)
+        current.started = current.started.max(order);
+        Ticket(order)
     }
 
     /// Keeps `watch` (or none: watching failed) for the call for `repo`
@@ -707,9 +707,9 @@ mod tests {
         let (closed, opened) = (tab("closed"), tab("opened"));
         let (closed_watch, _closed_dir) = running("tab-closed");
         let (opened_watch, _opened_dir) = running("tab-opened");
-        let first = watching.start();
+        let first = watching.start(1);
         assert!(watching.keep(first, &closed, Some(closed_watch), || true).0);
-        let second = watching.start();
+        let second = watching.start(2);
         assert!(
             watching
                 .keep(second, &opened, Some(opened_watch), || true)
@@ -724,7 +724,7 @@ mod tests {
     #[test]
     fn a_watch_for_a_closed_tab_is_refused() {
         let watching = Watching::default();
-        let starting = watching.start();
+        let starting = watching.start(1);
         let (watch, _dir) = running("tab-gone");
         let (kept, dropped) = watching.keep(starting, &tab("a"), Some(watch), || false);
         assert!(!kept);
@@ -735,12 +735,23 @@ mod tests {
     #[test]
     fn a_slow_call_never_replaces_a_newer_watch() {
         let watching = Watching::default();
-        let first = watching.start();
-        let second = watching.start();
+        let first = watching.start(1);
+        let second = watching.start(2);
         assert!(kept(&watching, second));
         assert!(!kept(&watching, first));
-        let third = watching.start();
+        let third = watching.start(3);
         assert!(kept(&watching, third));
+    }
+
+    /// The page's second call ran first: the first one, running late, mustn't
+    /// replace the watch of the tab shown, which already heard it succeeded.
+    #[test]
+    fn a_call_that_starts_late_never_replaces_a_newer_watch() {
+        let watching = Watching::default();
+        let second = watching.start(2);
+        assert!(kept(&watching, second));
+        let first = watching.start(1);
+        assert!(!kept(&watching, first));
     }
 
     /// The last tab closed while a watch was starting: it isn't kept, and
@@ -748,10 +759,10 @@ mod tests {
     #[test]
     fn a_watch_starting_when_cleared_is_refused() {
         let watching = Watching::default();
-        let starting = watching.start();
+        let starting = watching.start(1);
         assert!(watching.clear().is_none());
         assert!(!kept(&watching, starting));
-        let next = watching.start();
+        let next = watching.start(2);
         assert!(kept(&watching, next));
     }
 

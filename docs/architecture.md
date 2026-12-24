@@ -706,7 +706,9 @@ Decisions:
   worktree sides, checked as a comparison checks them, and the repository's shared git
   folder, for moved branches (the git folder alone while there are no sides yet, e.g. a
   repository with no commit). `watch_sides` starts one watch per call and replaces the
-  last (a slow call that finishes after a newer one is dropped). With repo tabs, only the
+  last (a slow call that finishes after a newer one is dropped). The page numbers the calls
+  (CD-470), from the clock and always upwards, since they may not start in Rust in the
+  order made; the clock is what carries the number across a page reload. With repo tabs, only the
   tab shown is watched: a tab not shown refreshes once when shown again, after its watch
   is back (or has failed), so a change made while the watch starts isn't missed (its kept
   comparison may also be gone by then, see `comparisons.rs`), and closing the last tab

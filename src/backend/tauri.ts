@@ -27,6 +27,13 @@ import type {
 } from "./types";
 
 /**
+ * The number of the last watch asked for. It only grows, so that Rust can
+ * drop a call that starts after a newer one: the clock keeps it growing when
+ * the page is loaded again, `+ 1` when the clock doesn't move or goes back.
+ */
+let watchOrder = 0;
+
+/**
  * Backend for the desktop app: each method calls one Rust command.
  * Tauri maps the camelCase argument names to the commands' snake_case ones.
  */
@@ -121,7 +128,8 @@ export function createTauriBackend(): Backend {
       const onChange = new Channel<WatchSignal>((signal) => {
         if (listening) onSignal(signal);
       });
-      await invoke<void>("watch_sides", { repo, sides, onChange });
+      watchOrder = Math.max(Date.now(), watchOrder + 1);
+      await invoke<void>("watch_sides", { repo, sides, order: watchOrder, onChange });
       return () => {
         listening = false;
       };
