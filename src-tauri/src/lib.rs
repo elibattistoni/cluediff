@@ -38,9 +38,10 @@ use git::{
     Side, Worktree,
 };
 use open::{Opened, Opens};
-use repos::{OpenRepos, PickedRepo, RepoId, Repos};
+use repos::{Folder, FolderState, OpenRepos, PickedRepo, RepoId, Repos};
 use serde::Serialize;
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::ipc::Channel;
@@ -74,6 +75,18 @@ where
     T: Send + 'static,
 {
     blocking(move || git::detached(kind, work)).await
+}
+
+/// [`request`] on the folder of the tab `repo`, given to `work` by its real
+/// path. It fails, without reading the repository, if the tab's path no
+/// longer leads to the folder the user opened (see [`Repos::folder`]).
+async fn on_folder<T, F>(repos: &Repos, repo: &RepoId, kind: Request, work: F) -> Result<T, String>
+where
+    F: FnOnce(&Path) -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    let (repos, repo) = (repos.clone(), repo.clone());
+    request(kind, move || work(repos.folder(&repo)?.real())).await
 }
 
 /// The git the app uses (where and which version), or why none can be
@@ -122,8 +135,7 @@ async fn list_branches(
     repos: tauri::State<'_, Repos>,
     repo: RepoId,
 ) -> Result<Vec<Branch>, String> {
-    let repo = repos.path(&repo)?;
-    request(Request::Listing, move || git::list_branches(&repo)).await
+    on_folder(&repos, &repo, Request::Listing, git::list_branches).await
 }
 
 /// Commits reachable from `rev`, newest first, after the `skip` newest
@@ -137,11 +149,10 @@ async fn list_commits(
     skip: Option<u32>,
     limit: Option<u32>,
 ) -> Result<Vec<Commit>, String> {
-    let repo = repos.path(&repo)?;
     let skip = skip.unwrap_or(0);
     let limit = limit.unwrap_or(DEFAULT_COMMIT_LIMIT);
-    request(Request::Listing, move || {
-        git::list_commits(&repo, &rev, skip, limit)
+    on_folder(&repos, &repo, Request::Listing, move |folder| {
+        git::list_commits(folder, &rev, skip, limit)
     })
     .await
 }
@@ -156,9 +167,8 @@ async fn branch_base(
     rev: String,
     base: Option<String>,
 ) -> Result<Option<BranchBase>, String> {
-    let repo = repos.path(&repo)?;
-    request(Request::Listing, move || {
-        git::branch_base(&repo, &rev, base.as_deref())
+    on_folder(&repos, &repo, Request::Listing, move |folder| {
+        git::branch_base(folder, &rev, base.as_deref())
     })
     .await
 }
@@ -170,8 +180,7 @@ async fn merged_branches(
     repos: tauri::State<'_, Repos>,
     repo: RepoId,
 ) -> Result<Vec<MergedBranch>, String> {
-    let repo = repos.path(&repo)?;
-    request(Request::Listing, move || git::merged_branches(&repo)).await
+    on_folder(&repos, &repo, Request::Listing, git::merged_branches).await
 }
 
 /// Worktrees of the repository, main worktree first.
@@ -180,30 +189,30 @@ async fn list_worktrees(
     repos: tauri::State<'_, Repos>,
     repo: RepoId,
 ) -> Result<Vec<Worktree>, String> {
-    let repo = repos.path(&repo)?;
-    request(Request::Listing, move || git::list_worktrees(&repo)).await
+    on_folder(&repos, &repo, Request::Listing, git::list_worktrees).await
 }
 
-/// Whether the tab's folder no longer exists (see `repos::folder_gone`):
-/// the page asks when the repository can't be read.
+/// Whether the tab's folder no longer exists, or leads elsewhere (see
+/// [`FolderState`]): the page asks when the repository can't be read.
 #[tauri::command]
-async fn folder_gone(repos: tauri::State<'_, Repos>, repo: RepoId) -> Result<bool, String> {
-    let repo = repos.path(&repo)?;
-    request(Request::Listing, move || Ok(repos::folder_gone(&repo))).await
+async fn folder_state(repos: tauri::State<'_, Repos>, repo: RepoId) -> Result<FolderState, String> {
+    let repos = repos.inner().clone();
+    request(Request::Listing, move || repos.folder_state(&repo)).await
 }
 
 /// Accept only an exact match from a fresh, checked listing. Never look
 /// up a path supplied by the page on disk. For the current worktree keep
 /// the source tab's spelling (a symlink, another case, or a subfolder).
-fn review_path(folder: &std::path::Path, path: &str) -> Result<std::path::PathBuf, String> {
-    git::list_worktrees(folder)?
+fn review_folder(folder: Folder, path: &str) -> Result<Folder, String> {
+    git::list_worktrees(folder.real())?
         .into_iter()
         .find(|w| w.path == path)
-        .map(|w| {
+        .and_then(|w| {
             if w.opened {
-                folder.to_owned()
+                Some(folder)
             } else {
-                w.path.into()
+                // The folder that was checked, not where its path leads by now.
+                Some(Folder::found(w.path.into(), w.real?))
             }
         })
         .ok_or_else(|| "That worktree is no longer available. Choose another folder.".to_owned())
@@ -216,10 +225,13 @@ async fn review_worktree(
     path: String,
 ) -> Result<PickedRepo, String> {
     use tauri::Manager;
-    let folder = app.state::<Repos>().path(&repo)?;
-    let checked = request(Request::Listing, move || review_path(&folder, &path)).await?;
+    let (repos, source) = (app.state::<Repos>().inner().clone(), repo.clone());
+    let checked = request(Request::Listing, move || {
+        review_folder(repos.folder(&source)?, &path)
+    })
+    .await?;
     // Only after the request succeeds: a timeout must never add a tab.
-    blocking(move || app.state::<Repos>().pick_from(Some(&repo), &checked)).await
+    blocking(move || app.state::<Repos>().pick_from(Some(&repo), checked)).await
 }
 
 /// Temporary counts for the picker must never evict a tab's live comparison.
@@ -230,10 +242,9 @@ async fn change_count(
     a: Side,
     path: String,
 ) -> Result<usize, String> {
-    let folder = repos.path(&repo)?;
-    request(Request::Comparison, move || {
+    on_folder(&repos, &repo, Request::Comparison, move |folder| {
         let b = Side::Worktree { path };
-        Ok(git::compare_with(&folder, &a, &b, git::Options::default())?
+        Ok(git::compare_with(folder, &a, &b, git::Options::default())?
             .files()
             .len())
     })
@@ -283,11 +294,10 @@ async fn changed_files(
     b: Side,
     show_ignored: Option<bool>,
 ) -> Result<ChangedFiles, String> {
-    let folder = repos.path(&repo)?;
     let ticket = comparisons.start();
     let options = compare_options(show_ignored);
-    let comparison = request(Request::Comparison, move || {
-        git::compare_with(&folder, &a, &b, options)
+    let comparison = on_folder(&repos, &repo, Request::Comparison, move |folder| {
+        git::compare_with(folder, &a, &b, options)
     })
     .await?;
     keep_comparison(&repos, &comparisons, ticket, repo, Shown::Sides, comparison)
@@ -310,15 +320,13 @@ fn keep_comparison(
     let ignored = comparison.take_ignored_files();
     let ignored_cut_short = comparison.ignored_cut_short();
     // Kept only if the tab is still open (see `Comparisons::add`).
-    let added = comparisons.add(ticket, repo, shown, comparison, |repo| {
-        repos.path(repo).is_ok()
-    });
+    let added = comparisons.add(ticket, repo, shown, comparison, |repo| repos.is_open(repo));
     // Dropping a comparison deletes its snapshot folder: off the async workers.
     let (id, dropped) = match added {
         Ok(added) => added,
         Err(closed) => {
             tauri::async_runtime::spawn_blocking(move || drop(closed));
-            return Err("unknown repository: open it again".to_owned());
+            return Err(repos::CLOSED.to_owned());
         }
     };
     if let Some(dropped) = dropped {
@@ -489,11 +497,10 @@ async fn watch_sides(
     on_change: Channel<Signal>,
 ) -> Result<(), String> {
     let ticket = watching.start(order);
-    let path = repos.path(&repo)?;
     // Checking the worktrees and, on Linux, adding a watch per folder touch
     // the disk: one request, with a listing's time limit.
-    let started = request(Request::Listing, move || {
-        let targets = git::watch_targets(&path, &sides)?;
+    let started = on_folder(&repos, &repo, Request::Listing, move |folder| {
+        let targets = git::watch_targets(folder, &sides)?;
         // The page may be gone (reloaded): then no one is listening.
         watch::start(targets, move |signal| drop(on_change.send(signal)))
     })
@@ -503,7 +510,7 @@ async fn watch_sides(
         Err(e) => (None, Err(e)),
     };
     // A failed call still stops the last watch: it watched other sides.
-    let (kept, dropped) = watching.keep(ticket, &repo, watch, || repos.path(&repo).is_ok());
+    let (kept, dropped) = watching.keep(ticket, &repo, watch, || repos.is_open(&repo));
     // Stopping a watch waits for the system: off the async workers.
     if let Some(dropped) = dropped {
         tauri::async_runtime::spawn_blocking(move || drop(dropped));
@@ -558,8 +565,10 @@ async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<PickedRepo>, S
         return Ok(None);
     };
     let path = folder.path().to_owned();
+    // Only after the request succeeds: a timeout must never add a tab.
+    let folder = request(Request::Listing, move || Folder::find(path)).await?;
     // Saving the tabs writes the settings file: off the async workers.
-    blocking(move || app.state::<Repos>().pick(&path))
+    blocking(move || app.state::<Repos>().pick(folder))
         .await
         .map(Some)
 }
@@ -635,11 +644,14 @@ async fn pull_requests(
     which: pulls::Which,
 ) -> Result<pulls::PullRequests, String> {
     use tauri::Manager;
-    let path = app.state::<Repos>().path(&repo)?;
+    let folder = on_folder(&app.state::<Repos>(), &repo, Request::Listing, |folder| {
+        Ok(folder.to_owned())
+    })
+    .await?;
     blocking(move || {
         app.state::<pulls::Pulls>()
-            .list(repo, &path, which, |repo| {
-                app.state::<Repos>().path(repo).is_ok()
+            .list(repo, &folder, which, |repo| {
+                app.state::<Repos>().is_open(repo)
             })
     })
     .await
@@ -658,11 +670,11 @@ async fn pull_commits(
     pull: pulls::ListedPull,
 ) -> Result<pulls::PullCommits, String> {
     use tauri::Manager;
-    let path = app.state::<Repos>().path(&repo)?;
-    request(Request::Download, move || {
+    let (repos, tab) = (app.state::<Repos>().inner().clone(), repo.clone());
+    on_folder(&repos, &tab, Request::Download, move |folder| {
         app.state::<pulls::Pulls>()
-            .open_commits(&path, repo, &github, pull, |repo| {
-                app.state::<Repos>().path(repo).is_ok()
+            .open_commits(folder, repo, &github, pull, |repo| {
+                app.state::<Repos>().is_open(repo)
             })
     })
     .await
@@ -681,11 +693,10 @@ async fn pull_files(
     use tauri::Manager;
     let repos = app.state::<Repos>();
     let comparisons = app.state::<Comparisons<Comparison>>();
-    let folder = repos.path(&repo)?;
     let pulled = app.state::<pulls::Pulls>().opened_as(&repo, &pull)?;
     let ticket = comparisons.start();
-    let comparison = request(Request::Comparison, move || {
-        pulled.compare(&folder, commit.as_deref())
+    let comparison = on_folder(&repos, &repo, Request::Comparison, move |folder| {
+        pulled.compare(folder, commit.as_deref())
     })
     .await?;
     keep_comparison(&repos, &comparisons, ticket, repo, Shown::Pull, comparison)
@@ -704,7 +715,9 @@ async fn open_pull_request(
     use tauri::Manager;
     // Only for an open tab: a list that comes in after its tab was closed is
     // still remembered.
-    app.state::<Repos>().path(&repo)?;
+    if !app.state::<Repos>().is_open(&repo) {
+        return Err(repos::CLOSED.to_owned());
+    }
     blocking(move || app.state::<pulls::Pulls>().open(&repo, &github, number)).await
 }
 
@@ -1026,7 +1039,7 @@ pub fn run() {
             branch_base,
             merged_branches,
             list_worktrees,
-            folder_gone,
+            folder_state,
             review_worktree,
             change_count,
             changed_files,
@@ -1150,7 +1163,7 @@ mod tests {
                 "allow-branch-base",
                 "allow-merged-branches",
                 "allow-list-worktrees",
-                "allow-folder-gone",
+                "allow-folder-state",
                 "allow-review-worktree",
                 "allow-change-count",
                 "allow-changed-files",

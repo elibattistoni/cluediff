@@ -328,7 +328,7 @@
   letter-spacing: -0.01em;
 }
 
-/* A tab whose folder was deleted (FolderGone.tsx). */
+/* A tab whose folder was deleted or leads elsewhere (FolderGone.tsx). */
 .folder-gone p {
   overflow-wrap: anywhere;
 }

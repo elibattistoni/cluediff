@@ -522,7 +522,7 @@ const PAIRS: usize = 20;
 #[ignore = "a measurement, not a check"]
 fn commit_checks_cost() {
     let setting = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
-    let repo = PathBuf::from(setting("CLUEDIFF_BENCH_REPO"));
+    let repo = fs::canonicalize(setting("CLUEDIFF_BENCH_REPO")).unwrap();
     let pull = setting("CLUEDIFF_BENCH_PULL");
     let (base, head) = pull.split_once("..").expect("<base>..<head>");
     let nowhere = Remote::local(file_url(&repo.join("nowhere")));

@@ -10,7 +10,7 @@ const COMMANDS: &[&str] = &[
     "branch_base",
     "merged_branches",
     "list_worktrees",
-    "folder_gone",
+    "folder_state",
     "review_worktree",
     "change_count",
     "changed_files",

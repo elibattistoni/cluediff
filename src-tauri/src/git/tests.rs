@@ -287,7 +287,7 @@ fn review_worktree_uses_the_selected_folders_base() {
         setup_git(&agent, &["add", "."]);
         setup_git(&agent, &["commit", "-qm", "four files"]);
     }
-    let chosen = crate::review_path(&main, &git_path(&agent)).unwrap();
+    let chosen = review_path(&main, &git_path(&agent)).unwrap();
     assert_eq!(chosen, agent);
     let count = |a: &str, b: &Path| changed_files(b, &rev(a), &wt(b)).unwrap().len();
     assert_eq!(count(&base, &chosen), 8);
@@ -315,10 +315,10 @@ fn review_worktree_uses_the_selected_folders_base() {
         .unwrap();
     assert_eq!(detached.branch, None);
     assert!(detached.head.is_some());
-    assert_eq!(crate::review_path(&chosen, &git_path(&main)).unwrap(), main);
-    assert!(crate::review_path(&main, &git_path(&root)).is_err());
+    assert_eq!(review_path(&chosen, &git_path(&main)).unwrap(), main);
+    assert!(review_path(&main, &git_path(&root)).is_err());
     fs::rename(&agent, root.join("moved")).unwrap();
-    assert!(crate::review_path(&main, &git_path(&agent)).is_err());
+    assert!(review_path(&main, &git_path(&agent)).is_err());
     assert_eq!(list_worktrees(&main).unwrap().len(), 1);
 }
 
@@ -608,7 +608,9 @@ fn marks_the_worktree_that_holds_the_opened_folder() {
     let sub = s.agent.join("opened-sub");
     fs::create_dir_all(&sub).unwrap();
     assert_eq!(opened_from(&sub), std::slice::from_ref(&s.agent));
-    assert_eq!(crate::review_path(&sub, &git_path(&s.agent)).unwrap(), sub);
+    let tab = crate::repos::Folder::find(sub).unwrap();
+    let current = crate::review_folder(tab.clone(), &git_path(&s.agent));
+    assert_eq!(current, Ok(tab));
     // Inside the git folder: no worktree holds it.
     assert!(opened_from(&s.repo.join(".git")).is_empty());
 }
@@ -619,11 +621,12 @@ fn marks_the_opened_worktree_through_a_symlink() {
     let s = sample();
     let link = s.repo.parent().unwrap().join("agent-link");
     std::os::unix::fs::symlink(&s.agent, &link).unwrap();
-    assert_eq!(opened_from(&link), std::slice::from_ref(&s.agent));
+    let folder = crate::repos::Folder::find(link).unwrap();
+    assert_eq!(opened_from(folder.real()), std::slice::from_ref(&s.agent));
     let tabs = crate::repos::Repos::default();
-    let source = tabs.pick(&link).unwrap();
-    let checked = crate::review_path(&link, &git_path(&s.agent)).unwrap();
-    assert_eq!(tabs.pick_from(Some(&source.id), &checked).unwrap(), source);
+    let source = tabs.pick(folder.clone()).unwrap();
+    let checked = crate::review_folder(folder, &git_path(&s.agent)).unwrap();
+    assert_eq!(tabs.pick_from(Some(&source.id), checked).unwrap(), source);
     assert_eq!(tabs.open().repos, [source]);
 }
 
@@ -637,7 +640,43 @@ fn marks_the_opened_worktree_picked_with_another_letter_case() {
     if !upper.exists() {
         return; // A case-sensitive volume: nothing to check.
     }
-    assert_eq!(opened_from(&upper), std::slice::from_ref(&s.agent));
+    let folder = crate::repos::Folder::find(upper).unwrap();
+    assert_eq!(opened_from(folder.real()), std::slice::from_ref(&s.agent));
+}
+
+/// The real path of the folder `review_worktree` opens for the worktree
+/// `path`, from a tab of `folder`.
+fn review_path(folder: &Path, path: &str) -> Result<PathBuf, String> {
+    let tab = crate::repos::Folder::find(folder.to_path_buf())?;
+    crate::review_folder(tab, path).map(|folder| folder.real().to_path_buf())
+}
+
+/// A saved tab whose folder is swapped for a link to another repository
+/// (CD-377): no request reads that repository, nor does the git core when
+/// the swap comes between the tab's check and its own.
+#[cfg(unix)]
+#[test]
+fn a_tab_never_reads_the_repository_its_folder_was_swapped_for() {
+    let (s, other) = (sample(), sample());
+    let tabs = crate::repos::Repos::default();
+    let folder = crate::repos::Folder::find(s.agent.clone()).unwrap();
+    let tab = tabs.pick(folder.clone()).unwrap().id;
+    let read = || {
+        tauri::async_runtime::block_on(crate::on_folder(
+            &tabs,
+            &tab,
+            Request::Listing,
+            list_worktrees,
+        ))
+    };
+    assert!(!read().unwrap().is_empty());
+
+    fs::rename(&s.agent, s.agent.with_extension("away")).unwrap();
+    std::os::unix::fs::symlink(&other.repo, &s.agent).unwrap();
+    let refused = |err: String| assert!(err.contains(crate::repos::LEADS_ELSEWHERE), "{err}");
+    refused(read().unwrap_err());
+    refused(list_worktrees(folder.real()).unwrap_err());
+    refused(list_branches(folder.real()).unwrap_err());
 }
 
 // Unix only: there `\` is an ordinary character in a folder name.
@@ -5837,10 +5876,11 @@ fn view_cost_with_many_loose_objects() {
 #[test]
 #[ignore = "a measurement, not a check"]
 fn large_repo_cost() {
-    let repo = PathBuf::from(
+    let repo = fs::canonicalize(
         std::env::var_os("CLUEDIFF_BENCH_REPO")
             .expect("CLUEDIFF_BENCH_REPO names a large repository's worktree"),
-    );
+    )
+    .unwrap();
     let here = wt(&repo);
     let plain = Options::default();
     let with_ignored = Options {
@@ -10442,10 +10482,11 @@ fn line_counts_check_each_batched_blob() {
 #[test]
 #[ignore = "a measurement, not a check"]
 fn line_counts_cost() {
-    let repo = PathBuf::from(
+    let repo = fs::canonicalize(
         std::env::var_os("CLUEDIFF_BENCH_REPO")
             .expect("CLUEDIFF_BENCH_REPO names a large repository"),
-    );
+    )
+    .unwrap();
     let side =
         |var: &str, default: &str| rev(&std::env::var(var).unwrap_or_else(|_| default.to_string()));
     let start = Instant::now();

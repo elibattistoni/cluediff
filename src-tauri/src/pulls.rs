@@ -34,7 +34,7 @@ use crate::git::{ASK_PREFIX, Pulled, Remote, TempDir, private_dir};
 use crate::git::{Commit, Comparison, PullText};
 use crate::process::{Finished, finish};
 use crate::program::{Found, look};
-use crate::repos::RepoId;
+use crate::repos::{CLOSED, RepoId};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
@@ -719,9 +719,6 @@ impl Pulls {
 const QUITTING: &str = "ClueDiff is quitting";
 const NOT_LISTED: &str = "press Refresh to list the pull requests first";
 
-/// For a tab closed while the request ran. As `Repos::path` says it.
-const CLOSED: &str = "unknown repository: open it again";
-
 /// The user's `gh`, by its real path, or why there is none to start.
 fn find() -> Result<PathBuf, String> {
     find_in(&candidates(std::env::var_os("PATH")))
@@ -893,6 +890,12 @@ mod tests {
             stdout: stdout.into(),
             stderr: stderr.into(),
         }
+    }
+
+    /// The real path of `dir`, as a tab gives it: the system's temp folder
+    /// can be behind a link.
+    fn real(dir: &TempDir) -> std::path::PathBuf {
+        std::fs::canonicalize(dir.path()).unwrap()
     }
 
     #[test]
@@ -1193,6 +1196,7 @@ mod tests {
         let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
         let folder = std::env::var_os("CLUEDIFF_PULLS_OF")
             .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
+        let folder = std::fs::canonicalize(folder).unwrap();
         for which in [Which::Open, Which::Closed] {
             let answer = Pulls::default().list(id.clone(), &folder, which, |_| true);
             let Ok(PullRequests::Listed {
@@ -1341,7 +1345,7 @@ mod tests {
         let (base, head) = (of("CLUEDIFF_BASE"), of("CLUEDIFF_HEAD"));
         let open = |gh| {
             let remote = Remote::github(&github.owner, &github.name, gh);
-            Pulled::open(dir.path(), &remote, &base, &head, &AtomicBool::new(false))
+            Pulled::open(&real(&dir), &remote, &base, &head, &AtomicBool::new(false))
         };
         // Without a sign-in: refused, and said so.
         let refused = open(PathBuf::from("/usr/bin/false")).err().unwrap();
@@ -1357,7 +1361,7 @@ mod tests {
     #[ignore = "needs the network, a signed-in GitHub CLI and an open pull request"]
     fn opens_a_pull_request_from_github() {
         let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
-        let folder = PathBuf::from(std::env::var_os("CLUEDIFF_PULLS_OF").unwrap());
+        let folder = std::fs::canonicalize(std::env::var_os("CLUEDIFF_PULLS_OF").unwrap()).unwrap();
         let number: u32 = std::env::var("CLUEDIFF_PULL").unwrap().parse().unwrap();
         let pulls = Pulls::default();
         let (mut github, mut listed) = (String::new(), Vec::new());
@@ -1429,7 +1433,7 @@ mod tests {
     #[test]
     fn an_ask_about_the_whole_sends_the_title_and_description() {
         let dir = TempDir::new("cluediff-pulls-").unwrap();
-        let folder = dir.path();
+        let folder = &real(&dir);
         let git = |args: &[&str]| git(folder, args);
         git(&["init", "-q"]);
         std::fs::write(folder.join("a.txt"), "one\n").unwrap();
@@ -1496,7 +1500,7 @@ mod tests {
         let tickets: Vec<u64> = (0..4).map(|_| pulls.start()).collect();
         let keep = |n: usize| {
             let head = ends(&n.to_string());
-            let pulled = pulled(dir.path());
+            let pulled = pulled(&real(&dir));
             pulls.keep(tickets[n], id.clone(), head, pulled, text(""), |_| true)
         };
         let last = keep(3).unwrap().pull;
@@ -1510,7 +1514,7 @@ mod tests {
         let again = pulls
             .opened_before(pulls.start(), &id, &ends("1"), &text(""))
             .unwrap();
-        let pulled = pulled(dir.path());
+        let pulled = pulled(&real(&dir));
         let newer = pulls.keep(
             pulls.start(),
             id.clone(),
@@ -1587,11 +1591,11 @@ mod tests {
         let dir = TempDir::new("cluediff-pulls-").unwrap();
         let id: RepoId = serde_json::from_value(serde_json::json!("repo-1")).unwrap();
         let pulls = Pulls::default();
-        let late = pulled(dir.path());
+        let late = pulled(&real(&dir));
         pulls.quit();
         let quitting = Err(QUITTING.to_owned());
         assert_eq!(
-            pulls.list(id.clone(), dir.path(), Which::Open, |_| true),
+            pulls.list(id.clone(), &real(&dir), Which::Open, |_| true),
             quitting
         );
         let listed = ListedPull {
@@ -1599,7 +1603,7 @@ mod tests {
             ends: ends("1"),
             version: 0,
         };
-        let opened = pulls.open_commits(dir.path(), id.clone(), "octo/app", listed, |_| true);
+        let opened = pulls.open_commits(&real(&dir), id.clone(), "octo/app", listed, |_| true);
         assert_eq!(opened.err(), quitting.err());
         assert_eq!(pulls.running.load(Ordering::SeqCst), 0);
         let kept = pulls.keep(pulls.start(), id, ends("1"), late, text(""), |_| true);

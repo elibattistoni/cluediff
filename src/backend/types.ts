@@ -16,6 +16,13 @@ import type { GuideSection } from "../guide";
  * backend only reads folders the user opened (the app's tabs).
  * The types mirror the Rust ones in `src-tauri/src/git.rs` and `repos.rs`.
  */
+/**
+ * Whether a tab's folder is still there: `gone` when nothing is, `elsewhere`
+ * when its path leads to another folder than the one the user opened (it is
+ * then read only once opened again).
+ */
+export type FolderState = "here" | "gone" | "elsewhere";
+
 export interface Backend {
   readonly kind: BackendKind;
   /**
@@ -118,8 +125,8 @@ export interface Backend {
   mergedBranches(repo: RepoId): Promise<MergedBranch[]>;
   /** Worktrees of the repository, main worktree first. */
   listWorktrees(repo: RepoId): Promise<Worktree[]>;
-  /** Whether the repository's folder no longer exists: asked when it can't be read. */
-  folderGone(repo: RepoId): Promise<boolean>;
+  /** What became of the repository's folder: asked when it can't be read. */
+  folderState(repo: RepoId): Promise<FolderState>;
   /** Open a worktree verified against a fresh listing of this open repository. */
   reviewWorktree(repo: RepoId, path: string): Promise<PickedRepo>;
   /** Count without displacing any preview the user may return to. */

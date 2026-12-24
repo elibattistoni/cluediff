@@ -15,7 +15,7 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use crate::git;
-use crate::repos::{PickedRepo, Repos};
+use crate::repos::{Folder, PickedRepo, Repos};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -114,7 +114,8 @@ pub fn on_opened(app: &tauri::AppHandle, urls: &[tauri::Url]) {
 fn open(repos: &Repos, path: &Path) -> Opened {
     let opened = find(path).and_then(|(root, file)| {
         Ok(Opened::Repo {
-            repo: repos.pick(&root)?,
+            // `find` followed every link.
+            repo: repos.pick(Folder::found(root.clone(), root))?,
             file,
         })
     });
@@ -312,7 +313,9 @@ mod tests {
             serde_json::to_value(failed("no")).unwrap(),
             serde_json::json!({ "kind": "failed", "error": "no" })
         );
-        let repo = Repos::default().pick(Path::new("/work/a")).unwrap();
+        let repo = Repos::default()
+            .pick(Folder::found("/work/a".into(), "/work/a".into()))
+            .unwrap();
         assert_eq!(
             serde_json::to_value(Opened::Repo { repo, file: None }).unwrap(),
             serde_json::json!({

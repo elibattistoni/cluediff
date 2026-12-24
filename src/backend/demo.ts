@@ -1000,9 +1000,9 @@ export function createDemoBackend(): Backend {
       pickedPath(repo);
       return demoMergedBranches();
     },
-    folderGone: async (repo) => {
+    folderState: async (repo) => {
       pickedPath(repo);
-      return false;
+      return "here";
     },
     listWorktrees: async (repo) => {
       const opened = pickedPath(repo);

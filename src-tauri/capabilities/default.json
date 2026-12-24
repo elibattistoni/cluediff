@@ -14,7 +14,7 @@
     "allow-branch-base",
     "allow-merged-branches",
     "allow-list-worktrees",
-    "allow-folder-gone",
+    "allow-folder-state",
     "allow-review-worktree",
     "allow-change-count",
     "allow-changed-files",

@@ -5,6 +5,7 @@
 
 use crate::ask::AgentKind;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,11 @@ pub(crate) struct Settings {
     /// The repositories open as tabs, in the tabs' order, as picked (see
     /// `repos.rs`).
     pub(crate) repos: Vec<PathBuf>,
+    /// Where each of `repos` led when the user opened it, every link
+    /// followed (see `repos.rs`). Apart from `repos`, which an older ClueDiff
+    /// reads too: it drops this when it saves, and the next start of this one
+    /// then takes where they lead at that moment.
+    pub(crate) real_folders: BTreeMap<PathBuf, PathBuf>,
     /// The tab shown last: one of `repos`.
     pub(crate) shown_repo: Option<PathBuf>,
     /// The agent "ask why" asks when both are installed (see `ask.rs`).

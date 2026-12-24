@@ -203,6 +203,10 @@ pub struct Worktree {
     /// git sees it. Comparing path text instead would miss symlinks, a
     /// different letter case, and a `\` in a Unix folder name.
     pub opened: bool,
+    /// The folder that was checked, every link in `path` followed: the one
+    /// to open as a tab. Not for the page.
+    #[serde(skip)]
+    pub real: Option<PathBuf>,
 }
 
 /// One side of a comparison.
@@ -825,6 +829,7 @@ fn own_worktrees(dir: &Path, budget: Duration) -> Result<Vec<Worktree>, String> 
                     branch,
                     main: listed.main,
                     opened: opened.is_some() && opened == found.location.worktree,
+                    real: found.location.worktree,
                 });
             }
             Ok(None) => {}
@@ -1029,9 +1034,17 @@ fn canonicalize_by(path: &Path, deadline: Instant) -> Result<PathBuf, Unresolved
 /// The canonical form of `path` and the repository that holds it (see
 /// [`Location::find`]), given up at `deadline` like [`canonicalize_by`]:
 /// finding the git folder reads files in and above `path`.
+///
+/// `path` must be canonical itself: it is the real path of a folder the user
+/// opened (see `repos.rs`). One that now leads elsewhere, through a link put
+/// in its place or in place of a folder above it, is refused, so its tab
+/// never shows another repository (CD-377).
 fn locate_by(path: &Path, deadline: Instant) -> Result<(PathBuf, Location), Unresolved> {
     resolve_with(resolvers(), path, deadline, |path| {
         let canonical = fs::canonicalize(path)?;
+        if canonical != path {
+            return Err(io::Error::other(crate::repos::LEADS_ELSEWHERE));
+        }
         let location = Location::find(&canonical)?;
         Ok((canonical, location))
     })
