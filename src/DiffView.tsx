@@ -1,6 +1,6 @@
 import { type Chunk, getChunks, MergeView } from "@codemirror/merge";
 import type { LanguageDescription } from "@codemirror/language";
-import { Compartment, EditorState, type Extension, RangeSetBuilder } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, Facet, RangeSetBuilder } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -31,7 +31,7 @@ import {
   visibleText,
 } from "./compare";
 import { styleNonce } from "./cspNonce";
-import { lineFirstDiff } from "./lineDiff";
+import { type GroupMarks, lineFirstDiff } from "./lineDiff";
 import { readFocus, readTop, restoreAnchor, type ViewAnchor } from "./scrollAnchor";
 import {
   diffLanguages,
@@ -45,6 +45,9 @@ import { clampShare } from "./ui/splitterState";
 
 const changedWord = Decoration.mark({ class: "wl-changedWord" });
 
+/** What the view's diff says about its groups (see `lineFirstConfig`). */
+const groupMarks = Facet.define<GroupMarks>();
+
 /**
  * Marks the changed words of each chunk, in place of CodeMirror's
  * `highlightChanges` (which underlines them). Only chunks with lines on both
@@ -55,7 +58,7 @@ function changedWordMarks(view: EditorView): DecorationSet {
   const info = getChunks(view.state);
   const builder = new RangeSetBuilder<Decoration>();
   if (!info) return builder.finish();
-  for (const [from, to] of changedWordRanges(info.chunks, info.side === "a")) {
+  for (const [from, to] of changedWordRanges(info.chunks, info.side === "a", view.state.facet(groupMarks)[0])) {
     builder.add(from, to, changedWord);
   }
   return builder.finish();
@@ -192,9 +195,12 @@ function wrapExtension(wrap: boolean): Extension {
  * Lines first, then characters inside each changed group (see `lineDiff.ts`).
  * CodeMirror's own character diff fell back to one rough block for a file with
  * many separate changes; its limits still guard each group, so two very
- * different large single-line files don't freeze the window.
+ * different large single-line files don't freeze the window. `marks` is filled
+ * in with each diff, for the changed words (`changedWordMarks`).
  */
-const DIFF_CONFIG = { override: lineFirstDiff };
+function lineFirstConfig(marks: GroupMarks) {
+  return { override: (a: string, b: string) => lineFirstDiff(a, b, marks) };
+}
 
 interface Props {
   file: ChangedFile;
@@ -506,8 +512,10 @@ function TextDiff({
     });
     // A parser loaded earlier colours the text from the start; otherwise the
     // effect below adds it once loaded.
+    const marks: GroupMarks = { whole: [], words: [] };
     const extensions = (description: LanguageDescription | null) => [
       sideExtensions,
+      groupMarks.of(marks),
       colorScheme(),
       wrapping.of(wrapExtension(wrapNow.current)),
       initialLanguage(description),
@@ -521,7 +529,7 @@ function TextDiff({
       // Changed words are marked by `changedWords` instead (no underline).
       highlightChanges: false,
       collapseUnchanged: { margin: 3, minSize: 6 },
-      diffConfig: DIFF_CONFIG,
+      diffConfig: lineFirstConfig(marks),
     });
     merge.a.dom.id = paneA;
     view.current = merge;

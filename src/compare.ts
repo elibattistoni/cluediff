@@ -1,5 +1,6 @@
 import type { Chunk } from "@codemirror/merge";
 import type { Backend, RepoId, Branch, BranchBase, ChangedFile, ChangedFiles, FileContent, FileId, Side, Worktree } from "./backend";
+import type { GroupMarks } from "./lineDiff";
 
 /**
  * Helpers for the comparison screen: the A/B choices, their defaults and
@@ -401,13 +402,42 @@ function allChanged(chunk: Chunk): boolean {
  * parts of each chunk that differ. Chunks that are only added or only deleted,
  * or changed as a whole, have none (every word changed there; the line tint
  * says it).
+ *
+ * `marks` are the diff's own groups (see `GroupMarks`): a change that holds a
+ * group whose characters weren't compared marks only the words of the other
+ * groups in it, which CodeMirror joined to that one.
  */
-export function changedWordRanges(chunks: readonly Chunk[], isA: boolean): [number, number][] {
+export function changedWordRanges(
+  chunks: readonly Chunk[],
+  isA: boolean,
+  marks: GroupMarks = { whole: [], words: [] },
+): [number, number][] {
+  const { whole, words } = marks;
+  // Changes, groups and words are all in order: one pass over each.
+  let nextWhole = 0;
+  let nextWord = 0;
   const ranges: [number, number][] = [];
   for (const chunk of chunks) {
-    if (oneSided(chunk) || allChanged(chunk)) continue;
+    if (oneSided(chunk)) continue;
+    const all = allChanged(chunk);
     const start = isA ? chunk.fromA : chunk.fromB;
     for (const change of chunk.changes) {
+      const [fromA, toA] = [chunk.fromA + change.fromA, chunk.fromA + change.toA];
+      const [fromB, toB] = [chunk.fromB + change.fromB, chunk.fromB + change.toB];
+      while (nextWhole < whole.length && whole[nextWhole].toA <= fromA && whole[nextWhole].toB <= fromB) nextWhole++;
+      const group = whole[nextWhole];
+      // On either side: a group of added lines has no text in A.
+      if (group && ((group.fromA < toA && group.toA > fromA) || (group.fromB < toB && group.toB > fromB))) {
+        while (nextWord < words.length && words[nextWord].toA <= fromA && words[nextWord].toB <= fromB) nextWord++;
+        for (let i = nextWord; i < words.length && (words[i].fromA < toA || words[i].fromB < toB); i++) {
+          // Clipped: CodeMirror can move a change's ends a little.
+          const from = isA ? Math.max(words[i].fromA, fromA) : Math.max(words[i].fromB, fromB);
+          const to = isA ? Math.min(words[i].toA, toA) : Math.min(words[i].toB, toB);
+          if (from < to) ranges.push([from, to]);
+        }
+        continue;
+      }
+      if (all) continue;
       const from = start + (isA ? change.fromA : change.fromB);
       const to = start + (isA ? change.toA : change.toB);
       if (from < to) ranges.push([from, to]);

@@ -896,8 +896,9 @@ First slice; the look is deliberately plain until the later slices (drag, resize
 - **How:** the lines both files share at the start and the end are left out; each other
   line becomes a number (the same text, the same number). On those numbers:
   1. **Myers** (as `git diff`, the smallest diff), our own, with a budget of 500,000 steps
-     (about 5 ms): CodeMirror's `diff` on lines had no limit we could control (Codex
-     review round 2 of PR #60: 3 s on 120,000 repeated rows).
+     (about 5 ms), also inside one long run of equal lines: CodeMirror's `diff` on lines
+     had no limit we could control (Codex review round 2 of PR #60: 3 s on 120,000
+     repeated rows).
   2. When Myers needs more (time grows with a range's length times its changes: 577 ms
      for a 50,000-line file with 500 scattered edits), the range is **split at the lines
      found exactly once on each side** (the "patience" step of `git diff --patience`), and
@@ -920,7 +921,11 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   changed words: at most about 50 ms in all.
 - **Word marks:** a chunk changed as a whole (one change over all its text, e.g. a rough or
   too large block, or `a` → `b`) gets no word marks, only the line tint, as added-only and
-  deleted-only chunks already did (`changedWordRanges` in `src/compare.ts`).
+  deleted-only chunks already did (`changedWordRanges` in `src/compare.ts`). CodeMirror
+  joins changes less than 3 characters apart, so a too-large, added or deleted line, a blank
+  line and a one-word edit can become one change. The diff therefore also says which groups it didn't
+  compare by character, and the words of the others (`GroupMarks` in `src/lineDiff.ts`): in
+  such a joined change only those words are marked (T268).
 - **Blank lines:** CodeMirror's chunks start on the next line when a change starts at a
   line end on both sides, so a blank line added or deleted next to blank lines can lose a
   line on screen. Each added or deleted group of lines is checked the way CodeMirror makes
