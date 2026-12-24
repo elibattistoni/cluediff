@@ -464,7 +464,8 @@ async fn stop_ask(asks: tauri::State<'_, Asks>, ticket: u32) -> Result<(), Strin
 /// folder. `on_change` hears `changed` about 1.5 s after the last change
 /// (at least every 10 s while changes go on), and `trouble` once if the
 /// system reports an error. Replaces the page's last watch; an error means
-/// nothing is watched (the page then refreshes on a timer).
+/// this call watches nothing, also when a newer call or the tab's close came
+/// first (a page still waiting for it then refreshes on a timer).
 #[tauri::command]
 async fn watch_sides(
     repos: tauri::State<'_, Repos>,
@@ -473,14 +474,12 @@ async fn watch_sides(
     sides: Vec<Side>,
     on_change: Channel<Signal>,
 ) -> Result<(), String> {
-    // The ticket first: if the last tab closes after this, its `clear`
-    // refuses this watch; if before, the path below is already refused.
     let ticket = watching.start();
-    let repo = repos.path(&repo)?;
+    let path = repos.path(&repo)?;
     // Checking the worktrees and, on Linux, adding a watch per folder touch
     // the disk: one request, with a listing's time limit.
     let started = request(Request::Listing, move || {
-        let targets = git::watch_targets(&repo, &sides)?;
+        let targets = git::watch_targets(&path, &sides)?;
         // The page may be gone (reloaded): then no one is listening.
         watch::start(targets, move |signal| drop(on_change.send(signal)))
     })
@@ -490,10 +489,13 @@ async fn watch_sides(
         Err(e) => (None, Err(e)),
     };
     // A failed call still stops the last watch: it watched other sides.
-    let (_, dropped) = watching.keep(ticket, watch);
+    let (kept, dropped) = watching.keep(ticket, &repo, watch, || repos.path(&repo).is_ok());
     // Stopping a watch waits for the system: off the async workers.
     if let Some(dropped) = dropped {
         tauri::async_runtime::spawn_blocking(move || drop(dropped));
+    }
+    if !kept {
+        return result.and(Err("the folders aren't watched: try Refresh".to_owned()));
     }
     result
 }
@@ -551,9 +553,8 @@ async fn open_repos(repos: tauri::State<'_, Repos>) -> Result<OpenRepos, String>
 
 /// Closes the tab `repo`: its folder is no longer approved, its kept
 /// comparisons are dropped (no preview reads it any more), and the next
-/// start doesn't open it. An id that isn't open is ignored. With no tab
-/// left, the last tab's watch stops too (another tab shown starts its own,
-/// which replaces it). An error says only that the tabs couldn't be saved:
+/// start doesn't open it. An id that isn't open is ignored. The tab's watch
+/// stops too, if it is the current one. An error says only that the tabs couldn't be saved:
 /// the tab is closed all the same, but may open again at the next start.
 #[tauri::command]
 async fn close_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
@@ -565,9 +566,8 @@ async fn close_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
         let saved = repos.close(&repo);
         app.state::<pulls::Pulls>().forget(&repo);
         drop(app.state::<Comparisons<Comparison>>().drop_repo(&repo));
-        if repos.open().repos.is_empty() {
-            drop(app.state::<Watching>().clear());
-        }
+        // After `close`: a watch kept from here on finds the tab closed.
+        drop(app.state::<Watching>().forget(&repo));
         saved
     })
     .await

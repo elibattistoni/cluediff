@@ -33,9 +33,11 @@
 //!   closes it again: a watch holds no handle of its own.
 //!
 //! One watch at a time: each `watch_sides` call replaces the last, and a
-//! slow call that finishes after a newer one is dropped (see [`Watching`]).
+//! slow call that finishes after a newer one, or after its tab was closed,
+//! is dropped (see [`Watching`]).
 
 use crate::git::{self, WatchTargets};
+use crate::repos::RepoId;
 use notify::Event;
 use notify::event::{EventKind, MetadataKind, ModifyKind};
 use std::ffi::OsStr;
@@ -432,6 +434,8 @@ struct Current {
     started: u64,
     /// The ticket of the call `watch` belongs to.
     kept: u64,
+    /// The tab `watch` watches for.
+    repo: Option<RepoId>,
     watch: Option<Watch>,
 }
 
@@ -447,20 +451,40 @@ impl Watching {
         Ticket(current.started)
     }
 
-    /// Keeps `watch` (or none: watching failed) for the call started with
-    /// `ticket`, unless a newer call already kept its own. Returns whether
-    /// it was kept, and the watch to drop: the one replaced, or this one if
-    /// it came too late. The caller drops it outside the lock.
-    pub fn keep(&self, ticket: Ticket, watch: Option<Watch>) -> (bool, Option<Watch>) {
+    /// Keeps `watch` (or none: watching failed) for the call for `repo`
+    /// started with `ticket`, unless a newer call already kept its own, or
+    /// the tab isn't `open` any more. Returns whether it was kept, and the
+    /// watch to drop: the one replaced, or this one if refused. The caller
+    /// drops it outside the lock.
+    pub fn keep(
+        &self,
+        ticket: Ticket,
+        repo: &RepoId,
+        watch: Option<Watch>,
+        open: impl FnOnce() -> bool,
+    ) -> (bool, Option<Watch>) {
         let mut current = self.lock();
-        if ticket.0 <= current.kept {
+        // Asked under the lock: a tab closed after this is found by `forget`.
+        if ticket.0 <= current.kept || !open() {
             return (false, watch);
         }
         current.kept = ticket.0;
+        current.repo = Some(repo.clone());
         (true, std::mem::replace(&mut current.watch, watch))
     }
 
-    /// Stops watching (no repo tab is left, or the app is quitting). A
+    /// Stops watching for `repo`, whose tab was closed; another tab's watch
+    /// stays. Returns the watch to drop.
+    pub fn forget(&self, repo: &RepoId) -> Option<Watch> {
+        let mut current = self.lock();
+        if current.repo.as_ref() != Some(repo) {
+            return None;
+        }
+        current.repo = None;
+        current.watch.take()
+    }
+
+    /// Stops watching (the app is quitting). A
     /// `watch_sides` call still starting is refused when it ends (`keep`),
     /// so it can't start watching again after this.
     pub fn clear(&self) -> Option<Watch> {
@@ -648,7 +672,56 @@ mod tests {
 
     /// A fake watch: dropping it is all that matters here.
     fn kept(watching: &Watching, ticket: Ticket) -> bool {
-        watching.keep(ticket, None).0
+        watching.keep(ticket, &tab("a"), None, || true).0
+    }
+
+    fn tab(name: &str) -> RepoId {
+        serde_json::from_value(name.into()).unwrap()
+    }
+
+    /// A running watch of a folder of its own.
+    fn running(name: &str) -> Watch {
+        let dir = temp_folder(name);
+        let targets = WatchTargets {
+            common: dir.join(".git"),
+            worktrees: vec![dir],
+        };
+        start(targets, |_| {}).unwrap()
+    }
+
+    /// The last tab closed while another one opened (CD-379): the close
+    /// stops only the closed tab's watch, never the new one's.
+    #[test]
+    fn closing_a_tab_keeps_another_tabs_watch() {
+        let watching = Watching::default();
+        let (closed, opened) = (tab("closed"), tab("opened"));
+        let first = watching.start();
+        assert!(
+            watching
+                .keep(first, &closed, Some(running("tab-closed")), || true)
+                .0
+        );
+        let second = watching.start();
+        assert!(
+            watching
+                .keep(second, &opened, Some(running("tab-opened")), || true)
+                .0
+        );
+        assert!(watching.forget(&closed).is_none());
+        assert!(watching.forget(&opened).is_some());
+    }
+
+    /// A tab closed while its watch was starting: refused, and handed back
+    /// to be dropped.
+    #[test]
+    fn a_watch_for_a_closed_tab_is_refused() {
+        let watching = Watching::default();
+        let starting = watching.start();
+        let (kept, dropped) =
+            watching.keep(starting, &tab("a"), Some(running("tab-gone")), || false);
+        assert!(!kept);
+        assert!(dropped.is_some());
+        assert!(watching.forget(&tab("a")).is_none());
     }
 
     #[test]
