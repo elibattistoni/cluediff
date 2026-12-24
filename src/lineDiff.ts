@@ -1,4 +1,4 @@
-import { Change, diff } from "@codemirror/merge";
+import { Change, diff, presentableDiff } from "@codemirror/merge";
 
 /**
  * A diff that compares lines first, like `git diff`, and characters only
@@ -442,8 +442,53 @@ function keepLonger(groups: Change[], a: Lines, b: Lines): Change[] {
   return kept;
 }
 
-/** The changes between `a` and `b`: lines first, then characters inside. */
-export function lineFirstDiff(a: string, b: string): readonly Change[] {
+/**
+ * What `lineFirstDiff` knows about its groups and CodeMirror's changes don't
+ * say: CodeMirror joins changes less than 3 characters apart (e.g. across a
+ * blank line), also a whole block and a one-word edit. Both lists in order.
+ */
+export interface GroupMarks {
+  /** Groups whose characters weren't compared: no changed words in them. */
+  whole: Change[];
+  /**
+   * The changed words of the groups whose characters were compared, cleaned up
+   * as CodeMirror does. Empty when `whole` is: its own changes will do.
+   */
+  words: Change[];
+}
+
+/**
+ * The changes between `a` and `b`: lines first, then characters inside.
+ * `marks`, if given, is filled in for `changedWordRanges`.
+ */
+export function lineFirstDiff(a: string, b: string, marks?: GroupMarks): readonly Change[] {
+  const whole: Change[] = [];
+  const compared: { at: Change; changes: Change[] }[] = [];
+  const changes = groupChanges(a, b, whole, compared);
+  if (marks) {
+    marks.whole = whole;
+    marks.words = [];
+    for (const { at, changes } of whole.length ? compared : []) {
+      const [textA, textB] = [a.slice(at.fromA, at.toA), b.slice(at.fromB, at.toB)];
+      for (const c of presentableDiff(textA, textB, { override: () => changes })) {
+        marks.words.push(new Change(c.fromA + at.fromA, c.toA + at.fromA, c.fromB + at.fromB, c.toB + at.fromB));
+      }
+    }
+  }
+  return changes;
+}
+
+/**
+ * The changes of `lineFirstDiff`. Adds to `whole` the groups whose characters
+ * weren't compared, and to `compared` the others that have lines on both
+ * sides, each with its changes counted from the group's start.
+ */
+function groupChanges(
+  a: string,
+  b: string,
+  whole: Change[],
+  compared: { at: Change; changes: Change[] }[],
+): Change[] {
   if (a === b) return [];
   const deadline = Date.now() + CHAR_TIMEOUT_MS;
   // Lines both share at the start and the end stay out of the tables.
@@ -453,7 +498,9 @@ export function lineFirstDiff(a: string, b: string): readonly Change[] {
   const linesB = linesA && numberLines(b.slice(head, b.length - tail), known, MAX_LINES - linesA.ids.length);
   if (!linesA || !linesB) {
     // Over a million lines between the shared ends: one block.
-    return [new Change(head, a.length - tail, head, b.length - tail)];
+    const block = new Change(head, a.length - tail, head, b.length - tail);
+    whole.push(block);
+    return [block];
   }
   const rough = new Set<Change>();
   const changes: Change[] = [];
@@ -472,12 +519,16 @@ export function lineFirstDiff(a: string, b: string): readonly Change[] {
     } else if (rough.has(group) || cost > charWork || Date.now() >= deadline) {
       // A rough block, too large, or no budget or time left: the whole
       // group, no words (`changedWordRanges` marks none for it).
+      whole.push(at);
       changes.push(at);
     } else {
       charWork -= cost;
       const config = { scanLimit: CHAR_SCAN_LIMIT, timeout: deadline - Date.now() };
-      for (const c of diff(a.slice(fromA, toA), b.slice(fromB, toB), config)) {
-        if (c.fromA === c.toA && c.fromB === c.toB) continue;
+      const inside = diff(a.slice(fromA, toA), b.slice(fromB, toB), config).filter(
+        (c) => c.fromA < c.toA || c.fromB < c.toB,
+      );
+      compared.push({ at, changes: inside });
+      for (const c of inside) {
         changes.push(new Change(c.fromA + fromA, c.toA + fromA, c.fromB + fromB, c.toB + fromB));
       }
     }

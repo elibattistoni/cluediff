@@ -921,7 +921,11 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   changed words: at most about 50 ms in all.
 - **Word marks:** a chunk changed as a whole (one change over all its text, e.g. a rough or
   too large block, or `a` → `b`) gets no word marks, only the line tint, as added-only and
-  deleted-only chunks already did (`changedWordRanges` in `src/compare.ts`).
+  deleted-only chunks already did (`changedWordRanges` in `src/compare.ts`). CodeMirror
+  joins changes less than 3 characters apart, so a too-large line, a blank line and a
+  one-word edit can become one change. The diff therefore also says which groups it didn't
+  compare by character, and the words of the others (`GroupMarks` in `src/lineDiff.ts`): in
+  such a joined change only those words are marked (T268).
 - **Blank lines:** CodeMirror's chunks start on the next line when a change starts at a
   line end on both sides, so a blank line added or deleted next to blank lines can lose a
   line on screen. Each added or deleted group of lines is checked the way CodeMirror makes

@@ -24,7 +24,7 @@ import {
   visibleText,
 } from "./compare";
 import { commitOptions, NOTHING_LABEL, shownOption } from "./history";
-import { lineFirstDiff } from "./lineDiff";
+import { type GroupMarks, lineFirstDiff } from "./lineDiff";
 import { sameDeps } from "./useAsync";
 
 const branch = (name: string, remote = false): Branch => ({
@@ -413,6 +413,32 @@ describe("changedWordRanges, edge cases", () => {
     const ranges = changedWordRanges(c, true);
     expect(ranges).toHaveLength(1);
     expect(ranges[0][1] - ranges[0][0]).toBe(3);
+  });
+
+  /** The text marked on each side, with the diff's own groups (as `DiffView.tsx` does). */
+  function markedText(a: string, b: string): [string[], string[]] {
+    const marks: GroupMarks = { whole: [], words: [] };
+    const override = (x: string, y: string) => lineFirstDiff(x, y, marks);
+    const c = Chunk.build(Text.of(a.split("\n")), Text.of(b.split("\n")), { override });
+    const text = (doc: string, isA: boolean) => changedWordRanges(c, isA, marks).map(([from, to]) => doc.slice(from, to));
+    return [text(a, true), text(b, false)];
+  }
+
+  it("marks only the small edit that a blank line separates from a too-large line (T268)", () => {
+    const big = "x".repeat(30_000);
+    // CodeMirror joins the two into one change, or into one chunk.
+    expect(markedText(`${big}\n\nold word\n`, `${big}y\n\nnew word\n`)).toEqual([["old"], ["new"]]);
+    expect(markedText(`${big}\n\nword old\n`, `${big}y\n\nword new\n`)).toEqual([["old"], ["new"]]);
+    expect(markedText(`word old\n\n${big}\n`, `word new\n\n${big}y\n`)).toEqual([["old"], ["new"]]);
+    // Whole words, as in any other change.
+    expect(markedText(`${big}\n\ncold word\n`, `${big}y\n\nbold word\n`)).toEqual([["cold"], ["bold"]]);
+  });
+
+  it("marks the small edits around and between too-large lines (T268)", () => {
+    const big = "x".repeat(30_000);
+    const a = `one old\n\n${big}\n\ntwo old\n\n${big}\n\nold three\nkeep\nkeep\nfour old\n`;
+    const b = `one new\n\n${big}y\n\ntwo new\n\n${big}z\n\nnew three\nkeep\nkeep\nfour new\n`;
+    expect(markedText(a, b)).toEqual([Array(4).fill("old"), Array(4).fill("new")]);
   });
 });
 
