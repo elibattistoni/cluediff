@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AgentSection } from "./UseWithAgents";
+import { AgentSection, CommandStep } from "./UseWithAgents";
 import type { AgentKind, PluginStatus, UseWithAgents } from "./backend";
 import { createDemoBackend } from "./backend/demo";
 
@@ -16,7 +16,7 @@ function setup(claude: boolean, codex: boolean): Shown {
   return {
     statuses: { claude: status(claude, "claude"), codex: status(codex, "codex") },
     link: "/usr/local/bin/cluediff",
-    command: { state: { kind: "installed" }, terminal: null, problem: null },
+    command: { state: { kind: "installed" }, terminal: null, problem: null, mustMove: false },
     claude: agent("claude"),
     codex: agent("codex"),
     pluginId: "open-in-cluediff@cluediff",
@@ -43,6 +43,21 @@ function show(facts: Shown, agent: AgentKind, turnedOn = false, busy: AgentKind 
   );
 }
 
+function showCommand(facts: Shown) {
+  return renderToStaticMarkup(
+    <CommandStep
+      facts={facts}
+      busy={null}
+      copied={null}
+      install={() => {}}
+      remove={() => {}}
+      checkAgain={() => {}}
+      copy={() => {}}
+      learnMore={() => {}}
+    />,
+  );
+}
+
 /**
  * The section's action buttons, by the name screen readers hear, with whether each is disabled.
  * "Learn more" (a link to the guide, in each Details box) is left out: see its own test.
@@ -56,6 +71,28 @@ function buttons(html: string): string[] {
 }
 
 describe("setup panel", () => {
+  it("shows where to move the app as an instruction, not an error", () => {
+    const facts = setup(false, true);
+    const move = "Move ClueDiff to your Applications folder and open it from there, then install the command.";
+    facts.command = { state: { kind: "missing" }, terminal: null, problem: move, mustMove: true };
+    facts.handler = { kind: "blocked", error: move };
+    const step1 = showCommand(facts);
+    expect(step1).toContain(`<p>${move}</p>`);
+    expect(step1).not.toContain("ask-card-problem");
+    const codex = show(facts, "codex");
+    expect(codex).toContain(`<p>${move}</p>`);
+    expect(codex).not.toContain("ask-card-problem");
+  });
+
+  it("keeps a missing launcher red, as moving the app wouldn't help", () => {
+    const facts = setup(false, true);
+    const missing = "ClueDiff's command is missing from this app.";
+    facts.command = { state: { kind: "missing" }, terminal: null, problem: missing, mustMove: false };
+    facts.handler = { kind: "blocked", error: missing };
+    expect(showCommand(facts)).toContain('class="ask-card-problem"');
+    expect(show(facts, "codex")).toContain('class="ask-card-problem"');
+  });
+
   it("links each agent's Details box to its section of the guide", () => {
     const facts = setup(true, true);
     const section = (agent: AgentKind) =>

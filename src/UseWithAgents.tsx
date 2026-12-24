@@ -153,7 +153,6 @@ export function UseWithAgents({ backend, onClose }: Props) {
     onClose();
   };
 
-  const commandId = "use-with-agents-command";
   return (
     <dialog
       ref={dialog}
@@ -189,86 +188,16 @@ export function UseWithAgents({ backend, onClose }: Props) {
           )
         ) : (
           <>
-            <section className="use-with-agents-step" aria-labelledby={commandId}>
-              <Heading id={commandId} level={2} title="1 · Terminal command" pill={commandPill(facts.command.state)} />
-              <p>
-                A command, <code>cluediff</code>, that opens ClueDiff from a terminal:{" "}
-                <code>cluediff .</code> shows the folder you're in, <code>cluediff src/login.ts</code>{" "}
-                that file's diff. Claude Code and Codex use it to open ClueDiff for you, so their
-                plugins need it first.
-              </p>
-              {commandNote(facts.command.state, facts.link) !== null && (
-                <p>{commandNote(facts.command.state, facts.link)}</p>
-              )}
-              {facts.command.problem !== null && commandActions(facts.command.state).install ? (
-                <p className="ask-card-problem">{facts.command.problem}</p>
-              ) : terminalLines(facts.command.state, facts.command.terminal).length > 0 ? (
-                <>
-                  <p>
-                    This needs your password, and ClueDiff never asks for it: paste the line into
-                    Terminal, which asks for it there. The panel checks again when you come back.
-                  </p>
-                  {terminalLines(facts.command.state, facts.command.terminal).map(({ label, line }, index, lines) => (
-                    <div key={line} className="use-with-agents-terminal">
-                      <p>{label}</p>
-                      {/* Wrapped, never cut: what is copied is all on screen. */}
-                      <pre className="use-with-agents-code use-with-agents-line">{line}</pre>
-                      <div className="ask-card-actions">
-                        <span className="ask-card-copied muted" role="status">
-                          {copied === line ? "Copied: paste it into Terminal." : ""}
-                        </span>
-                        {index === lines.length - 1 && (
-                          <Button disabled={busy !== null} onClick={load}>
-                            Check again
-                          </Button>
-                        )}
-                        <Button onClick={() => copy(line)}>Copy</Button>
-                      </div>
-                    </div>
-                  ))}
-                </>
-              ) : null}
-              <div className="use-with-agents-row">
-                <details>
-                  <summary>Details</summary>
-                  <div className="use-with-agents-more">
-                    <p>
-                      ClueDiff adds a link at <code>{facts.link}</code> to the script inside this
-                      ClueDiff app, so updating the app updates the command too.
-                    </p>
-                    <p>
-                      Where that folder needs your password, this panel shows a line to paste into
-                      Terminal instead: ClueDiff never asks for your password.
-                    </p>
-                    <p>
-                      <LearnMore topic="the cluediff command" onOpen={() => openGuide("terminal-command")} />
-                    </p>
-                  </div>
-                </details>
-                {!(facts.command.problem !== null && commandActions(facts.command.state).install) &&
-                  terminalLines(facts.command.state, facts.command.terminal).length === 0 && (
-                    <div className="ask-card-actions">
-                      {commandActions(facts.command.state).remove && (
-                        <Button
-                          disabled={busy !== null}
-                          onClick={() => run("removeCommand", backend.removeCommand)}
-                        >
-                          {busy === "removeCommand" ? "Removing…" : "Remove command"}
-                        </Button>
-                      )}
-                      {commandActions(facts.command.state).install && (
-                        <Button
-                          variant="primary"
-                          disabled={busy !== null}
-                          onClick={() => run("installCommand", backend.installCommand)}
-                        >
-                          {busy === "installCommand" ? "Installing…" : "Install command"}
-                        </Button>
-                      )}
-                    </div>
-                  )}
-              </div>
-            </section>
+            <CommandStep
+              facts={facts}
+              busy={busy}
+              copied={copied}
+              install={() => run("installCommand", backend.installCommand)}
+              remove={() => run("removeCommand", backend.removeCommand)}
+              checkAgain={load}
+              copy={copy}
+              learnMore={() => openGuide("terminal-command")}
+            />
 
             {(["claude", "codex"] as const).map((agent, index) => (
               <AgentSection
@@ -292,6 +221,116 @@ export function UseWithAgents({ backend, onClose }: Props) {
         )}
       </div>
     </dialog>
+  );
+}
+
+interface CommandProps {
+  facts: Facts;
+  busy: Busy;
+  /** The line copied last, while it reads "Copied". */
+  copied: string | null;
+  install: () => void;
+  remove: () => void;
+  checkAgain: () => void;
+  copy: (line: string) => void;
+  /** Opens the guide's section about the command (CD-414). */
+  learnMore: () => void;
+}
+
+/** Step 1: the `cluediff` command. */
+export function CommandStep({
+  facts,
+  busy,
+  copied,
+  install,
+  remove,
+  checkAgain,
+  copy,
+  learnMore,
+}: CommandProps) {
+  const commandId = "use-with-agents-command";
+  return (
+    <section className="use-with-agents-step" aria-labelledby={commandId}>
+      <Heading id={commandId} level={2} title="1 · Terminal command" pill={commandPill(facts.command.state)} />
+      <p>
+        A command, <code>cluediff</code>, that opens ClueDiff from a terminal:{" "}
+        <code>cluediff .</code> shows the folder you're in, <code>cluediff src/login.ts</code>{" "}
+        that file's diff. Claude Code and Codex use it to open ClueDiff for you, so their
+        plugins need it first.
+      </p>
+      {commandNote(facts.command.state, facts.link) !== null && (
+        <p>{commandNote(facts.command.state, facts.link)}</p>
+      )}
+      {facts.command.problem !== null && commandActions(facts.command.state).install ? (
+        // Having to move the app is the next step, not a failure: no red (CD-435).
+        <p className={facts.command.mustMove ? undefined : "ask-card-problem"}>{facts.command.problem}</p>
+      ) : terminalLines(facts.command.state, facts.command.terminal).length > 0 ? (
+        <>
+          <p>
+            This needs your password, and ClueDiff never asks for it: paste the line into
+            Terminal, which asks for it there. The panel checks again when you come back.
+          </p>
+          {terminalLines(facts.command.state, facts.command.terminal).map(({ label, line }, index, lines) => (
+            <div key={line} className="use-with-agents-terminal">
+              <p>{label}</p>
+              {/* Wrapped, never cut: what is copied is all on screen. */}
+              <pre className="use-with-agents-code use-with-agents-line">{line}</pre>
+              <div className="ask-card-actions">
+                <span className="ask-card-copied muted" role="status">
+                  {copied === line ? "Copied: paste it into Terminal." : ""}
+                </span>
+                {index === lines.length - 1 && (
+                  <Button disabled={busy !== null} onClick={checkAgain}>
+                    Check again
+                  </Button>
+                )}
+                <Button onClick={() => copy(line)}>Copy</Button>
+              </div>
+            </div>
+          ))}
+        </>
+      ) : null}
+      <div className="use-with-agents-row">
+        <details>
+          <summary>Details</summary>
+          <div className="use-with-agents-more">
+            <p>
+              ClueDiff adds a link at <code>{facts.link}</code> to the script inside this
+              ClueDiff app, so updating the app updates the command too.
+            </p>
+            <p>
+              Where that folder needs your password, this panel shows a line to paste into
+              Terminal instead: ClueDiff never asks for your password.
+            </p>
+            <p>
+              <LearnMore topic="the cluediff command" onOpen={learnMore} />
+            </p>
+          </div>
+        </details>
+        {!(facts.command.problem !== null && commandActions(facts.command.state).install) &&
+          terminalLines(facts.command.state, facts.command.terminal).length === 0 && (
+            <div className="ask-card-actions">
+              {commandActions(facts.command.state).remove && (
+                <Button
+                  disabled={busy !== null}
+                  onClick={remove}
+                >
+                  {busy === "removeCommand" ? "Removing…" : "Remove command"}
+                </Button>
+              )}
+              {commandActions(facts.command.state).install && (
+                <Button
+                  variant="primary"
+                  disabled={busy !== null}
+                  onClick={install}
+                >
+                  {busy === "installCommand" ? "Installing…" : "Install command"}
+                </Button>
+              )}
+            </div>
+          )}
+      </div>
+    </section>
   );
 }
 
@@ -467,7 +506,15 @@ export function AgentSection({
           </div>
         </>
       )}
-      {handler && <OpenWith handler={handler} busy={busy} turnedOn={turnedOn} enable={enable} />}
+      {handler && (
+        <OpenWith
+          handler={handler}
+          mustMove={facts.command.mustMove}
+          busy={busy}
+          turnedOn={turnedOn}
+          enable={enable}
+        />
+      )}
       {/* Only the ChatGPT app and the command: shown even when no Codex CLI is found. */}
       {codex && (
         <div className="use-with-agents-box" role="group" aria-labelledby="use-with-agents-environment">
@@ -511,11 +558,14 @@ export function AgentSection({
 /** "Open with → ClueDiff" in the ChatGPT app: Codex's file handler (CD-404). */
 function OpenWith({
   handler,
+  mustMove,
   busy,
   turnedOn,
   enable,
 }: {
   handler: NonNullable<Facts["handler"]>;
+  /** This copy of ClueDiff must be moved first: why the handler is blocked. */
+  mustMove: boolean;
   busy: Busy;
   turnedOn: boolean;
   enable: () => void;
@@ -541,7 +591,8 @@ function OpenWith({
       {on ? (
         <p className="muted">Not in the menu yet? Quit and reopen the ChatGPT app.</p>
       ) : handler.kind === "blocked" ? (
-        <p className="ask-card-problem">{handler.error}</p>
+        // Blocked because the app must be moved: an instruction, as in step 1.
+        <p className={mustMove ? undefined : "ask-card-problem"}>{handler.error}</p>
       ) : null}
       <div className="use-with-agents-row">
         <details>
