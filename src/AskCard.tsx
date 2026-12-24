@@ -54,8 +54,9 @@ interface Props {
   /** Opens the guide's "What Ask why sends" (CD-414); without it, no "Learn more". */
   onLearnMore?: () => void;
   /**
-   * Set when the diff's comparison was dropped: instead of a question to ask
-   * (or why an ask failed), the card says so and offers to load the diff again.
+   * Set when the diff's comparison was dropped: instead of a question to ask,
+   * the card says so and offers to load the diff again (under why the last
+   * ask failed, if one did).
    */
   onReload?: () => void;
   /** Changes each time the card must take the focus (an example's dot was clicked). */
@@ -175,6 +176,7 @@ export function AskCard({
       {reload ? (
         <div className="ask-card-body">
           <p className="ask-card-asked">{question}</p>
+          {phase.kind === "error" && <p className="ask-card-problem">{phase.error}</p>}
           <p className="ask-card-note" role="status">
             {DROPPED_NOTE}
           </p>

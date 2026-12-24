@@ -703,13 +703,19 @@ function RepoView({
         : undefined,
     [backend, shownFrom, shownFile, shownPath, shownOldPath, bIsCommit, picked.path, optionA, optionB],
   );
-  // The same in the PR tab, for its own diff.
+  // The same in the PR tab, for its own diff (a failed read removes the card).
+  const pullViewer = useRef<HTMLElement>(null);
+  const reread = review.reread;
+  const reloadPull = useCallback(() => {
+    reread();
+    pullViewer.current?.focus();
+  }, [reread]);
   const pullAsker = useMemo<Asker | undefined>(() => {
     const { opened, commits, commit, selected: file, contents: diff } = review;
     if (!opened || !file || commits.status !== "ok" || diff.status !== "ok") return undefined;
     const sides = pullSides(opened.pull, commits.data, commit);
     return {
-      ...askerFor(backend, diff.data.from, file.id, file.path, review.reread),
+      ...askerFor(backend, diff.data.from, file.id, file.path, reloadPull),
       reason: commit === null ? "pull" : "commit",
       place: {
         opened: picked.path,
@@ -1077,7 +1083,7 @@ function RepoView({
             </aside>
             {sidebar.splitter}
             {showsPulls && (
-              <section className="viewer" tabIndex={-1} aria-label="Pull request">
+              <section className="viewer" ref={pullViewer} tabIndex={-1} aria-label="Pull request">
                 {newer && (
                   <div className="notice stale-note" role="status">
                     <span>This pull request has new commits.</span>

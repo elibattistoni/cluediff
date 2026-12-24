@@ -260,14 +260,17 @@ describe("AskCard, when the diff's comparison was dropped", () => {
     );
 
   it("says why and offers Reload instead of the question to ask, or of a failed ask", () => {
-    for (const phase of [{ kind: "compose" }, { kind: "error", error: "out of date" }] as const) {
+    for (const phase of [{ kind: "compose" }, { kind: "error", error: "Took too long." }] as const) {
       const markup = dropped(phase);
       expect(markup).toContain("older than the comparisons ClueDiff keeps");
       expect(markup).toContain("Why a new route?");
       expect(markup).not.toContain("<textarea");
-      expect(markup).not.toContain("out of date");
       expect(buttons(markup)).toEqual(["", "Reload"]);
     }
+  });
+
+  it("keeps why the last ask failed", () => {
+    expect(dropped({ kind: "error", error: "Took too long." })).toContain("Took too long.");
   });
 
   it("keeps an answer and a running ask", () => {

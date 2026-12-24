@@ -462,16 +462,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     if (!asked) return;
     let current = true;
     askerNow.current.kept().then(
-      (kept) => {
-        if (!current) return;
-        setDropped(kept ? null : comparison);
-        // Why an ask failed, if it was this: gone once the diff is read again.
-        if (!kept) {
-          setCard((now) =>
-            now?.phase.kind === "error" ? { ...now, phase: { kind: "compose" } } : now,
-          );
-        }
-      },
+      (kept) => current && setDropped(kept ? null : comparison),
       () => {},
     );
     return () => {
@@ -668,7 +659,15 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           onAgain={() => setCard({ ...card, phase: { kind: "compose" } })}
           onClose={close}
           onLearnMore={asker.openGuide}
-          onReload={dropped === asker.comparison && card.example === undefined ? asker.reload : undefined}
+          onReload={
+            dropped === asker.comparison && card.example === undefined
+              ? () => {
+                  // Why the last ask failed belongs to the diff being left.
+                  setCard({ ...card, phase: { kind: "compose" } });
+                  asker.reload();
+                }
+              : undefined
+          }
           focusKey={card.focus}
           agentPrompt={
             card.place && card.phase.kind === "answer"
