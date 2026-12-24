@@ -14,6 +14,7 @@ import {
   agentWithModel,
   cannotAsk,
   cardTakesFocus,
+  DROPPED_NOTE,
   EXAMPLE_NOTE,
   linesLabel,
   MAX_QUESTION_CHARS,
@@ -52,6 +53,11 @@ interface Props {
   onClose: () => void;
   /** Opens the guide's "What Ask why sends" (CD-414); without it, no "Learn more". */
   onLearnMore?: () => void;
+  /**
+   * Set when the diff's comparison was dropped: instead of a question to ask
+   * (or why an ask failed), the card says so and offers to load the diff again.
+   */
+  onReload?: () => void;
   /** Changes each time the card must take the focus (an example's dot was clicked). */
   focusKey?: number;
   /**
@@ -87,6 +93,7 @@ export function AskCard({
   onAgain,
   onClose,
   onLearnMore,
+  onReload,
   focusKey,
   agentPrompt,
 }: Props) {
@@ -95,6 +102,8 @@ export function AskCard({
   const agent = agents?.chosen ?? null;
   const problem = cannotAsk(lines, question);
   const example = phase.kind === "answer" && phase.example === true;
+  /** An answer already here stays; a running ask has what it needs. */
+  const reload = phase.kind === "compose" || phase.kind === "error" ? onReload : undefined;
   const focusedFor = useRef<number | undefined>(undefined);
   /** The answer describes the card: read with its name when the card has the focus. */
   const answerId = useId();
@@ -123,13 +132,13 @@ export function AskCard({
   useEffect(() => {
     const clicked = focusKey !== undefined && focusKey !== focusedFor.current;
     focusedFor.current = focusKey;
-    if (phase.kind === "compose") {
+    if (phase.kind === "compose" && !reload) {
       field.current?.focus();
       field.current?.select();
     } else if (clicked || cardTakesFocus(document.activeElement, document.body, card.current)) {
       card.current?.focus();
     }
-  }, [phase.kind, focusKey]);
+  }, [phase.kind, focusKey, reload !== undefined]);
 
   // Enter asks; Shift+Enter starts a new line.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -163,7 +172,19 @@ export function AskCard({
           onClick={onClose}
         />
       </header>
-      {phase.kind === "compose" ? (
+      {reload ? (
+        <div className="ask-card-body">
+          <p className="ask-card-asked">{question}</p>
+          <p className="ask-card-note" role="status">
+            {DROPPED_NOTE}
+          </p>
+          <div className="ask-card-actions">
+            <Button variant="primary" onClick={reload}>
+              Reload
+            </Button>
+          </div>
+        </div>
+      ) : phase.kind === "compose" ? (
         <form
           className="ask-card-body"
           onSubmit={(event) => {
