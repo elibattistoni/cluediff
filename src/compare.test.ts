@@ -430,6 +430,8 @@ describe("changedWordRanges, edge cases", () => {
     expect(markedText(`${big}\n\nold word\n`, `${big}y\n\nnew word\n`)).toEqual([["old"], ["new"]]);
     expect(markedText(`${big}\n\nword old\n`, `${big}y\n\nword new\n`)).toEqual([["old"], ["new"]]);
     expect(markedText(`word old\n\n${big}\n`, `word new\n\n${big}y\n`)).toEqual([["old"], ["new"]]);
+    // Also when the joined change covers the whole chunk.
+    expect(markedText(`${big}\n\n!old\n`, `${big}y\n\n!new\n`)).toEqual([["old"], ["new"]]);
     // Whole words, as in any other change.
     expect(markedText(`${big}\n\ncold word\n`, `${big}y\n\nbold word\n`)).toEqual([["cold"], ["bold"]]);
   });

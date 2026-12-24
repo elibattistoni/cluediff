@@ -418,7 +418,8 @@ export function changedWordRanges(
   let nextWord = 0;
   const ranges: [number, number][] = [];
   for (const chunk of chunks) {
-    if (oneSided(chunk) || allChanged(chunk)) continue;
+    if (oneSided(chunk)) continue;
+    const all = allChanged(chunk);
     const start = isA ? chunk.fromA : chunk.fromB;
     for (const change of chunk.changes) {
       const [fromA, toA] = [chunk.fromA + change.fromA, chunk.fromA + change.toA];
@@ -432,6 +433,7 @@ export function changedWordRanges(
         }
         continue;
       }
+      if (all) continue;
       const from = start + (isA ? change.fromA : change.fromB);
       const to = start + (isA ? change.toA : change.toB);
       if (from < to) ranges.push([from, to]);
