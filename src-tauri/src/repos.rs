@@ -23,6 +23,7 @@
 //! Ids only index folders already approved, so they don't need to be secret
 //! or unguessable: a counter is enough.
 
+use crate::git;
 use crate::settings::{self, Settings};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -90,7 +91,7 @@ impl Folder {
 
 /// Where `path` leads now, every link followed.
 fn real_path(path: &Path) -> Result<PathBuf, String> {
-    let real = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let real = git::look_at(path, |path| std::fs::canonicalize(path))?;
     utf8(&real)?;
     Ok(real)
 }
@@ -256,7 +257,7 @@ impl Repos {
     /// [`folder`](Self::folder).
     pub fn folder_state(&self, id: &RepoId) -> Result<FolderState, String> {
         let (path, known) = self.paths(id)?;
-        Ok(if folder_gone(&path) {
+        Ok(if git::look_at(&path, |path| Ok(folder_gone(path)))? {
             FolderState::Gone
         } else if known.is_some_and(|real| real_path(&path).is_ok_and(|now| now != real)) {
             FolderState::Elsewhere

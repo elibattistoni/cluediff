@@ -1031,6 +1031,18 @@ fn canonicalize_by(path: &Path, deadline: Instant) -> Result<PathBuf, Unresolved
     canonicalize_with(resolvers(), path, deadline)
 }
 
+/// `look(path)`, given up at the current request's deadline like
+/// [`canonicalize_by`]: for a look at the disk outside the git core. Done in
+/// the request's own thread, one at a drive that doesn't answer would keep
+/// the request's place after its deadline, and enough of them stop every tab.
+pub fn look_at<T: Send + 'static>(
+    path: &Path,
+    look: impl FnOnce(&Path) -> io::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let deadline = request::deadline_or(Instant::now() + DEFAULT_TIMEOUT);
+    resolve_with(resolvers(), path, deadline, look).map_err(|e| e.to_string())
+}
+
 /// The canonical form of `path` and the repository that holds it (see
 /// [`Location::find`]), given up at `deadline` like [`canonicalize_by`]:
 /// finding the git folder reads files in and above `path`.

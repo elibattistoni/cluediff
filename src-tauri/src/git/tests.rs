@@ -2304,6 +2304,44 @@ fn a_hung_folder_cannot_stall_the_worktree_check() {
     assert!(started.elapsed() < Duration::from_secs(4));
 }
 
+/// A tab's folder on a drive that doesn't answer: its requests end at their
+/// deadline and give their place back, or the other tabs would run out.
+#[test]
+fn a_hung_tab_folder_keeps_no_request_place() {
+    static OWN: Resolvers = Resolvers::with_cap(1);
+    let s = sample();
+    let tabs = crate::repos::Repos::default();
+    let folder = crate::repos::Folder::find(s.agent.clone()).unwrap();
+    let tab = tabs.pick(folder).unwrap().id;
+    SLOW_PATHS.lock().unwrap().push(s.agent.clone());
+    let free = || {
+        let until = Instant::now() + Duration::from_secs(3);
+        while OWN.running.load(std::sync::atomic::Ordering::SeqCst) > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        OWN.running.load(std::sync::atomic::Ordering::SeqCst) == 0
+    };
+    let ask = |state: bool| {
+        let (tabs, tab) = (tabs.clone(), tab.clone());
+        let answer = with_limit(Duration::from_millis(200), || {
+            request::detached_with(&OWN, Request::Listing, move || {
+                if state {
+                    tabs.folder_state(&tab).map(drop)
+                } else {
+                    tabs.folder(&tab).map(drop)
+                }
+            })
+        });
+        (answer, free())
+    };
+    let answers = [ask(false), ask(true)];
+    SLOW_PATHS.lock().unwrap().retain(|p| *p != s.agent);
+    for (answer, freed) in answers {
+        assert!(answer.unwrap_err().contains("took longer than"));
+        assert!(freed, "the request kept its place");
+    }
+}
+
 /// The sample repository and its listing of the `agent` worktree.
 fn agent_listing(s: &Sample) -> (Repo, Listed) {
     let (repo, _) = open(&s.repo).unwrap();
