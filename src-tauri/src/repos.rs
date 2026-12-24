@@ -260,21 +260,25 @@ impl Repos {
     }
 
     /// Keeps `now` as the real path of the tab `id`, and saves it, unless
-    /// another request or a pick just kept one: returns the one kept. A
-    /// failed save is ignored: the next start then does this again.
+    /// another request or a pick just kept one, or another ClueDiff running
+    /// at the same time saved one: returns the one kept. A failed save is
+    /// ignored: the next start then does this again.
     fn keep_real(&self, id: &RepoId, now: &Path) -> Result<PathBuf, String> {
         let mut inner = self.lock();
-        let tab = inner.open.iter_mut().find(|tab| tab.id == *id);
-        let tab = tab.ok_or(CLOSED)?;
+        let tab = inner.tab(id).ok_or(CLOSED)?;
         if let Some(real) = &tab.real {
             return Ok(real.clone());
         }
-        tab.real = Some(now.to_path_buf());
         let path = tab.path.clone();
+        let mut real = now.to_path_buf();
         let _ = inner.save(|saved| {
-            saved.real_folders.insert(path, now.to_path_buf());
+            let kept = saved.real_folders.entry(path);
+            real = kept.or_insert_with(|| now.to_path_buf()).clone();
         });
-        Ok(now.to_path_buf())
+        if let Some(tab) = inner.open.iter_mut().find(|tab| tab.id == *id) {
+            tab.real = Some(real.clone());
+        }
+        Ok(real)
     }
 
     /// The open tabs, in order, and the one shown last.
@@ -763,6 +767,26 @@ mod tests {
         let next = Repos::default();
         next.load(file);
         assert_elsewhere(&next, &next.open().repos[0].id);
+    }
+
+    /// Two ClueDiffs with the same old tab: the first to read it says where
+    /// it leads, also for the other.
+    #[cfg(unix)]
+    #[test]
+    fn a_real_path_saved_by_one_app_is_not_replaced_by_another() {
+        let (_dir, root) = folders();
+        let app = root.join("work/app");
+        let file = root.join(settings::FILE_NAME);
+        std::fs::write(&file, serde_json::json!({ "repos": [app] }).to_string()).unwrap();
+        let (first, second) = (Repos::default(), Repos::default());
+        first.load(file.clone());
+        second.load(file.clone());
+        first.folder(&first.open().repos[0].id).unwrap();
+        swap(&app, &root.join("other/app"));
+        let id = second.open().repos[0].id.clone();
+        assert!(second.folder(&id).unwrap_err().contains(LEADS_ELSEWHERE));
+        assert_elsewhere(&second, &id);
+        assert_eq!(settings::load(&file).real_folders[&app], app);
     }
 
     #[test]
