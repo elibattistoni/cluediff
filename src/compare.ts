@@ -428,10 +428,11 @@ export function changedWordRanges(
       const group = whole[nextWhole];
       // On either side: a group of added lines has no text in A.
       if (group && ((group.fromA < toA && group.toA > fromA) || (group.fromB < toB && group.toB > fromB))) {
-        while (nextWord < words.length && (words[nextWord].fromA < fromA || words[nextWord].fromB < fromB)) nextWord++;
-        for (; nextWord < words.length && words[nextWord].toA <= toA && words[nextWord].toB <= toB; nextWord++) {
-          const word = words[nextWord];
-          const [from, to] = isA ? [word.fromA, word.toA] : [word.fromB, word.toB];
+        while (nextWord < words.length && words[nextWord].toA <= fromA && words[nextWord].toB <= fromB) nextWord++;
+        for (let i = nextWord; i < words.length && (words[i].fromA < toA || words[i].fromB < toB); i++) {
+          // Clipped: CodeMirror can move a change's ends a little.
+          const from = isA ? Math.max(words[i].fromA, fromA) : Math.max(words[i].fromB, fromB);
+          const to = isA ? Math.min(words[i].toA, toA) : Math.min(words[i].toB, toB);
           if (from < to) ranges.push([from, to]);
         }
         continue;

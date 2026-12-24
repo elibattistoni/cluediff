@@ -445,6 +445,14 @@ describe("changedWordRanges, edge cases", () => {
     }
   });
 
+  it("keeps a changed word that a moved change boundary cuts through (T268)", () => {
+    // CodeMirror moves the deletion's start past the "b" both sides share.
+    const [a, b] = ["old word\nb\ncat\nb!\n", "new word\nb!\ndog"];
+    const [markedA, markedB] = markedText(a, b);
+    expect(markedA.map((text) => text.trim())).toEqual(["old", "cat"]);
+    expect(markedB).toEqual(["new"]);
+  });
+
   it("marks the small edits around and between too-large lines (T268)", () => {
     const big = "x".repeat(30_000);
     const a = `one old\n\n${big}\n\ntwo old\n\n${big}\n\nold three\nkeep\nkeep\nfour old\n`;
