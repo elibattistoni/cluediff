@@ -7984,7 +7984,7 @@ fn a_hard_linked_metadata_file_whose_name_is_removed_is_never_read() {
 
     fs::hard_link(&outside, &head).unwrap();
     let opened = after_each_open(remove, || git.open_regular(name));
-    let err = opened.err().expect("the removed name is refused");
+    let err = opened.expect_err("the removed name is refused");
     assert!(err.contains("HEAD"), "{err}");
 
     // A submodule's metadata is read through this one.
