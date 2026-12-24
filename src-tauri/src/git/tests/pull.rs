@@ -415,6 +415,21 @@ fn a_pull_request_is_right_whatever_the_dates() {
     let pulled = pulled.unwrap();
     assert_eq!((pulled.split_off(), pulled.total()), (&*ids[3], 1));
 
+    // Two shared commits (1 and 3), the older one an ancestor of the newer
+    // only through one with a wrong, very old date (2): the pull request (5)
+    // starts at 3, not at 1.
+    let (s, ids) = history(&[
+        (1000, vec![]),
+        (1100, vec![0]),
+        (10, vec![1]),
+        (1050, vec![2]),
+        (1300, vec![3, 1]),
+        (1400, vec![3, 1]),
+    ]);
+    let nowhere = Remote::local(file_url(&s.repo.join("nowhere")));
+    let pulled = open_pull(&s.repo, &nowhere, &ids[4], &ids[5]).unwrap();
+    assert_eq!((pulled.split_off(), pulled.total()), (&*ids[3], 1));
+
     // Histories made at random, one commit in five with a wrong date.
     let mut seed = 437u64;
     let mut random = move |below: u64| {
@@ -455,6 +470,17 @@ fn a_pull_request_is_right_whatever_the_dates() {
         let pulled = pulled.unwrap();
         let own = below(head).difference(&below(base)).count();
         assert_eq!(pulled.total(), own, "{base}..{head}, whole history: {all}");
+        // One of the newest shared commits: no other shared one is built on it.
+        let shared: Vec<usize> = below(head).intersection(&below(base)).copied().collect();
+        let split_off = ids.iter().position(|id| id == pulled.split_off()).unwrap();
+        assert!(shared.contains(&split_off), "{base}..{head}");
+        let newer = shared
+            .iter()
+            .find(|&&c| c != split_off && below(c).contains(&split_off));
+        assert_eq!(
+            newer, None,
+            "{base}..{head} from {split_off}, whole history: {all}"
+        );
         whole += usize::from(all);
     }
     println!("{whole} of {PAIRS} checked the whole history");

@@ -33,6 +33,10 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+/// Most bytes of ids read from git in one call: about 5 million commits
+/// (Linux has about 1.4 million, more than the runner's usual limit holds).
+const MAX_LISTED: usize = 256 * 1024 * 1024;
+
 /// The tree of the revision `rev` (a branch, tag, commit or tree), taken
 /// from the commit's own bytes once they hash to its id.
 pub(super) fn tree_of_revision(view: &View, rev: &str) -> Result<String, String> {
@@ -112,7 +116,7 @@ const REV_LIST: [&str; 2] = ["rev-list", "--timestamp"];
 
 /// What `git rev-list --timestamp` lists with the arguments of `git`.
 fn walk(git: Git) -> Result<Vec<Walked>, String> {
-    let out = git.run()?;
+    let out = git.max_output(MAX_LISTED).run()?;
     // "<seconds> <id>", with a `-` before the id of a boundary commit.
     let parse = |line: &str| {
         let (time, id) = line.split_once(' ')?;
@@ -220,9 +224,14 @@ impl CommitCopy {
     /// It can when each cut commit is one both sides have, and older than
     /// every other commit here. Then all that is missing is common too, and
     /// none of the commits only one side has here can be among it: a commit
-    /// is older than the ones built on it. Git's own walks rely on those
-    /// dates as well. The answer must also be the one the repository gives
-    /// (`claimed`): where dates are wrong, it has seen more than this copy.
+    /// is older than the ones built on it. The answer must also be the one
+    /// the repository gives (`claimed`): where dates are wrong, it has seen
+    /// more than this copy.
+    ///
+    /// The newest commit both sides have must be the only one: of two that
+    /// look unrelated here, one may be built on the other through a commit
+    /// that is missing, one with a wrong date (security audit of CD-437).
+    /// All others here, and so all that is missing, are below a single one.
     fn answers(&self, claimed: &[Walked], cut: &HashSet<&str>, base: &str, head: &str) -> bool {
         // Fails if a commit between the tips and the cut ones is missing.
         let Ok(all) = walk(self.git().args(REV_LIST).args([base, head, "--"])) else {
@@ -235,6 +244,14 @@ impl CommitCopy {
         ) else {
             return false;
         };
+        let newest_shared = self
+            .git()
+            .args(["merge-base", "--all", base, head])
+            .success_codes(&[0, 1])
+            .run();
+        if !newest_shared.is_ok_and(|out| String::from_utf8_lossy(&out).lines().count() <= 1) {
+            return false;
+        }
         let is_cut = |c: &&Walked| cut.contains(c.id.as_str());
         let newest_cut = all.iter().filter(is_cut).map(|c| c.time).max();
         let oldest_kept = all.iter().filter(|c| !is_cut(c)).map(|c| c.time).min();
@@ -261,6 +278,7 @@ impl CommitCopy {
             .arg("rev-list")
             .args(tips)
             .arg("--")
+            .max_output(MAX_LISTED)
             .timeout(SNAPSHOT_TIMEOUT)
             .run()?;
         copy.take(source(), listed.clone())?;
@@ -346,6 +364,7 @@ impl CommitCopy {
             .git()
             .args(["cat-file", "--batch-check=%(objectname) %(objecttype)"])
             .stdin(ids)
+            .max_output(MAX_LISTED)
             .run()?;
         match out
             .split(|b| *b == b'\n')

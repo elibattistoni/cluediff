@@ -425,8 +425,12 @@ Decisions:
     holds only the commits at least as new as the oldest one the answer needs (5,165 of
     352,878 for a pull request of `rust-lang/rust`), cut below them as in a shallow clone.
     That is enough when every commit at the cut is on both sides and older than all the
-    others, and the copy gives the same commits as the repository. Otherwise (wrong dates,
-    very old commits) the whole history is copied. Copying it always took 8 to 17 s there.
+    others, the copy gives the same commits as the repository, and only one of the shared
+    commits can be the split-off point (of two, one may be built on the other through a
+    commit with a wrong date below the cut). Otherwise the whole history is copied. Copying
+    it always took 8 to 17 s there. The copy's size on disk has no limit of its own: a crafted
+    repository can make it larger than itself (776 KB became 131 MB) until it is deleted,
+    right after.
     One gap is left: in a repository someone changed, whose shared history also has wrong
     dates, commits of the base could be listed as the pull request's.
   - *Not checked:* which commit a branch points to, and what is worked out from the branches
