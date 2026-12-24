@@ -75,9 +75,12 @@ impl Stat {
     /// file outside has one name too. But both reads found one name, and
     /// adding or removing a name changes the file's change time: the same
     /// time means none came or went between them, and the lookup, which
-    /// found this very file, was between them. (Where change times move in
-    /// steps, a few ms on Linux before 6.13, a name that comes and goes
-    /// within one step can still pass: see docs/architecture.md.)
+    /// found this very file, was between them.
+    ///
+    /// That holds where each read gives the count and the time of one moment
+    /// and every change moves the time. Elsewhere it only makes the race much
+    /// harder to win: Linux doesn't promise the first (`stat(2)`), and some
+    /// file systems move the time in steps (see docs/architecture.md).
     #[cfg(unix)]
     fn only_name(&self, named: &Stat) -> bool {
         self.links == 1
@@ -492,16 +495,20 @@ impl Folder {
     /// outside it whose link here was removed after the open (see
     /// [`Stat::only_name`]). A file replaced or changed meanwhile (git
     /// renames a new one into place, which leaves the opened one no name) is
-    /// opened again, a few times.
+    /// opened again, a few times, until the current request's deadline.
     pub(super) fn open_file(&self, name: &std::ffi::OsStr) -> io::Result<(File, Stat)> {
         #[cfg(unix)]
         {
             let path = self.path.join(name);
+            let in_time =
+                || super::request::check().map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e));
             for _ in 0..OPEN_TRIES {
+                in_time()?;
                 let (file, opened) = self.open_once(name)?;
                 if opened.kind != Kind::File || opened.links > 1 {
                     return Ok((file, opened));
                 }
+                in_time()?;
                 match sys::stat_at(&self.fd, name) {
                     Ok(named) if opened.only_name(&named) => return Ok((file, opened)),
                     // Gone: the next open says so, or finds a new file.
@@ -515,6 +522,10 @@ impl Folder {
         self.open_once(name)
     }
 
+    /// The entry `name`, opened, and what it is. Only a failed open can say
+    /// `NotFound`, which callers take as no such file: an opened file that
+    /// can't be read (Windows: its name was marked for deletion since) is
+    /// another error.
     fn open_once(&self, name: &std::ffi::OsStr) -> io::Result<(File, Stat)> {
         let fail = |e| with_path(&self.path.join(name), e);
         let file = sys::open_file_at(&self.fd, name).map_err(fail)?;
@@ -526,7 +537,7 @@ impl Folder {
         });
         #[cfg(all(test, unix))]
         super::view::watch::opened(&file.metadata()?);
-        let stat = Stat::of_opened(&file).map_err(fail)?;
+        let stat = Stat::of_opened(&file).map_err(|e| io::Error::other(fail(e)))?;
         Ok((file, stat))
     }
 

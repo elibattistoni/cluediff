@@ -8028,6 +8028,38 @@ fn a_metadata_file_replaced_while_opened_is_opened_again() {
     assert!(err.contains("changed while being read"), "{err}");
 }
 
+/// A metadata file replaced while it is opened is not opened again once the
+/// request's deadline has passed (Codex review of T363).
+#[cfg(unix)]
+#[test]
+fn a_replaced_metadata_file_is_not_opened_again_past_the_deadline() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    write(&base.join("HEAD"), "0");
+    let git = MetaFolder::open(&base).unwrap();
+    let opens = std::rc::Rc::new(std::cell::Cell::new(0));
+    let limit = Duration::from_millis(300);
+    let counted = opens.clone();
+    let slow_replace = move |path: &Path| {
+        counted.set(counted.get() + 1);
+        std::thread::sleep(limit + Duration::from_millis(50));
+        write(&path.with_extension("lock"), "1");
+        fs::rename(path.with_extension("lock"), path).unwrap();
+    };
+    let (read, expected) = with_limit(limit, || {
+        let read = request::scoped(Request::Comparison, || {
+            Ok(after_each_open(slow_replace, || {
+                git.read_small(OsStr::new("HEAD"))
+            }))
+        });
+        (read.unwrap(), Request::Comparison.too_long())
+    });
+    let err = read.unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    assert!(err.to_string().contains(&expected), "{err}");
+    assert_eq!(opens.get(), 1);
+}
+
 /// Every git metadata file ClueDiff reads, not only the copied ones, is
 /// refused through a second name: here the repository's config.
 #[cfg(unix)]
