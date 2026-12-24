@@ -29,7 +29,10 @@ The git core is a prototype:
   page poll. A folder above a watched worktree that is moved isn't noticed, nor a disk
   mounted over a folder already watched: the next Refresh shows it. A change made while the watch is still starting (on Linux, adding a watch to
   each folder can take a few seconds in a large repository) shows at the next change or
-  Refresh. On Windows a watch the system stops
+  Refresh. Should the window's session storage fail, a page loaded again after the clock went
+  back numbers its watches by the clock alone: they are refused (the page polls), or, with
+  an old page's call still on its way, replaced by it without notice.
+  On Windows a watch the system stops
   silently isn't noticed, nor a folder whose permissions alone change.
 - A repo tab is remembered by its folder's path, approved again at the next start and
   resolved again by each request, as a folder picked in the same run already was: if

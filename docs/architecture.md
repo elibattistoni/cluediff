@@ -708,7 +708,7 @@ Decisions:
   repository with no commit). `watch_sides` starts one watch per call and replaces the
   last (a slow call that finishes after a newer one is dropped). The page numbers the calls
   (CD-470), always upwards and across a page reload, since they may not start in Rust in
-  the order made. With repo tabs, only the
+  the order made (see known-limits.md for the one exception). With repo tabs, only the
   tab shown is watched: a tab not shown refreshes once when shown again, after its watch
   is back (or has failed), so a change made while the watch starts isn't missed (its kept
   comparison may also be gone by then, see `comparisons.rs`), and closing the last tab
