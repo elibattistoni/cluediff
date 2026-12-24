@@ -72,6 +72,12 @@ The git core is a prototype:
   ClueDiff can't check a size it doesn't read (see "A preview shows only the object the
   comparison listed" in [architecture.md](architecture.md)). A small worktree file under such an object is still read again
   from disk and shown.
+- ClueDiff checks that a commit, a folder listing and a file are what their ids say, not
+  where the repository's branches point: whoever can write in its `.git` folder can move
+  `main` or `origin/main`, and the branch's base, the commits marked as only on it and
+  "merged" are worked out from there. A pull request's ids come from GitHub, not from the
+  branches (see "A commit is checked against its id too" in
+  [architecture.md](architecture.md)).
 - A repository can make two unrelated files show as one rename (git scores renames by
   content, which the repository can swap). The preview still shows both real files.
 - Comparisons copy the revision sides' trees (and a sparse index's folders) through

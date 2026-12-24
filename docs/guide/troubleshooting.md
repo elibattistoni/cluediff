@@ -31,6 +31,13 @@ The tab's folder no longer exists: for example, a worktree that was removed, or 
 that isn't connected. **Close tab** closes it. If the folder is back, **Try again** reads
 it.
 
+### "This repository holds other content under the id of…"
+
+Git names every commit and folder by an id made from its content. Here the content doesn't
+match, so ClueDiff doesn't show it: the repository is damaged, or someone changed the files in
+its `.git` folder. Run `git fsck` in it to see what's wrong. If you can't explain it, clone
+the repository again.
+
 ### A note says the folders can't be watched
 
 Nothing to fix: ClueDiff checks for changes every 10 seconds instead. Everything else

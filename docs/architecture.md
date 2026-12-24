@@ -393,8 +393,9 @@ Decisions:
   list comes from `git diff --no-renames` in a private git folder that sees only the
   snapshots and copies of the revision sides' trees (`pack-objects --filter=blob:none`
   in the repository, `index-pack` in the private folder: a copy gets the id of the bytes
-  it holds, so a tree the repository serves under another id is missing and the
-  comparison fails). The copy is small (5,050 trees: 0.75 MB, about 50 ms). A
+  it holds, so a tree the repository serves under another id is missing, and the
+  comparison fails with an error that names it). The copy is small (5,050 trees: 0.75 MB,
+  about 50 ms, and 26 ms to look for a missing one). A
   snapshot's own trees all go into its private folder the same way: ClueDiff builds them
   from the ids it computed and hands them to `git index-pack --fsck-objects` as one pack,
   so git gives each the id of its bytes and checks its format (sorting, names, modes),
@@ -409,6 +410,28 @@ Decisions:
   detection needs file contents, which mostly only the repository has, so a second diff
   in the repository pairs renames, and only a deleted and an added file of the list with
   the same mode and content on each side.
+- **A commit is checked against its id too** (CD-437, `src-tauri/src/git/commits.rs`). Git
+  checks the commits a command names, not the ones it walks to, so another commit under a
+  listed id could show another message, drop the commits below it from History, or move the
+  place where a pull request split off.
+  - *A comparison* takes a revision's tree from the commit's own bytes, read in one
+    `cat-file --batch` answer and hashed by ClueDiff. Same number of git calls as before.
+  - *History, and the message an ask sends,* show commits from a private git folder that
+    holds copies of them (`pack-objects`, then `index-pack`, which gives each the id of its
+    bytes). Only the order comes from the repository, and each commit's parents must be the
+    ones the walk followed.
+  - *A pull request's* ids come from GitHub, so where it split off and which commits it has
+    must be right whatever the repository holds: they come from a walk in such a copy. It
+    holds only the commits at least as new as the oldest one the answer needs (5,165 of
+    352,878 for a pull request of `rust-lang/rust`), cut below them as in a shallow clone.
+    That is enough when every commit at the cut is on both sides and older than all the
+    others, and the copy gives the same commits as the repository. Otherwise (wrong dates,
+    very old commits) the whole history is copied. Copying it always took 8 to 17 s there.
+    One gap is left: in a repository someone changed, whose shared history also has wrong
+    dates, commits of the base could be listed as the pull request's.
+  - *Not checked:* which commit a branch points to, and what is worked out from the branches
+    (the base, the commits only on a branch, "merged"). Whoever can swap a commit in `.git`
+    can as well move a branch.
 - **The worktree's index is read from a copy, in a private git folder.** Read in the
   repository, git turns the index into the form the repository's config asks for: a
   sparse index (folders outside the sparse-checkout patterns kept as one tree id each) is
