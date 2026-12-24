@@ -5,6 +5,7 @@
  */
 import type { Backend, RepoId } from "./backend";
 import { visibleText } from "./compare";
+import type { Gate } from "./gate";
 import type { AsyncState } from "./useAsync";
 import { Button } from "./ui";
 
@@ -14,12 +15,18 @@ const GONE = "folder-gone";
 /**
  * Runs `read`; if it fails and the repository's folder no longer exists, the
  * error says that instead. One load, so the page never shows the read's own
- * error first.
+ * error first. A closed `gate` (the tab is hidden) holds the question back.
  */
-export async function readOrGone<T>(backend: Backend, repo: RepoId, read: () => Promise<T>): Promise<T> {
+export async function readOrGone<T>(
+  backend: Backend,
+  repo: RepoId,
+  read: () => Promise<T>,
+  gate?: Gate,
+): Promise<T> {
   try {
     return await read();
   } catch (error) {
+    await gate?.opened();
     // Without an answer, the read's error stands.
     if (await backend.folderGone(repo).catch(() => false)) throw new Error(GONE);
     throw error;

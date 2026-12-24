@@ -679,14 +679,22 @@ mod tests {
         serde_json::from_value(name.into()).unwrap()
     }
 
-    /// A running watch of a folder of its own.
-    fn running(name: &str) -> Watch {
+    /// A running watch of a folder of its own, removed when the test ends.
+    fn running(name: &str) -> (Watch, RemovedAfter) {
         let dir = temp_folder(name);
         let targets = WatchTargets {
             common: dir.join(".git"),
-            worktrees: vec![dir],
+            worktrees: vec![dir.clone()],
         };
-        start(targets, |_| {}).unwrap()
+        (start(targets, |_| {}).unwrap(), RemovedAfter(dir))
+    }
+
+    struct RemovedAfter(PathBuf);
+
+    impl Drop for RemovedAfter {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     /// The last tab closed while another one opened (CD-379): the close
@@ -695,16 +703,14 @@ mod tests {
     fn closing_a_tab_keeps_another_tabs_watch() {
         let watching = Watching::default();
         let (closed, opened) = (tab("closed"), tab("opened"));
+        let (closed_watch, _closed_dir) = running("tab-closed");
+        let (opened_watch, _opened_dir) = running("tab-opened");
         let first = watching.start();
-        assert!(
-            watching
-                .keep(first, &closed, Some(running("tab-closed")), || true)
-                .0
-        );
+        assert!(watching.keep(first, &closed, Some(closed_watch), || true).0);
         let second = watching.start();
         assert!(
             watching
-                .keep(second, &opened, Some(running("tab-opened")), || true)
+                .keep(second, &opened, Some(opened_watch), || true)
                 .0
         );
         assert!(watching.forget(&closed).is_none());
@@ -717,8 +723,8 @@ mod tests {
     fn a_watch_for_a_closed_tab_is_refused() {
         let watching = Watching::default();
         let starting = watching.start();
-        let (kept, dropped) =
-            watching.keep(starting, &tab("a"), Some(running("tab-gone")), || false);
+        let (watch, _dir) = running("tab-gone");
+        let (kept, dropped) = watching.keep(starting, &tab("a"), Some(watch), || false);
         assert!(!kept);
         assert!(dropped.is_some());
         assert!(watching.forget(&tab("a")).is_none());

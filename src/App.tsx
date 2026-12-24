@@ -201,11 +201,17 @@ function RepoView({
   const repo = picked.id;
   /**
    * Closed while the tab is hidden, so what it had started asks for nothing
-   * more until it is shown again. Set by an effect before the ones that load:
-   * after a change, every load sees it.
+   * more until it is shown again. Closed in a layout effect, before any effect
+   * that loads (also a child's, which runs before this component's); opened in
+   * the first of this component's, after the replaced loads are cancelled.
    */
   const [gate] = useState(() => new Gate());
-  useEffect(() => gate.set(active), [gate, active]);
+  useLayoutEffect(() => {
+    if (!active) gate.set(false);
+  }, [gate, active]);
+  useEffect(() => {
+    if (active) gate.set(true);
+  }, [gate, active]);
   /**
    * Bumped by "Refresh": every list and the open diff load again. What they
    * show stays on screen meanwhile (`useAsync`'s `reload`), so the tree keeps
@@ -324,7 +330,7 @@ function RepoView({
   // Branches and worktrees of the repository: the A/B choices.
   const repoInfo = useAsync(
     repo
-      ? () => readOrGone(backend, repo, () => Promise.all([backend.listWorktrees(repo), backend.listBranches(repo)]))
+      ? () => readOrGone(backend, repo, () => Promise.all([backend.listWorktrees(repo), backend.listBranches(repo)]), gate)
       : null,
     [backend, repo],
     listsReload,
