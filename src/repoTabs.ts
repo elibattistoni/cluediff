@@ -29,7 +29,10 @@ export function fromOpen(open: OpenRepos): RepoTabs {
  * one's place.
  */
 export function withPicked(state: RepoTabs, picked: PickedRepo): RepoTabs {
-  if (state.tabs.some((tab) => tab.id === picked.id)) return { tabs: state.tabs, shown: picked.id };
+  if (state.tabs.some((tab) => tab.id === picked.id)) {
+    // The tab it replaces can still be there: another answer about it came first.
+    return { tabs: state.tabs.filter((tab) => tab.id !== picked.replaces), shown: picked.id };
+  }
   const replaced = state.tabs.some((tab) => tab.id === picked.replaces);
   const tabs = replaced
     ? state.tabs.map((tab) => (tab.id === picked.replaces ? picked : tab))
