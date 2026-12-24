@@ -46,6 +46,7 @@ import { type PickedPull, newerPull, promptSide, pullSides, shownPull, sideText 
 import { usePullLists } from "./usePullLists";
 import { type PullReview, usePullReview } from "./usePullReview";
 import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
+import { Gate } from "./gate";
 import { HistoryPanel } from "./HistoryPanel";
 import {
   type FolderNode,
@@ -199,6 +200,13 @@ function RepoView({
 }: RepoViewProps) {
   const repo = picked.id;
   /**
+   * Closed while the tab is hidden, so what it had started asks for nothing
+   * more until it is shown again. Set by an effect before the ones that load:
+   * after a change, every load sees it.
+   */
+  const [gate] = useState(() => new Gate());
+  useEffect(() => gate.set(active), [gate, active]);
+  /**
    * Bumped by "Refresh": every list and the open diff load again. What they
    * show stays on screen meanwhile (`useAsync`'s `reload`), so the tree keeps
    * its focus and an unchanged diff its scroll position.
@@ -303,6 +311,7 @@ function RepoView({
     };
     const find = async () => {
       const worktree = (await backend.listWorktrees(repo)).find((w) => w.opened);
+      await gate.opened();
       return reviewStart(backend, repo, worktree);
     };
     // Without it (an error, which the comparison shows too): the default A.
@@ -310,7 +319,7 @@ function RepoView({
     return () => {
       live = false;
     };
-  }, [backend, repo, openAsked]);
+  }, [backend, repo, openAsked, gate]);
 
   // Branches and worktrees of the repository: the A/B choices.
   const repoInfo = useAsync(
@@ -319,6 +328,7 @@ function RepoView({
       : null,
     [backend, repo],
     listsReload,
+    gate,
   );
   // The folder was deleted (e.g. a removed worktree): the tab says only that
   // (see `FolderGone`), and nothing watches or refreshes it. Adjusted while
@@ -332,7 +342,7 @@ function RepoView({
   }
   // Branches merged into `main` or `master`: tagged in the pickers, noted in
   // History. Without them (an error) the tags just don't show.
-  const mergedInfo = useAsync(repo ? () => backend.mergedBranches(repo) : null, [backend, repo], listsReload);
+  const mergedInfo = useAsync(repo ? () => backend.mergedBranches(repo) : null, [backend, repo], listsReload, gate);
   // The git line under the repository's error stays through retries, and while
   // it holds a change or why it failed (see `gitLineStays`). Adjusted while
   // rendering, so it is never removed for a frame.
@@ -381,6 +391,7 @@ function RepoView({
     repo && a && b && !askPending ? () => backend.changedFiles(repo, a, b, { showIgnored: askIgnored }) : null,
     [backend, repo, optionA?.key, optionB?.key, askIgnored, openAsked, askPending],
     listsReload,
+    gate,
   );
   const fileList = files.status === "ok" ? files.data.files : NO_FILES;
   const ignored = files.status === "ok" ? files.data.ignored : undefined;
@@ -393,7 +404,7 @@ function RepoView({
   // comparison's line counts, and under "All" its folder listings, show until
   // they are asked for again.
   const sides = [repo, optionA?.key, optionB?.key, askIgnored].join("\0");
-  const { counts: lineCounts, counting } = useLineCounts(backend, comparison, sides, countOrder);
+  const { counts: lineCounts, counting } = useLineCounts(backend, comparison, sides, countOrder, gate);
   // Under "All", the folders listed so far for this comparison (what to ask
   // for next), and what the tree shows meanwhile.
   const listings =
@@ -462,11 +473,11 @@ function RepoView({
     }
     if (wanted.length === 0) return;
     setListed((before) => startListing(before, comparison, wanted, sides));
-    backend.folderEntries(comparison, wanted).then(
+    gate.opened().then(() => backend.folderEntries(comparison, wanted)).then(
       (listings) => finish({ ids: wanted, listings }),
       (error: unknown) => finish({ error: errorMessage(error), ids: wanted }),
     );
-  }, [backend, comparison, listings, listed, rows, sides]);
+  }, [backend, comparison, listings, listed, rows, sides, gate]);
 
   const sidebar = useSidebarWidth(sidebarWidth);
   const split = useHistorySplit(historyShare);
@@ -542,7 +553,7 @@ function RepoView({
   const pullShown = shownPull(pullsListed, pickedPull);
   const showsPulls = view === "prs";
   // The one opened from the list: its own commits, files and diff, apart from A and B.
-  const review = usePullReview(backend, repo, pullLists.asked);
+  const review = usePullReview(backend, repo, pullLists.asked, gate);
   const pullsToPick = pullsListed !== null && pullsListed.pulls.length > 0;
   const pullInBar = review.opened?.pull ?? pullShown;
   const pullAB =
@@ -595,6 +606,7 @@ function RepoView({
       : null,
     [backend, optionA?.key, optionB?.key, selected?.id],
     comparison,
+    gate,
   );
   // Like the diff: a Refresh keeps the unchanged file on screen until it is
   // read again, and an unchanged text isn't drawn again.
@@ -602,6 +614,7 @@ function RepoView({
     comparison && unchanged ? () => backend.unchangedFile(comparison, unchanged.id) : null,
     [backend, optionA?.key, optionB?.key, unchanged?.id],
     comparison,
+    gate,
   );
   const reloading = [repoInfo, files, contents, unchangedContent, pulls, review.files, review.contents].some(
     (s) => s.status === "ok" && s.reloading,
@@ -932,6 +945,7 @@ function RepoView({
                   style={split.height === null ? undefined : { flex: `0 0 ${split.height}px` }}
                 >
                   <HistoryPanel
+                    gate={gate}
                     backend={backend}
                     repo={repo}
                     revs={revs}

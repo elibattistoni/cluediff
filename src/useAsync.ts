@@ -1,5 +1,6 @@
 import { type DependencyList, useEffect, useState } from "react";
 import { errorMessage } from "./compare";
+import type { Gate } from "./gate";
 
 export type AsyncState<T> =
   | { status: "idle" }
@@ -75,11 +76,15 @@ export function shownState<T>(
  * stays, with `reloading: true`, until the new one arrives: the page keeps
  * what it shows, with its scroll position and focus, instead of a "loading"
  * placeholder. An error replaces it as usual.
+ *
+ * With a `gate` (a repo tab's), a load starting while it is closed waits for
+ * it to open, showing "loading" meanwhile.
  */
 export function useAsync<T>(
   load: (() => Promise<T>) | null,
   deps: DependencyList,
   reload?: unknown,
+  gate?: Gate,
 ): AsyncState<T> {
   const [loaded, setLoaded] = useState<Loaded<T>>(NOTHING_LOADED);
 
@@ -91,10 +96,16 @@ export function useAsync<T>(
     let current = true;
     setLoaded((before) => startLoad(before, deps, reload));
     const done = (state: AsyncState<T>) => current && setLoaded({ deps, reload, state });
-    load().then(
-      (data) => done({ status: "ok", data }),
-      (error: unknown) => done({ status: "error", error: errorMessage(error) }),
-    );
+    const run = () => {
+      // The inputs may have changed while the gate was closed.
+      if (!current) return;
+      load().then(
+        (data) => done({ status: "ok", data }),
+        (error: unknown) => done({ status: "error", error: errorMessage(error) }),
+      );
+    };
+    if (gate) void gate.opened().then(run);
+    else run();
     return () => {
       current = false;
     };

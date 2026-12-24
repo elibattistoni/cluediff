@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Backend, ChangedFile, ComparisonId, FileId, LineCounts } from "./backend/types";
+import type { Gate } from "./gate";
 
 /** Files asked for in one call: small, so the first counts show within a few seconds. */
 export const LINE_COUNT_BATCH = 25;
@@ -45,18 +46,42 @@ export function keptCounts(
 }
 
 /**
+ * Asks for `ids`' counts, `LINE_COUNT_BATCH` at a time, and hands each
+ * answer to `take`, until `stale`. A batch waits while `gate` is closed; one
+ * already asked for still counts. Fails with the call that failed.
+ */
+export async function countInBatches(
+  ids: readonly FileId[],
+  gate: Gate | undefined,
+  stale: () => boolean,
+  ask: (batch: FileId[]) => Promise<(LineCounts | null)[]>,
+  take: (batch: FileId[], answer: (LineCounts | null)[], done: boolean) => void,
+): Promise<void> {
+  for (let i = 0; i < ids.length; i += LINE_COUNT_BATCH) {
+    await gate?.opened();
+    if (stale()) return;
+    const batch = ids.slice(i, i + LINE_COUNT_BATCH);
+    const answer = await ask(batch);
+    if (stale()) return;
+    take(batch, answer, i + LINE_COUNT_BATCH >= ids.length);
+  }
+}
+
+/**
  * Counts for the files of `comparison`, asked in the background after the
  * list is shown, `LINE_COUNT_BATCH` files at a time in the list's order, so
  * the list never waits for them. Each answer replaces what `keptCounts` kept
  * from the last comparison of the same `sides`. A failed call leaves the rest
  * without counts (they are an extra, never an error). `counting` is true
- * while answers are still to come.
+ * while answers are still to come. A closed `gate` (the tab is hidden) holds
+ * the next batch back.
  */
 export function useLineCounts(
   backend: Backend,
   comparison: ComparisonId | null,
   sides: string,
   files: readonly ChangedFile[],
+  gate?: Gate,
 ): { counts: CountsById; counting: boolean } {
   const [found, setFound] = useState<Found | null>(null);
   useEffect(() => {
@@ -71,32 +96,28 @@ export function useLineCounts(
       counts: keptCounts(last, sides, ids),
       done: ids.length === 0,
     }));
-    (async () => {
-      for (let i = 0; i < ids.length && !stale; i += LINE_COUNT_BATCH) {
-        const batch = ids.slice(i, i + LINE_COUNT_BATCH);
-        let answer: (LineCounts | null)[];
-        try {
-          answer = await backend.lineCounts(comparison, batch);
-        } catch {
-          // Drop the kept numbers too: they would never be updated.
-          if (!stale) setFound({ comparison, sides, counts: new Map(fresh), done: true });
-          return;
-        }
-        if (stale) return;
+    countInBatches(
+      ids,
+      gate,
+      () => stale,
+      (batch) => backend.lineCounts(comparison, batch),
+      (batch, answer, done) => {
         batch.forEach((id, k) => fresh.set(id, answer[k] ?? null));
-        const done = i + LINE_COUNT_BATCH >= ids.length;
         setFound((last) => ({
           comparison,
           sides,
           counts: new Map([...(last?.counts ?? NO_COUNTS), ...fresh]),
           done,
         }));
-      }
-    })();
+      },
+    ).catch(() => {
+      // Drop the kept numbers too: they would never be updated.
+      if (!stale) setFound({ comparison, sides, counts: new Map(fresh), done: true });
+    });
     return () => {
       stale = true;
     };
-  }, [backend, comparison, sides, files]);
+  }, [backend, comparison, sides, files, gate]);
   return {
     counts: found !== null && found.sides === sides ? found.counts : NO_COUNTS,
     counting:

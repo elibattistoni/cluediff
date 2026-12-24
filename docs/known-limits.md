@@ -36,8 +36,8 @@ The git core is a prototype:
   the folder is replaced by a link to another repository (which needs write access to
   its parent folder), the tab shows that repository without a new pick. Checking the
   folder's identity on each request was left out (Codex review of T170).
-- A tab not shown can still finish the requests it had started (the rest of a batch of
-  line counts, one comparison); it starts no new ones from its watch or poll. Ask why on
+- A tab not shown finishes the requests already running when it was hidden, and starts
+  nothing more until it is shown again. Ask why on
   a diff whose comparison was dropped meanwhile (4 are kept for all tabs) says "press
   Refresh", which works.
 - Line counts in the Files tab are shown for the first 300 changed files only (see [Line counts](testing.md#line-counts)); a file past that, a binary or a too large file shows none.
