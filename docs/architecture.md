@@ -235,10 +235,9 @@ Decisions:
   folder can force that fallback; on Windows, a metadata file that is a hard link to a
   file outside, whose name in the repository an agent removes between ClueDiff's open and
   its check of the link count (a name marked for deletion is refused; whether one removed
-  with POSIX deletion still shows as marked on the open file is unverified); the same on
-  a system whose change times move in steps (Linux before 6.13: a few ms; some network
-  disks), if the name also comes back and goes again within one step, around ClueDiff's
-  second lookup (see "A metadata file's one name" below); on
+  with POSIX deletion still shows as marked on the open file is unverified); on
+  Unix, the same if the name also comes back and goes again right around ClueDiff's second
+  lookup, where the check there can miss it (see "A metadata file's one name" below); on
   Windows, every metadata read needs the file system's file ids, so a repository on a
   share that gives none can't be opened (FAT gives 64-bit ones); and a drive that stops
   answering in the middle of a copy: the request ends at its deadline, but its helper
@@ -252,9 +251,13 @@ Decisions:
   same change time (`Stat::only_name` in `git/disk.rs`). Adding or removing a name always
   sets the change time, and no program can choose it, so none came or went between the two
   reads, and the lookup in between found the name there: the one name is the repository's.
-  A second lookup without the change time would only make the race harder to win. A file
-  that git replaces meanwhile is opened again, up to 10 times, then the request fails with
-  "changed while being read". Measured on APFS with a small C program that does the same
+  A second lookup without the change time would only make the race harder to win. The proof
+  needs each read to give the count and the time of one moment, and every change to move
+  the time. Linux doesn't promise the first (`stat(2)`), and some file systems move the
+  time in steps (HFS+: 1 s; Linux before 6.13: a few ms; some network disks): there the
+  check makes the race much harder to win, not impossible. A file that git replaces
+  meanwhile is opened again, up to 10 times and within the request's deadline, then the
+  request fails with "changed while being read". Measured on APFS with a small C program that does the same
   calls against a thread adding and removing the name in a loop: the count alone accepted
   the outside file in 4,300 of 8,876 opens, this check in none. A picked folder's own `.git` file, read by its path, has only the count.
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
