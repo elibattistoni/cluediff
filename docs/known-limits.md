@@ -37,8 +37,9 @@ The git core is a prototype:
 - A repo tab stands for the real path its folder had when it was opened (see "A tab reads
   only the folder the user opened" in [architecture.md](architecture.md)), not for what is
   at that path. So another real folder moved there (which needs write access to its parent
-  folder) is read as the tab's, and so is the repository that the folder's own `.git` file
-  or link leads to, if that is changed. A folder swapped for a link in the instant between
+  folder) is read as the tab's. So is one on another disk that appears at the same path,
+  e.g. a second USB disk of the same name in `/Volumes`, and the repository that the
+  folder's own `.git` file or link leads to, if that is changed. A folder swapped for a link in the instant between
   the check and the reading of its `.git` can still be followed.
 - A tab saved by a ClueDiff from before it kept real paths stands for where its folder
   leads at the first request after the update. The same goes after an older ClueDiff has
