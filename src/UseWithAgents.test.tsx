@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AgentSection } from "./UseWithAgents";
+import { AgentSection, CommandStep } from "./UseWithAgents";
 import type { AgentKind, PluginStatus, UseWithAgents } from "./backend";
 import { createDemoBackend } from "./backend/demo";
 
@@ -56,6 +56,30 @@ function buttons(html: string): string[] {
 }
 
 describe("setup panel", () => {
+  it("shows where to move the app as an instruction, not an error", () => {
+    const facts = setup(false, true);
+    const move = "Move ClueDiff to your Applications folder and open it from there, then install the command.";
+    facts.command = { state: { kind: "missing" }, terminal: null, problem: move };
+    facts.handler = { kind: "blocked", error: move };
+    const step1 = renderToStaticMarkup(
+      <CommandStep
+        facts={facts}
+        busy={null}
+        copied={null}
+        install={() => {}}
+        remove={() => {}}
+        checkAgain={() => {}}
+        copy={() => {}}
+        learnMore={() => {}}
+      />,
+    );
+    expect(step1).toContain(`<p>${move}</p>`);
+    expect(step1).not.toContain("ask-card-problem");
+    const codex = show(facts, "codex");
+    expect(codex).toContain(`<p>${move}</p>`);
+    expect(codex).not.toContain("ask-card-problem");
+  });
+
   it("links each agent's Details box to its section of the guide", () => {
     const facts = setup(true, true);
     const section = (agent: AgentKind) =>

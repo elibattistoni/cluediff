@@ -262,7 +262,8 @@ export function CommandStep({
         <p>{commandNote(facts.command.state, facts.link)}</p>
       )}
       {facts.command.problem !== null && commandActions(facts.command.state).install ? (
-        <p className="ask-card-problem">{facts.command.problem}</p>
+        // The next step to take, not a failure: no red (CD-435).
+        <p>{facts.command.problem}</p>
       ) : terminalLines(facts.command.state, facts.command.terminal).length > 0 ? (
         <>
           <p>
@@ -505,7 +506,15 @@ export function AgentSection({
           </div>
         </>
       )}
-      {handler && <OpenWith handler={handler} busy={busy} turnedOn={turnedOn} enable={enable} />}
+      {handler && (
+        <OpenWith
+          handler={handler}
+          move={facts.command.problem}
+          busy={busy}
+          turnedOn={turnedOn}
+          enable={enable}
+        />
+      )}
       {/* Only the ChatGPT app and the command: shown even when no Codex CLI is found. */}
       {codex && (
         <div className="use-with-agents-box" role="group" aria-labelledby="use-with-agents-environment">
@@ -549,11 +558,14 @@ export function AgentSection({
 /** "Open with → ClueDiff" in the ChatGPT app: Codex's file handler (CD-404). */
 function OpenWith({
   handler,
+  move,
   busy,
   turnedOn,
   enable,
 }: {
   handler: NonNullable<Facts["handler"]>;
+  /** Why this copy of ClueDiff must be moved first, if it must. */
+  move: string | null;
   busy: Busy;
   turnedOn: boolean;
   enable: () => void;
@@ -579,7 +591,8 @@ function OpenWith({
       {on ? (
         <p className="muted">Not in the menu yet? Quit and reopen the ChatGPT app.</p>
       ) : handler.kind === "blocked" ? (
-        <p className="ask-card-problem">{handler.error}</p>
+        // Blocked because the app must be moved: an instruction, as in step 1.
+        <p className={handler.error === move ? undefined : "ask-card-problem"}>{handler.error}</p>
       ) : null}
       <div className="use-with-agents-row">
         <details>
