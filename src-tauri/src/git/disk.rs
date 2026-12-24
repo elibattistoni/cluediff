@@ -55,12 +55,35 @@ pub(super) struct Stat {
     /// with exactly one is read.
     pub(super) links: u64,
     id: FileId,
+    /// When the entry itself last changed (`ctime`: seconds, nanoseconds):
+    /// the system sets it whenever one of its names is added or removed, and
+    /// no call lets a program choose it.
+    #[cfg(unix)]
+    changed: (i64, i64),
 }
 
 impl Stat {
     /// True when both describe the same file.
     pub(super) fn same_file(&self, other: &Stat) -> bool {
         self.id == other.id
+    }
+
+    /// For a file opened by a name and read from its handle (`self`), then
+    /// looked up by that name again (`named`): true when the name was the
+    /// file's only one at the moment of the lookup. The count alone doesn't
+    /// say whose name it counts: once an agent removes the looked-up name, a
+    /// file outside has one name too. But both reads found one name, and
+    /// adding or removing a name changes the file's change time: the same
+    /// time means none came or went between them, and the lookup, which
+    /// found this very file, was between them. (Where change times move in
+    /// steps, a few ms on Linux before 6.13, a name that comes and goes
+    /// within one step can still pass: see docs/architecture.md.)
+    #[cfg(unix)]
+    fn only_name(&self, named: &Stat) -> bool {
+        self.links == 1
+            && named.links == 1
+            && self.same_file(named)
+            && self.changed == named.changed
     }
 
     /// What the opened `file` is, read from its handle: what was opened,
@@ -365,6 +388,21 @@ impl OpenWorktree {
     }
 }
 
+/// How often [`Folder::open_file`] opens a file that keeps being replaced or
+/// changed before it gives up.
+#[cfg(unix)]
+const OPEN_TRIES: usize = 10;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: called on this thread with the path of each file
+    /// [`Folder::open_file`] opened, just before it reads what it opened, so
+    /// a test can remove or replace the name in between.
+    #[allow(clippy::type_complexity)]
+    pub(crate) static AFTER_OPEN: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// A folder held open, for work relative to it: each name in it is looked
 /// up at the moment it is used, without following a link, so a part
 /// swapped for a link fails instead of leading elsewhere, and a folder
@@ -447,9 +485,49 @@ impl Folder {
     }
 
     /// The entry `name`, opened for reading without following a symlink or
-    /// waiting on a FIFO: check what it is on the handle.
-    pub(super) fn open_file(&self, name: &std::ffi::OsStr) -> io::Result<File> {
-        sys::open_file_at(&self.fd, name).map_err(|e| with_path(&self.path.join(name), e))
+    /// waiting on a FIFO, and what it is, read from the handle: check that it
+    /// is a regular file with one name.
+    ///
+    /// Unix: that one name is then `name` in this folder, not another one
+    /// outside it whose link here was removed after the open (see
+    /// [`Stat::only_name`]). A file replaced or changed meanwhile (git
+    /// renames a new one into place, which leaves the opened one no name) is
+    /// opened again, a few times.
+    pub(super) fn open_file(&self, name: &std::ffi::OsStr) -> io::Result<(File, Stat)> {
+        #[cfg(unix)]
+        {
+            let path = self.path.join(name);
+            for _ in 0..OPEN_TRIES {
+                let (file, opened) = self.open_once(name)?;
+                if opened.kind != Kind::File || opened.links > 1 {
+                    return Ok((file, opened));
+                }
+                match sys::stat_at(&self.fd, name) {
+                    Ok(named) if opened.only_name(&named) => return Ok((file, opened)),
+                    // Gone: the next open says so, or finds a new file.
+                    Err(e) if !is_gone(&e) => return Err(with_path(&path, e)),
+                    _ => {}
+                }
+            }
+            Err(io::Error::other(changed(&path)))
+        }
+        #[cfg(windows)]
+        self.open_once(name)
+    }
+
+    fn open_once(&self, name: &std::ffi::OsStr) -> io::Result<(File, Stat)> {
+        let fail = |e| with_path(&self.path.join(name), e);
+        let file = sys::open_file_at(&self.fd, name).map_err(fail)?;
+        #[cfg(test)]
+        AFTER_OPEN.with_borrow_mut(|hook| {
+            if let Some(hook) = hook {
+                hook(&self.path.join(name));
+            }
+        });
+        #[cfg(all(test, unix))]
+        super::view::watch::opened(&file.metadata()?);
+        let stat = Stat::of_opened(&file).map_err(fail)?;
+        Ok((file, stat))
     }
 
     /// True when both handles are the same folder (disk and file id).
@@ -521,13 +599,14 @@ impl Folder {
     /// file with more than one name (it can be another name for a file
     /// outside the folder).
     pub(super) fn open_regular_file(&self, name: &std::ffi::OsStr) -> io::Result<File> {
-        let path = self.path.join(name);
-        let file = sys::open_file_at(&self.fd, name).map_err(|e| with_path(&path, e))?;
-        let meta = file.metadata().map_err(|e| with_path(&path, e))?;
-        if !meta.is_file() || links(&meta) != 1 {
+        let (file, stat) = self.open_file(name)?;
+        if stat.kind != Kind::File || stat.links != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("{}: not a regular file with one name", path.display()),
+                format!(
+                    "{}: not a regular file with one name",
+                    self.path.join(name).display()
+                ),
             ));
         }
         Ok(file)
@@ -967,13 +1046,6 @@ fn read_exactly(
     Ok(())
 }
 
-/// How many names (hard links) the opened file has.
-#[cfg(unix)]
-fn links(meta: &std::fs::Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    meta.nlink()
-}
-
 /// `path` as its folder and its name; `None` for an empty or unusual path.
 fn split(path: &Path) -> Option<(&Path, &std::ffi::OsStr)> {
     match path.components().next_back()? {
@@ -1332,6 +1404,7 @@ mod sys {
                 dev: st.st_dev as u64,
                 ino: st.st_ino as u64,
             },
+            changed: (st.st_ctime as i64, st.st_ctime_nsec as i64),
         }
     }
 
@@ -2473,6 +2546,30 @@ mod tests {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
         (tmp, root)
+    }
+
+    /// A file outside that gets a name in the folder only for the moment it
+    /// is looked up has one name before and after, but not the same change
+    /// time: that name isn't taken for its only one (T363).
+    #[test]
+    fn a_name_there_only_when_looked_up_is_not_the_only_one() {
+        let tmp = TempDir::new("cluediff-test").unwrap();
+        let (outside, name) = (tmp.path().join("outside"), tmp.path().join("HEAD"));
+        fs::write(&outside, "OUTSIDE\n").unwrap();
+        fs::hard_link(&outside, &name).unwrap();
+        let file = File::open(&name).unwrap();
+        fs::remove_file(&name).unwrap();
+        let opened = Stat::of_opened(&file).unwrap();
+        assert!(opened.only_name(&Stat::of_opened(&file).unwrap()));
+
+        // Longer than the clock step of Linux's change times (up to 10 ms).
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        fs::hard_link(&outside, &name).unwrap();
+        fs::remove_file(&name).unwrap();
+        let named = Stat::of_opened(&file).unwrap();
+        assert_eq!((opened.links, named.links), (1, 1));
+        assert!(opened.same_file(&named));
+        assert!(!opened.only_name(&named));
     }
 
     /// `record.reached_by(pointer, base)`, with every name its walk looks up

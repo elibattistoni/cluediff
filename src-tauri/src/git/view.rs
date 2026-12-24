@@ -516,13 +516,18 @@ pub(crate) fn read_small(path: &Path) -> io::Result<Option<Vec<u8>>> {
         Err(e) if is_absent(&e) => return Ok(None),
         Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
     };
-    read_opened(file, path).map(Some)
+    #[cfg(all(test, unix))]
+    watch::opened(&file.metadata()?);
+    let stat = Stat::of_opened(&file)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    read_opened(file, &stat, path).map(Some)
 }
 
-/// The content of `file`, opened at `path` (for messages), if it is a
-/// regular file with one name and at most [`MAX_SMALL_FILE`] bytes.
-fn read_opened(file: fs::File, path: &Path) -> io::Result<Vec<u8>> {
-    check_opened(&file, path)?;
+/// The content of `file`, opened at `path` (for messages) and read from its
+/// handle as `stat`, if it is a regular file with one name and at most
+/// [`MAX_SMALL_FILE`] bytes.
+fn read_opened(file: fs::File, stat: &Stat, path: &Path) -> io::Result<Vec<u8>> {
+    check_opened(stat, path)?;
     let mut bytes = Vec::new();
     file.take(MAX_SMALL_FILE + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_SMALL_FILE {
@@ -584,22 +589,12 @@ fn copy_capped(
     }
 }
 
-/// `file`, opened at `path` (for messages), and its size, if it is a
-/// regular file with one name.
-fn checked_regular(file: fs::File, path: &Path) -> Result<(fs::File, u64), String> {
-    let len = check_opened(&file, path).map_err(|e| e.to_string())?;
-    Ok((file, len))
-}
-
-/// The size of the opened `file` (at `path`, for messages), if it is a
-/// regular file with one name; checked on the handle, so on what was
-/// opened, not on what the name leads to now. Every git metadata file
-/// ClueDiff reads goes through here.
-fn check_opened(file: &fs::File, path: &Path) -> io::Result<u64> {
-    let stat = Stat::of_opened(file)
-        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-    #[cfg(all(test, unix))]
-    watch::opened(&file.metadata()?);
+/// The size of an opened file (at `path`, for messages), if it is a regular
+/// file with one name; `stat` was read from the handle, so it is what was
+/// opened, not what the name leads to now. Every git metadata file ClueDiff
+/// reads goes through here; that the one name is the repository's is
+/// [`Folder::open_file`]'s check.
+fn check_opened(stat: &Stat, path: &Path) -> io::Result<u64> {
     if stat.kind != Kind::File {
         return Err(invalid(format!("{}: not a regular file", path.display())));
     }
@@ -729,7 +724,7 @@ impl MetaFolder {
         super::request::check().map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e))?;
         let shown = self.path().join(name);
         match self.folder.open_file(name) {
-            Ok(file) => read_opened(file, &shown).map(Some),
+            Ok((file, stat)) => read_opened(file, &stat, &shown).map(Some),
             Err(e) if is_absent(&e) => Ok(None),
             Err(e) => Err(e),
         }
@@ -752,8 +747,9 @@ impl MetaFolder {
         }
         // A file swapped for a link since fails; for a FIFO, the check of
         // the opened file does.
-        let file = self.folder.open_file(name).map_err(|e| e.to_string())?;
-        checked_regular(file, &shown).map(Some)
+        let (file, stat) = self.folder.open_file(name).map_err(|e| e.to_string())?;
+        let len = check_opened(&stat, &shown).map_err(|e| e.to_string())?;
+        Ok(Some((file, len)))
     }
 
     /// The names in the folder, without `.` and `..`; `None` when it holds
@@ -1426,10 +1422,10 @@ thread_local! {
 /// in `tests.rs`) can miss them.
 ///
 /// Scope: it sees the opens made through the metadata open boundary,
-/// `read_small` and `open_regular` (free functions and `MetaFolder`
-/// methods, which report through `read_opened` and `checked_regular`),
-/// from any thread. An open made some other way (another reader of the
-/// file, or git itself) is not seen: "never opened" only covers those.
+/// the free `read_small` and `Folder::open_file` (which every `MetaFolder`
+/// method uses), from any thread. An open made some other way (another
+/// reader of the file, or git itself) is not seen: "never opened" only
+/// covers those.
 #[cfg(all(test, unix))]
 pub(crate) mod watch {
     use std::os::unix::fs::MetadataExt;
@@ -1468,7 +1464,7 @@ pub(crate) mod watch {
     }
 
     /// Records that ClueDiff opened the file `meta` describes.
-    pub(super) fn opened(meta: &std::fs::Metadata) {
+    pub(in crate::git) fn opened(meta: &std::fs::Metadata) {
         let mut watched = WATCHED.lock().unwrap_or_else(|p| p.into_inner());
         for entry in watched.iter_mut() {
             if (entry.0, entry.1) == (meta.dev(), meta.ino()) {
