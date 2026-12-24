@@ -60,6 +60,9 @@ Run `codex login` in a terminal, then ask again.
 
 The diff on screen is from an older comparison. Press **Refresh** and ask again.
 
+**Coming next:** the Ask why card says that Ask why isn't available for this diff and
+offers **Reload**: press it, then ask.
+
 ### "Someone else on this computer could replace it"
 
 Before it starts a program, ClueDiff checks who owns it and the folders it's in, and who

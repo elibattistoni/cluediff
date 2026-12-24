@@ -440,7 +440,8 @@ Decisions:
   of that comparison's list, with its listed old path. The app keeps the 4 comparisons
   started last (not finished last: a slow, outdated comparison can't push out the one on
   screen); an older id gets "out of date; press Refresh", and so does a comparison that
-  newer ones already pushed out by the time it finishes.
+  newer ones already pushed out by the time it finishes. A diff on screen can be older than that:
+  the Ask why card asks `comparison_kept`, and offers Reload when it isn't kept.
 - **File names are bytes, not text.** Linux allows any bytes but `/` and NUL in a file
   name, and git stores them as they are. ClueDiff keeps every file path as git's bytes,
   from `git ls-files` and `git diff` to the disk and back, so two names never merge

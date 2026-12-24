@@ -170,8 +170,8 @@ Ask why (a preview):
 
 - An ask is about the diff on screen. When the app refreshes on its own, a file that
   changed stays on screen until Reload, and an ask there reads the comparison that
-  diff came from. Only the latest 4 comparisons are kept: on an older one the ask
-  fails with "this comparison is out of date; press Refresh".
+  diff came from. Only the latest 4 comparisons are kept: for an older diff the card
+  offers Reload instead of the question.
 - Claude Code or Codex must be installed and signed in (`claude` once in a terminal, or
   `codex login`).
   Without a sign-in, Claude Code answers "Not logged in · Please run /login" with
@@ -258,5 +258,6 @@ Ask why (a preview):
 - An ask still running when ClueDiff quits isn't stopped: with no tools it only ends
   its answer, which nobody reads. The card closes when another file is opened or the
   diff is rebuilt by a Refresh that changed the file; the ask is then stopped.
-- After several newer comparisons (4 are kept) an ask about an old diff is refused with
-  "this comparison is out of date; press Refresh".
+- After several newer comparisons (4 are kept) an old diff can't be asked about until it
+  is read again (the card's **Reload**). A Reload that changes the file rebuilds the
+  diff, and the typed question goes with the card.
