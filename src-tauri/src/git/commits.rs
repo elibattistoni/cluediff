@@ -467,6 +467,20 @@ impl CommitCopy {
 mod tests {
     use super::*;
 
+    /// The lines are counted before any is read: two that are no commits
+    /// are only an error when that many are allowed.
+    #[test]
+    fn counts_the_commits_before_it_reads_them() {
+        let copy = CommitCopy::new("sha1").unwrap();
+        let git = || {
+            let two = b"no\nnone\n".to_vec();
+            copy.git().args(["cat-file", "--batch-check"]).stdin(two)
+        };
+        assert!(walk(git(), 1).unwrap().is_none());
+        let err = walk(git(), 2).err().unwrap();
+        assert!(err.contains("unexpected git rev-list output"), "{err}");
+    }
+
     #[test]
     fn parses_only_one_whole_object() {
         let id = "a".repeat(40);

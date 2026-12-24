@@ -475,14 +475,19 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
     // An id asked for is checked with them: the walk starts there, and a tag
     // put in its place would lead to another commit, a tree to none.
     ids.extend(is_oid(rev).then_some(rev));
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
+    let left_out = |id: &str| {
+        format!(
+            "git leaves commit {id} out of this repository's history: the repository is \
+             damaged, or someone changed its files. `git fsck` in it says more"
+        )
+    };
     // What the page shows comes from checked copies (see [`commits`]).
     let copy = CommitCopy::of(view.git(), view.object_format(), &ids)?;
     ids.truncate(walked.len());
+    // The commit asked for always comes first, unless one below it names it
+    // as a parent: git then lists none at all, without an error.
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Err(left_out(rev));
     }
     let named = copy.parents(&ids)?;
     let named = String::from_utf8_lossy(&named);
@@ -510,17 +515,14 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
     // is only below them, in silence.
     if walked.len() < most {
         let listed: HashSet<&str> = ids.iter().copied().collect();
-        let left_out = named
+        let missing = named
             .lines()
             .zip(&ids)
             .filter(|(_, id)| !cut.contains(*id))
             .flat_map(|(line, _)| line.split(' ').skip(1))
             .find(|parent| !parent.is_empty() && !listed.contains(parent));
-        if let Some(id) = left_out {
-            return Err(format!(
-                "git leaves commit {id} out of this repository's history: the repository is \
-                 damaged, or someone changed its files. `git fsck` in it says more"
-            ));
+        if let Some(id) = missing {
+            return Err(left_out(id));
         }
     }
     let page = ids.get(skip..).unwrap_or_default();

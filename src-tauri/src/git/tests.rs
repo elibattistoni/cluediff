@@ -5006,6 +5006,31 @@ fn a_planted_commit_cannot_end_the_history_early() {
     }
 }
 
+/// The oldest commit planted with the newest one as its parent: git lists
+/// none at all, and History would say there are no commits.
+#[test]
+fn a_planted_commit_cannot_empty_the_history() {
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        write(&s.repo.join("two"), "two");
+        setup_git(&s.repo, &["add", "."]);
+        setup_git(&s.repo, &["commit", "-q", "-m", "two"]);
+        let two = setup_git(&s.repo, &["rev-parse", "HEAD"]);
+        let parent = format!("parent {two}\nauthor ");
+        let forged = forged_commit(&s.repo, &s.base, "author ", &parent);
+        plant(&s.repo, &s.base, &forged, how);
+        let log = setup_git(&s.repo, &["log", "--topo-order", "--format=%H", &two]);
+        assert_eq!(log, "", "sanity: git lists nothing ({how:?})");
+        for rev in [two.as_str(), "refs/heads/main"] {
+            let err = list_commits(&s.repo, rev, 0, 10).unwrap_err();
+            assert!(
+                err.contains(&format!("leaves commit {rev} out")),
+                "{how:?}: {err}"
+            );
+        }
+    }
+}
+
 /// Swapped after the first page was shown, a commit there would lead the
 /// second page past the ones below it: that page is refused too.
 #[test]
