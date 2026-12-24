@@ -68,22 +68,34 @@ pub(crate) fn is_app_script(target: &Path) -> bool {
     target.is_absolute() && target.ends_with(SCRIPT_IN_APP)
 }
 
-/// The script of the app running, if it runs from an Applications folder
-/// (see the module): `resources` is its `Contents/Resources`.
-pub fn app_script(resources: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+/// Whether the app with these `Contents/Resources` is in an Applications folder.
+pub fn in_applications(resources: &Path, home: Option<&Path>) -> bool {
     let script = resources.join("cluediff");
     let mut places = vec![PathBuf::from("/Applications").join(SCRIPT_IN_APP)];
     if let Some(home) = home.filter(|home| home.is_absolute()) {
         places.push(home.join("Applications").join(SCRIPT_IN_APP));
     }
-    if places.contains(&script) && script.is_file() {
-        Ok(script)
-    } else {
+    places.contains(&script)
+}
+
+/// The script of the app running, if it runs from an Applications folder
+/// (see the module): `resources` is its `Contents/Resources`.
+pub fn app_script(resources: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+    let script = resources.join("cluediff");
+    if !in_applications(resources, home) {
         Err(
             "Move ClueDiff to your Applications folder and open it from there, then install \
              the command."
                 .to_owned(),
         )
+    } else if !script.is_file() {
+        Err(
+            "ClueDiff's command is missing from this app. Download ClueDiff again and replace \
+             the app."
+                .to_owned(),
+        )
+    } else {
+        Ok(script)
     }
 }
 
@@ -426,10 +438,11 @@ mod tests {
         assert!(error.contains("Applications folder"), "{error}");
         let home_apps = root.join("Applications/ClueDiff.app/Contents/Resources");
         fs::create_dir_all(&home_apps).unwrap();
-        assert!(
-            app_script(&home_apps, Some(&root)).is_err(),
-            "no script yet"
-        );
+        // In place but without its script: moving the app wouldn't help.
+        let error = app_script(&home_apps, Some(&root)).unwrap_err();
+        assert!(error.contains("missing from this app"), "{error}");
+        assert!(in_applications(&home_apps, Some(&root)));
+        assert!(!in_applications(&resources, Some(&root)));
         fs::write(home_apps.join("cluediff"), "#!/bin/sh\n").unwrap();
         assert_eq!(
             app_script(&home_apps, Some(&root)),

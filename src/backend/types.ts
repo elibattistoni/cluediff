@@ -308,6 +308,8 @@ export interface UseWithAgents {
     state: CommandState;
     /** Why it can't be installed from this copy of the app, else `null`. */
     problem: string | null;
+    /** `problem` is only that the app must be moved first: not a failure. */
+    mustMove: boolean;
     /**
      * The lines to paste into Terminal (each one command, with `sudo`) when
      * the user may not change the folder without a password, else `null`.
