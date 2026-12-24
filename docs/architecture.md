@@ -246,20 +246,22 @@ Decisions:
   name is refused, since the other name can be outside the repository. But the count alone
   doesn't say whose name it counts: if an agent removes the repository's name after
   ClueDiff opened the file, the outside name is the only one left. So on Unix ClueDiff
-  opens the file, reads its count and change time (`ctime`) from the handle, then looks the
-  name up again in the same folder handle and accepts only the same file, one name and the
-  same change time (`Stat::only_name` in `git/disk.rs`). Adding or removing a name always
-  sets the change time, and no program can choose it, so none came or went between the two
-  reads, and the lookup in between found the name there: the one name is the repository's.
-  A second lookup without the change time would only make the race harder to win. The proof
-  needs each read to give the count and the time of one moment, and every change to move
-  the time. Linux doesn't promise the first (`stat(2)`), and some file systems move the
-  time in steps (HFS+: 1 s; Linux before 6.13: a few ms; some network disks): there the
-  check makes the race much harder to win, not impossible. A file that git replaces
-  meanwhile is opened again, up to 10 times and within the request's deadline, then the
-  request fails with "changed while being read". Measured on APFS with a small C program that does the same
-  calls against a thread adding and removing the name in a loop: the count alone accepted
-  the outside file in 4,300 of 8,876 opens, this check in none. A picked folder's own `.git` file, read by its path, has only the count.
+  opens the file, reads its count and change time (`ctime`) from the handle, then looks
+  the name up again in the same folder handle and accepts only the same file, one name and
+  the same change time (`Stat::only_name` in `git/disk.rs`). Adding or removing a name
+  always sets the change time, and no program can choose it, so none came or went between
+  the two reads, and the lookup in between found the name there: the one name is the
+  repository's. A second lookup without the change time would only make the race harder to
+  win. The proof needs each read to give the count and the time of one moment, and every
+  change to move the time. Linux doesn't promise the first (`stat(2)`), and some file
+  systems move the time in steps (HFS+: 1 s; Linux before 6.13: a few ms; some network
+  disks): there the check makes the race much harder to win, not impossible. The same
+  holds if the clock is set back at that very moment. A file that git replaces meanwhile
+  is opened again, up to 10 times and within the request's deadline, then the request
+  fails with "changed while being read". Measured on APFS with a small C program that does the same calls
+  against a thread adding and removing the name in a loop: the count alone accepted the
+  outside file in 4,300 of 8,876 opens, this check in none. A picked folder's own `.git`
+  file, read by its path, has only the count.
 - **No index or ref is ever written in the repository's context.** Git also runs hooks
   declared in config (`hook.<name>.command`), which no setting turns off; they fire when
   git writes an index or a ref. The snapshot writes its index in a private, empty git
