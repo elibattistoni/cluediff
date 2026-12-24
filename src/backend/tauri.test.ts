@@ -92,6 +92,11 @@ describe("tauri backend: askWhy", () => {
     ]);
   });
 
+  it("asks whether a comparison is still kept", async () => {
+    await createTauriBackend().comparisonKept("comparison-3" as ComparisonId);
+    expect(invoke.mock.calls).toEqual([["comparison_kept", { comparison: "comparison-3" }]]);
+  });
+
   it("asks which agents are installed, and keeps the choice", async () => {
     const backend = createTauriBackend();
     await backend.askAgents();

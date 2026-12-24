@@ -385,6 +385,13 @@ describe("demo backend", () => {
     }
   });
 
+  it("says whether a comparison is still kept", async () => {
+    const { comparison: oldest } = await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    expect(await backend.comparisonKept(oldest)).toBe(true);
+    for (let i = 0; i < 4; i++) await backend.changedFiles(DEMO_REPO_ID, main, agentBranch);
+    expect(await backend.comparisonKept(oldest)).toBe(false);
+  });
+
   it("picks the agent's worktree and returns an id, not just a path", async () => {
     const picked = await backend.pickRepo();
     expect(picked).toEqual({ id: AGENT_REPO_ID, path: AGENT_WORKTREE });

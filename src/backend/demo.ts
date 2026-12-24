@@ -1059,6 +1059,7 @@ export function createDemoBackend(): Backend {
       }
       return contentOf(found.b, file);
     },
+    comparisonKept: async (comparison) => kept.some((k) => k.id === comparison),
     // Both agents, as if installed, so the card shows the choice the app
     // offers then.
     askAgents: async () => ({ available: ["claude", "codex"], chosen: chosenAgent, refused: [] }),
