@@ -4977,6 +4977,35 @@ fn a_file_that_grew_asks_for_a_refresh() {
     );
 }
 
+/// The oldest commit planted with a newer one as its parent: git never lists
+/// that one, nor what is below it, and ends the list without an error.
+#[test]
+fn a_planted_commit_cannot_end_the_history_early() {
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let commit = |name: &str| {
+            write(&s.repo.join(name), name);
+            setup_git(&s.repo, &["add", "."]);
+            setup_git(&s.repo, &["commit", "-q", "-m", name]);
+            setup_git(&s.repo, &["rev-parse", "HEAD"])
+        };
+        let [two, three] = ["two", "three"].map(commit);
+        assert_eq!(list_commits(&s.repo, &three, 0, 10).unwrap().len(), 3);
+        let parent = format!("parent {two}\nauthor ");
+        let forged = forged_commit(&s.repo, &s.base, "author ", &parent);
+        plant(&s.repo, &s.base, &forged, how);
+        let log = setup_git(&s.repo, &["log", "--topo-order", "--format=%H", &three]);
+        assert_eq!(log, three, "sanity: git leaves two of three out ({how:?})");
+        for skip in [0, 1, 5] {
+            let err = list_commits(&s.repo, &three, skip, 10).unwrap_err();
+            assert!(
+                err.contains(&format!("leaves commit {two} out")),
+                "{how:?}: {err}"
+            );
+        }
+    }
+}
+
 /// Swapped after the first page was shown, a commit there would lead the
 /// second page past the ones below it: that page is refused too.
 #[test]
@@ -10718,12 +10747,15 @@ fn an_ask_never_sends_a_planted_commits_message() {
         let c = compare(&s.repo, &rev("main"), &rev("feature")).unwrap();
         plant(&s.repo, &feature, &forged, how);
         let asked = c.ask_context("a.txt", in_b(1, 1)).unwrap();
-        // A pack made later isn't in the comparison's view.
-        let expected = match how {
-            Plant::Loose => CommitNote::Unknown,
-            Plant::Packed => CommitNote::Message("feature work".into()),
-        };
-        assert_eq!(asked.commit, expected, "{how:?}");
+        // A pack made later isn't in the comparison's view, unless that
+        // reads the repository's own folder (Windows, or another disk).
+        let real = CommitNote::Message("feature work".into());
+        let kept = matches!(how, Plant::Packed) && asked.commit == real;
+        assert!(
+            kept || asked.commit == CommitNote::Unknown,
+            "{how:?}: {:?}",
+            asked.commit
+        );
     }
 }
 

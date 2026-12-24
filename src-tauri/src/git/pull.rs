@@ -32,7 +32,7 @@
 //! objects, by the hardened runner, and each file and commit is hashed again
 //! before it is shown (see `Comparison::read` and [`super::commits`]).
 
-use super::commits::CommitCopy;
+use super::commits::{CommitCopy, MOST_WEIGHED};
 use super::runner::{DEFAULT_TIMEOUT, Git, HARDENED_ENV, ensure_supported_git};
 use super::temp::{PULL_PREFIX, TempDir, private_dir};
 use super::view::View;
@@ -161,7 +161,7 @@ impl Pulled {
         };
         // The ids are GitHub's: the answers come from a checked copy of
         // the history, not from what the repository holds under them.
-        let history = CommitCopy::between(git, view.object_format(), base, head)?;
+        let history = CommitCopy::between(git, view.object_format(), base, head, MOST_WEIGHED)?;
         // Exit code 1: no common commit.
         let out = history
             .git()

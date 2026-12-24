@@ -425,8 +425,9 @@ fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
 /// 83,000 commits (docs/git-graph.md; accepted for now, T211 would walk
 /// once per tip). To page
 /// through a branch's history while it may grow, pass the first page's
-/// newest commit id as `rev`. That works only for a `rev` naming one commit
-/// (a branch, tag or commit), not for a range like `a..b` or `HEAD^!`.
+/// newest commit id as `rev`. `rev` names one commit (a branch, tag or
+/// commit), never a range like `a..b` or `HEAD^!`: that leaves out parents,
+/// which is an error here.
 pub fn list_commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>, String> {
     request::scoped(Request::Listing, || commits(repo, rev, skip, limit))
 }
@@ -502,6 +503,25 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
             return Err(other_content("commit", id));
         }
         cut.insert(*id);
+    }
+    // The walk came to its end: every parent must be in it. Another commit
+    // further down, under an id the list doesn't get to, can name a newer one
+    // as its parent; git then waits for it, and leaves out both and all that
+    // is only below them, in silence.
+    if walked.len() < most {
+        let listed: HashSet<&str> = ids.iter().copied().collect();
+        let left_out = named
+            .lines()
+            .zip(&ids)
+            .filter(|(_, id)| !cut.contains(*id))
+            .flat_map(|(line, _)| line.split(' ').skip(1))
+            .find(|parent| !parent.is_empty() && !listed.contains(parent));
+        if let Some(id) = left_out {
+            return Err(format!(
+                "git leaves commit {id} out of this repository's history: the repository is \
+                 damaged, or someone changed its files. `git fsck` in it says more"
+            ));
+        }
     }
     let page = ids.get(skip..).unwrap_or_default();
     if page.is_empty() {

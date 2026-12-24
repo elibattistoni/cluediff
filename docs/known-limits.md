@@ -136,6 +136,10 @@ The git core is a prototype:
   computers (a home folder on a network disk) or Linux containers, which don't see each
   other's processes, a start in one deletes the folders in use in another: a comparison
   there then asks for a Refresh, and a pull request being downloaded or an ask can fail.
+- Quitting while a pull request opens stops its download, not the check of its commits that
+  follows: the git command running then ends by itself, a few seconds later (the whole check
+  takes about 0.1 s for a repository like ClueDiff's, up to 13 s for `rust-lang/rust`). Its
+  temporary folder can stay until the next start.
 - Some further hardening is still open and tracked in the project's task list.
 
 The diff viewer is a first version:

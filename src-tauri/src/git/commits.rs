@@ -38,7 +38,7 @@ use std::path::PathBuf;
 pub(super) const MAX_LISTED: usize = 128 * 1024 * 1024;
 /// Most commits [`CommitCopy::between`] weighs up one by one; past it, the
 /// whole history is copied, which takes only their ids in memory.
-const MOST_WEIGHED: usize = 100_000;
+pub(super) const MOST_WEIGHED: usize = 100_000;
 /// Most tags followed from one to the next.
 const MOST_TAGS: usize = 10;
 
@@ -128,8 +128,13 @@ impl Walked {
 const REV_LIST: [&str; 2] = ["rev-list", "--timestamp"];
 
 /// What `git rev-list --timestamp` lists with the arguments of `git`.
-fn walk(git: Git) -> Result<Vec<Walked>, String> {
+/// `None` if it is more than `most` commits: counted here, before each takes
+/// memory of its own, since git's `--max-count` leaves out the boundary ones.
+fn walk(git: Git, most: usize) -> Result<Option<Vec<Walked>>, String> {
     let out = git.max_output(MAX_LISTED).run()?;
+    if out.iter().filter(|b| **b == b'\n').count() > most {
+        return Ok(None);
+    }
     // "<seconds> <id>", with a `-` before the id of a boundary commit.
     let parse = |line: &str| {
         let (time, id) = line.split_once(' ')?;
@@ -145,7 +150,8 @@ fn walk(git: Git) -> Result<Vec<Walked>, String> {
     String::from_utf8_lossy(&out)
         .lines()
         .map(|line| parse(line).ok_or_else(|| format!("unexpected git rev-list output: {line:?}")))
-        .collect()
+        .collect::<Result<_, _>>()
+        .map(Some)
 }
 
 /// A private git folder, in a temporary folder of its own, that holds
@@ -181,44 +187,49 @@ impl CommitCopy {
     /// below, where the copy is cut. Which ones is the repository's word;
     /// what makes the answer right is checked in the copy, on the commits'
     /// real bytes (see [`answers`](Self::answers)). When it doesn't hold
-    /// (e.g. commits with wrong dates), or it takes more than
-    /// [`MOST_WEIGHED`] commits, the whole history is copied.
+    /// (e.g. commits with wrong dates), or it takes more than `most` commits
+    /// ([`MOST_WEIGHED`]; fewer in a test), the whole history is copied.
     pub(super) fn between(
         source: impl Fn() -> Git,
         format: &str,
         base: &str,
         head: &str,
+        most: usize,
     ) -> Result<Self, String> {
         let sides = format!("{base}...{head}");
-        let most = format!("--max-count={}", MOST_WEIGHED + 1);
+        let max_count = format!("--max-count={}", most + 1);
         let claimed = walk(
             source()
                 .args(REV_LIST)
-                .args(["--boundary", &most, &sides, "--"]),
+                .args(["--boundary", &max_count, &sides, "--"]),
+            most,
         )
         // Git itself checks the commits a command names: ours says it.
         .map_err(|e| {
             let named = Self::of(source(), format, &[base, head]);
             named.err().unwrap_or(e)
         })?;
-        if claimed.len() > MOST_WEIGHED {
+        let Some(claimed) = claimed else {
             return Self::with_history(source, format, [base, head]);
-        }
+        };
         // Nothing between them: only the two themselves (`u64::MAX` is git's
         // own word for "no limit").
         let newest = i64::MAX as u64;
         let oldest = claimed.iter().map(|c| c.time).min().unwrap_or(newest);
-        let mut listed = walk(source().args(REV_LIST).args([
-            "--boundary",
-            &most,
-            &format!("--max-age={oldest}"),
-            base,
-            head,
-            "--",
-        ]))?;
-        if listed.len() > MOST_WEIGHED {
+        let listed = walk(
+            source().args(REV_LIST).args([
+                "--boundary",
+                &max_count,
+                &format!("--max-age={oldest}"),
+                base,
+                head,
+                "--",
+            ]),
+            most,
+        )?;
+        let Some(mut listed) = listed else {
             return Self::with_history(source, format, [base, head]);
-        }
+        };
         for tip in [base, head] {
             if !listed.iter().any(|c| c.id == tip) {
                 listed.push(Walked::cut_at(tip));
@@ -260,14 +271,12 @@ impl CommitCopy {
     /// All others here, and so all that is missing, are below a single one.
     fn answers(&self, claimed: &[Walked], cut: &HashSet<&str>, base: &str, head: &str) -> bool {
         // Fails if a commit between the tips and the cut ones is missing.
-        let Ok(all) = walk(self.git().args(REV_LIST).args([base, head, "--"])) else {
+        // No more than the ones copied, so no limit of its own.
+        let walked = |tips: &[&str]| walk(self.git().args(REV_LIST).args(tips), usize::MAX);
+        let Ok(Some(all)) = walked(&[base, head, "--"]) else {
             return false;
         };
-        let Ok(own) = walk(
-            self.git()
-                .args(REV_LIST)
-                .args([&format!("{base}...{head}"), "--"]),
-        ) else {
+        let Ok(Some(own)) = walked(&[&format!("{base}...{head}"), "--"]) else {
             return false;
         };
         let newest_shared = self

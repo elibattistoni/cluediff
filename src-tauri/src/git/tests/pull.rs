@@ -355,6 +355,31 @@ fn a_pull_request_checks_only_the_commits_it_needs() {
     }
 }
 
+/// Past the most commits weighed up one by one, the ones at the cut
+/// included, the whole history is checked, with the same answer.
+#[test]
+fn a_pull_request_with_too_many_commits_is_checked_whole() {
+    // 0 to 9 in a line; the pull request (10, 11) starts at 7.
+    let mut commits: Vec<(u64, Vec<usize>)> = vec![(1000, vec![])];
+    commits.extend((1..10).map(|i| (1000 + 100 * i as u64, vec![i - 1])));
+    commits.push((1750, vec![7]));
+    commits.push((2000, vec![10]));
+    let (s, ids) = history(&commits);
+    let (_, view) = open(&s.repo).unwrap();
+    let git = || view.git();
+    // Between the two: 8, 9, 10, 11, and 7 at the cut.
+    for (most, whole) in [(3, true), (4, true), (100, false)] {
+        GIT_CALLS.set(Some(Vec::new()));
+        let copy = CommitCopy::between(git, "sha1", &ids[9], &ids[11], most);
+        let calls = GIT_CALLS.take().unwrap();
+        let copy = copy.unwrap();
+        let indexed = |c: &GitCall| c.args.iter().any(|a| a == "commit-graph");
+        assert_eq!(calls.iter().any(indexed), whole, "at most {most}");
+        let base = copy.git().args(["merge-base", &ids[9], &ids[11]]).run();
+        assert_eq!(output_line(&base.unwrap()), ids[7], "at most {most}");
+    }
+}
+
 /// A commit of the base planted with a parent it never had, the pull
 /// request's first commit, makes that one look merged already.
 #[test]

@@ -420,7 +420,13 @@ Decisions:
     holds copies of them (`pack-objects`, then `index-pack`, which gives each the id of its
     bytes). Only the order comes from the repository, and each commit's parents must be the
     ones the walk followed, also those of the pages before: one changed since would lead
-    the walk past commits of this page.
+    the walk past commits of this page. Where the list ends, every parent must be in it: a
+    commit further down that names a newer one as its parent makes git leave both out,
+    without an error. What a page can't tell: git orders it by the whole history, so a
+    commit changed below it can move one to a later page. The list then ends in one of these
+    errors, unless the order changed between two pages already shown. Checking the whole
+    history for each page would take 8 to 17 s at 352,878 commits. All ids up to the page are
+    read at once, 128 MiB at most: about 1.4 million commits, or 7,000 pages down.
   - *A pull request's* ids come from GitHub, so where it split off and which commits it has
     must be right whatever the repository holds: they come from a walk in such a copy. It
     holds only the commits at least as new as the oldest one the answer needs (5,165 of
@@ -429,10 +435,9 @@ Decisions:
     others, the copy gives the same commits as the repository, and only one of the shared
     commits can be the split-off point (of two, one may be built on the other through a
     commit with a wrong date below the cut). Otherwise, or past 100,000 commits, the whole
-    history is copied. Copying
-    it always took 8 to 17 s there. The copy's size on disk has no limit of its own: a crafted
-    repository can make it larger than itself (776 KB became 131 MB) until it is deleted,
-    right after.
+    history is copied. Copying it always took 8 to 17 s there. The copy's size on disk has no
+    limit of its own: a crafted repository can make it larger than itself (776 KB became
+    131 MB) until it is deleted, right after.
     One gap is left: in a repository someone changed, whose shared history also has wrong
     dates, commits of the base could be listed as the pull request's.
   - *Not checked:* which commit a branch points to, and what is worked out from the branches

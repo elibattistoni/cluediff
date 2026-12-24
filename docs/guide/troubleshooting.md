@@ -33,6 +33,8 @@ it.
 
 ### "This repository holds other content under the id of…"
 
+History can also say "git leaves commit … out of this repository's history".
+
 Git names every commit and folder by an id made from its content. Here the content doesn't
 match, so ClueDiff doesn't show it: the repository is damaged, or someone changed the files in
 its `.git` folder. Run `git fsck` in it to see what's wrong. If you can't explain it, clone
