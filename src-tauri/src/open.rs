@@ -102,6 +102,11 @@ pub fn on_opened(app: &tauri::AppHandle, urls: &[tauri::Url]) {
     std::thread::spawn(move || {
         for path in paths {
             let opened = open(&app.state::<Repos>(), &path);
+            if let Opened::Repo { repo, .. } = &opened
+                && repo.moved
+            {
+                crate::forget(&app, &repo.id);
+            }
             app.state::<Opens>().tell(opened);
         }
         if let Some(window) = app.get_webview_window("main") {

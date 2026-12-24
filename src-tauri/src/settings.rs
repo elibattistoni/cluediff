@@ -69,10 +69,28 @@ pub(crate) fn update(file: &Path, change: impl FnOnce(&mut Settings)) -> Result<
     save(file, &settings)
 }
 
+/// Saves `now` as where the open repository `path` leads (see
+/// [`Settings::real_folders`]), unless `file` already says where: returns
+/// what it says then. If it can't be saved, what the file says still counts
+/// (it is replaced whole, so it can be read without the lock).
+pub(crate) fn keep_real_folder(file: &Path, path: &Path, now: PathBuf) -> PathBuf {
+    let mut kept = None;
+    let saved = update(file, |saved| {
+        if saved.repos.iter().any(|open| open == path) {
+            let real = saved.real_folders.entry(path.to_owned());
+            kept = Some(real.or_insert_with(|| now.clone()).clone());
+        }
+    });
+    if saved.is_err() {
+        kept = load(file).real_folders.remove(path);
+    }
+    kept.unwrap_or(now)
+}
+
 /// Takes the lock that two ClueDiffs share for `file` (see `update`); it
 /// is let go when the returned file is dropped, or the app ends. The lock
 /// file holds nothing, and is never followed if it is a link (on Unix).
-fn lock_between_apps(file: &Path) -> std::io::Result<fs::File> {
+pub(crate) fn lock_between_apps(file: &Path) -> std::io::Result<fs::File> {
     let folder = file.parent().ok_or(std::io::ErrorKind::NotFound)?;
     private_folder().create(folder)?;
     let mut name = file.file_name().unwrap_or_default().to_os_string();

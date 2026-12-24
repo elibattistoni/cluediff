@@ -568,9 +568,14 @@ async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<PickedRepo>, S
     // Only after the request succeeds: a timeout must never add a tab.
     let folder = request(Request::Listing, move || Folder::find(path)).await?;
     // Saving the tabs writes the settings file: off the async workers.
-    blocking(move || app.state::<Repos>().pick(folder))
-        .await
-        .map(Some)
+    blocking(move || {
+        let picked = app.state::<Repos>().pick(folder)?;
+        if picked.moved {
+            forget(&app, &picked.id);
+        }
+        Ok(Some(picked))
+    })
+    .await
 }
 
 /// The open tabs, in order, and the one shown last: at first, those open
@@ -591,15 +596,22 @@ async fn close_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
     // Off the async workers: saving the tabs writes the settings file, and
     // dropping comparisons and a watch waits for the disk and the system.
     blocking(move || {
-        let repos = app.state::<Repos>();
-        let saved = repos.close(&repo);
-        app.state::<pulls::Pulls>().forget(&repo);
-        drop(app.state::<Comparisons<Comparison>>().drop_repo(&repo));
+        let saved = app.state::<Repos>().close(&repo);
         // After `close`: a watch kept from here on finds the tab closed.
-        drop(app.state::<Watching>().forget(&repo));
+        forget(&app, &repo);
         saved
     })
     .await
+}
+
+/// Drops what is kept for the tab `repo`: its pull requests, comparisons and
+/// watch. For a tab closed, or opened again on another folder. Waits for the
+/// disk and the system: off the async workers.
+fn forget(app: &tauri::AppHandle, repo: &RepoId) {
+    use tauri::Manager;
+    app.state::<pulls::Pulls>().forget(repo);
+    drop(app.state::<Comparisons<Comparison>>().drop_repo(repo));
+    drop(app.state::<Watching>().forget(repo));
 }
 
 /// Remembers `repo` as the tab shown, for the next start. An id that isn't

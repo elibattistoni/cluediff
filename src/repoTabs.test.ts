@@ -44,6 +44,14 @@ describe("withPicked", () => {
     const state = withPicked({ tabs: [r1, r2], shown: r2.id }, r1);
     expect(ids(state)).toEqual([r1.id, r2.id]);
     expect(state.shown).toBe(r1.id);
+    expect(state.tabs[0]).toBe(r1);
+  });
+
+  it("starts the view of a tab anew each time it stands for another folder", () => {
+    const once = withPicked({ tabs: [r1, r2], shown: r2.id }, { ...r1, moved: true });
+    expect(once).toEqual({ tabs: [{ ...r1, view: 1 }, r2], shown: r1.id });
+    expect(withPicked(once, r1).tabs[0].view).toBe(1);
+    expect(withPicked(once, { ...r1, moved: true }).tabs[0].view).toBe(2);
   });
 });
 

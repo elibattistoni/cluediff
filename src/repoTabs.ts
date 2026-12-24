@@ -7,9 +7,17 @@ import type { OpenRepos, PickedRepo, RepoId } from "./backend";
  * tested.
  */
 
+export interface RepoTab extends PickedRepo {
+  /**
+   * How many times the tab was opened again on another folder: its view then
+   * starts anew, since all it holds is about the folder before.
+   */
+  view?: number;
+}
+
 export interface RepoTabs {
   /** In the tabs' order. */
-  tabs: readonly PickedRepo[];
+  tabs: readonly RepoTab[];
   /** The tab shown; `null` only when there are none. */
   shown: RepoId | null;
 }
@@ -24,11 +32,15 @@ export function fromOpen(open: OpenRepos): RepoTabs {
 
 /**
  * After a folder was picked: shown, in a new last tab, or in its own tab if
- * it is already open (the backend gives the same folder the same id).
+ * it is already open (the backend gives the same path the same id).
  */
 export function withPicked(state: RepoTabs, picked: PickedRepo): RepoTabs {
   const open = state.tabs.some((tab) => tab.id === picked.id);
-  return { tabs: open ? state.tabs : [...state.tabs, picked], shown: picked.id };
+  if (!open) return { tabs: [...state.tabs, picked], shown: picked.id };
+  const tabs = picked.moved
+    ? state.tabs.map((tab) => (tab.id === picked.id ? { ...tab, view: (tab.view ?? 0) + 1 } : tab))
+    : state.tabs;
+  return { tabs, shown: picked.id };
 }
 
 /**

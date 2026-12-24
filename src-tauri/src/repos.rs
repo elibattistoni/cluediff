@@ -46,6 +46,10 @@ pub struct RepoId(String);
 pub struct PickedRepo {
     pub id: RepoId,
     pub path: String,
+    /// It was open for the folder its path led to before, and now stands for
+    /// another one: nothing kept or shown for this id holds any more.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
 }
 
 /// What `open_repos` returns: the tabs in order, and the one shown last.
@@ -231,7 +235,7 @@ impl Repos {
         let now = real_path(&path)?;
         let real = match known {
             Some(real) => real,
-            None => self.keep_real(id, &now)?,
+            None => self.keep_real(id, &path, now.clone())?,
         };
         if now != real {
             return Err(format!("{}: {LEADS_ELSEWHERE}", path.display()));
@@ -259,26 +263,22 @@ impl Repos {
         Ok((tab.path.clone(), tab.real.clone()))
     }
 
-    /// Keeps `now` as the real path of the tab `id`, and saves it, unless
-    /// another request or a pick just kept one, or another ClueDiff running
-    /// at the same time saved one: returns the one kept. A failed save is
-    /// ignored: the next start then does this again.
-    fn keep_real(&self, id: &RepoId, now: &Path) -> Result<PathBuf, String> {
+    /// Keeps `now` as the real path of the tab `id`, whose path is `path`,
+    /// and saves it, unless another request or a pick just kept one, or
+    /// another ClueDiff running at the same time saved one: returns the one
+    /// kept. If it can't be saved, the next start does this again.
+    ///
+    /// The settings are read and written without the tabs' lock: another
+    /// ClueDiff can hold theirs, and the other tabs mustn't wait for it.
+    fn keep_real(&self, id: &RepoId, path: &Path, now: PathBuf) -> Result<PathBuf, String> {
+        let file = self.lock().settings.clone();
+        let real = match file {
+            Some(file) => settings::keep_real_folder(&file, path, now),
+            None => now,
+        };
         let mut inner = self.lock();
-        let tab = inner.tab(id).ok_or(CLOSED)?;
-        if let Some(real) = &tab.real {
-            return Ok(real.clone());
-        }
-        let path = tab.path.clone();
-        let mut real = now.to_path_buf();
-        let _ = inner.save(|saved| {
-            let kept = saved.real_folders.entry(path);
-            real = kept.or_insert_with(|| now.to_path_buf()).clone();
-        });
-        if let Some(tab) = inner.open.iter_mut().find(|tab| tab.id == *id) {
-            tab.real = Some(real.clone());
-        }
-        Ok(real)
+        let tab = inner.open.iter_mut().find(|tab| tab.id == *id);
+        Ok(tab.ok_or(CLOSED)?.real.get_or_insert(real).clone())
     }
 
     /// The open tabs, in order, and the one shown last.
@@ -306,13 +306,24 @@ impl Repos {
     /// A worktree checked by the caller must still have an open source
     /// tab when added. Check and add under the same lock as close.
     pub fn pick_from(&self, source: Option<&RepoId>, folder: Folder) -> Result<PickedRepo, String> {
-        let Folder { path: picked, real } = folder;
+        let Folder {
+            path: picked,
+            mut real,
+        } = folder;
         let display = utf8(&picked)?.to_owned();
         utf8(&real)?;
         let mut inner = self.lock();
         if source.is_some_and(|id| inner.tab(id).is_none()) {
             return Err("The repository was closed.".to_owned());
         }
+        let open = inner.open.iter().find(|tab| tab.path == picked);
+        let known = open.and_then(|tab| tab.real.clone());
+        // A worktree of `source` shows its open tab as it is: only opening
+        // the folder approves another place, maybe since the caller's check.
+        if source.is_some() {
+            real = known.clone().unwrap_or(real);
+        }
+        let moved = known.is_some_and(|known| known != real);
         let id = inner.add(picked.clone(), Some(real.clone()));
         inner.shown = Some(id.clone());
         // Opened again: no longer a close to save.
@@ -324,7 +335,11 @@ impl Repos {
             saved.real_folders.insert(picked.clone(), real);
             saved.shown_repo = Some(picked);
         });
-        Ok(PickedRepo { id, path: display })
+        Ok(PickedRepo {
+            id,
+            path: display,
+            moved,
+        })
     }
 
     /// Closes the tab `id`: its folder is no longer approved, and later
@@ -391,6 +406,7 @@ fn picked(id: &RepoId, path: &Path) -> Option<PickedRepo> {
     Some(PickedRepo {
         id: id.clone(),
         path: path.to_str()?.to_owned(),
+        moved: false,
     })
 }
 
@@ -704,8 +720,10 @@ mod tests {
             assert_eq!(saved.path, app.to_str().unwrap());
             assert_elsewhere(&next, &saved.id);
 
-            let again = next.pick(Folder::find(app).unwrap()).unwrap();
-            assert_eq!(again, saved);
+            let again = next.pick(Folder::find(app.clone()).unwrap()).unwrap();
+            assert_eq!((&again.id, again.moved), (&saved.id, true));
+            // Once more: it stands for the same folder now.
+            assert_eq!(next.pick(Folder::find(app).unwrap()).unwrap(), saved);
             let other = root.join("other/app");
             assert_eq!(next.folder(&saved.id).unwrap().real(), other);
             let after = Repos::default();
@@ -787,6 +805,67 @@ mod tests {
         assert!(second.folder(&id).unwrap_err().contains(LEADS_ELSEWHERE));
         assert_elsewhere(&second, &id);
         assert_eq!(settings::load(&file).real_folders[&app], app);
+    }
+
+    /// The settings can't be saved (a link in place of their lock file), but
+    /// what another app saved still counts.
+    #[cfg(unix)]
+    #[test]
+    fn a_saved_real_path_counts_when_the_settings_cant_be_saved() {
+        let (_dir, root) = folders();
+        let app = root.join("work/app");
+        let file = root.join(settings::FILE_NAME);
+        let write = |saved: serde_json::Value| std::fs::write(&file, saved.to_string()).unwrap();
+        write(serde_json::json!({ "repos": [app] }));
+        let repos = Repos::default();
+        repos.load(file.clone());
+        write(serde_json::json!({ "repos": [app], "realFolders": { app.to_str().unwrap(): app } }));
+        let lock = root.join(format!("{}.lock", settings::FILE_NAME));
+        std::os::unix::fs::symlink(root.join("elsewhere"), lock).unwrap();
+        swap(&app, &root.join("other/app"));
+        let id = repos.open().repos[0].id.clone();
+        assert!(repos.folder(&id).unwrap_err().contains(LEADS_ELSEWHERE));
+    }
+
+    /// The first request of an old tab waits for another app's settings lock;
+    /// the other tabs don't.
+    #[cfg(unix)]
+    #[test]
+    fn tabs_dont_wait_while_a_real_path_is_saved() {
+        let (_dir, root) = folders();
+        let app = root.join("work/app");
+        let file = root.join(settings::FILE_NAME);
+        std::fs::write(&file, serde_json::json!({ "repos": [app] }).to_string()).unwrap();
+        let repos = Repos::default();
+        repos.load(file.clone());
+        let id = repos.open().repos[0].id.clone();
+        let held = settings::lock_between_apps(&file).unwrap();
+        let (reading, of) = (repos.clone(), id.clone());
+        let reader = std::thread::spawn(move || reading.folder(&of));
+        // Time for the reader to reach the lock.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (done, answer) = std::sync::mpsc::channel();
+        let other = repos.clone();
+        std::thread::spawn(move || done.send(other.is_open(&id)));
+        let in_time = answer.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(!reader.is_finished(), "the reader didn't wait");
+        drop(held);
+        assert_eq!(in_time, Ok(true));
+        assert_eq!(reader.join().unwrap().unwrap().real(), app);
+    }
+
+    /// A worktree of an open tab, checked before its own tab was opened
+    /// again on another folder: that pick stays.
+    #[test]
+    fn a_review_never_changes_what_an_open_tab_stands_for() {
+        let repos = Repos::default();
+        let to = |real: &str| Folder::found("/work/link".into(), real.into());
+        let source = repos.pick(to("/work/old")).unwrap().id;
+        assert!(repos.pick(to("/work/new")).unwrap().moved);
+        let shown = repos.pick_from(Some(&source), to("/work/old")).unwrap();
+        assert_eq!((&shown.id, shown.moved), (&source, false));
+        let (_, real) = repos.paths(&source).unwrap();
+        assert_eq!(real, Some(PathBuf::from("/work/new")));
     }
 
     #[test]

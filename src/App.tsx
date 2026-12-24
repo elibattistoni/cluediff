@@ -1598,8 +1598,13 @@ function App() {
       const chosen = await backend.pickRepo();
       if (chosen === null) return;
       setOpenError(null);
-      // Its tab is open: read again, since its folder may have led elsewhere.
-      if (keysRef.current.state.tabs.some((tab) => tab.id === chosen.id)) setRefreshAsked({ repo: chosen.id });
+      if (chosen.moved) {
+        // The tab starts anew (see `withPicked`), without an older ask to open it.
+        setOpenAsks((before) => new Map([...before].filter(([id]) => id !== chosen.id)));
+      } else if (keysRef.current.state.tabs.some((tab) => tab.id === chosen.id)) {
+        // Its tab is open: read again, since its folder may be back.
+        setRefreshAsked({ repo: chosen.id });
+      }
       if (file !== undefined) setStartFile({ repo: chosen.id, file });
       // The first tab removes the start screen and its button: a focus on it
       // goes to the "+" that takes its place.
@@ -1786,7 +1791,7 @@ function App() {
         (tab) =>
           mounted.has(tab.id) && (
             <RepoView
-              key={tab.id}
+              key={`${tab.id} ${tab.view ?? 0}`}
               backend={backend}
               picked={tab}
               active={tab.id === shown}

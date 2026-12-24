@@ -367,6 +367,8 @@ export interface PickedRepo {
   id: RepoId;
   /** The folder the user picked, for display only. */
   path: string;
+  /** Its tab was open for the folder its path led to before: now it stands for another one. */
+  moved?: boolean;
 }
 
 /** The open tabs (`Backend.openRepos`). */
