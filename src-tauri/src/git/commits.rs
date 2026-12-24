@@ -33,49 +33,62 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-/// Most bytes of ids read from git in one call: about 5 million commits
+/// Most bytes of ids read from git in one call: about 3 million commits
 /// (Linux has about 1.4 million, more than the runner's usual limit holds).
-const MAX_LISTED: usize = 256 * 1024 * 1024;
+pub(super) const MAX_LISTED: usize = 128 * 1024 * 1024;
+/// Most commits [`CommitCopy::between`] weighs up one by one; past it, the
+/// whole history is copied, which takes only their ids in memory.
+const MOST_WEIGHED: usize = 100_000;
+/// Most tags followed from one to the next.
+const MOST_TAGS: usize = 10;
 
 /// The tree of the revision `rev` (a branch, tag, commit or tree), taken
-/// from the commit's own bytes once they hash to its id.
+/// from the commit's own bytes once they hash to its id. A tag is followed
+/// the same way, from its own bytes.
 pub(super) fn tree_of_revision(view: &View, rev: &str) -> Result<String, String> {
-    // Type, id and content in one answer, as for a file (see
-    // `checked_blob`): a second read could get other bytes.
-    let read = |name: &str| {
-        view.git()
+    let mut name = rev.to_owned();
+    for _ in 0..=MOST_TAGS {
+        // Type, id and content in one answer, as for a file (see
+        // `checked_blob`): a second read could get other bytes.
+        let out = view
+            .git()
             .args(["cat-file", "--batch"])
             .stdin(format!("{name}\n").into_bytes())
-            .run()
-    };
-    let mut out = read(rev)?;
-    // Only a tag's name leads on to its commit. An id names the object
-    // itself: a tag put in its place would lead to another commit.
-    if !is_oid(rev) && matches!(parse_object(&out), Some((_, "tag", _))) {
-        out = read(&format!("{rev}^{{commit}}"))?;
+            .run()?;
+        let (id, kind, content) = match parse_object(&out) {
+            // Its content is checked when it is copied (see `copy_trees`).
+            Some((id, "tree", _)) => return Ok(id.to_owned()),
+            Some(found @ (_, "commit" | "tag", _)) => found,
+            _ => break,
+        };
+        let mut timed = request::Timed::new(content);
+        let len = content.len() as u64;
+        match disk::object_id(kind, view.object_format(), len, &mut timed) {
+            Ok(hashed) if hashed == id => {}
+            Ok(_) => return Err(other_content("commit", id)),
+            Err(e) => return Err(format!("{kind} {id}: {e}")),
+        }
+        // The first line names the commit's tree, or what the tag is for.
+        let word: &[u8] = if kind == "commit" {
+            b"tree "
+        } else {
+            b"object "
+        };
+        let named = content
+            .split(|b| *b == b'\n')
+            .next()
+            .and_then(|line| line.strip_prefix(word))
+            .and_then(|id| std::str::from_utf8(id).ok())
+            // Git accepts either case in a commit it reads.
+            .map(str::to_ascii_lowercase)
+            .filter(|id| is_oid(id))
+            .ok_or_else(|| format!("{kind} {id} is malformed"))?;
+        if kind == "commit" {
+            return Ok(named);
+        }
+        name = named;
     }
-    let (id, content) = match parse_object(&out) {
-        Some((id, "commit", content)) => (id, content),
-        // Its content is checked when it is copied (see `copy_trees`).
-        Some((id, "tree", _)) => return Ok(id.to_owned()),
-        _ => return Err(format!("{rev:?} is not a commit of this repository")),
-    };
-    let mut timed = request::Timed::new(content);
-    let len = content.len() as u64;
-    match disk::object_id("commit", view.object_format(), len, &mut timed) {
-        Ok(hashed) if hashed == id => {}
-        Ok(_) => return Err(other_content("commit", id)),
-        Err(e) => return Err(format!("commit {id}: {e}")),
-    }
-    content
-        .split(|b| *b == b'\n')
-        .next()
-        .and_then(|line| line.strip_prefix(b"tree "))
-        .and_then(|tree| std::str::from_utf8(tree).ok())
-        // Git accepts either case in a commit it reads.
-        .map(str::to_ascii_lowercase)
-        .filter(|tree| is_oid(tree))
-        .ok_or_else(|| format!("commit {id} names no folder"))
+    Err(format!("{rev:?} is not a commit of this repository"))
 }
 
 /// The id, type and content of a `cat-file --batch` answer that is one
@@ -168,7 +181,8 @@ impl CommitCopy {
     /// below, where the copy is cut. Which ones is the repository's word;
     /// what makes the answer right is checked in the copy, on the commits'
     /// real bytes (see [`answers`](Self::answers)). When it doesn't hold
-    /// (e.g. commits with wrong dates), the whole history is copied.
+    /// (e.g. commits with wrong dates), or it takes more than
+    /// [`MOST_WEIGHED`] commits, the whole history is copied.
     pub(super) fn between(
         source: impl Fn() -> Git,
         format: &str,
@@ -176,23 +190,35 @@ impl CommitCopy {
         head: &str,
     ) -> Result<Self, String> {
         let sides = format!("{base}...{head}");
-        let claimed = walk(source().args(REV_LIST).args(["--boundary", &sides, "--"]))
-            // Git itself checks the commits a command names: ours says it.
-            .map_err(|e| {
-                let named = Self::of(source(), format, &[base, head]);
-                named.err().unwrap_or(e)
-            })?;
+        let most = format!("--max-count={}", MOST_WEIGHED + 1);
+        let claimed = walk(
+            source()
+                .args(REV_LIST)
+                .args(["--boundary", &most, &sides, "--"]),
+        )
+        // Git itself checks the commits a command names: ours says it.
+        .map_err(|e| {
+            let named = Self::of(source(), format, &[base, head]);
+            named.err().unwrap_or(e)
+        })?;
+        if claimed.len() > MOST_WEIGHED {
+            return Self::with_history(source, format, [base, head]);
+        }
         // Nothing between them: only the two themselves (`u64::MAX` is git's
         // own word for "no limit").
         let newest = i64::MAX as u64;
         let oldest = claimed.iter().map(|c| c.time).min().unwrap_or(newest);
         let mut listed = walk(source().args(REV_LIST).args([
             "--boundary",
+            &most,
             &format!("--max-age={oldest}"),
             base,
             head,
             "--",
         ]))?;
+        if listed.len() > MOST_WEIGHED {
+            return Self::with_history(source, format, [base, head]);
+        }
         for tip in [base, head] {
             if !listed.iter().any(|c| c.id == tip) {
                 listed.push(Walked::cut_at(tip));
@@ -382,6 +408,23 @@ impl CommitCopy {
     /// Git in this folder.
     pub(super) fn git(&self) -> Git {
         Git::new(self.tmp.path()).env("GIT_DIR", &self.git_dir)
+    }
+
+    /// "<id> <parents>" of each of the commits `ids`, in that order, one per
+    /// line.
+    pub(super) fn parents(&self, ids: &[&str]) -> Result<Vec<u8>, String> {
+        let listed: String = ids.iter().map(|id| format!("{id}\n")).collect();
+        self.git()
+            .args([
+                "log",
+                "--no-show-signature",
+                "--no-walk=unsorted",
+                "--format=tformat:%H %P",
+                "--stdin",
+            ])
+            .stdin(listed.into_bytes())
+            .max_output(MAX_LISTED)
+            .run()
     }
 
     /// The commits `ids`, in that order. A commit names its parents here

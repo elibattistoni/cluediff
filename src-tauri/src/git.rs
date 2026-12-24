@@ -441,69 +441,78 @@ fn commits(repo: &Path, rev: &str, skip: u32, limit: u32) -> Result<Vec<Commit>,
     let limit = limit.clamp(1, MAX_COMMITS);
     let (_, view) = open(repo)?;
     // Only the order comes from here: the ids, how short git shows them in
-    // this repository, and the parents the walk followed.
+    // this repository, and the parents the walk followed. With the commits
+    // before the page: another one under an id there would lead the walk
+    // past some of the page's, in silence.
+    let skip = skip as usize;
+    let most = (skip + limit as usize).min(MAX_COMMIT_SKIP as usize);
     let out = view
         .git()
         .args([
             "log",
             "--no-show-signature",
             "--topo-order",
-            "-z",
-            &format!("--skip={skip}"),
-            &format!("--max-count={limit}"),
-            "--format=format:%H%x00%h%x00%P",
+            &format!("--max-count={most}"),
+            "--format=tformat:%h %H %P",
             "--end-of-options",
             rev,
             "--",
         ])
+        .max_output(commits::MAX_LISTED)
         .run()?;
-    let fields: Vec<&str> = match out.is_empty() {
-        true => Vec::new(),
-        false => std::str::from_utf8(&out)
-            .map_err(|_| "unexpected git log output".to_owned())?
-            .split('\0')
-            .collect(),
-    };
-    let (walked, rest) = fields.as_chunks::<3>();
-    if !rest.is_empty() {
-        return Err(format!(
-            "unexpected git log output: {} fields",
-            fields.len()
-        ));
-    }
-    // What the page shows comes from checked copies (see [`commits`]).
-    let ids: Vec<&str> = walked.iter().map(|[id, ..]| *id).collect();
+    let out = std::str::from_utf8(&out).map_err(|_| "unexpected git log output".to_owned())?;
+    // How short each id is shown, the id and the parents.
+    let walked: Vec<(&str, &str, &str)> = out
+        .lines()
+        .map(|line| {
+            let mut fields = line.splitn(3, ' ');
+            Some((fields.next()?, fields.next()?, fields.next()?))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| "unexpected git log output".to_owned())?;
+    let mut ids: Vec<&str> = walked.iter().map(|(_, id, _)| *id).collect();
     // An id asked for is checked with them: the walk starts there, and a tag
     // put in its place would lead to another commit, a tree to none.
-    let mut checked = ids.clone();
-    checked.extend(is_oid(rev).then_some(rev));
-    if checked.is_empty() {
-        return Ok(Vec::new());
-    }
-    let copy = CommitCopy::of(view.git(), view.object_format(), &checked)?;
+    ids.extend(is_oid(rev).then_some(rev));
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut commits = copy.read(&ids)?;
-    for (commit, [_, short_id, parents]) in commits.iter_mut().zip(walked) {
-        if commit.id.starts_with(short_id) {
-            commit.short_id = (*short_id).to_owned();
-        }
-        if commit
-            .parents
-            .iter()
-            .map(String::as_str)
-            .eq(parents.split(' ').filter(|p| !p.is_empty()))
-        {
+    // What the page shows comes from checked copies (see [`commits`]).
+    let copy = CommitCopy::of(view.git(), view.object_format(), &ids)?;
+    ids.truncate(walked.len());
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let named = copy.parents(&ids)?;
+    let named = String::from_utf8_lossy(&named);
+    let mut cut = HashSet::new();
+    let mut lines = named.lines();
+    for (_, id, parents) in &walked {
+        let real = lines
+            .next()
+            .and_then(|line| line.strip_prefix(id)?.strip_prefix(' '))
+            .ok_or_else(|| "git log answered with other commits".to_owned())?;
+        if real == *parents {
             continue;
         }
         // Git hides the parents of a commit where a shallow clone cut the
         // history, as if it were a first commit. Any other difference: the
         // walk read another commit under this id.
         if !(parents.is_empty() && view.is_shallow()) {
-            return Err(other_content("commit", &commit.id));
+            return Err(other_content("commit", id));
         }
-        commit.shallow = true;
+        cut.insert(*id);
+    }
+    let page = ids.get(skip..).unwrap_or_default();
+    if page.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut commits = copy.read(page)?;
+    for (commit, (short_id, ..)) in commits.iter_mut().zip(&walked[skip..]) {
+        if commit.id.starts_with(short_id) {
+            commit.short_id = (*short_id).to_owned();
+        }
+        commit.shallow = cut.contains(commit.id.as_str());
     }
     Ok(commits)
 }

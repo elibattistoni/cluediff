@@ -419,7 +419,8 @@ Decisions:
   - *History, and the message an ask sends,* show commits from a private git folder that
     holds copies of them (`pack-objects`, then `index-pack`, which gives each the id of its
     bytes). Only the order comes from the repository, and each commit's parents must be the
-    ones the walk followed.
+    ones the walk followed, also those of the pages before: one changed since would lead
+    the walk past commits of this page.
   - *A pull request's* ids come from GitHub, so where it split off and which commits it has
     must be right whatever the repository holds: they come from a walk in such a copy. It
     holds only the commits at least as new as the oldest one the answer needs (5,165 of
@@ -427,7 +428,8 @@ Decisions:
     That is enough when every commit at the cut is on both sides and older than all the
     others, the copy gives the same commits as the repository, and only one of the shared
     commits can be the split-off point (of two, one may be built on the other through a
-    commit with a wrong date below the cut). Otherwise the whole history is copied. Copying
+    commit with a wrong date below the cut). Otherwise, or past 100,000 commits, the whole
+    history is copied. Copying
     it always took 8 to 17 s there. The copy's size on disk has no limit of its own: a crafted
     repository can make it larger than itself (776 KB became 131 MB) until it is deleted,
     right after.

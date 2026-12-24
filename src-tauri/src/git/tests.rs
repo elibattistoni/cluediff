@@ -4907,7 +4907,16 @@ fn another_kind_of_object_never_stands_for_a_commit() {
     let feature = setup_git(&s.repo, &["rev-parse", "feature"]);
     setup_git(&s.repo, &["tag", "-a", "-m", "tag", "v1", "main"]);
     let compared = |b: &str| changed_files(&s.repo, &rev("main"), &rev(b));
-    assert_eq!(compared("v1").unwrap(), [], "a tag names its commit");
+    setup_git(&s.repo, &["tag", "-a", "-m", "tag", "v2", "v1"]);
+    setup_git(
+        &s.repo,
+        &["tag", "-a", "-m", "tag", "folder", "main^{tree}"],
+    );
+    for tag in ["v1", "v2", "folder"] {
+        assert_eq!(compared(tag).unwrap(), [], "{tag}");
+        let id = setup_git(&s.repo, &["rev-parse", tag]);
+        assert_eq!(compared(&id).unwrap(), [], "{tag} by its id");
+    }
     for decoy in ["v1", "main^{tree}", "main:a.txt"] {
         let decoy = setup_git(&s.repo, &["rev-parse", decoy]);
         plant(&s.repo, &feature, &decoy, Plant::Loose);
@@ -4966,6 +4975,35 @@ fn a_file_that_grew_asks_for_a_refresh() {
         err.contains("a.txt changed while being read; press Refresh"),
         "{err}"
     );
+}
+
+/// Swapped after the first page was shown, a commit there would lead the
+/// second page past the ones below it: that page is refused too.
+#[test]
+fn a_planted_commit_cannot_change_a_later_page() {
+    for how in [Plant::Loose, Plant::Packed] {
+        let s = sample();
+        let commit = |name: &str| {
+            write(&s.repo.join(name), name);
+            setup_git(&s.repo, &["add", "."]);
+            setup_git(&s.repo, &["commit", "-q", "-m", name]);
+            setup_git(&s.repo, &["rev-parse", "HEAD"])
+        };
+        let [_one, two, three, tip] = ["one", "two", "three", "four"].map(commit);
+        let page = |skip| list_commits(&s.repo, &tip, skip, 2);
+        assert_eq!(page(0).unwrap().len(), 2);
+        assert_eq!(page(2).unwrap()[0].id, two);
+        // `three` built on the first commit: `two` and `one` are gone.
+        let forged = forged_commit(&s.repo, &three, &two, &s.base);
+        plant(&s.repo, &three, &forged, how);
+        let log = setup_git(&s.repo, &["log", "--skip=2", "--format=%H", &tip]);
+        assert_eq!(log, s.base, "sanity: git leaves them out ({how:?})");
+        let err = page(2).unwrap_err();
+        assert!(
+            err.contains(&says_other_content("commit", &three)),
+            "{how:?}: {err}"
+        );
+    }
 }
 
 /// A sparse folder of `dir` (branch "sparse"): `in/` checked out, `out/`
