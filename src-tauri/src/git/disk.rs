@@ -78,9 +78,10 @@ impl Stat {
     /// found this very file, was between them.
     ///
     /// That holds where each read gives the count and the time of one moment
-    /// and every change moves the time. Elsewhere it only makes the race much
-    /// harder to win: Linux doesn't promise the first (`stat(2)`), and some
-    /// file systems move the time in steps (see docs/architecture.md).
+    /// and every change moves the time (so the clock isn't set back right
+    /// then). Elsewhere it only makes the race much harder to win: Linux
+    /// doesn't promise the first (`stat(2)`), and some file systems move the
+    /// time in steps (see docs/architecture.md).
     #[cfg(unix)]
     fn only_name(&self, named: &Stat) -> bool {
         self.links == 1
@@ -503,13 +504,14 @@ impl Folder {
             let in_time =
                 || super::request::check().map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e));
             for _ in 0..OPEN_TRIES {
-                in_time()?;
                 let (file, opened) = self.open_once(name)?;
                 if opened.kind != Kind::File || opened.links > 1 {
                     return Ok((file, opened));
                 }
                 in_time()?;
-                match sys::stat_at(&self.fd, name) {
+                let named = sys::stat_at(&self.fd, name);
+                in_time()?;
+                match named {
                     Ok(named) if opened.only_name(&named) => return Ok((file, opened)),
                     // Gone: the next open says so, or finds a new file.
                     Err(e) if !is_gone(&e) => return Err(with_path(&path, e)),
@@ -2573,8 +2575,8 @@ mod tests {
         let opened = Stat::of_opened(&file).unwrap();
         assert!(opened.only_name(&Stat::of_opened(&file).unwrap()));
 
-        // Longer than the clock step of Linux's change times (up to 10 ms).
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Longer than the largest step change times move in (HFS+: 1 s).
+        std::thread::sleep(std::time::Duration::from_millis(1100));
         fs::hard_link(&outside, &name).unwrap();
         fs::remove_file(&name).unwrap();
         let named = Stat::of_opened(&file).unwrap();
