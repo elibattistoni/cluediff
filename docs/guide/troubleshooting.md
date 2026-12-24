@@ -31,6 +31,13 @@ The tab's folder no longer exists: for example, a worktree that was removed, or 
 that isn't connected. **Close tab** closes it. If the folder is back, **Try again** reads
 it.
 
+### "This folder now leads somewhere else"
+
+**Coming next:** the folder, or one above it, was replaced by a link to another place since
+you opened it, so ClueDiff doesn't read it. To see what's there now, press **Open
+repository…** and pick the folder again. If you didn't expect this, check what replaced it
+first.
+
 ### "This repository holds other content under the id of…"
 
 History can also say "git leaves commit … out of this repository's history".

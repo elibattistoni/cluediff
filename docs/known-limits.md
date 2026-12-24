@@ -34,11 +34,15 @@ The git core is a prototype:
   an old page's call still on its way, replaced by it without notice.
   On Windows a watch the system stops
   silently isn't noticed, nor a folder whose permissions alone change.
-- A repo tab is remembered by its folder's path, approved again at the next start and
-  resolved again by each request, as a folder picked in the same run already was: if
-  the folder is replaced by a link to another repository (which needs write access to
-  its parent folder), the tab shows that repository without a new pick. Checking the
-  folder's identity on each request was left out (Codex review of T170).
+- A repo tab stands for the real path its folder had when it was opened (see "A tab reads
+  only the folder the user opened" in [architecture.md](architecture.md)), not for what is
+  at that path. So another real folder moved there (which needs write access to its parent
+  folder) is read as the tab's, and so is the repository that the folder's own `.git` file
+  or link leads to, if that is changed. A folder swapped for a link in the instant between
+  the check and the reading of its `.git` can still be followed.
+- A tab saved by a ClueDiff from before it kept real paths stands for where its folder
+  leads at the first request after the update. The same goes after an older ClueDiff has
+  saved its tabs in the same settings file.
 - A tab not shown finishes the requests already running when it was hidden, and starts
   nothing more until it is shown again. Ask why on
   a diff whose comparison was dropped meanwhile (4 are kept for all tabs) says "press
