@@ -7951,6 +7951,115 @@ fn hard_linked_symlinks_are_never_read() {
     );
 }
 
+/// Calls `then` with the path of each metadata file ClueDiff opened, just
+/// before it checks what it opened, while `read` runs.
+#[cfg(unix)]
+fn after_each_open<T>(then: impl FnMut(&Path) + 'static, read: impl FnOnce() -> T) -> T {
+    disk::AFTER_OPEN.set(Some(Box::new(then)));
+    let result = read();
+    disk::AFTER_OPEN.set(None);
+    result
+}
+
+/// A metadata file that is a hard link to a file outside, whose name in the
+/// repository an agent removes between ClueDiff's open and its count of the
+/// names, is never read: the open file then has one name, the outside one,
+/// which isn't the repository's (T363). Before, the count alone let it pass.
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_metadata_file_whose_name_is_removed_is_never_read() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let outside = base.join("outside.txt");
+    write(&outside, "OUTSIDE\n");
+    fs::create_dir(base.join("git")).unwrap();
+    let head = base.join("git/HEAD");
+    let remove = |path: &Path| fs::remove_file(path).unwrap();
+    let name = OsStr::new("HEAD");
+    let git = MetaFolder::open(&base.join("git")).unwrap();
+
+    fs::hard_link(&outside, &head).unwrap();
+    let read = after_each_open(remove, || git.read_small(name));
+    assert_eq!(read.unwrap(), None);
+
+    fs::hard_link(&outside, &head).unwrap();
+    let opened = after_each_open(remove, || git.open_regular(name));
+    let err = opened.expect_err("the removed name is refused");
+    assert!(err.contains("HEAD"), "{err}");
+
+    // A submodule's metadata is read through this one.
+    let git = disk::Folder::open(&base.join("git")).unwrap();
+    fs::hard_link(&outside, &head).unwrap();
+    let opened = after_each_open(remove, || git.open_regular_file(name));
+    assert_eq!(opened.unwrap_err().kind(), io::ErrorKind::NotFound);
+}
+
+/// A metadata file git replaces while ClueDiff opens it (it renames a new
+/// one into place) is read as it is now, not refused; one that is replaced
+/// every time fails instead of being tried forever (T363).
+#[cfg(unix)]
+#[test]
+fn a_metadata_file_replaced_while_opened_is_opened_again() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    write(&base.join("HEAD"), "0");
+    let git = MetaFolder::open(&base).unwrap();
+    let replace = |path: &Path, content: &str| {
+        let lock = path.with_extension("lock");
+        write(&lock, content);
+        fs::rename(&lock, path).unwrap();
+    };
+    let name = OsStr::new("HEAD");
+
+    let mut opens = 0;
+    let read = after_each_open(
+        move |path| {
+            opens += 1;
+            if opens == 1 {
+                replace(path, "1");
+            }
+        },
+        || git.read_small(name),
+    );
+    assert_eq!(read.unwrap().as_deref(), Some(&b"1"[..]));
+
+    let read = after_each_open(move |path| replace(path, "again"), || git.read_small(name));
+    let err = read.unwrap_err().to_string();
+    assert!(err.contains("changed while being read"), "{err}");
+}
+
+/// A metadata file replaced while it is opened is not opened again once the
+/// request's deadline has passed (Codex review of T363).
+#[cfg(unix)]
+#[test]
+fn a_replaced_metadata_file_is_not_opened_again_past_the_deadline() {
+    let tmp = TempDir::new("cluediff-test").unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    write(&base.join("HEAD"), "0");
+    let git = MetaFolder::open(&base).unwrap();
+    let opens = std::rc::Rc::new(std::cell::Cell::new(0));
+    let limit = Duration::from_millis(300);
+    let counted = opens.clone();
+    let slow_replace = move |path: &Path| {
+        counted.set(counted.get() + 1);
+        std::thread::sleep(limit + Duration::from_millis(50));
+        write(&path.with_extension("lock"), "1");
+        fs::rename(path.with_extension("lock"), path).unwrap();
+    };
+    let (read, expected) = with_limit(limit, || {
+        let read = request::scoped(Request::Comparison, || {
+            Ok(after_each_open(slow_replace, || {
+                git.read_small(OsStr::new("HEAD"))
+            }))
+        });
+        (read.unwrap(), Request::Comparison.too_long())
+    });
+    let err = read.unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    assert!(err.to_string().contains(&expected), "{err}");
+    assert_eq!(opens.get(), 1);
+}
+
 /// Every git metadata file ClueDiff reads, not only the copied ones, is
 /// refused through a second name: here the repository's config.
 #[cfg(unix)]
