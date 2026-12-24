@@ -3,7 +3,7 @@ import { Change, diff, presentableDiff } from "@codemirror/merge";
 /**
  * A diff that compares lines first, like `git diff`, and characters only
  * inside each changed group of lines (for the changed words). Given to
- * CodeMirror as `diffConfig.override` (see `DIFF_CONFIG` in `DiffView.tsx`);
+ * CodeMirror as `diffConfig.override` (see `lineFirstConfig` in `DiffView.tsx`);
  * CodeMirror still cleans the result up for display (word boundaries, short
  * unchanged runs) as it does with its own diff.
  *
