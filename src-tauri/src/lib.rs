@@ -723,6 +723,8 @@ struct CommandStatus {
     state: install::CommandState,
     /// Why it can't be installed from this copy of the app.
     problem: Option<String>,
+    /// `problem` is only that the app must be moved first: not a failure.
+    must_move: bool,
     /// The lines to paste into Terminal, when the user may not change the
     /// folder without a password (see `install.rs`).
     #[cfg(unix)]
@@ -830,6 +832,10 @@ async fn use_with_agents(app: tauri::AppHandle) -> Result<UseWithAgents, String>
             state: install::state(link, &bundled),
             terminal: (!install::can_write(link)).then(|| install::terminal(link, &bundled)),
             problem: script.err(),
+            must_move: bundled.parent().is_some_and(|resources| {
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                !install::in_applications(resources, home.as_deref())
+            }),
         };
         let handler = codex_handler::home().map(|home| {
             command

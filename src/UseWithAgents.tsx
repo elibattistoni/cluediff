@@ -262,8 +262,8 @@ export function CommandStep({
         <p>{commandNote(facts.command.state, facts.link)}</p>
       )}
       {facts.command.problem !== null && commandActions(facts.command.state).install ? (
-        // The next step to take, not a failure: no red (CD-435).
-        <p>{facts.command.problem}</p>
+        // Having to move the app is the next step, not a failure: no red (CD-435).
+        <p className={facts.command.mustMove ? undefined : "ask-card-problem"}>{facts.command.problem}</p>
       ) : terminalLines(facts.command.state, facts.command.terminal).length > 0 ? (
         <>
           <p>
@@ -509,7 +509,7 @@ export function AgentSection({
       {handler && (
         <OpenWith
           handler={handler}
-          move={facts.command.problem}
+          mustMove={facts.command.mustMove}
           busy={busy}
           turnedOn={turnedOn}
           enable={enable}
@@ -558,14 +558,14 @@ export function AgentSection({
 /** "Open with → ClueDiff" in the ChatGPT app: Codex's file handler (CD-404). */
 function OpenWith({
   handler,
-  move,
+  mustMove,
   busy,
   turnedOn,
   enable,
 }: {
   handler: NonNullable<Facts["handler"]>;
-  /** Why this copy of ClueDiff must be moved first, if it must. */
-  move: string | null;
+  /** This copy of ClueDiff must be moved first: why the handler is blocked. */
+  mustMove: boolean;
   busy: Busy;
   turnedOn: boolean;
   enable: () => void;
@@ -592,7 +592,7 @@ function OpenWith({
         <p className="muted">Not in the menu yet? Quit and reopen the ChatGPT app.</p>
       ) : handler.kind === "blocked" ? (
         // Blocked because the app must be moved: an instruction, as in step 1.
-        <p className={handler.error === move ? undefined : "ask-card-problem"}>{handler.error}</p>
+        <p className={mustMove ? undefined : "ask-card-problem"}>{handler.error}</p>
       ) : null}
       <div className="use-with-agents-row">
         <details>

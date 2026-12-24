@@ -97,6 +97,9 @@ shows the limit as the agent reports it.
 ClueDiff must be in your Applications folder. If the folder the command goes in needs a
 password, paste the line the panel shows into Terminal.
 
+**Coming next:** if the panel says ClueDiff's command is missing from the app, download
+ClueDiff again and replace the app.
+
 ### "Another copy" or "Name taken" next to the command
 
 Another ClueDiff app, or something else, already uses the name `cluediff`. See
