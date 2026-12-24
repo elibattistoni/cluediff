@@ -436,6 +436,15 @@ describe("changedWordRanges, edge cases", () => {
     expect(markedText(`${big}\n\ncold word\n`, `${big}y\n\nbold word\n`)).toEqual([["cold"], ["bold"]]);
   });
 
+  it("marks only the small edit that a blank line separates from an added or deleted line (T268)", () => {
+    for (const line of ["x".repeat(30_000), "a short line"]) {
+      expect(markedText(`${line}\n\nold word\n`, "\nnew word\n")).toEqual([["old"], ["new"]]);
+      expect(markedText("\nold word\n", `${line}\n\nnew word\n`)).toEqual([["old"], ["new"]]);
+      expect(markedText(`${line}\n\n!old\n`, "\n!new\n")).toEqual([["old"], ["new"]]);
+      expect(markedText("\n!old\n", `${line}\n\n!new\n`)).toEqual([["old"], ["new"]]);
+    }
+  });
+
   it("marks the small edits around and between too-large lines (T268)", () => {
     const big = "x".repeat(30_000);
     const a = `one old\n\n${big}\n\ntwo old\n\n${big}\n\nold three\nkeep\nkeep\nfour old\n`;

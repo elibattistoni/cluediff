@@ -423,10 +423,13 @@ export function changedWordRanges(
     const start = isA ? chunk.fromA : chunk.fromB;
     for (const change of chunk.changes) {
       const [fromA, toA] = [chunk.fromA + change.fromA, chunk.fromA + change.toA];
-      while (nextWhole < whole.length && whole[nextWhole].toA <= fromA) nextWhole++;
-      if (nextWhole < whole.length && whole[nextWhole].fromA < toA) {
-        while (nextWord < words.length && words[nextWord].fromA < fromA) nextWord++;
-        for (; nextWord < words.length && words[nextWord].toA <= toA; nextWord++) {
+      const [fromB, toB] = [chunk.fromB + change.fromB, chunk.fromB + change.toB];
+      while (nextWhole < whole.length && whole[nextWhole].toA <= fromA && whole[nextWhole].toB <= fromB) nextWhole++;
+      const group = whole[nextWhole];
+      // On either side: a group of added lines has no text in A.
+      if (group && ((group.fromA < toA && group.toA > fromA) || (group.fromB < toB && group.toB > fromB))) {
+        while (nextWord < words.length && (words[nextWord].fromA < fromA || words[nextWord].fromB < fromB)) nextWord++;
+        for (; nextWord < words.length && words[nextWord].toA <= toA && words[nextWord].toB <= toB; nextWord++) {
           const word = words[nextWord];
           const [from, to] = isA ? [word.fromA, word.toA] : [word.fromB, word.toB];
           if (from < to) ranges.push([from, to]);

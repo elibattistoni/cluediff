@@ -448,7 +448,10 @@ function keepLonger(groups: Change[], a: Lines, b: Lines): Change[] {
  * blank line), also a whole block and a one-word edit. Both lists in order.
  */
 export interface GroupMarks {
-  /** Groups whose characters weren't compared: no changed words in them. */
+  /**
+   * Groups whose characters weren't compared (rough, too large, or lines on
+   * one side only): no changed words in them.
+   */
   whole: Change[];
   /**
    * The changed words of the groups whose characters were compared, cleaned up
@@ -480,8 +483,8 @@ export function lineFirstDiff(a: string, b: string, marks?: GroupMarks): readonl
 
 /**
  * The changes of `lineFirstDiff`. Adds to `whole` the groups whose characters
- * weren't compared, and to `compared` the others that have lines on both
- * sides, each with its changes counted from the group's start.
+ * weren't compared, and to `compared` the others, each with its changes counted
+ * from the group's start.
  */
 function groupChanges(
   a: string,
@@ -515,7 +518,9 @@ function groupChanges(
     const at = new Change(fromA, toA, fromB, toB);
     const cost = Math.max(toA - fromA, toB - fromB) ** 2;
     if (fromA === toA || fromB === toB) {
-      changes.push(wholeLines(a, b, at, afterA, afterB));
+      const lines = wholeLines(a, b, at, afterA, afterB);
+      whole.push(lines);
+      changes.push(lines);
     } else if (rough.has(group) || cost > charWork || Date.now() >= deadline) {
       // A rough block, too large, or no budget or time left: the whole
       // group, no words (`changedWordRanges` marks none for it).
