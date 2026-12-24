@@ -39,8 +39,11 @@ The git core is a prototype:
   at that path. So another real folder moved there (which needs write access to its parent
   folder) is read as the tab's. So is one on another disk that appears at the same path,
   e.g. a second USB disk of the same name in `/Volumes`, and the repository that the
-  folder's own `.git` file or link leads to, if that is changed. A folder swapped for a link in the instant between
+  folder's own `.git` file or link leads to, if that is changed. If the folder no longer
+  holds a repository, the one above it that holds it is read, as git does. A folder swapped for a link in the instant between
   the check and the reading of its `.git` can still be followed.
+- A tab whose folder, or one above it, was renamed only in letter case (`App` to `app` on
+  macOS) counts as leading somewhere else, though it is the same folder: open it again.
 - A tab saved by a ClueDiff from before it kept real paths stands for where its folder
   leads at the first request after the update. The same goes after an older ClueDiff has
   saved its tabs in the same settings file.
