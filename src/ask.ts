@@ -58,6 +58,10 @@ export function afterChoices<T>(read: () => Promise<T>): Promise<T> {
 /** Ask why is a preview in R1.0 (T292): the card's header tag says so, and this when pointed at. */
 export const PREVIEW_NOTE = "A preview: how it works may change in later versions.";
 
+/** Instead of the question, when the diff's comparison was dropped. */
+export const DROPPED_NOTE =
+  "Ask why isn't available for this diff: it is older than the comparisons ClueDiff keeps. Reload, then ask.";
+
 /** In the card when no agent is installed: what to do. */
 export const NO_AGENT =
   "Ask why needs Claude Code or Codex. Install one of them and sign in, then open this card again.";

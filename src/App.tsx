@@ -666,13 +666,27 @@ function RepoView({
   const shownFile = heldNow ? heldDiff?.file.id : selected?.id;
   const shownPath = heldNow ? heldDiff?.file.path : selected?.path;
   const shownOldPath = (heldNow ? heldDiff?.file.oldPath : selected?.oldPath) ?? null;
+  /**
+   * Reads the repository again, without asking GitHub: for a change of the git
+   * in use, and for a diff whose comparison was dropped ("ask why").
+   */
+  const refreshLocal = useCallback(() => {
+    setHeld(null);
+    setRefresh((n) => n + 1);
+  }, []);
+  const viewer = useRef<HTMLElement>(null);
+  // The card may go with the diff it was about: the focus stays in the diff.
+  const reloadDropped = useCallback(() => {
+    refreshLocal();
+    viewer.current?.focus();
+  }, [refreshLocal]);
   // A held diff has the same sides (see `choice`): B is the one chosen now.
   const bIsCommit = b?.kind === "rev";
   const asker = useMemo<Asker | undefined>(
     () =>
       shownFrom && shownFile && shownPath !== undefined
         ? {
-            ...askerFor(backend, shownFrom, shownFile, shownPath),
+            ...askerFor(backend, shownFrom, shownFile, shownPath, reloadDropped),
             reason: bIsCommit ? "commit" : null,
             // For "Copy for agent" (CD-390).
             place:
@@ -689,13 +703,19 @@ function RepoView({
         : undefined,
     [backend, shownFrom, shownFile, shownPath, shownOldPath, bIsCommit, picked.path, optionA, optionB],
   );
-  // The same in the PR tab, for its own diff.
+  // The same in the PR tab, for its own diff (a failed read removes the card).
+  const pullViewer = useRef<HTMLElement>(null);
+  const reread = review.reread;
+  const reloadPull = useCallback(() => {
+    reread();
+    pullViewer.current?.focus();
+  }, [reread]);
   const pullAsker = useMemo<Asker | undefined>(() => {
     const { opened, commits, commit, selected: file, contents: diff } = review;
     if (!opened || !file || commits.status !== "ok" || diff.status !== "ok") return undefined;
     const sides = pullSides(opened.pull, commits.data, commit);
     return {
-      ...askerFor(backend, diff.data.from, file.id, file.path),
+      ...askerFor(backend, diff.data.from, file.id, file.path, reloadPull),
       reason: commit === null ? "pull" : "commit",
       place: {
         opened: picked.path,
@@ -796,17 +816,11 @@ function RepoView({
     return () => clearInterval(timer);
   }, [active, gone, watchProblem, autoStep]);
   // "Reload" goes away once clicked: the focus goes to the file it shows.
-  const viewer = useRef<HTMLElement>(null);
   const reloadHeld = () => {
     setHeld(null);
     // After a failed refresh or read there is nothing new to show: compare again.
     if (retries(stale)) setRefresh((n) => n + 1);
     viewer.current?.focus();
-  };
-  /** Reads the repository again, without asking GitHub: for a change of the git in use. */
-  const refreshLocal = () => {
-    setHeld(null);
-    setRefresh((n) => n + 1);
   };
   const refreshByHand = () => {
     refreshLocal();
@@ -1069,7 +1083,7 @@ function RepoView({
             </aside>
             {sidebar.splitter}
             {showsPulls && (
-              <section className="viewer" tabIndex={-1} aria-label="Pull request">
+              <section className="viewer" ref={pullViewer} tabIndex={-1} aria-label="Pull request">
                 {newer && (
                   <div className="notice stale-note" role="status">
                     <span>This pull request has new commits.</span>
@@ -1240,8 +1254,17 @@ function SidePicker({
 }
 
 /** "Ask why" about the file `id` of the comparison `from`: what the Files and PR tabs share. */
-function askerFor(backend: Backend, from: ComparisonId, id: FileId, path: string): Omit<Asker, "reason" | "place"> {
+function askerFor(
+  backend: Backend,
+  from: ComparisonId,
+  id: FileId,
+  path: string,
+  reload: () => void,
+): Omit<Asker, "reason" | "place"> {
   return {
+    comparison: from,
+    kept: () => backend.comparisonKept(from),
+    reload,
     ask: (lines, question, ticket, agent) => backend.askWhy(from, id, lines, question, ticket, agent),
     agents: () => backend.askAgents(),
     chooseAgent: (agent) => backend.chooseAskAgent(agent),

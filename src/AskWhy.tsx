@@ -27,12 +27,18 @@ import {
 } from "./ask";
 import { AskCard } from "./AskCard";
 import { type AskPlace, agentPrompt } from "./agentPrompt";
-import type { AgentKind, AskAgents, AskAnswer, AskLines } from "./backend";
+import type { AgentKind, AskAgents, AskAnswer, AskLines, ComparisonId } from "./backend";
 import { errorMessage } from "./compare";
 import { Button } from "./ui";
 
 /** How "ask why" reaches the agent for the file shown (see `Backend.askWhy`). */
 export interface Asker {
+  /** The comparison the diff shown was read from. */
+  comparison: ComparisonId;
+  /** Whether it is still kept (see `Backend.comparisonKept`). */
+  kept: () => Promise<boolean>;
+  /** Reads the diff shown again, from a new comparison. */
+  reload: () => void;
   ask: (lines: AskLines, question: string, ticket: number, agent: AgentKind) => Promise<AskAnswer>;
   stop: (ticket: number) => void;
   /** The agents installed and the one to ask (see `Backend.askAgents`). */
@@ -445,6 +451,25 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     };
   }, [isOpen]);
 
+  const asked = card?.lines;
+  // Whether the diff's comparison was dropped since it was read: checked when
+  // a card opens or changes (also after an ask failed), and for a diff read
+  // again. Without an answer, the ask says itself what is wrong.
+  const [dropped, setDropped] = useState<ComparisonId | null>(null);
+  const comparison = asker.comparison;
+  const phaseKind = card?.phase.kind;
+  useEffect(() => {
+    if (!asked) return;
+    let current = true;
+    askerNow.current.kept().then(
+      (kept) => current && setDropped(kept ? null : comparison),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [asked, phaseKind, comparison]);
+
   const chooseAgent = (agent: AgentKind) => {
     setAgents((now) => (now ? { ...now, chosen: agent } : now));
     // Not kept if saving fails: this card still asks the one picked.
@@ -452,7 +477,6 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   };
 
   // The mark on the asked lines, while the card is open.
-  const asked = card?.lines;
   useEffect(() => {
     merge.a.dispatch({ effects: setAskedLines.of(asked?.side === "a" ? asked : null) });
     merge.b.dispatch({ effects: setAskedLines.of(asked?.side === "b" ? asked : null) });
@@ -635,6 +659,15 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           onAgain={() => setCard({ ...card, phase: { kind: "compose" } })}
           onClose={close}
           onLearnMore={asker.openGuide}
+          onReload={
+            dropped === asker.comparison && card.example === undefined
+              ? () => {
+                  // Why the last ask failed belongs to the diff being left.
+                  setCard({ ...card, phase: { kind: "compose" } });
+                  asker.reload();
+                }
+              : undefined
+          }
           focusKey={card.focus}
           agentPrompt={
             card.place && card.phase.kind === "answer"

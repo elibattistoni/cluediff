@@ -239,3 +239,46 @@ describe("AskCard", () => {
     expect(buttons(markup)).toEqual(["", "Back to the question"]);
   });
 });
+
+describe("AskCard, when the diff's comparison was dropped", () => {
+  const dropped = (phase: AskPhase) =>
+    renderToStaticMarkup(
+      <AskCard
+        lines={lines}
+        question="Why a new route?"
+        phase={phase}
+        reason="commit"
+        agents={CLAUDE_ONLY}
+        onAgent={nothing}
+        onQuestion={nothing}
+        onAsk={nothing}
+        onStop={nothing}
+        onAgain={nothing}
+        onClose={nothing}
+        onReload={nothing}
+      />,
+    );
+
+  it("says why and offers Reload instead of the question to ask, or of a failed ask", () => {
+    for (const phase of [{ kind: "compose" }, { kind: "error", error: "Took too long." }] as const) {
+      const markup = dropped(phase);
+      expect(markup).toContain("older than the comparisons ClueDiff keeps");
+      expect(markup).toContain("Why a new route?");
+      expect(markup).not.toContain("<textarea");
+      expect(buttons(markup)).toEqual(["", "Reload"]);
+    }
+  });
+
+  it("keeps why the last ask failed", () => {
+    expect(dropped({ kind: "error", error: "Took too long." })).toContain("Took too long.");
+  });
+
+  it("keeps an answer and a running ask", () => {
+    for (const phase of [
+      { kind: "asking", ticket: 1, agent: "claude" },
+      { kind: "answer", answer: { text: "Because.", cutShort: false }, agent: "claude" },
+    ] as const) {
+      expect(dropped(phase)).not.toContain("Reload");
+    }
+  });
+});

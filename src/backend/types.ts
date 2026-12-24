@@ -165,6 +165,11 @@ export interface Backend {
    */
   unchangedFile(comparison: ComparisonId, file: FileId): Promise<FileContent>;
   /**
+   * Whether the comparison is still kept: only the latest few are, and a
+   * diff on screen can be older. `askWhy` and the other reads fail then.
+   */
+  comparisonKept(comparison: ComparisonId): Promise<boolean>;
+  /**
    * The agents installed that "ask why" can ask, and the one to ask: the
    * user's choice (see `chooseAskAgent`) when it is installed. Looked up
    * each time, so an agent installed while the app runs counts.

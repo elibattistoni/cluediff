@@ -41,6 +41,11 @@ export interface PullReview {
   commits: AsyncState<PullCommits>;
   /** Asks for the commits, or the files, again after an error. */
   retry: () => void;
+  /**
+   * Reads the same files again, from a new comparison, keeping what shows:
+   * for a diff whose comparison was dropped ("ask why").
+   */
+  reread: () => void;
   /** The one commit shown, a full id; `null` for the whole pull request. */
   commit: string | null;
   chooseCommit: (id: string | null) => void;
@@ -73,6 +78,7 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number, ga
   const [opened, setOpened] = useState<OpenedPull | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [commit, setCommit] = useState<string | null>(null);
+  const [rereads, setRereads] = useState(0);
   const [shown, setShown] = useState<Shown>(OVERVIEW);
   const [closed, setClosed] = useState<ReadonlySet<string>>(ALL_OPEN);
 
@@ -86,7 +92,7 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number, ga
   const files = useAsync(
     pull !== null ? () => backend.pullFiles(repo, pull, commit) : null,
     [backend, repo, pull, commit],
-    `${attempt} ${reload}`,
+    `${attempt} ${reload} ${rereads}`,
     gate,
   );
   const fileList = files.status === "ok" ? files.data.files : NO_FILES;
@@ -125,6 +131,7 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number, ga
     close: useCallback(() => start(null), [start]),
     commits,
     retry: useCallback(() => setAttempt((n) => n + 1), []),
+    reread: useCallback(() => setRereads((n) => n + 1), []),
     commit,
     // The same file when the commit changes it too, else its first one: in
     // an open folder, whatever was closed in the list before.

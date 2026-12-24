@@ -50,6 +50,10 @@ A question can be about at most 400 lines, and can be up to 2,000 characters lon
   outside closes it too, but only while nothing would be lost: while the question box
   shows **Why was this changed?** unchanged.
 
+**Coming next:** ClueDiff can ask only about its latest few comparisons. On an older diff,
+for example a pull request left open in another tab for a while, the card says so and
+offers **Reload**. It reads the diff again; then ask.
+
 ## On a pull request
 
 Ask why works the same way in [Pull requests](pull-requests.md). For a whole

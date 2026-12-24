@@ -451,6 +451,17 @@ async fn ask_why(
     answer
 }
 
+/// Whether `comparison` is still kept (see `comparisons.rs`): a diff can
+/// stay on screen after its comparison was dropped, and "ask why" then
+/// offers to load it again instead of failing.
+#[tauri::command]
+async fn comparison_kept(
+    comparisons: tauri::State<'_, Comparisons<Comparison>>,
+    comparison: ComparisonId,
+) -> Result<bool, String> {
+    Ok(comparisons.get(&comparison).is_ok())
+}
+
 /// Stops the ask the page numbered `ticket`, if it is still running: its
 /// agent is killed and its `ask_why` fails.
 #[tauri::command]
@@ -1014,6 +1025,7 @@ pub fn run() {
             line_counts,
             folder_entries,
             unchanged_file,
+            comparison_kept,
             ask_agents,
             choose_ask_agent,
             ask_why,
@@ -1122,6 +1134,7 @@ mod tests {
                 "allow-line-counts",
                 "allow-folder-entries",
                 "allow-unchanged-file",
+                "allow-comparison-kept",
                 "allow-ask-agents",
                 "allow-choose-ask-agent",
                 "allow-ask-why",

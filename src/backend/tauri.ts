@@ -94,6 +94,7 @@ export function createTauriBackend(): Backend {
       invoke<FolderListing[]>("folder_entries", { comparison, folders }),
     unchangedFile: (comparison, file) =>
       invoke<FileContent>("unchanged_file", { comparison, file }),
+    comparisonKept: (comparison) => invoke<boolean>("comparison_kept", { comparison }),
     askAgents: () => invoke<AskAgents>("ask_agents"),
     chooseAskAgent: (agent) => invoke<void>("choose_ask_agent", { agent }),
     askWhy: (comparison, file, lines, question, ticket, agent) =>
