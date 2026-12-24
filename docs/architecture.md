@@ -266,12 +266,27 @@ Decisions:
   second ClueDiff running at the same time takes too, so it can't save a tab back that
   this one closed; when a close can't be saved, the folder is withdrawn all the same,
   every later save takes it out again, and the page says it may open again at the next
-  start until a close is saved. A saved tab is a path, resolved again by each request:
-  see [known-limits.md](known-limits.md). From there ClueDiff follows the repository's own pointers (the `.git` file of a
+  start until a close is saved. From there ClueDiff follows the repository's own pointers (the `.git` file of a
   linked worktree, `commondir`) to its git folder, and git sees only a private copy of it
   (previous point). Worktree sides still carry a path: it must be spelled exactly as
   `list_worktrees` returned it, and is matched as text before anything touches the disk,
   then checked (next point).
+- **A tab reads only the folder the user opened (CD-377).** A tab is remembered by its
+  path, so a link put in place of the folder, or of one above it, would lead the tab to
+  another repository without a new pick. `repos.rs` therefore also keeps the folder's real
+  path (every link followed) from the moment the user opened it, saved as `realFolders` in
+  `settings.json`. Each command that reads a tab's repository goes through `on_folder` or
+  `Repos::folder`: under the request's time limit, the tab's path is resolved again and
+  must give the same real path. Git's side then gets the real path only, and refuses it if
+  it isn't its own real path any more (`locate_by` in `git.rs`), for a swap that comes
+  after the first check. The page asks why with `folder_state` and shows one message with
+  **Open repository…**: only the system's folder picker (or `open.rs`) approves the new
+  place, never `review_worktree`, whose check may be older than a pick. The tab then
+  gets a new id in the same place (`replaces`), so a request still running for the folder
+  before, and all that was kept for it, ends with the old id. It is the real path and not the folder's disk and file id, because those change
+  without anything being swapped: a worktree removed and added again at the same path is
+  another folder for the disk, and a disk can get another number at the next start. What
+  this leaves open is in [known-limits.md](known-limits.md).
 - **Worktrees are checked, not trusted.** The repository's metadata can list any folder
   as one of its worktrees, or point `core.worktree` elsewhere. ClueDiff lists the
   worktrees itself, as `git worktree list` does (the folder that holds the common `.git`,

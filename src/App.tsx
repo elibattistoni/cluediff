@@ -115,7 +115,7 @@ import {
   withPicked,
 } from "./repoTabs";
 import { RepoTabRow } from "./RepoTabRow";
-import { FolderGone, readOrGone, staysGone } from "./FolderGone";
+import { FolderGone, type FolderProblem, folderProblem, readOrGone } from "./FolderGone";
 import { useLineCounts } from "./lineCounts";
 import { GitLine, gitLineStays } from "./GitLine";
 import { WorktreePicker } from "./WorktreePicker";
@@ -159,6 +159,8 @@ interface RepoViewProps {
   panelId: string;
   tabId: string;
   onReview: () => void;
+  /** Asks for a repository to open: offered when this tab's folder leads elsewhere. */
+  onOpen: () => void;
   /** Closes this tab: offered when its folder is gone. */
   onClose: (fromKeyboard: boolean) => void;
   /** A worktree opened from the picker or another program, once per ask. */
@@ -196,6 +198,7 @@ function RepoView({
   openAsked,
   onReview,
   refreshAsked,
+  onOpen,
   onClose,
 }: RepoViewProps) {
   const repo = picked.id;
@@ -335,15 +338,15 @@ function RepoView({
     listsReload,
     gate,
   );
-  // The folder was deleted (e.g. a removed worktree): the tab says only that
-  // (see `FolderGone`), and nothing watches or refreshes it. Adjusted while
-  // rendering, so no other message shows for a frame.
-  const [gone, setGone] = useState(false);
-  const isGone = staysGone(gone, repoInfo);
-  if (isGone !== gone) {
-    setGone(isGone);
+  // The folder was deleted (e.g. a removed worktree) or leads elsewhere: the
+  // tab says only that (see `FolderGone`), and nothing watches or refreshes
+  // it. Adjusted while rendering, so no other message shows for a frame.
+  const [gone, setGone] = useState<FolderProblem | null>(null);
+  const nowGone = folderProblem(gone, repoInfo);
+  if (nowGone !== gone) {
+    setGone(nowGone);
     // Or it shows for a frame when the folder is back.
-    if (isGone) setWatchProblem(null);
+    if (nowGone) setWatchProblem(null);
   }
   // Branches merged into `main` or `master`: tagged in the pickers, noted in
   // History. Without them (an error) the tags just don't show.
@@ -841,7 +844,9 @@ function RepoView({
     return (
       <div className="repo-view" id={panelId} role="tabpanel" aria-labelledby={tabId} hidden={!active}>
         <FolderGone
+          problem={gone}
           path={picked.path}
+          onOpen={onOpen}
           onClose={onClose}
           onRetry={refreshLocal}
         />
@@ -1593,6 +1598,8 @@ function App() {
       const chosen = await backend.pickRepo();
       if (chosen === null) return;
       setOpenError(null);
+      // Its tab is open: read again, since its folder may be back.
+      if (keysRef.current.state.tabs.some((tab) => tab.id === chosen.id)) setRefreshAsked({ repo: chosen.id });
       if (file !== undefined) setStartFile({ repo: chosen.id, file });
       // The first tab removes the start screen and its button: a focus on it
       // goes to the "+" that takes its place.
@@ -1600,6 +1607,8 @@ function App() {
       // Drawn at once: a frame's wait could come before the "+" is in the page.
       flushSync(() => setState((before) => withPicked(before, chosen)));
       if (onOpenButton) document.getElementById(openId)?.focus();
+      // The tab replaced goes with the button in it that asked.
+      else if (chosen.replaces) tabRow.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus();
       // The pick saved it as shown, maybe before a slow close's "show the
       // next tab" still waiting in line: said again, after it.
       inOrder(() => backend.showRepo(chosen.id)).catch(() => {});
@@ -1793,6 +1802,7 @@ function App() {
               onReview={() => setReview(tab.id)}
               openAsked={openAsks.get(tab.id) ?? null}
               refreshAsked={refreshAsked}
+              onOpen={() => void openRepo()}
               onClose={(fromKeyboard) => closeTab(tab.id, fromKeyboard)}
             />
           ),

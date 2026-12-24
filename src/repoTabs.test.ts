@@ -44,6 +44,18 @@ describe("withPicked", () => {
     const state = withPicked({ tabs: [r1, r2], shown: r2.id }, r1);
     expect(ids(state)).toEqual([r1.id, r2.id]);
     expect(state.shown).toBe(r1.id);
+    expect(state.tabs[0]).toBe(r1);
+  });
+
+  it("puts a tab in the place of the one it replaces", () => {
+    const state = withPicked({ tabs: [r1, r2], shown: r2.id }, { ...r3, replaces: r1.id });
+    expect(ids(state)).toEqual([r3.id, r2.id]);
+    expect(state.shown).toBe(r3.id);
+    // Heard of the new tab first (another program opened it too).
+    const both = withPicked({ tabs: [r1, r2], shown: r2.id }, r3);
+    expect(ids(withPicked(both, { ...r3, replaces: r1.id }))).toEqual([r2.id, r3.id]);
+    // Already closed: at the end, as any other.
+    expect(ids(withPicked({ tabs: [r2], shown: r2.id }, { ...r3, replaces: r1.id }))).toEqual([r2.id, r3.id]);
   });
 });
 
