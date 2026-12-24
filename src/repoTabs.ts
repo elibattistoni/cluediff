@@ -7,17 +7,9 @@ import type { OpenRepos, PickedRepo, RepoId } from "./backend";
  * tested.
  */
 
-export interface RepoTab extends PickedRepo {
-  /**
-   * How many times the tab was opened again on another folder: its view then
-   * starts anew, since all it holds is about the folder before.
-   */
-  view?: number;
-}
-
 export interface RepoTabs {
   /** In the tabs' order. */
-  tabs: readonly RepoTab[];
+  tabs: readonly PickedRepo[];
   /** The tab shown; `null` only when there are none. */
   shown: RepoId | null;
 }
@@ -32,14 +24,16 @@ export function fromOpen(open: OpenRepos): RepoTabs {
 
 /**
  * After a folder was picked: shown, in a new last tab, or in its own tab if
- * it is already open (the backend gives the same path the same id).
+ * it is already open (the backend gives the same folder the same id). When
+ * its path leads to another folder than before, the new tab takes the old
+ * one's place.
  */
 export function withPicked(state: RepoTabs, picked: PickedRepo): RepoTabs {
-  const open = state.tabs.some((tab) => tab.id === picked.id);
-  if (!open) return { tabs: [...state.tabs, picked], shown: picked.id };
-  const tabs = picked.moved
-    ? state.tabs.map((tab) => (tab.id === picked.id ? { ...tab, view: (tab.view ?? 0) + 1 } : tab))
-    : state.tabs;
+  if (state.tabs.some((tab) => tab.id === picked.id)) return { tabs: state.tabs, shown: picked.id };
+  const replaced = state.tabs.some((tab) => tab.id === picked.replaces);
+  const tabs = replaced
+    ? state.tabs.map((tab) => (tab.id === picked.replaces ? picked : tab))
+    : [...state.tabs, picked];
   return { tabs, shown: picked.id };
 }
 

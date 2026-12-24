@@ -570,8 +570,8 @@ async fn pick_repo(window: tauri::WebviewWindow) -> Result<Option<PickedRepo>, S
     // Saving the tabs writes the settings file: off the async workers.
     blocking(move || {
         let picked = app.state::<Repos>().pick(folder)?;
-        if picked.moved {
-            forget(&app, &picked.id);
+        if let Some(old) = &picked.replaces {
+            forget(&app, old);
         }
         Ok(Some(picked))
     })
@@ -605,7 +605,7 @@ async fn close_repo(app: tauri::AppHandle, repo: RepoId) -> Result<(), String> {
 }
 
 /// Drops what is kept for the tab `repo`: its pull requests, comparisons and
-/// watch. For a tab closed, or opened again on another folder. Waits for the
+/// watch. For a tab closed, or replaced (see `PickedRepo::replaces`). Waits for the
 /// disk and the system: off the async workers.
 fn forget(app: &tauri::AppHandle, repo: &RepoId) {
     use tauri::Manager;

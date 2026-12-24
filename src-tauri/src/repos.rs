@@ -46,10 +46,11 @@ pub struct RepoId(String);
 pub struct PickedRepo {
     pub id: RepoId,
     pub path: String,
-    /// It was open for the folder its path led to before, and now stands for
-    /// another one: nothing kept or shown for this id holds any more.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub moved: bool,
+    /// The tab whose place this one takes, no longer open: the same path,
+    /// when it led to another folder. All that is kept or still running for
+    /// the old id is about that folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<RepoId>,
 }
 
 /// What `open_repos` returns: the tabs in order, and the one shown last.
@@ -135,27 +136,35 @@ struct Inner {
     /// The settings file; `None` (in tests) saves nothing.
     settings: Option<PathBuf>,
     /// Folders closed whose close couldn't be saved: the settings file may
-    /// still list them. Every later save takes them out too.
+    /// still list them. Every later change to the tabs takes them out too.
     unsaved_closes: Vec<PathBuf>,
 }
 
 impl Inner {
     /// Approves `path`, which leads to `real`, as the last tab and returns
-    /// its id. Opening the same path again returns the same id and keeps its
-    /// place: it then stands for the folder it leads to now.
-    fn add(&mut self, path: PathBuf, real: Option<PathBuf>) -> RepoId {
+    /// its id. Opening the same path again keeps its place, and its id if it
+    /// leads to the same folder. If not, the tab gets a new id, so nothing
+    /// asked for the folder before is taken for this one: returns the old id
+    /// too.
+    fn add(&mut self, path: PathBuf, real: Option<PathBuf>) -> (RepoId, Option<RepoId>) {
+        let next = RepoId(format!("repo-{}", self.next + 1));
         if let Some(tab) = self.open.iter_mut().find(|tab| tab.path == path) {
+            if tab.real.is_none() || tab.real == real {
+                tab.real = real;
+                return (tab.id.clone(), None);
+            }
+            self.next += 1;
             tab.real = real;
-            return tab.id.clone();
+            let old = std::mem::replace(&mut tab.id, next.clone());
+            return (next, Some(old));
         }
         self.next += 1;
-        let id = RepoId(format!("repo-{}", self.next));
         self.open.push(Tab {
-            id: id.clone(),
+            id: next.clone(),
             path,
             real,
         });
-        id
+        (next, None)
     }
 
     /// Applies one change to the tabs saved in the settings file, as the
@@ -321,10 +330,9 @@ impl Repos {
         // A worktree of `source` shows its open tab as it is: only opening
         // the folder approves another place, maybe since the caller's check.
         if source.is_some() {
-            real = known.clone().unwrap_or(real);
+            real = known.unwrap_or(real);
         }
-        let moved = known.is_some_and(|known| known != real);
-        let id = inner.add(picked.clone(), Some(real.clone()));
+        let (id, replaces) = inner.add(picked.clone(), Some(real.clone()));
         inner.shown = Some(id.clone());
         // Opened again: no longer a close to save.
         inner.unsaved_closes.retain(|closed| *closed != picked);
@@ -332,13 +340,16 @@ impl Repos {
             if !saved.repos.contains(&picked) {
                 saved.repos.push(picked.clone());
             }
-            saved.real_folders.insert(picked.clone(), real);
+            // Nor what another ClueDiff saved for it.
+            if source.is_none() || !saved.real_folders.contains_key(&picked) {
+                saved.real_folders.insert(picked.clone(), real);
+            }
             saved.shown_repo = Some(picked);
         });
         Ok(PickedRepo {
             id,
             path: display,
-            moved,
+            replaces,
         })
     }
 
@@ -406,7 +417,7 @@ fn picked(id: &RepoId, path: &Path) -> Option<PickedRepo> {
     Some(PickedRepo {
         id: id.clone(),
         path: path.to_str()?.to_owned(),
-        moved: false,
+        replaces: None,
     })
 }
 
@@ -416,7 +427,7 @@ mod tests {
     use crate::git::TempDir;
 
     fn add(repos: &Repos, path: &str) -> RepoId {
-        repos.lock().add(PathBuf::from(path), None)
+        repos.lock().add(PathBuf::from(path), None).0
     }
 
     /// The folder at `path`, which need not exist, through no link.
@@ -721,11 +732,16 @@ mod tests {
             assert_elsewhere(&next, &saved.id);
 
             let again = next.pick(Folder::find(app.clone()).unwrap()).unwrap();
-            assert_eq!((&again.id, again.moved), (&saved.id, true));
+            // In the same place, with a new id: the old one is no longer open.
+            assert_eq!(again.replaces.as_ref(), Some(&saved.id));
+            assert!(!next.is_open(&saved.id));
+            assert_eq!(next.open().shown, Some(again.id.clone()));
+            assert_eq!(next.open().repos.len(), 1);
             // Once more: it stands for the same folder now.
-            assert_eq!(next.pick(Folder::find(app).unwrap()).unwrap(), saved);
+            let same = next.pick(Folder::find(app).unwrap()).unwrap();
+            assert_eq!((&same.id, same.replaces), (&again.id, None));
             let other = root.join("other/app");
-            assert_eq!(next.folder(&saved.id).unwrap().real(), other);
+            assert_eq!(next.folder(&again.id).unwrap().real(), other);
             let after = Repos::default();
             after.load(file);
             let id = after.open().repos[0].id.clone();
@@ -858,14 +874,34 @@ mod tests {
     /// again on another folder: that pick stays.
     #[test]
     fn a_review_never_changes_what_an_open_tab_stands_for() {
+        let dir = TempDir::new_in(&std::env::temp_dir(), "cluediff-repos").unwrap();
+        let file = dir.path().join(settings::FILE_NAME);
+        let (repos, other) = (Repos::default(), Repos::default());
+        repos.load(file.clone());
+        other.load(file.clone());
+        let to = |real: &str| Folder::found("/work/link".into(), real.into());
+        let source = repos.pick(folder("/work/a")).unwrap().id;
+        let tab = repos.pick(to("/work/new")).unwrap().id;
+        let shown = repos.pick_from(Some(&source), to("/work/old")).unwrap();
+        assert_eq!((&shown.id, shown.replaces), (&tab, None));
+        let (_, real) = repos.paths(&tab).unwrap();
+        assert_eq!(real, Some(PathBuf::from("/work/new")));
+        // Nor what another ClueDiff, where the user opened it since, saved.
+        other.pick(to("/work/newer")).unwrap();
+        repos.pick_from(Some(&source), to("/work/old")).unwrap();
+        let saved = settings::load(&file).real_folders;
+        assert_eq!(saved[Path::new("/work/link")], Path::new("/work/newer"));
+    }
+
+    /// The worktree belongs to the repository the tab stood for before.
+    #[test]
+    fn a_review_from_a_tab_opened_again_elsewhere_adds_no_tab() {
         let repos = Repos::default();
         let to = |real: &str| Folder::found("/work/link".into(), real.into());
         let source = repos.pick(to("/work/old")).unwrap().id;
-        assert!(repos.pick(to("/work/new")).unwrap().moved);
-        let shown = repos.pick_from(Some(&source), to("/work/old")).unwrap();
-        assert_eq!((&shown.id, shown.moved), (&source, false));
-        let (_, real) = repos.paths(&source).unwrap();
-        assert_eq!(real, Some(PathBuf::from("/work/new")));
+        repos.pick(to("/work/new")).unwrap();
+        assert!(repos.pick_from(Some(&source), folder("/work/b")).is_err());
+        assert_eq!(repos.open().repos.len(), 1);
     }
 
     #[test]

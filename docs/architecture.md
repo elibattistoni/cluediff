@@ -281,8 +281,9 @@ Decisions:
   it isn't its own real path any more (`locate_by` in `git.rs`), for a swap that comes
   after the first check. The page asks why with `folder_state` and shows one message with
   **Open repository…**: only the system's folder picker (or `open.rs`) approves the new
-  place, never `review_worktree`, whose check may be older than a pick. The tab keeps its
-  id, but what was kept for it is dropped and its view starts anew (`moved`). It is the real path and not the folder's disk and file id, because those change
+  place, never `review_worktree`, whose check may be older than a pick. The tab then
+  gets a new id in the same place (`replaces`), so a request still running for the folder
+  before, and all that was kept for it, ends with the old id. It is the real path and not the folder's disk and file id, because those change
   without anything being swapped: a worktree removed and added again at the same path is
   another folder for the disk, and a disk can get another number at the next start. What
   this leaves open is in [known-limits.md](known-limits.md).

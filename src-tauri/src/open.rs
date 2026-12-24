@@ -103,9 +103,9 @@ pub fn on_opened(app: &tauri::AppHandle, urls: &[tauri::Url]) {
         for path in paths {
             let opened = open(&app.state::<Repos>(), &path);
             if let Opened::Repo { repo, .. } = &opened
-                && repo.moved
+                && let Some(old) = &repo.replaces
             {
-                crate::forget(&app, &repo.id);
+                crate::forget(&app, old);
             }
             app.state::<Opens>().tell(opened);
         }
