@@ -72,7 +72,7 @@ export function FolderGone({
       </p>
       <p>
         {elsewhere
-          ? "It led to another folder when you opened it, so ClueDiff doesn't read it. To see what's there now, open it again."
+          ? "It led to another folder when you opened it, so ClueDiff doesn't read it. If you didn't expect this, check what replaced it first. To see what's there now, open it again."
           : "Close this tab, or try again if the folder is back."}
       </p>
       <p className="folder-gone-actions">

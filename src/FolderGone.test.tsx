@@ -73,6 +73,7 @@ describe("a tab whose folder is gone", () => {
       <FolderGone problem="elsewhere" path="/work/app" onOpen={() => {}} onClose={() => {}} onRetry={() => {}} />,
     );
     expect(markup).toContain("This folder now leads somewhere else: <code>/work/app</code>");
+    expect(markup).toContain("check what replaced it first");
     expect(markup).toContain("open it again");
     expect(markup).toContain("Open repository…");
   });
