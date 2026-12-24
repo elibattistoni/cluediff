@@ -145,7 +145,7 @@ export function HistoryPanel({
     if (!current || !firstPage || current.base === firstPage) return;
     const kept = current;
     const { rev: from, skip, limit } = tailRequest(kept.pages);
-    gate.opened().then(() => backend.listCommits(repo, from, { skip, limit })).then(
+    gate.run(() => backend.listCommits(repo, from, { skip, limit })).then(
       (tail) =>
         setLater((before) =>
           before !== kept ? before : tailMatches(kept.pages, tail) ? { ...kept, base: firstPage } : null,
@@ -179,7 +179,7 @@ export function HistoryPanel({
     const same = (before: LaterPages | null) =>
       before?.repo === repo && before.rev === revKey && before.base === base && before.pages === pages;
     setLater({ repo, rev: revKey, base, pages, loading: true, error: null });
-    gate.opened().then(() => backend.listCommits(repo, from, { skip, limit: HISTORY_PAGE })).then(
+    gate.run(() => backend.listCommits(repo, from, { skip, limit: HISTORY_PAGE })).then(
       (page) =>
         setLater((before) =>
           same(before) && before ? { ...before, pages: addPage(pages, page), loading: false, error: null } : before,

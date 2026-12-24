@@ -686,7 +686,9 @@ mod tests {
             common: dir.join(".git"),
             worktrees: vec![dir.clone()],
         };
-        (start(targets, |_| {}).unwrap(), RemovedAfter(dir))
+        // Before the watch starts: removed also if it can't.
+        let removed = RemovedAfter(dir);
+        (start(targets, |_| {}).unwrap(), removed)
     }
 
     struct RemovedAfter(PathBuf);

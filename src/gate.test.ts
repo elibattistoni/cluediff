@@ -19,19 +19,24 @@ function deferred() {
 const ids = Array.from({ length: LINE_COUNT_BATCH * 2 + 1 }, (_, i) => `f${i}` as FileId);
 
 describe("a hidden tab's gate", () => {
-  it("lets through at once while open, and on opening what waited", async () => {
+  it("asks in the same call while open, so hiding right after can't come between", () => {
     const gate = new Gate();
-    const resumed = vi.fn();
+    const request = vi.fn(async () => 1);
+    void gate.run(request);
     gate.set(false);
-    void gate.opened().then(resumed);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a request while closed, and answers it once opened", async () => {
+    const gate = new Gate();
+    const request = vi.fn(async () => 1);
+    gate.set(false);
+    const answer = gate.run(request);
     await settle();
-    expect(resumed).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
     gate.set(true);
-    await settle();
-    expect(resumed).toHaveBeenCalledTimes(1);
-    void gate.opened().then(resumed);
-    await settle();
-    expect(resumed).toHaveBeenCalledTimes(2);
+    await expect(answer).resolves.toBe(1);
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it("holds the rest of the line counts while closed, and resumes them", async () => {

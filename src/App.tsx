@@ -317,8 +317,7 @@ function RepoView({
     };
     const find = async () => {
       const worktree = (await backend.listWorktrees(repo)).find((w) => w.opened);
-      await gate.opened();
-      return reviewStart(backend, repo, worktree);
+      return gate.run(() => reviewStart(backend, repo, worktree));
     };
     // Without it (an error, which the comparison shows too): the default A.
     find().then(show, () => show(null));
@@ -479,7 +478,7 @@ function RepoView({
     }
     if (wanted.length === 0) return;
     setListed((before) => startListing(before, comparison, wanted, sides));
-    gate.opened().then(() => backend.folderEntries(comparison, wanted)).then(
+    gate.run(() => backend.folderEntries(comparison, wanted)).then(
       (listings) => finish({ ids: wanted, listings }),
       (error: unknown) => finish({ error: errorMessage(error), ids: wanted }),
     );

@@ -14,8 +14,17 @@ export class Gate {
     for (const resume of this.waiting.splice(0)) resume();
   }
 
-  /** Resolves at once while open, else once opened again. */
-  opened(): Promise<void> {
-    return this.open ? Promise.resolve() : new Promise((resolve) => this.waiting.push(resolve));
+  /**
+   * Calls `work` at once while open, else once opened again. At once means in
+   * this very call: a tab hidden right after can't come between.
+   */
+  when(work: () => void): void {
+    if (this.open) work();
+    else this.waiting.push(work);
+  }
+
+  /** `request`'s answer, asked for as `when` says. */
+  run<T>(request: () => Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => this.when(() => request().then(resolve, reject)));
   }
 }

@@ -58,10 +58,10 @@ export async function countInBatches(
   take: (batch: FileId[], answer: (LineCounts | null)[], done: boolean) => void,
 ): Promise<void> {
   for (let i = 0; i < ids.length; i += LINE_COUNT_BATCH) {
-    await gate?.opened();
-    if (stale()) return;
     const batch = ids.slice(i, i + LINE_COUNT_BATCH);
-    const answer = await ask(batch);
+    // Stale by the time the gate opens: nothing is asked.
+    const next = () => (stale() ? Promise.resolve([]) : ask(batch));
+    const answer = await (gate ? gate.run(next) : next());
     if (stale()) return;
     take(batch, answer, i + LINE_COUNT_BATCH >= ids.length);
   }

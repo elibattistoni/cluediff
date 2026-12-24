@@ -26,9 +26,9 @@ export async function readOrGone<T>(
   try {
     return await read();
   } catch (error) {
-    await gate?.opened();
+    const ask = () => backend.folderGone(repo);
     // Without an answer, the read's error stands.
-    if (await backend.folderGone(repo).catch(() => false)) throw new Error(GONE);
+    if (await (gate ? gate.run(ask) : ask()).catch(() => false)) throw new Error(GONE);
     throw error;
   }
 }

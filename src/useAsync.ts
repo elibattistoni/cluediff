@@ -104,7 +104,7 @@ export function useAsync<T>(
         (error: unknown) => done({ status: "error", error: errorMessage(error) }),
       );
     };
-    if (gate) void gate.opened().then(run);
+    if (gate) gate.when(run);
     else run();
     return () => {
       current = false;
