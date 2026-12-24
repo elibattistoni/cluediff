@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::git::pull::{self, Pulled, Remote};
+use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 
 /// The sample repository, and a server that has more: `main` one commit
@@ -236,6 +237,267 @@ fn the_download_keeps_unpublished_commits_to_itself() {
     let said = fs::read_to_string(said).unwrap();
     assert!(said.contains(&format!("have {published}")), "{said}");
     assert!(!said.contains(&secret), "{said}");
+}
+
+/// The ids of a pull request are GitHub's, so its commits must be too: a
+/// commit put under another one's id, anywhere below them, could move the
+/// place where the pull request split off, or change its list.
+#[test]
+fn a_planted_commit_cannot_change_a_pull_request() {
+    for how in [Plant::Loose, Plant::Packed] {
+        // main: base, old, two, three, four (the branch it is merged into);
+        // the pull request: one commit on `two`. Git itself checks the
+        // commits a command names, not the ones it walks to: `three`.
+        let s = sample();
+        let repo = &s.repo;
+        commit(repo, "old.txt", "old\n");
+        let two = commit(repo, "two.txt", "two\n");
+        let three = commit(repo, "three.txt", "three\n");
+        let four = commit(repo, "four.txt", "four\n");
+        setup_git(repo, &["checkout", "-q", "-b", "pr", &two]);
+        let head = commit(repo, "pr.txt", "pr\n");
+        let nowhere = Remote::local(file_url(&repo.join("nowhere")));
+        let opened = || open_pull(repo, &nowhere, &four, &head);
+        let pulled = opened().unwrap();
+        assert_eq!((pulled.split_off(), pulled.total()), (&*two, 1));
+
+        // `three` built on `base` instead: `two` and `old` would look like
+        // the pull request's own commits.
+        let forged = forged_commit(repo, &three, &two, &s.base);
+        plant(repo, &three, &forged, how);
+        let count = setup_git(repo, &["rev-list", "--count", &format!("{four}..{head}")]);
+        assert_eq!(count, "3", "sanity: git counts others ({how:?})");
+        let err = opened().err().expect("a wrong list");
+        assert!(
+            err.contains(&says_other_content("commit", &three)),
+            "{how:?}: {err}"
+        );
+
+        // Far below, where no list shows it.
+        let s = sample();
+        let repo = &s.repo;
+        let old = commit(repo, "old.txt", "old\n");
+        let two = commit(repo, "two.txt", "two\n");
+        let head = commit(repo, "pr.txt", "pr\n");
+        let forged = forged_commit(repo, &old, "Change old.txt", "Change nothing");
+        plant(repo, &old, &forged, how);
+        let err = open_pull(repo, &nowhere, &two, &head)
+            .err()
+            .expect("not checked");
+        assert!(
+            err.contains(&says_other_content("commit", &old)),
+            "{how:?}: {err}"
+        );
+    }
+}
+
+/// A repository of the commits `history`, each its date and its parents (by
+/// place in the list), and their ids.
+fn history(commits: &[(u64, Vec<usize>)]) -> (Sample, Vec<String>) {
+    let s = sample();
+    let mut import = String::new();
+    for (i, (date, parents)) in commits.iter().enumerate() {
+        let name = format!("c{i}");
+        import += &format!(
+            "reset refs/heads/{name}\ncommit refs/heads/{name}\nmark :{}\n",
+            i + 1
+        );
+        import += &format!("committer T <t@example.invalid> {date} +0000\n");
+        import += &format!("data {}\n{name}\n", name.len());
+        for (n, parent) in parents.iter().enumerate() {
+            let word = if n == 0 { "from" } else { "merge" };
+            import += &format!("{word} :{}\n", parent + 1);
+        }
+        import += "\n";
+    }
+    setup_git_stdin(&s.repo, &["fast-import", "--quiet"], &[], import.as_bytes());
+    let id = |i| setup_git(&s.repo, &["rev-parse", &format!("refs/heads/c{i}")]);
+    let ids = (0..commits.len()).map(id).collect();
+    (s, ids)
+}
+
+/// Whether the last pull request opened had its whole history checked.
+fn checked_all(open: impl FnOnce() -> Result<Pulled, String>) -> (Result<Pulled, String>, bool) {
+    GIT_CALLS.set(Some(Vec::new()));
+    let pulled = open();
+    let calls = GIT_CALLS.take().unwrap();
+    let all = calls
+        .iter()
+        .any(|c| c.args.iter().any(|a| a == "commit-graph"));
+    (pulled, all)
+}
+
+/// Only the commits an answer depends on are checked, not the whole
+/// history: a repository with a very long one stays fast. One planted below
+/// them changes nothing the page shows.
+#[test]
+fn a_pull_request_checks_only_the_commits_it_needs() {
+    // 0 to 9 in a line; the pull request (10, 11) starts at 7.
+    let mut commits: Vec<(u64, Vec<usize>)> = vec![(1000, vec![])];
+    commits.extend((1..10).map(|i| (1000 + 100 * i as u64, vec![i - 1])));
+    commits.push((1750, vec![7]));
+    commits.push((2000, vec![10]));
+    let (s, ids) = history(&commits);
+    let nowhere = Remote::local(file_url(&s.repo.join("nowhere")));
+    let forged = forged_commit(&s.repo, &ids[3], "c3", "xx");
+    plant(&s.repo, &ids[3], &forged, Plant::Packed);
+    let (pulled, all) = checked_all(|| open_pull(&s.repo, &nowhere, &ids[9], &ids[11]));
+    let pulled = pulled.unwrap();
+    assert_eq!((pulled.split_off(), pulled.total()), (&*ids[7], 2));
+    assert!(!all);
+
+    // The same tips, and a pull request merged since: nothing of its own.
+    for head in [9, 7] {
+        let (pulled, all) = checked_all(|| open_pull(&s.repo, &nowhere, &ids[9], &ids[head]));
+        let pulled = pulled.unwrap();
+        assert_eq!((pulled.split_off(), pulled.total()), (&*ids[head], 0));
+        assert!(!all);
+    }
+}
+
+/// A commit of the base planted with a parent it never had, the pull
+/// request's first commit, makes that one look merged already.
+#[test]
+fn a_planted_commit_cannot_hide_one_of_a_pull_request() {
+    // 0, 1, 2, 3 the base; the pull request: 4 (on 1) and 5.
+    let commits = [
+        (1000, vec![]),
+        (1100, vec![0]),
+        (1200, vec![1]),
+        (1300, vec![2]),
+        (1150, vec![1]),
+        (1400, vec![4]),
+    ];
+    // 2 is only in the base. 1 is on both sides, below the commits git
+    // lists then: the copy's own answer differs, so all of it is checked.
+    for planted in [2, 1] {
+        let (s, ids) = history(&commits);
+        let nowhere = Remote::local(file_url(&s.repo.join("nowhere")));
+        let opened = || open_pull(&s.repo, &nowhere, &ids[3], &ids[5]);
+        assert_eq!(opened().unwrap().total(), 2);
+        let parent = format!("parent {}\n", ids[planted - 1]);
+        let forged = forged_commit(
+            &s.repo,
+            &ids[planted],
+            &parent,
+            &format!("{parent}parent {}\n", ids[4]),
+        );
+        plant(&s.repo, &ids[planted], &forged, Plant::Packed);
+        let range = format!("{}..{}", ids[3], ids[5]);
+        let count = setup_git(&s.repo, &["rev-list", "--count", &range]);
+        assert_eq!(count, "1", "sanity: git leaves one out");
+        match opened() {
+            Ok(pulled) => panic!("{} commits of 2 listed", pulled.total()),
+            Err(err) => assert!(
+                err.contains(&says_other_content("commit", &ids[planted])),
+                "{err}"
+            ),
+        }
+    }
+}
+
+/// Commits with dates out of order (a wrong clock) can't be told apart by
+/// date: the whole history is checked then, and the answer is git's.
+#[test]
+fn a_pull_request_is_right_whatever_the_dates() {
+    // 3, on both sides, is far older than 2, which it is built on, and the
+    // pull request (5) starts at 2 as well as at 3 (a merge).
+    let (s, ids) = history(&[
+        (1000, vec![]),
+        (1100, vec![0]),
+        (1200, vec![1]),
+        (10, vec![2]),
+        (1300, vec![3]),
+        (1400, vec![2, 3]),
+    ]);
+    let nowhere = Remote::local(file_url(&s.repo.join("nowhere")));
+    let (pulled, _) = checked_all(|| open_pull(&s.repo, &nowhere, &ids[4], &ids[5]));
+    let pulled = pulled.unwrap();
+    assert_eq!((pulled.split_off(), pulled.total()), (&*ids[3], 1));
+
+    // Histories made at random, one commit in five with a wrong date.
+    let mut seed = 437u64;
+    let mut random = move |below: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % below
+    };
+    let commits: Vec<(u64, Vec<usize>)> = (0..60u64)
+        .map(|i| {
+            let date = match random(5) {
+                0 => 1000 + random(6000),
+                _ => 1000 + 100 * i,
+            };
+            let parent = |r: u64| i.saturating_sub(1 + r % i.clamp(1, 8)) as usize;
+            let (a, b) = (parent(random(100)), parent(random(100)));
+            let parents = match (i, a == b || random(3) > 0) {
+                (0, _) => vec![],
+                (_, true) => vec![a],
+                _ => vec![a, b],
+            };
+            (date, parents)
+        })
+        .collect();
+    let (s, ids) = history(&commits);
+    let below = |tip: usize| {
+        let mut seen = BTreeSet::from([tip]);
+        let mut left = vec![tip];
+        while let Some(i) = left.pop() {
+            left.extend(commits[i].1.iter().filter(|p| seen.insert(**p)));
+        }
+        seen
+    };
+    let mut whole = 0;
+    for _ in 0..PAIRS {
+        let (base, head) = (random(60) as usize, random(60) as usize);
+        let (pulled, all) = checked_all(|| open_pull(&s.repo, &nowhere, &ids[base], &ids[head]));
+        let pulled = pulled.unwrap();
+        let own = below(head).difference(&below(base)).count();
+        assert_eq!(pulled.total(), own, "{base}..{head}, whole history: {all}");
+        whole += usize::from(all);
+    }
+    println!("{whole} of {PAIRS} checked the whole history");
+}
+
+/// Pull requests opened of the random history.
+const PAIRS: usize = 20;
+
+/// How long the user waits for what reads commits: a pull request with
+/// nothing to download, the first page of History and a comparison of two
+/// commits. `CLUEDIFF_BENCH_REPO` is any git folder, `CLUEDIFF_BENCH_PULL`
+/// its pull request as `<base>..<head>`, two full ids (docs/testing.md).
+#[test]
+#[ignore = "a measurement, not a check"]
+fn commit_checks_cost() {
+    let setting = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let repo = PathBuf::from(setting("CLUEDIFF_BENCH_REPO"));
+    let pull = setting("CLUEDIFF_BENCH_PULL");
+    let (base, head) = pull.split_once("..").expect("<base>..<head>");
+    let nowhere = Remote::local(file_url(&repo.join("nowhere")));
+    for run in 1..=3 {
+        let start = Instant::now();
+        let said = match open_pull(&repo, &nowhere, base, head) {
+            Ok(pulled) => format!("{} commits from {}", pulled.total(), pulled.split_off()),
+            Err(e) => e,
+        };
+        println!(
+            "{run} pull request: {} ms, {said}",
+            start.elapsed().as_millis()
+        );
+        let start = Instant::now();
+        let said = list_commits(&repo, head, 0, 200).map(|commits| commits.len());
+        println!(
+            "{run} History page: {} ms, {said:?}",
+            start.elapsed().as_millis()
+        );
+        let start = Instant::now();
+        let said = changed_files(&repo, &rev(base), &rev(head)).map(|files| files.len());
+        println!(
+            "{run} comparison: {} ms, {said:?}",
+            start.elapsed().as_millis()
+        );
+    }
 }
 
 /// The app quits: the download ends, and its folder goes with it.
