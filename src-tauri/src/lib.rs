@@ -474,7 +474,9 @@ async fn stop_ask(asks: tauri::State<'_, Asks>, ticket: u32) -> Result<(), Strin
 /// worktree sides among `sides` (at most two) and the repository's git
 /// folder. `on_change` hears `changed` about 1.5 s after the last change
 /// (at least every 10 s while changes go on), and `trouble` once if the
-/// system reports an error. Replaces the page's last watch; an error means
+/// system reports an error. Replaces the page's last watch; `order` grows
+/// with each call the page makes, since the calls may not start in the order
+/// it made them. An error means
 /// this call watches nothing, also when a newer call or the tab's close came
 /// first (a page still waiting for it then refreshes on a timer).
 #[tauri::command]
@@ -483,9 +485,10 @@ async fn watch_sides(
     watching: tauri::State<'_, Watching>,
     repo: RepoId,
     sides: Vec<Side>,
+    order: u64,
     on_change: Channel<Signal>,
 ) -> Result<(), String> {
-    let ticket = watching.start();
+    let ticket = watching.start(order);
     let path = repos.path(&repo)?;
     // Checking the worktrees and, on Linux, adding a watch per folder touch
     // the disk: one request, with a listing's time limit.
@@ -505,6 +508,12 @@ async fn watch_sides(
     if let Some(dropped) = dropped {
         tauri::async_runtime::spawn_blocking(move || drop(dropped));
     }
+    watch_answer(kept, result)
+}
+
+/// What a `watch_sides` call answers. A watch that isn't kept is an error
+/// even if it started: a page still waiting for it then refreshes on a timer.
+fn watch_answer(kept: bool, result: Result<(), String>) -> Result<(), String> {
     if !kept {
         return result.and(Err("the folders aren't watched: try Refresh".to_owned()));
     }
@@ -1097,6 +1106,21 @@ mod tests {
         );
         let other = "ClueDiff doesn't start the Codex at /x: someone else could replace it.";
         assert_eq!(for_panel(other.to_owned()), other);
+    }
+
+    /// A page loaded again after the clock went back numbers its watches below
+    /// the one kept: it must hear that nothing watches, not that all is well.
+    #[test]
+    fn a_watch_refused_as_older_answers_with_an_error() {
+        let watching = super::Watching::default();
+        let tab: super::RepoId = serde_json::from_value("a".into()).unwrap();
+        let answer = |order| {
+            let ticket = watching.start(order);
+            let (kept, _) = watching.keep(ticket, &tab, None, || true);
+            super::watch_answer(kept, Ok(()))
+        };
+        assert!(answer(100).is_ok());
+        assert!(answer(5).is_err());
     }
 
     /// Ignored names are collected only when the page turns the option
