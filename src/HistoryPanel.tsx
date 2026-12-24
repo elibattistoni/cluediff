@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Backend, BranchBase, Commit, RepoId } from "./backend";
 import { errorMessage, visibleText } from "./compare";
+import type { Gate } from "./gate";
 import { GraphCell } from "./graph/GraphCell";
 import { type GraphRow, type LaneLayout, layoutOf } from "./graph/lanes";
 import {
@@ -74,6 +75,7 @@ export function HistoryPanel({
   onPick,
   merged,
   repoKey,
+  gate,
 }: {
   backend: Backend;
   repo: RepoId;
@@ -94,6 +96,8 @@ export function HistoryPanel({
   merged: MergedMap;
   /** Names the repository for the bases chosen by hand: its main worktree's path. */
   repoKey: string;
+  /** Closed while the tab is hidden: no more commits are asked for. */
+  gate: Gate;
 }) {
   const rev = revs.find((r) => r.key === chosenRev) ?? revs[0];
   const revKey = rev?.key;
@@ -117,6 +121,7 @@ export function HistoryPanel({
     revKey ? () => backend.branchBase(repo, revKey, chosenBase) : null,
     [backend, repo, revKey, chosenBase],
     refresh,
+    gate,
   );
   // Markers only next to a fork point: a merged branch gets its note instead.
   const base = note === null && lineage.status === "ok" ? lineage.data : null;
@@ -125,6 +130,7 @@ export function HistoryPanel({
     revKey ? () => backend.listCommits(repo, revKey, { limit: HISTORY_PAGE }) : null,
     [backend, repo, revKey],
     refresh,
+    gate,
   );
   const firstPage = first.status === "ok" ? first.data : null;
   const [later, setLater] = useState<LaterPages | null>(null);
@@ -139,14 +145,14 @@ export function HistoryPanel({
     if (!current || !firstPage || current.base === firstPage) return;
     const kept = current;
     const { rev: from, skip, limit } = tailRequest(kept.pages);
-    backend.listCommits(repo, from, { skip, limit }).then(
+    gate.run(() => backend.listCommits(repo, from, { skip, limit })).then(
       (tail) =>
         setLater((before) =>
           before !== kept ? before : tailMatches(kept.pages, tail) ? { ...kept, base: firstPage } : null,
         ),
       () => setLater((before) => (before === kept ? null : before)),
     );
-  }, [backend, repo, current, firstPage]);
+  }, [backend, repo, current, firstPage, gate]);
   const pages = useMemo(
     () =>
       current?.pages ??
@@ -173,7 +179,7 @@ export function HistoryPanel({
     const same = (before: LaterPages | null) =>
       before?.repo === repo && before.rev === revKey && before.base === base && before.pages === pages;
     setLater({ repo, rev: revKey, base, pages, loading: true, error: null });
-    backend.listCommits(repo, from, { skip, limit: HISTORY_PAGE }).then(
+    gate.run(() => backend.listCommits(repo, from, { skip, limit: HISTORY_PAGE })).then(
       (page) =>
         setLater((before) =>
           same(before) && before ? { ...before, pages: addPage(pages, page), loading: false, error: null } : before,

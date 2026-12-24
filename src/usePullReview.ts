@@ -10,6 +10,7 @@ import type {
   RepoId,
 } from "./backend";
 import { type FolderNode, type TreeRow, buildTree, filesInOrder, firstFile, toggleClosed, visibleRows } from "./fileTree";
+import type { Gate } from "./gate";
 import { type CountsById, useLineCounts } from "./lineCounts";
 import { type ShownFile, sameFile } from "./pulls";
 import { type AsyncState, useAsync } from "./useAsync";
@@ -65,9 +66,10 @@ export type OpenedReview = PullReview & { opened: OpenedPull };
  * design"): its commits, the files of the whole of it or of one commit, and
  * the file shown. Apart from the Files tab's A, B and file, which stay as
  * they are behind it. `reload` changes on a Refresh by hand: the files load
- * again, of the same commits. Nothing loads on its own.
+ * again, of the same commits. Nothing loads on its own, and nothing more
+ * starts while `gate` is closed (the tab is hidden).
  */
-export function usePullReview(backend: Backend, repo: RepoId, reload: number): PullReview {
+export function usePullReview(backend: Backend, repo: RepoId, reload: number, gate: Gate): PullReview {
   const [opened, setOpened] = useState<OpenedPull | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [commit, setCommit] = useState<string | null>(null);
@@ -78,19 +80,21 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number): P
     opened ? () => backend.pullCommits(repo, opened.github, opened.pull) : null,
     [backend, repo, opened],
     attempt,
+    gate,
   );
   const pull = commits.status === "ok" ? commits.data.pull : null;
   const files = useAsync(
     pull !== null ? () => backend.pullFiles(repo, pull, commit) : null,
     [backend, repo, pull, commit],
     `${attempt} ${reload}`,
+    gate,
   );
   const fileList = files.status === "ok" ? files.data.files : NO_FILES;
   const comparison = files.status === "ok" ? files.data.comparison : null;
   const tree = useMemo(() => buildTree(fileList), [fileList]);
   const rows = useMemo(() => visibleRows(tree, closed), [tree, closed]);
   const countOrder = useMemo(() => filesInOrder(tree), [tree]);
-  const { counts: lineCounts, counting } = useLineCounts(backend, comparison, `${pull}\0${commit}`, countOrder);
+  const { counts: lineCounts, counting } = useLineCounts(backend, comparison, `${pull}\0${commit}`, countOrder, gate);
 
   const selected =
     shown.kind === "overview" ? undefined : (sameFile(fileList, shown.file) ?? firstFile(tree));
@@ -100,6 +104,7 @@ export function usePullReview(backend: Backend, repo: RepoId, reload: number): P
       : null,
     [backend, pull, commit, selected?.id],
     comparison,
+    gate,
   );
 
   const start = useCallback((next: Omit<OpenedPull, "time"> | null, show = OVERVIEW) => {
