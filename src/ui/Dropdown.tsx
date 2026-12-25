@@ -24,6 +24,8 @@ export interface DropdownOption {
   key: string;
   /** The text shown, also what typing searches. */
   label: string;
+  /** The same text as `label`, drawn with emphasis (e.g. a muted part). */
+  rich?: ReactNode;
   /** Options with the same group are listed together under its name. */
   group?: string;
   /** Before the label, in the menu and in the dropdown when picked. */
@@ -208,7 +210,7 @@ export function Dropdown({
       >
         <span className="dropdown-check">{option === pickedOption && <CheckIcon size={14} />}</span>
         {option.icon}
-        <span className="dropdown-option-label">{option.label}</span>
+        <span className="dropdown-option-label">{option.rich ?? option.label}</span>
         {option.extra && <span className="dropdown-option-extra">{option.extra}</span>}
       </li>
     );
@@ -241,7 +243,7 @@ export function Dropdown({
       >
         {pickedOption?.icon}
         <span className={classes("dropdown-value", !pickedOption && "placeholder")}>
-          {pickedOption?.label ?? placeholder}
+          {pickedOption?.rich ?? pickedOption?.label ?? placeholder}
         </span>
         <span className="dropdown-chevron">
           <ChevronIcon size={14} />

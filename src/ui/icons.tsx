@@ -228,6 +228,13 @@ export const BackIcon = ({ size }: IconProps) => (
   </Icon>
 );
 
+/** On a branch name: its copy on the remote is at the same commit (Lucide "cloud"). */
+export const CloudIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+  </Icon>
+);
+
 /** Close (Lucide "x"). */
 export const CloseIcon = ({ size }: IconProps) => (
   <Icon size={size}>
