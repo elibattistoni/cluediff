@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AgentSection, CommandStep } from "./UseWithAgents";
+import { type ActionError, AgentSection, CommandStep, type ErrorPlace } from "./UseWithAgents";
 import type { AgentKind, PluginStatus, UseWithAgents } from "./backend";
 import { createDemoBackend } from "./backend/demo";
 
@@ -25,7 +25,13 @@ function setup(claude: boolean, codex: boolean): Shown {
   };
 }
 
-function show(facts: Shown, agent: AgentKind, turnedOn = false, busy: AgentKind | null = null) {
+function show(
+  facts: Shown,
+  agent: AgentKind,
+  turnedOn = false,
+  busy: AgentKind | null = null,
+  error: ActionError = null,
+) {
   return renderToStaticMarkup(
     <AgentSection
       facts={facts}
@@ -35,6 +41,7 @@ function show(facts: Shown, agent: AgentKind, turnedOn = false, busy: AgentKind 
       busy={busy}
       copied={null}
       turnedOn={turnedOn}
+      error={error}
       install={() => {}}
       enable={() => {}}
       copy={() => {}}
@@ -43,12 +50,13 @@ function show(facts: Shown, agent: AgentKind, turnedOn = false, busy: AgentKind 
   );
 }
 
-function showCommand(facts: Shown) {
+function showCommand(facts: Shown, error: ActionError = null) {
   return renderToStaticMarkup(
     <CommandStep
       facts={facts}
       busy={null}
       copied={null}
+      error={error}
       install={() => {}}
       remove={() => {}}
       checkAgain={() => {}}
@@ -105,6 +113,7 @@ describe("setup panel", () => {
           busy={null}
           copied={null}
           turnedOn={false}
+          error={null}
           install={() => {}}
           enable={() => {}}
           copy={() => {}}
@@ -239,6 +248,38 @@ describe("setup panel", () => {
     // Saved, but the re-read after it failed and still says off: said all the same.
     facts.handler = { kind: "available", launcher: "/Applications/ClueDiff.app/Contents/Resources/cluediff" };
     expect(show(facts, "codex", true)).toContain("Open with → ClueDiff is on.");
+  });
+
+  // Where each message must be: after the first text, before the second one (CD-471).
+  it.each<[ErrorPlace, string, string | null]>([
+    ["command", "Install command</button>", 'id="use-with-agents-claude"'],
+    ["claude", "for Claude Code</span></button>", 'id="use-with-agents-codex"'],
+    ["codex", "for Codex</span></button>", 'id="use-with-agents-open-with"'],
+    ["handler", "Turn on</button>", 'id="use-with-agents-environment"'],
+    ["environment", "Copy</button>", "Check the <strong>Environment</strong>"],
+  ])("shows a failed action's message by its button, and nowhere else (%s)", (at, after, before) => {
+    const facts = setup(true, true);
+    if (at === "command") facts.command.state = { kind: "missing" };
+    const error = { at, text: "It failed." };
+    const html =
+      showCommand(facts, error) +
+      show(facts, "claude", false, null, error) +
+      show(facts, "codex", false, null, error);
+    expect(html.match(/role="alert"/g)).toHaveLength(1);
+    const message = html.indexOf("It failed.");
+    expect(html).toContain(after);
+    expect(message).toBeGreaterThan(html.indexOf(after));
+    if (before !== null) {
+      expect(html).toContain(before);
+      expect(message).toBeLessThan(html.indexOf(before));
+    }
+  });
+
+  it("keeps the message of a failed Learn more where the plugin isn't available", () => {
+    const facts = setup(false, false);
+    const html = show(facts, "codex", false, null, { at: "codex", text: "It failed." });
+    expect(html.indexOf("It failed.")).toBeGreaterThan(html.indexOf("Only the plugin needs Codex CLI"));
+    expect(html.indexOf("It failed.")).toBeLessThan(html.indexOf('id="use-with-agents-environment"'));
   });
 
   it("keeps all setup actions desktop-only", async () => {

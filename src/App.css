@@ -686,6 +686,11 @@
 }
 
 /* Install plugin, disabled until the command is installed, with why before it. */
+/* Room below it when scrolled to: the row above can grow again after a failure. */
+.use-with-agents-problem {
+  scroll-margin-bottom: 1rem;
+}
+
 .use-with-agents-action {
   display: flex;
   align-items: center;
