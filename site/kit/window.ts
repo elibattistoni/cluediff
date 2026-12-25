@@ -572,9 +572,12 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     }
     const pair = sides();
     if (!file || !pair) return;
+    // As in the app: without the commit's id.
+    const heading = (s: { name: string; role?: string }) =>
+      s.role ? `${s.name} · ${s.role.split(" · ")[0]}` : s.name;
     const name = (side: "A" | "B") => {
       const none = (side === "A" && file.kind === "added") || (side === "B" && file.kind === "deleted");
-      return `<div>${badge(side)}<span class="kit-muted kit-cut">${escape(pair[side === "A" ? 0 : 1].name)}</span><span class="kit-cut">${none ? "no file" : file.path}</span></div>`;
+      return `<div>${badge(side)}<span class="kit-muted kit-cut">${escape(heading(pair[side === "A" ? 0 : 1]))}</span><span class="kit-cut">${none ? "no file" : file.path}</span></div>`;
     };
     const rows = blocks(file)
       .map((block) =>
