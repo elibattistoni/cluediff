@@ -1,6 +1,6 @@
 import type { PromptSide } from "./agentPrompt";
 import type { ChangedFile, Commit, PullCommits, PullRequest, PullRequests } from "./backend";
-import { visibleText } from "./compare";
+import { visibleBranch, visibleText } from "./compare";
 import { NOTHING_LABEL } from "./history";
 
 /**
@@ -88,8 +88,8 @@ export function pullSides(
   const head = commits?.head ?? pull.ends.head;
   if (!commits || !one) {
     return {
-      a: { icon: "branch", name: visibleText(pull.base), shortId: commits && short(commits.splitOff), id: commits && commits.splitOff },
-      b: { icon: "branch", name: visibleText(pull.head), shortId: short(head), id: head },
+      a: { icon: "branch", name: visibleBranch(pull.base), shortId: commits && short(commits.splitOff), id: commits && commits.splitOff },
+      b: { icon: "branch", name: visibleBranch(pull.head), shortId: short(head), id: head },
     };
   }
   const parentId = one.parents[0];
@@ -100,7 +100,7 @@ export function pullSides(
       : parent
         ? { icon: "commit", name: visibleText(parent.summary), shortId: parent.shortId, id: parentId }
         : parentId === commits.splitOff
-          ? { icon: "branch", name: visibleText(pull.base), shortId: short(parentId), id: parentId }
+          ? { icon: "branch", name: visibleBranch(pull.base), shortId: short(parentId), id: parentId }
           : { icon: "commit", name: "Commit", shortId: short(parentId), id: parentId };
   return { a: before, b: { icon: "commit", name: visibleText(one.summary), shortId: one.shortId, id: one.id } };
 }
@@ -173,6 +173,6 @@ export function mergeNote(pull: PullRequest, commits: PullCommits, commit: Commi
   if (!whole || commit.parents.slice(1).some((id) => own.has(id))) {
     return "A merge: compared with the commit before it, it shows what it brought in.";
   }
-  const base = visibleText(pull.base);
+  const base = visibleBranch(pull.base);
   return `Brings ${base} into the branch: these changes come from ${base}.`;
 }

@@ -1,5 +1,5 @@
 import type { Branch, BranchBase, Commit, MergedBranch, Side, Worktree } from "./backend";
-import { type SideOption, branchLabel, shortLabel, sideKey, splitPath, trunkAt, visibleText } from "./compare";
+import { type SideOption, branchLabel, shortLabel, sideKey, splitPath, trunkAt, visibleBranch, visibleText } from "./compare";
 import type { LaneOptions } from "./graph/lanes";
 
 /**
@@ -145,7 +145,7 @@ export function historyRevs(worktrees: Worktree[], branches: Branch[], merged: M
     const key = ref ?? opened.head;
     revs.push({
       key,
-      label: visibleText(opened.branch ?? `detached at ${opened.head.slice(0, 7)}`),
+      label: visibleBranch(opened.branch ?? `detached at ${opened.head.slice(0, 7)}`),
       group: "Worktrees",
       tags: ["opened", ...mergedTag(key)],
       commit: opened.head,
@@ -156,7 +156,7 @@ export function historyRevs(worktrees: Worktree[], branches: Branch[], merged: M
       if (revs.some((r) => r.key === b.refname)) continue;
       revs.push({
         key: b.refname,
-        label: visibleText(b.name),
+        label: visibleBranch(b.name),
         group: remote ? "Remote branches" : "Local branches",
         tags: [...(b.current && !remote ? ["current"] : []), ...mergedTag(b.refname)],
         commit: b.commit,

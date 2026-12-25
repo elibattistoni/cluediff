@@ -61,7 +61,7 @@ const TRUNKS = ["main", "master"];
 
 /** A branch's name for display, from its full ref: "main", "origin/main". */
 export function branchLabel(refname: string): string {
-  return visibleText(refname.replace(/^refs\/(heads|remotes)\//, ""));
+  return visibleBranch(refname.replace(/^refs\/(heads|remotes)\//, ""));
 }
 
 /** Whether `refname` is `main` or `master`, local or of a remote. */
@@ -107,10 +107,22 @@ const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}�
  * in a name still looks different from a real zero-width space. For display only: git calls keep the original value.
  */
 export function visibleText(text: string): string {
-  return text.replace(HIDDEN_CHARS, (c) => {
-    const code = c.codePointAt(0) ?? 0;
-    return `⟨U+${code.toString(16).toUpperCase().padStart(4, "0")}⟩`;
-  });
+  return text.replace(HIDDEN_CHARS, marker);
+}
+
+/**
+ * A branch's name made safe to display: `visibleText`, and every other space
+ * as a marker too. Git refuses only the plain one, so a branch could
+ * else be named like one of A's labels ("main · start of this branch").
+ */
+export function visibleBranch(name: string): string {
+  return visibleText(name).replace(/(?! )\p{Zs}/gu, marker);
+}
+
+/** `⟨U+202E⟩` */
+function marker(c: string): string {
+  const code = c.codePointAt(0) ?? 0;
+  return `⟨U+${code.toString(16).toUpperCase().padStart(4, "0")}⟩`;
 }
 
 /** Key of a side: `wt:<path>`, `rev:<rev>` or `empty`. */
@@ -139,7 +151,7 @@ export function sideOptions(
   const fromWorktree = (w: Worktree): SideOption => {
     const side: Side = { kind: "worktree", path: w.path };
     const what = w.branch ?? (w.head ? `detached at ${w.head.slice(0, 7)}` : "no commits");
-    const label = visibleText(`${what} · ${splitPath(w.path).name}`);
+    const label = `${visibleBranch(what)} · ${visibleText(splitPath(w.path).name)}`;
     const tags = [w.opened && "opened", w.main && "main worktree"].filter((t) => t !== false);
     if (w.branch !== null) tags.push(...mergedTag(`refs/heads/${w.branch}`));
     return { key: sideKey(side), label, group: "Worktrees", side, tags };
@@ -148,7 +160,7 @@ export function sideOptions(
     const side: Side = { kind: "rev", rev: b.refname };
     return {
       key: sideKey(side),
-      label: visibleText(b.name),
+      label: visibleBranch(b.name),
       group: b.remote ? "Remote branches" : "Local branches",
       side,
       tags: [...(b.current && !b.remote ? ["current"] : []), ...mergedTag(b.refname)],
@@ -241,7 +253,7 @@ export function startOf(
 ): SideOption | null {
   if (!worktree) return null;
   if (worktree.head === null) return NO_COMMITS;
-  const branch = worktree.branch === null ? null : visibleText(worktree.branch);
+  const branch = worktree.branch === null ? null : visibleBranch(worktree.branch);
   const trunk = base ? undefined : trunkAt(worktree.head, worktreeRev(worktree), branches);
   const from = base?.base ?? trunk;
   if (from === undefined) return lastCommitOf(worktree);
@@ -265,7 +277,7 @@ export function lastCommitOf(worktree: Worktree): SideOption {
     const reason = "The commit checked out in this folder when this review started.";
     return fixedCommit(head, null, "detached commit", reason);
   }
-  const name = visibleText(branch);
+  const name = visibleBranch(branch);
   const reason = `The last commit of ${name} when this review started.`;
   return fixedCommit(head, name, "last commit", reason, `refs/heads/${branch}`);
 }

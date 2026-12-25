@@ -11,6 +11,7 @@ import {
   ignoredCutShortNote,
   ignoredOnlyIn,
   ignoredTooltip,
+  branchLabel,
   lastCommitOf,
   lineEndingNote,
   lineEndings,
@@ -25,6 +26,7 @@ import {
   startOf,
   startShare,
   textOf,
+  visibleBranch,
   visibleText,
 } from "./compare";
 import { commitOptions, NOTHING_LABEL, shownOption } from "./history";
@@ -317,6 +319,17 @@ describe("visibleText", () => {
   it("leaves ordinary names, accents and other scripts alone", () => {
     expect(visibleText("src/città/日本語.ts")).toBe("src/città/日本語.ts");
     expect(visibleText("notes 😀 ✓.md")).toBe("notes 😀 ✓.md");
+  });
+
+  it("shows the other spaces git allows in a branch name, which could imitate A's label", () => {
+    expect(visibleBranch("main\u00A0·\u2003start")).toBe("main⟨U+00A0⟩·⟨U+2003⟩start");
+    expect(visibleBranch("feat/città\u202E")).toBe("feat/città⟨U+202E⟩");
+    const fake = "main\u00A0·\u00A0start";
+    const at = { path: "/r", head: "c".repeat(40), branch: fake, main: false, opened: true };
+    expect(lastCommitOf(at).label).toBe("main⟨U+00A0⟩·⟨U+00A0⟩start · last commit · ccccccc");
+    expect(branchLabel(`refs/heads/${fake}`)).toBe("main⟨U+00A0⟩·⟨U+00A0⟩start");
+    // A file's name can have one: macOS puts U+202F in its screenshots' names.
+    expect(visibleText("Screenshot 9.41\u202FAM.png")).toBe("Screenshot 9.41\u202FAM.png");
   });
 
   it("is applied to branch labels and error messages", () => {
