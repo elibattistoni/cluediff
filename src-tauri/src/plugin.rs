@@ -79,8 +79,8 @@ pub fn installed(agent: &Agent) -> Result<Listed, String> {
 }
 
 fn installed_within(agent: &Agent, limit: Duration) -> Result<Listed, String> {
-    // Codex is asked about this marketplace only: without the filter it
-    // first downloads its whole plugin list, which takes minutes (CD-472).
+    // Codex is asked about this marketplace only: without the filter it can
+    // download its online plugin catalog first, past `LIST_LIMIT` (CD-472).
     let list: &[&str] = match agent.kind {
         AgentKind::Codex => &["plugin", "list", "--marketplace", MARKETPLACE, "--json"],
         AgentKind::Claude => &["plugin", "list", "--json"],
@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(seen(dir.path()).lines().count(), 1);
     }
 
-    /// Without the filter, Codex first downloads its whole plugin list
+    /// Without the filter, Codex can download its plugin catalog first
     /// (CD-472): that call hangs here.
     #[test]
     fn codex_is_asked_only_about_this_marketplace() {
