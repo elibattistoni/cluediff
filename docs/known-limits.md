@@ -183,6 +183,15 @@ The History tab guesses what git doesn't record:
   its own is never checked. `git merge-tree`
   would find more, but git then refreshes the modification time of objects the
   repository already has (whole pack files included): a write, so it isn't used.
+- A new branch without commits and a branch `main` was fast-forwarded to look the same once
+  `main` moves on: both sit on `main`'s first-parent line. Only the branch's reflog, git's
+  local log of where it has been, tells them apart (CD-476, `logged_story` in
+  `src-tauri/src/git/lineage.rs`). It can't when it is missing or expired, for remote
+  branches, and for a branch that was reset or created from another branch. History then says
+  "No commits that main doesn't have.", and A's label names the branch's last commit. A branch
+  joined by a merge commit is always recognised. A new branch looks merged only when `main`'s
+  line itself changed sides: `git pull` on `main` with local commits makes a merge that has
+  the old `origin/main` as its second parent.
 - Only `main` and `master` count as the branches others are merged into.
 - The list and the diff show the worktree as it was when the list was made: press
   **Refresh** to see newer changes.

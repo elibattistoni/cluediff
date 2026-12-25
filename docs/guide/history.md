@@ -35,9 +35,12 @@ with** instead.
 - A branch already merged into `main` or `master` gets a note instead: **Merged into
   main: all its commits are there.** (or **Squash-merged into main: all its changes are
   there.**).
-- A branch at the same commit as `main` or `master` has no commits of its own: the line
-  says **Branched from** `main` **· no commits yet**, or only **Branched from** `main` when
-  there are uncommitted changes.
+- A new branch without commits of its own says **Branched from** `main` **· no commits
+  yet**, or only **Branched from** `main` when there are uncommitted changes. It stays so when
+  `main` gets new commits.
+- Sometimes git doesn't record whether a branch was merged or never had a commit, for example
+  for a branch you got from a remote. Then the note says **No commits that main doesn't
+  have.**
 
 ## The commit list
 

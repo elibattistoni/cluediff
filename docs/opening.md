@@ -10,8 +10,8 @@ or a new one. When `path` is a file, its diff is selected; a file without change
 to have none. From outside, A is **where the branch split off** (as History finds it), not
 `main`: the local `main` is often behind the one the worktree was created from, and what
 others merged in between would look like the worktree's changes. With nothing committed on
-the branch, A is its last commit, so only uncommitted changes show; without any commit, A
-is nothing. A and B chosen by
+the branch, A is the commit it started from, so only uncommitted changes show; without any
+commit, A is nothing. A and B chosen by
 hand in that tab are replaced. A stays that commit until the worktree is opened again,
 also if the branch is rebased meanwhile.
 
