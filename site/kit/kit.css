@@ -518,6 +518,44 @@
   border-radius: 2px;
 }
 
+/* Uncommitted changes: a dashed ring, and a dashed line to the last commit. */
+.kit-dashed {
+  stroke-dasharray: 3 3;
+}
+
+.kit-ring {
+  stroke-width: 1.5;
+  stroke-dasharray: 2.5 2;
+}
+
+.kit-commit-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kit-commit-title .kit-cut {
+  flex: 1;
+}
+
+.kit-branch {
+  display: inline-block;
+  height: 18px;
+  margin-right: 2px;
+  padding: 0 6px;
+  color: var(--text);
+  font: 11px/16px var(--font);
+  border: 1px solid var(--kit-line);
+  border-radius: var(--radius-mark);
+}
+
+.kit-branch.is-shown {
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--selected);
+  border-color: transparent;
+}
+
 .kit .kit-commit.is-split {
   border-top: 1px dashed var(--kit-line);
 }
