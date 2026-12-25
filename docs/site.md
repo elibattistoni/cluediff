@@ -134,6 +134,14 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   console errors, no policy violations, no request outside the site. Not yet on a real phone.
   The Ask why examples and the page's buttons were checked the same way, in both engines.
 
+## The privacy page (cluediff.com/privacy/)
+
+`site/privacy/`: one column of text, no script, linked from the footers of the product page
+and the guide (CD-430). Elisa approved its wording on 25 Dec 2026: a change to it needs her
+OK again. It says what the app and the site send, so **a new network request** (an update
+check, say) or anything that stores or counts visitors changes this page in the same pull
+request, with its "Last updated" date.
+
 ## The guide page (cluediff.com/guide/)
 
 The user guide, built from `docs/guide/` (CD-413). The app opens it from Help → ClueDiff
@@ -458,8 +466,9 @@ download becomes the main button in both places, with the line
 
 ## Before launch (R1.0)
 
-- **Remove** `<meta name="robots" content="noindex, nofollow">` from `site/index.html`, and
-  the same tag from the demo's (`vite.demo.config.ts`). The domain is already set up (see
+- **Remove** `<meta name="robots" content="noindex, nofollow">` from `site/index.html`,
+  `site/guide/index.html` and `site/privacy/index.html`, and the same tag from the demo's
+  (`vite.demo.config.ts`). The domain is already set up (see
   "Domain").
 - **Download target and size line**, see "Download button".
 - **Facts to verify:**

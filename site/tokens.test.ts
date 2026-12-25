@@ -25,6 +25,7 @@ const pageCss = read("./page.css");
 const guideCss = read("./guide/guide.css");
 const drawingsCss = read("./guide/drawings.css");
 const kitCss = read("./kit/kit.css");
+const privacyCss = read("./privacy/privacy.css");
 
 /** A token's colour as RGB 0–1, following `var(--other)` references. */
 function color(name: string): number[] {
@@ -57,6 +58,7 @@ describe("site tokens", () => {
     ["guide/guide.css", guideCss],
     ["guide/drawings.css", drawingsCss],
     ["kit/kit.css", kitCss],
+    ["privacy/privacy.css", privacyCss],
   ])("every token %s uses is defined", (_name, css) => {
     const defined = new Set([...Object.keys(site), ...Object.keys(parse(css))]);
     const used = new Set([...css.matchAll(/var\(--([\w-]+)\)/g)].map(([, name]) => name));

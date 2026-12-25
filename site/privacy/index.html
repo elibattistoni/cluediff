@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Preview until R1.0: keep it out of search engines (docs/site.md, "Before launch"). -->
+    <meta name="robots" content="noindex, nofollow" />
+    <title>ClueDiff: privacy</title>
+    <meta name="description" content="What ClueDiff and cluediff.com send, and to whom." />
+    <meta name="theme-color" content="#0b0d12" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32" />
+    <link rel="stylesheet" href="./privacy.css" />
+  </head>
+  <body>
+    <header>
+      <nav aria-label="Site">
+        <a href="/">ClueDiff</a>
+        <a href="/guide/">Guide</a>
+        <a href="/demo/">Demo</a>
+        <a href="https://github.com/elibattistoni/cluediff">Source</a>
+      </nav>
+    </header>
+
+    <main>
+      <h1>Privacy</h1>
+      <p class="updated">Last updated: 25 December 2026</p>
+      <p>ClueDiff is made by Elisa Battistoni. It has no account, no analytics, no tracking and no ClueDiff server.</p>
+
+      <h2>The app</h2>
+      <p>Comparing and History work offline: your code stays on your Mac. These go online, only when you use them:</p>
+      <ul>
+        <li>
+          <strong>Ask why</strong> sends your question, the lines you select, their file (or the part around them), its
+          path (and the old one, if it was renamed or copied), its diff when there is one, and, depending on what you
+          compare, a commit message or a pull request's title and description, through your own Claude Code (to
+          Anthropic) or Codex (to OpenAI), with your own sign-in. Their terms for your plan apply.
+          <a href="/guide/#what-ask-why-sends">The full list</a>.
+        </li>
+        <li>
+          <strong>Pull requests</strong> asks GitHub for a repository's list through your own GitHub CLI. When the one
+          you open has commits you don't have, git downloads them, and GitHub is told which commits you want and which
+          your repository already has from its remotes, never your files.
+        </li>
+        <li><strong>Installing or updating the plugins</strong> for Claude Code or Codex downloads them from GitHub.</li>
+        <li><strong>The guide</strong> opens in your browser, from this website.</li>
+      </ul>
+
+      <h2>This website</h2>
+      <p>
+        It is hosted on GitHub Pages. GitHub logs visitors' IP addresses for security, as its
+        <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>
+        describes. The site sets no cookies and loads nothing from other sites. The guide and the demo keep
+        your reading progress and preferences in your own browser only.
+      </p>
+
+      <h2>Questions</h2>
+      <p><a href="https://github.com/elibattistoni/cluediff/issues">Open an issue on GitHub</a> (issues are public).</p>
+    </main>
+  </body>
+</html>
