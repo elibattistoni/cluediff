@@ -763,22 +763,23 @@ for unfinished features ([build.md](build.md), "Unfinished features").
 
 ## In code (T191, where a branch split off)
 
-Elisa's choices of 6 Dec 2026 (Notion T191):
+Elisa's choices of 6 Dec 2026 (Notion T191). The texts of the line and A's label changed with
+CD-474: see "A's label and History's rows" below.
 
 - **The line under the History header**, `text-label`, one line: "Branched from
   [main ▾] · 3 only here" (the full "3 commits only on this branch" in its tooltip), or
   "Last synced with [main ▾]" once the base was merged into the branch. The base is a
-  small `Dropdown` showing its name; its first option, "Automatic", goes back to the
+  `Dropdown` without a border, showing its name; its first option, "Automatic", goes back to the
   base the backend picks, the others are the local and remote branches. A base picked by
   hand is kept across restarts per repository (its main worktree's path) and branch, in
   `cluediff.historyBases`; nothing is written to git. With a base that shares no commit:
   "Shares no commit with [x ▾]". The dropdown also stays while the base loads ("Finding
   the base…"), when none is found ("No base found") and next to an error, so another
-  base or "Automatic" can always be chosen.
-- **Instead of that line**, muted: "Merged into main: all its commits are there.",
-  "Squash-merged into main: all its changes are there.", or "No commits of its own yet:
-  at the tip of main." (a branch at a trunk's tip is not "merged"). Nothing for `main`
-  or `master` themselves.
+  base or "Automatic" can always be chosen: "No base found · Choose ▾", "Base · Choose ▾ ·
+  Couldn't find where this branch split off" (error colour, git's message in the tooltip).
+- **Instead of that line**, in the text colour: "Merged into main: all its commits are
+  there." or "Squash-merged into main: all its changes are there." (a branch at a trunk's
+  tip is not "merged"). Nothing for `main` or `master` themselves.
 - **Rows** keep their 48 px. A commit only on the branch has a 3 px accent bar on its
   left edge (12 px from the top and bottom); the commit where it split off has a 1 px
   dashed accent line along its top (the divider) and "branched from main" (or "synced
@@ -816,6 +817,48 @@ Elisa's choices of 7 Dec 2026 (Notion T210):
 - **Screen readers:** the SVG is `aria-hidden`; the row's tooltip adds "Merge of 2
   parents" for a merge. T191's accent bar (only on this branch) and dashed fork line stay
   as they were, on the row's edge and top.
+
+## In code (CD-474, A's label and History's rows)
+
+Elisa's design of CD-473 (24 Dec 2026):
+
+- **A's label**, when A is a fixed commit: name · role · short id, "main · start of this
+  branch · 4c1d9e2". The name is in the text colour, the rest muted, the id in mono. Cut from
+  the end at 48 characters; the tooltip then starts with the whole label. Above the diff and
+  in "Back to …", no id. The roles: "start of this branch", "last synced", "last commit",
+  "detached commit" (then the id comes first) and "start of these commits" (detached, with a
+  base). The tooltip is one sentence, then "A stays at this commit as new commits are
+  made." In code: `startOf` (`src/compare.ts`).
+- **A branch without commits of its own** takes the name of the trunk it sits on (`main`,
+  `master` or their remote copy: `trunkAt`), in A's label and in History's line: "Branched
+  from main ▾ · no commits yet". With uncommitted changes the end is left out: their row says
+  it. The backend gives no base for such a branch; the page finds the trunk in the branches it has
+  listed.
+- **Branch names on a row** (`namesByCommit`, no git call): first on the second line, an 18 px
+  outlined box each; the shown branch filled with `--selected`, in accent, weight 600. Order:
+  the shown branch, the one A names, other local ones, remote ones. Two at most, then "+N" with
+  the tooltip "Also here: …". A local branch and its remote copy at the same commit are one name
+  with an 11 px cloud. What doesn't fit goes whole: the author, the date, then the id (the line
+  wraps, and only its first line shows).
+- **Uncommitted changes:** the first row when the shown branch is checked out in a folder with
+  changes: "3 files · not committed yet", the accent bar, a dashed ring (4.5 px), and a dashed
+  line down to the last commit. The number is a comparison of the branch with the folder
+  (`changeCount`, as in the worktree picker), so it is what a click lists. It is read only
+  while History is on screen and never holds back the commit list. Never "0 files": no row
+  then, and none until the number is known. When git fails: "Couldn't check for changes" in
+  the error colour.
+- **A click on that row:** A = the branch's last commit, B = the folder, with "Back to …" as
+  for a commit. The arrow keys reach it like any row.
+- **A and B badges** at the end of a row's first line, A before B. B is on "Uncommitted
+  changes" when that row is there, else on the folder's last commit. A side on no listed row has
+  no badge.
+- **Screen readers** hear a row's title, "A is this commit", every branch name ("Branches here:
+  fix/long-titles (shown), main, origin/main", cut or not), then the id, date and author. The
+  drawn names, badges and graph are hidden from them.
+- **Speed:** on `rust-lang/rust` (65,737 files, `--depth 100`, Apple M3, 25 Dec 2026, 6 runs
+  each) History's first page took 556 to 657 ms without the count and 627 to 641 ms with it
+  running next to it; the count came after 2.6 to 2.7 s.
+- **Checked** by `scripts/check-history.mjs` (docs/testing.md): 14 cases, headless.
 
 ## In code (T330, Ask why)
 
@@ -987,9 +1030,8 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   or detached commit, show A (starting commit), B (working folder), then the
   count for the whole comparison. Use the primary text colour for B so the
   folder being chosen stands out. Keep A and the file count muted.
-  Use the actual branch name in “Latest commit on main”, “Branching point
-  from main” and “Last synced with main”. Keep just the ID and branch on the
-  toolbar. The tooltip explains why ClueDiff chose that commit and that A stays fixed
+  A's label is the same here and on the toolbar: branch, role and ID (CD-474).
+  The tooltip explains why ClueDiff chose that commit and that A stays fixed
   as the branch moves. In B, separate “Review a worktree…” (sets both sides)
   from the individual folders under “Worktrees (change B only)”.
   The border and label mark the current folder. Mouse movement and arrow keys
