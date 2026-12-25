@@ -686,9 +686,9 @@
 }
 
 /* Install plugin, disabled until the command is installed, with why before it. */
-/* Room below it when scrolled to: the row above can grow again after a failure. */
+/* Room below it when scrolled to: the button it pushed down stays in view. */
 .use-with-agents-problem {
-  scroll-margin-bottom: 1rem;
+  scroll-margin-bottom: 3rem;
 }
 
 .use-with-agents-action {

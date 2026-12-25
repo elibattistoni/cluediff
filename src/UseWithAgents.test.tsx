@@ -250,37 +250,45 @@ describe("setup panel", () => {
     expect(show(facts, "codex", true)).toContain("Open with → ClueDiff is on.");
   });
 
-  // Where each message must be: after the first text, before the second one (CD-471).
-  it.each<[ErrorPlace, string, string | null]>([
-    ["command", "Install command</button>", 'id="use-with-agents-claude"'],
-    ["claude", "for Claude Code</span></button>", 'id="use-with-agents-codex"'],
-    ["codex", "for Codex</span></button>", 'id="use-with-agents-open-with"'],
-    ["handler", "Turn on</button>", 'id="use-with-agents-environment"'],
+  // Where each message must be: after the first text, before the next second one (CD-471).
+  // A button's is above its row, so an open Details box can't part them.
+  const learnMore = (topic: string) => `aria-label="Learn more about ${topic}, in the guide"`;
+  it.each<[ErrorPlace, string, string]>([
+    ["command", 'id="use-with-agents-command"', "<summary>Details"],
+    ["claude", 'id="use-with-agents-claude"', "<summary>What it installs"],
+    ["codex", 'id="use-with-agents-codex"', "<summary>What it installs"],
+    ["handler", 'id="use-with-agents-open-with"', "<summary>Details"],
+    ["command-guide", learnMore("the cluediff command"), "Install command</button>"],
+    ["claude-guide", learnMore("using ClueDiff with Claude Code"), "for Claude Code</span></button>"],
+    ["codex-guide", learnMore("using ClueDiff with Codex"), "for Codex</span></button>"],
     ["environment", "Copy</button>", "Check the <strong>Environment</strong>"],
-  ])("shows a failed action's message by its button, and nowhere else (%s)", (at, after, before) => {
+  ])("shows a failed action's message by what was pressed, and nowhere else (%s)", (at, after, before) => {
     const facts = setup(true, true);
-    if (at === "command") facts.command.state = { kind: "missing" };
+    facts.command.state = { kind: "missing" };
+    facts.statuses.claude = { kind: "missing" };
     const error = { at, text: "It failed." };
     const html =
       showCommand(facts, error) +
       show(facts, "claude", false, null, error) +
       show(facts, "codex", false, null, error);
     expect(html.match(/role="alert"/g)).toHaveLength(1);
-    const message = html.indexOf("It failed.");
-    expect(html).toContain(after);
-    expect(message).toBeGreaterThan(html.indexOf(after));
-    if (before !== null) {
-      expect(html).toContain(before);
-      expect(message).toBeLessThan(html.indexOf(before));
-    }
+    const start = html.indexOf(after);
+    expect(start).toBeGreaterThan(-1);
+    const end = html.indexOf(before, start);
+    expect(end).toBeGreaterThan(-1);
+    expect(html.indexOf("It failed.")).toBeGreaterThan(start);
+    expect(html.indexOf("It failed.")).toBeLessThan(end);
   });
 
-  it("keeps the message of a failed Learn more where the plugin isn't available", () => {
-    const facts = setup(false, false);
-    const html = show(facts, "codex", false, null, { at: "codex", text: "It failed." });
-    expect(html.indexOf("It failed.")).toBeGreaterThan(html.indexOf("Only the plugin needs Codex CLI"));
-    expect(html.indexOf("It failed.")).toBeLessThan(html.indexOf('id="use-with-agents-environment"'));
-  });
+  it.each<ErrorPlace>(["codex", "codex-guide"])(
+    "keeps the message where the Codex plugin isn't available (%s)",
+    (at) => {
+      const facts = setup(false, false);
+      const html = show(facts, "codex", false, null, { at, text: "It failed." });
+      expect(html.indexOf("It failed.")).toBeGreaterThan(html.indexOf("Only the plugin needs Codex CLI"));
+      expect(html.indexOf("It failed.")).toBeLessThan(html.indexOf('id="use-with-agents-environment"'));
+    },
+  );
 
   it("keeps all setup actions desktop-only", async () => {
     const demo = createDemoBackend();

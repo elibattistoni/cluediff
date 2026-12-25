@@ -29,8 +29,12 @@ type Busy = null | "installCommand" | "removeCommand" | AgentKind | "handler";
 
 type Statuses = Record<AgentKind, PluginStatus | null>;
 
-/** Where the button that failed is: the message shows there (CD-471). */
-export type ErrorPlace = "command" | AgentKind | "handler" | "environment";
+/**
+ * Where what failed is: the message shows there (CD-471). A step's own buttons,
+ * or the "Learn more" link in it (`-guide`), which an open Details box keeps
+ * far from them.
+ */
+export type ErrorPlace = "command" | AgentKind | `${"command" | AgentKind}-guide` | "handler" | "environment";
 export type ActionError = { at: ErrorPlace; text: string } | null;
 
 /** How long a Copy button reads "Copied". */
@@ -205,7 +209,7 @@ export function UseWithAgents({ backend, onClose }: Props) {
                 load();
               }}
               copy={(line) => copy(line, "command")}
-              learnMore={() => openGuide("terminal-command", "command")}
+              learnMore={() => openGuide("terminal-command", "command-guide")}
             />
 
             {(["claude", "codex"] as const).map((agent, index) => (
@@ -222,7 +226,7 @@ export function UseWithAgents({ backend, onClose }: Props) {
                 install={() => run(agent, () => backend.installPlugin(agent))}
                 enable={() => run("handler", backend.enableCodexHandler)}
                 copy={(line) => copy(line, "environment")}
-                learnMore={() => openGuide(agent === "codex" ? "codex" : "claude-code", agent)}
+                learnMore={() => openGuide(agent === "codex" ? "codex" : "claude-code", `${agent}-guide`)}
               />
             ))}
             {loadError !== null && <p className="ask-card-problem">{loadError}</p>}
@@ -301,6 +305,8 @@ export function CommandStep({
           ))}
         </>
       ) : null}
+      {/* Above the buttons: below the row, an open Details box would part them (CD-471). */}
+      <ActionProblem error={error} at="command" />
       <div className="use-with-agents-row">
         <details>
           <summary>Details</summary>
@@ -316,6 +322,7 @@ export function CommandStep({
             <p>
               <LearnMore topic="the cluediff command" onOpen={learnMore} />
             </p>
+            <ActionProblem error={error} at="command-guide" />
           </div>
         </details>
         {!(facts.command.problem !== null && commandActions(facts.command.state).install) &&
@@ -341,7 +348,6 @@ export function CommandStep({
             </div>
           )}
       </div>
-      <ActionProblem error={error} at="command" />
     </section>
   );
 }
@@ -436,6 +442,9 @@ export function AgentSection({
             {codex && "Only the plugin needs Codex CLI. "}{status.error}
             {codex && <> <LearnMore topic="using ClueDiff with Codex" onOpen={learnMore} /></>}
           </p>
+          {/* Also a failed install's, if its agent is gone when asked again. */}
+          <ActionProblem error={error} at={agent} />
+          <ActionProblem error={error} at={`${agent}-guide`} />
         </>
       ) : (
         <>
@@ -483,6 +492,7 @@ export function AgentSection({
           ) : blocked !== null && "error" in blocked ? (
             <p className="ask-card-problem">{blocked.error}</p>
           ) : null}
+          <ActionProblem error={error} at={agent} />
           <div className="use-with-agents-row">
             <details>
               <summary>What it installs</summary>
@@ -503,6 +513,7 @@ export function AgentSection({
                 <p>
                   <LearnMore topic={`using ClueDiff with ${name}`} onOpen={learnMore} />
                 </p>
+                <ActionProblem error={error} at={`${agent}-guide`} />
               </div>
             </details>
             {status?.kind === "missing" && (blocked === null || hint !== null) && (
@@ -533,7 +544,6 @@ export function AgentSection({
           </div>
         </>
       )}
-      <ActionProblem error={error} at={agent} />
       {handler && (
         <OpenWith
           handler={handler}
@@ -626,6 +636,7 @@ function OpenWith({
         // Blocked because the app must be moved: an instruction, as in step 1.
         <p className={mustMove ? undefined : "ask-card-problem"}>{handler.error}</p>
       ) : null}
+      <ActionProblem error={error} at="handler" />
       <div className="use-with-agents-row">
         <details>
           <summary>Details</summary>
@@ -650,7 +661,6 @@ function OpenWith({
           </div>
         )}
       </div>
-      <ActionProblem error={error} at="handler" />
     </div>
   );
 }
