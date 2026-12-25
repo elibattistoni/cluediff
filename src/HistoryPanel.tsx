@@ -124,7 +124,6 @@ export function HistoryPanel({
 }) {
   const rev = shownRev(revs, chosenRev);
   const revKey = rev?.key;
-  const note = rev ? mergedNote(rev, merged) : null;
 
   // Where the branch split off: from the base chosen by hand (kept across
   // restarts, Elisa's choice), while that branch is still there, else the
@@ -146,6 +145,8 @@ export function HistoryPanel({
     refresh,
     gate,
   );
+  const based = chosenBase !== undefined || (lineage.status === "ok" && lineage.data !== null);
+  const note = rev ? mergedNote(rev, merged, based) : null;
   // At a trunk's tip, with no commits of its own yet: it starts there.
   const even = useMemo(
     () => (rev && note === null && chosenBase === undefined ? evenBase(rev, revs) : null),
@@ -279,7 +280,7 @@ export function HistoryPanel({
           note={note}
           lineage={lineage}
           base={base}
-          noCommits={even !== null}
+          noCommits={chosenBase === undefined && base?.only.length === 0}
           changes={changes}
           chosenBase={chosenBase}
           trunk={isTrunk(rev.key)}
@@ -511,7 +512,7 @@ function BranchLine({
   note: string | null;
   lineage: AsyncState<BranchBase | null>;
   base: BranchBase | null;
-  /** The branch has no commits of its own yet: `base` is the trunk it sits on. */
+  /** The branch has no commits of its own yet: `base` is the trunk it started from. */
   noCommits: boolean;
   /** The uncommitted changes of the branch's folder: their row already says there are some. */
   changes: FolderChanges;

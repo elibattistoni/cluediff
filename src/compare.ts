@@ -139,15 +139,16 @@ export function sideKey(side: Side): string {
 
 /**
  * Worktrees first (main first), then local, then remote branches. A branch
- * in `merged` (full refs), and a worktree on one, is tagged "merged":
+ * in `merged` (full refs), and a worktree on one, is tagged "merged", unless
+ * that is unclear:
  * comparing `main` with it shows `main`'s newer changes undone.
  */
 export function sideOptions(
   worktrees: Worktree[],
   branches: Branch[],
-  merged: ReadonlyMap<string, unknown> = new Map(),
+  merged: ReadonlyMap<string, { unclear: boolean }> = new Map(),
 ): SideOption[] {
-  const mergedTag = (refname: string) => (merged.has(refname) ? ["merged"] : []);
+  const mergedTag = (refname: string) => (merged.get(refname)?.unclear === false ? ["merged"] : []);
   const fromWorktree = (w: Worktree): SideOption => {
     const side: Side = { kind: "worktree", path: w.path };
     const what = w.branch ?? (w.head ? `detached at ${w.head.slice(0, 7)}` : "no commits");

@@ -588,7 +588,7 @@ function demoMergedBranches(): MergedBranch[] {
   for (const b of BRANCHES.filter((x) => !isTrunk(x))) {
     if (trunks.some((t) => t.commit === b.commit)) continue;
     const into = trunks.find((t) => historyOf(t.refname).some((c) => c.id === b.commit));
-    if (into) merged.push({ refname: b.refname, into: into.refname, squashed: false });
+    if (into) merged.push({ refname: b.refname, into: into.refname, squashed: false, unclear: false });
   }
   return merged;
 }

@@ -436,6 +436,11 @@ export interface MergedBranch {
   into: string;
   /** Found as a squash merge: the trunk has its changes, not its commits. */
   squashed: boolean;
+  /**
+   * The trunk has all its commits, but it may never have had any of its own:
+   * git can't tell a merged branch from a new one here (CD-476).
+   */
+  unclear: boolean;
 }
 
 export interface Worktree {

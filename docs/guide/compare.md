@@ -69,7 +69,8 @@ says which branch the commit is from, what it is to your branch, and its short i
 
 - **start of this branch:** the newest commit of `main` that your branch has. You see
   the branch's own commits and its uncommitted changes together. A branch without commits of
-  its own yet starts there too, so you see only its uncommitted changes.
+  its own yet starts there too, also after `main` got new commits, so you see only its
+  uncommitted changes.
 - **last synced:** the newest commit of `main` that was merged into your branch.
 - **last commit:** the last commit of the folder's own branch, so you see only the uncommitted
   changes. You get this on `main` itself, on a branch already merged into `main`, and when

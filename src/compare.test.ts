@@ -77,8 +77,11 @@ describe("sideOptions", () => {
     const both = sideOptions(openedAt("/code/app"), []);
     expect(both[0].tags).toEqual(["opened", "main worktree"]);
     // A merged branch, and the worktree on it.
-    const merged = sideOptions(worktrees, [branch("agent/x")], new Map([["refs/heads/agent/x", {}]]));
+    const merged = sideOptions(worktrees, [branch("agent/x")], new Map([["refs/heads/agent/x", { unclear: false }]]));
     expect(merged.map((o) => o.tags)).toEqual([["main worktree"], ["merged"], [], ["merged"]]);
+    // Not one that may never have had a commit (CD-476).
+    const unclear = sideOptions(worktrees, [branch("agent/x")], new Map([["refs/heads/agent/x", { unclear: true }]]));
+    expect(unclear.map((o) => o.tags)).toEqual([["main worktree"], [], [], []]);
   });
 });
 

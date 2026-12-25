@@ -22,6 +22,14 @@
 //!   every file the branch changed since it split off (a squash merge). A
 //!   branch at a trunk's very tip has no commits of its own yet: not
 //!   "merged" (Elisa, 6 Dec 2026).
+//! - **Never had a commit (CD-476):** once the trunk moves on, a branch
+//!   without commits of its own looks like one the trunk was
+//!   fast-forwarded to: both sit on the trunk's first-parent line. (A
+//!   branch joined by a merge commit is off that line: merged.) Only the
+//!   branch's reflog tells them apart, see [`logged_story`]: a branch only
+//!   ever created and moved up with a trunk isn't merged and has that
+//!   trunk as its base. Where the reflog can't tell, the branch is
+//!   [`MergedBranch::unclear`] (Elisa, 25 Dec 2026).
 //!
 //! The squash check compares files, not lines: once the trunk changes one
 //! of those files again, the branch no longer counts as merged. A branch it
@@ -41,6 +49,7 @@ use super::{Request, check_rev, is_oid, open, output_line, request};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::time::Duration;
 
 /// Most commits [`branch_base`] lists as only on the branch: about 410 KB
 /// of ids. A branch with more gets its marker on the newest ones.
@@ -58,6 +67,11 @@ const TRUNKS: [&str; 2] = ["main", "master"];
 /// with more counts as not merged. Keeps the one `git log` of all of them
 /// small.
 const MAX_OWN_COMMITS: u64 = 1000;
+
+/// Longest wait for the branches' reflogs: git's time grows faster than
+/// their number (1,000 branches 0.3 s, 10,000 over 20 s). Past it, they are
+/// unclear.
+const REFLOG_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Where a branch split off from its base.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -88,6 +102,9 @@ pub struct MergedBranch {
     pub into: String,
     /// Found by the squash check, not by ancestry.
     pub squashed: bool,
+    /// The trunk holds all its commits, but they may never have been the
+    /// branch's own: a new branch the trunk moved past looks the same.
+    pub unclear: bool,
 }
 
 /// One branch, as `for-each-ref` lists it.
@@ -126,7 +143,8 @@ fn branch_name(refname: &str) -> Option<&str> {
 /// chosen by hand), from that branch; otherwise from the one picked as the
 /// module comment says. `None` when there is none: `rev` is a trunk, a
 /// trunk or another branch already holds all of it (no `base` given), or
-/// the histories share no commit.
+/// the histories share no commit. A branch that never had a commit of its own
+/// is the exception: its base is the trunk that holds it (CD-476).
 pub fn branch_base(
     repo: &Path,
     rev: &str,
@@ -152,6 +170,16 @@ fn find_base(repo: &Path, rev: &str, base: Option<&str>) -> Result<Option<Branch
         return fork_from(&view, &tip, base, &commit);
     }
     let refs = list_refs(&view, &[tip.as_str()])?;
+    if let Some(trunk) = trunk_past(&refs, rev, &tip) {
+        // Here the counts are the trunk's against `rev`: `ahead` is how far
+        // it moved on.
+        let past = trunk.counts.first().map_or(0, |&(ahead, _)| ahead);
+        let story = held_stories(&view, &trunk.commit, &[(rev, &tip, past)]);
+        return match story[..] {
+            [Story::Placed] => fork_from(&view, &tip, &trunk.refname, &trunk.commit),
+            _ => Ok(None),
+        };
+    }
     let ranked = ranked_bases(&refs, rev, 0);
     // `ahead`: the commits of a branch that `rev` lacks. With none, `rev` was
     // built on it: a base for sure.
@@ -214,6 +242,229 @@ fn find_base(repo: &Path, rev: &str, base: Option<&str>) -> Result<Option<Branch
         }
     }
     Ok(None)
+}
+
+/// The trunk that holds all of the branch `rev` (at `tip`) and has moved on
+/// since, local before remote. `None` for a trunk, and while any trunk is
+/// still at `tip`. `refs` are counted against `tip`.
+fn trunk_past<'a>(refs: &'a [Ref], rev: &str, tip: &str) -> Option<&'a Ref> {
+    if branch_name(rev).is_none_or(|name| TRUNKS.contains(&name)) {
+        return None;
+    }
+    let trunks = || refs.iter().filter(|r| r.trunk());
+    if trunks().any(|t| t.commit == tip) {
+        return None;
+    }
+    trunks()
+        .filter(|t| t.counts.first().is_some_and(|&(_, behind)| behind == 0))
+        .min_by_key(|t| (t.remote(), &t.refname))
+}
+
+/// How a branch whose commits a trunk all holds got to its commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Story {
+    /// It had commits of its own: the trunk merged it.
+    Merged,
+    /// It never had one: it was only put on commits of the trunk.
+    Placed,
+    /// Nothing says which.
+    Unclear,
+}
+
+/// The [`Story`] of each branch of `held`: its full ref, its commit, and
+/// how many commits `trunk` (a commit) has that it lacks. `trunk` holds all
+/// of them. At most two git calls, however many branches. When git can't
+/// answer, `Unclear`: the rest of the listing still shows.
+fn held_stories(view: &View, trunk: &str, held: &[(&str, &str, u64)]) -> Vec<Story> {
+    let Some(past) = held.iter().map(|&(_, _, past)| past).max() else {
+        return Vec::new();
+    };
+    let Ok(line) = first_parents(view, trunk, past) else {
+        return vec![Story::Unclear; held.len()];
+    };
+    // Only local branches have a reflog that says what was done on them.
+    let asked: Vec<&str> = held
+        .iter()
+        .filter(|(refname, commit, _)| refname.starts_with("refs/heads/") && line.contains(*commit))
+        .map(|&(refname, _, _)| refname)
+        .collect();
+    let logs = reflogs(view, &asked).unwrap_or_default();
+    held.iter()
+        .map(|&(refname, commit, _)| {
+            if !line.contains(commit) {
+                Story::Merged // Joined by a merge commit.
+            } else {
+                logs.get(refname)
+                    .map_or(Story::Unclear, |log| logged_story(log))
+            }
+        })
+        .collect()
+}
+
+/// The commit `trunk` and the ones before it on its first-parent line, as
+/// far as a commit that lacks `past` of the trunk's commits can be.
+fn first_parents(view: &View, trunk: &str, past: u64) -> Result<HashSet<String>, String> {
+    let out = view
+        .git()
+        .args([
+            "rev-list",
+            "--first-parent",
+            &format!("--max-count={}", past.saturating_add(1)),
+            trunk,
+            "--",
+        ])
+        .run()?;
+    String::from_utf8_lossy(&out)
+        .lines()
+        .map(|line| {
+            is_oid(line)
+                .then(|| line.to_string())
+                .ok_or_else(|| format!("unexpected git rev-list output: {line:?}"))
+        })
+        .collect()
+}
+
+/// One entry of a branch's reflog: the commit it moved to, and git's words
+/// for why.
+#[derive(Debug, PartialEq, Eq)]
+struct Moved {
+    commit: String,
+    message: String,
+}
+
+/// The reflogs of the branches `refnames` (full refs), newest entry first.
+/// A branch without one is left out.
+fn reflogs(view: &View, refnames: &[&str]) -> Result<HashMap<String, Vec<Moved>>, String> {
+    if refnames.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut revs = refnames.join("\n");
+    revs.push('\n');
+    let out = view
+        .git()
+        .args([
+            "log",
+            "--walk-reflogs",
+            "--no-show-signature",
+            "--no-patch",
+            "--format=%gD%x00%H%x00%gs",
+            "--stdin",
+            "--",
+        ])
+        .stdin(revs.into_bytes())
+        .timeout(REFLOG_TIMEOUT)
+        .run()?;
+    parse_reflogs(&out)
+}
+
+/// Parses [`reflogs`]' output: per entry a line "<ref>@{<n>}", the commit
+/// and the message, NUL between them. Git keeps newlines out of messages.
+fn parse_reflogs(out: &[u8]) -> Result<HashMap<String, Vec<Moved>>, String> {
+    let mut logs: HashMap<String, Vec<Moved>> = HashMap::new();
+    for line in out.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let line = String::from_utf8_lossy(line);
+        let bad = || format!("unexpected git reflog output: {line:?}");
+        let mut fields = line.splitn(3, '\0');
+        let (Some(selector), Some(commit), Some(message)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            return Err(bad());
+        };
+        let (refname, _) = selector.rsplit_once("@{").ok_or_else(bad)?;
+        if !is_oid(commit) {
+            return Err(bad());
+        }
+        logs.entry(refname.to_string()).or_default().push(Moved {
+            commit: commit.to_string(),
+            message: message.to_string(),
+        });
+    }
+    Ok(logs)
+}
+
+/// What a branch's reflog (newest entry first) says of its commit, for a
+/// branch on a trunk's first-parent line:
+///
+/// - the newest entry made a commit, leaving out the times the branch was
+///   only moved up since, which drops none: `Merged`;
+/// - the oldest one created the branch, and every later one moved it up to
+///   a trunk: `Placed`;
+/// - anything else (a reset, entries that expired, a branch created from
+///   another one, whose commits it may hold, or copied from one with its
+///   entries): `Unclear`.
+fn logged_story(log: &[Moved]) -> Story {
+    // Renaming a branch keeps its entries and adds one.
+    let mut entries = log
+        .iter()
+        .filter(|e| !e.message.starts_with("Branch: renamed "));
+    if entries
+        .clone()
+        .find(|e| fast_forward(e).is_none())
+        .is_some_and(made_commit)
+    {
+        return Story::Merged;
+    }
+    let created = entries.next_back().is_some_and(|oldest| {
+        oldest
+            .message
+            .strip_prefix("branch: Created from ")
+            .is_some_and(|from| from_trunk(from) || starts_anywhere(from))
+    });
+    if created && entries.all(|e| fast_forward(e).is_some_and(from_trunk)) {
+        Story::Placed
+    } else {
+        Story::Unclear
+    }
+}
+
+/// What a reflog entry that only moved the branch up (a fast-forward) names
+/// last: "main" for "merge main: Fast-forward" and "pull origin main:
+/// Fast-forward". A plain "pull: Fast-forward" doesn't say what was pulled.
+/// `None` for any other entry.
+fn fast_forward(entry: &Moved) -> Option<&str> {
+    let what = entry.message.strip_suffix(": Fast-forward")?;
+    // Not a commit whose message reads like one.
+    let command = what.split(' ').next()?;
+    ["merge", "pull"]
+        .contains(&command)
+        .then(|| what.rsplit(' ').next().unwrap_or_default())
+}
+
+/// Whether a reflog entry is of a commit made on the branch.
+fn made_commit(entry: &Moved) -> bool {
+    let message = entry.message.as_str();
+    // "rebase (finish): <ref> onto <id>", or "pull --rebase (finish): …": at
+    // another commit than <id>, the branch's own commits are on top of it.
+    if (message.starts_with("rebase ") || message.starts_with("pull "))
+        && let Some((_, rebased)) = message.split_once(" (finish): ")
+    {
+        return rebased
+            .rsplit_once(" onto ")
+            .is_some_and(|(_, onto)| is_oid(onto) && onto != entry.commit);
+    }
+    ["commit:", "commit (", "cherry-pick:", "revert:", "am:"]
+        .iter()
+        .any(|made| message.starts_with(made))
+        || message.contains(": Merge made by ")
+}
+
+/// Whether `rev`, as typed for a git command, names a trunk or a commit
+/// before its tip: `main`, `origin/main`, `refs/heads/main`, `main~2`.
+fn from_trunk(rev: &str) -> bool {
+    let name = rev.split(['~', '^', '@']).next().unwrap_or_default();
+    if name.starts_with("refs/") {
+        return branch_name(name).is_some_and(|name| TRUNKS.contains(&name));
+    }
+    TRUNKS.contains(&name)
+        || name
+            .split_once('/')
+            .is_some_and(|(_, branch)| TRUNKS.contains(&branch))
+}
+
+/// Whether `rev`, as typed for a git command, is where the user was
+/// (`HEAD`) or a commit by its id: no other branch's name.
+fn starts_anywhere(rev: &str) -> bool {
+    rev.split(['~', '^', '@']).next() == Some("HEAD") || is_oid(rev)
 }
 
 /// `refname` is the branch `rev` itself or one of its copies
@@ -384,18 +635,33 @@ fn find_merged(repo: &Path) -> Result<Vec<MergedBranch>, String> {
     let refs = list_refs(&view, &ids)?;
     let mut merged = Vec::new();
     let mut pending: Vec<&Ref> = Vec::new();
+    // Per trunk, the branches it holds.
+    let mut held: Vec<Vec<&Ref>> = vec![Vec::new(); trunks.len()];
     for r in refs.iter().filter(|r| !r.trunk()) {
         if trunks.iter().any(|t| t.commit == r.commit) {
             continue;
         }
         // `ahead`: commits of this branch the trunk lacks.
         match r.counts.iter().position(|&(ahead, _)| ahead == 0) {
-            Some(i) => merged.push(MergedBranch {
-                refname: r.refname.clone(),
-                into: trunks[i].refname.clone(),
-                squashed: false,
-            }),
+            Some(i) => held[i].push(r),
             None => pending.push(r),
+        }
+    }
+    for (i, (trunk, held)) in trunks.iter().zip(&held).enumerate() {
+        let asked: Vec<(&str, &str, u64)> = held
+            .iter()
+            .map(|r| (r.refname.as_str(), r.commit.as_str(), r.counts[i].1))
+            .collect();
+        let stories = held_stories(&view, &trunk.commit, &asked);
+        for (r, story) in held.iter().zip(stories) {
+            if story != Story::Placed {
+                merged.push(MergedBranch {
+                    refname: r.refname.clone(),
+                    into: trunk.refname.clone(),
+                    squashed: false,
+                    unclear: story == Story::Unclear,
+                });
+            }
         }
     }
     for (j, top) in newest_trunks(&trunks, &refs) {
@@ -414,6 +680,7 @@ fn find_merged(repo: &Path) -> Result<Vec<MergedBranch>, String> {
                 refname: r.refname.clone(),
                 into: top.refname.clone(),
                 squashed: true,
+                unclear: false,
             });
         }
     }
@@ -910,6 +1177,122 @@ mod tests {
         );
         assert!(is_own("refs/remotes/origin/feat/x", "refs/heads/feat/x"));
         assert!(!is_own("refs/heads/feat/xy", "refs/heads/feat/x"));
+    }
+
+    #[test]
+    fn reads_a_branchs_story_from_its_reflog() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        // Newest first, all at commit `a`.
+        let story = |messages: &[&str]| {
+            let log: Vec<Moved> = messages
+                .iter()
+                .map(|m| Moved {
+                    commit: a.clone(),
+                    message: m.to_string(),
+                })
+                .collect();
+            logged_story(&log)
+        };
+        for from in [
+            "HEAD",
+            "HEAD~1",
+            "main",
+            "origin/main",
+            "refs/heads/master~2",
+            "refs/remotes/origin/main",
+            &a,
+        ] {
+            let created = format!("branch: Created from {from}");
+            assert_eq!(story(&[&created]), Story::Placed, "{from}");
+        }
+        // Another branch may bring its own commits along.
+        for from in [
+            "origin/theirs",
+            "refs/remotes/origin/theirs",
+            "refs/heads/team/main",
+            "refs/remotes/main",
+            "FETCH_HEAD",
+        ] {
+            let created = format!("branch: Created from {from}");
+            assert_eq!(story(&[&created]), Story::Unclear, "{from}");
+        }
+        let created = "branch: Created from main";
+        assert_eq!(
+            story(&[
+                "Branch: renamed refs/heads/x to refs/heads/y",
+                "pull --ff-only origin main: Fast-forward",
+                "merge origin/main: Fast-forward",
+                created,
+            ]),
+            Story::Placed
+        );
+        for made in [
+            "commit: x",
+            "commit (amend): x",
+            "cherry-pick: x",
+            "merge main: Merge made by the 'ort' strategy.",
+            &format!("rebase (finish): refs/heads/x onto {b}"),
+            &format!("pull --rebase (finish): refs/heads/x onto {b}"),
+        ] {
+            assert_eq!(story(&[made, created]), Story::Merged, "{made}");
+        }
+        for other in [
+            "pull: Fast-forward", // Its own remote copy's commits.
+            "merge feat/a: Fast-forward",
+            "reset: moving to HEAD~1",
+            &format!("rebase (finish): refs/heads/x onto {a}"),
+            &format!("pull --rebase (finish): refs/heads/x onto {a}"),
+            "",
+        ] {
+            assert_eq!(story(&[other, created]), Story::Unclear, "{other}");
+        }
+        // The entry that created it expired, or there is no entry at all.
+        assert_eq!(story(&["merge main: Fast-forward"]), Story::Unclear);
+        assert_eq!(story(&[]), Story::Unclear);
+        // Merged, then moved up to `main` again: its commit is still there,
+        // whatever its message says.
+        for commit in ["commit: x", "commit: merge main: Fast-forward"] {
+            let log = ["merge main: Fast-forward", commit, created];
+            assert_eq!(story(&log), Story::Merged, "{commit}");
+        }
+        // A reset may have dropped it.
+        assert_eq!(
+            story(&[
+                "merge main: Fast-forward",
+                "reset: moving to main",
+                "commit: x",
+                created
+            ]),
+            Story::Unclear
+        );
+        // A copy brings the other branch's entries along: not its own.
+        assert_eq!(
+            story(&[
+                "Branch: copied refs/heads/main to refs/heads/x",
+                "commit: m"
+            ]),
+            Story::Unclear
+        );
+    }
+
+    #[test]
+    fn parses_reflogs() {
+        let id = "a".repeat(40);
+        let out = format!(
+            "refs/heads/x@{{0}}\0{id}\0commit: a @{{1}} \u{1}\nrefs/heads/y@{{0}}\0{id}\0\nrefs/heads/x@{{1}}\0{id}\0branch: Created from main\n"
+        );
+        let logs = parse_reflogs(out.as_bytes()).unwrap();
+        let messages =
+            |r: &str| -> Vec<&str> { logs[r].iter().map(|e| e.message.as_str()).collect() };
+        assert_eq!(
+            messages("refs/heads/x"),
+            ["commit: a @{1} \u{1}", "branch: Created from main"]
+        );
+        assert_eq!(messages("refs/heads/y"), [""]);
+        assert!(parse_reflogs(b"").unwrap().is_empty());
+        assert!(parse_reflogs(b"refs/heads/x@{0}\0nope\0m\n").is_err());
+        assert!(parse_reflogs(format!("refs/heads/x\0{id}\0m\n").as_bytes()).is_err());
+        assert!(parse_reflogs(format!("refs/heads/x@{{0}}\0{id}\n").as_bytes()).is_err());
     }
 
     #[test]

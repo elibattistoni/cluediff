@@ -11417,7 +11417,6 @@ fn no_base_for_a_trunk_a_merged_branch_or_another_history() {
     assert_eq!(base("refs/heads/main"), None);
     assert_eq!(base("refs/remotes/origin/main"), None);
     assert_eq!(base("refs/heads/feat/even"), None);
-    assert_eq!(base("refs/heads/feat/old"), None);
     assert_eq!(base("refs/heads/feat/merged"), None);
     assert_eq!(base("refs/heads/pages"), None);
 }
@@ -11488,12 +11487,12 @@ fn finds_merged_and_squash_merged_branches() {
         .collect();
     // Not listed: trunks, branches with commits of their own (`feat/a`,
     // `feat/b`, `feat/synced`, `origin/feat/a`, `pages`), `feat/even` at
-    // `main`'s tip, and `feat/later`, whose lines `main` changed again.
+    // `main`'s tip, `feat/old`, which never had a commit (CD-476), and
+    // `feat/later`, whose lines `main` changed again.
     assert_eq!(
         found,
         [
             ("refs/heads/feat/merged", "refs/heads/main", false),
-            ("refs/heads/feat/old", "refs/heads/main", false),
             ("refs/heads/feat/squashed", "refs/heads/main", true),
         ]
     );
@@ -11669,14 +11668,165 @@ fn submodule_pointers() {
     assert_eq!(
         found,
         [
-            // Behind `main` now, no longer at its tip.
-            ("refs/heads/feat/even", false),
+            // Not `feat/even`, behind `main` now: it never had a commit.
             ("refs/heads/feat/merged", false),
-            ("refs/heads/feat/old", false),
             ("refs/heads/feat/squashed", true),
             ("refs/heads/feat/sub", true),
         ]
     );
+}
+
+/// The branches [`merged_branches`] lists: name without `refs/`, and
+/// whether it is unclear that they were merged.
+fn merged_or_unclear(l: &Lineage) -> Vec<(String, bool)> {
+    merged_branches(&l.repo)
+        .unwrap()
+        .into_iter()
+        .map(|m| (m.refname["refs/".len()..].to_string(), m.unclear))
+        .collect()
+}
+
+/// CD-476: a branch that never had a commit isn't merged once `main` moves
+/// on. It still starts at the commit of `main` it is on.
+#[test]
+fn a_branch_without_commits_is_not_merged_when_main_moves_on() {
+    let l = small_lineage("main");
+    let m1 = l.commit("m1", "main.txt");
+    l.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    l.git(&["branch", "from-head"]);
+    l.git(&["branch", "--no-track", "from-remote", "origin/main"]);
+    l.git(&["branch", "from-id", &m1]);
+    l.git(&["branch", "before-rename", "main"]);
+    l.git(&["branch", "-m", "before-rename", "renamed"]);
+    // As agents make their folders.
+    let agent = l.repo.with_file_name("agent");
+    let agent = agent.to_str().unwrap();
+    l.git(&["worktree", "add", "-q", "-b", "agent", agent, "main"]);
+    let m2 = l.commit("m2", "main.txt");
+    // Moved up to `main`, still without a commit of its own.
+    l.git(&["checkout", "-q", "-b", "moved-up", &m1]);
+    l.git(&["merge", "-q", "--ff-only", "main"]);
+    l.git(&["checkout", "-q", "main"]);
+    l.commit("m3", "main.txt");
+    // `origin/main` moved on too: at one of its tips, a branch isn't merged anyway.
+    l.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    assert_eq!(merged_or_unclear(&l), []);
+    for (name, fork) in [
+        ("from-head", &m1),
+        ("from-remote", &m1),
+        ("from-id", &m1),
+        ("renamed", &m1),
+        ("agent", &m1),
+        ("moved-up", &m2),
+    ] {
+        let rev = format!("refs/heads/{name}");
+        let base = branch_base(&l.repo, &rev, None).unwrap();
+        let expected = BranchBase {
+            base: "refs/heads/main".to_string(),
+            fork: fork.clone(),
+            synced: false,
+            only: Vec::new(),
+            more: false,
+        };
+        assert_eq!(base, Some(expected), "{name}");
+    }
+}
+
+/// A branch `main` simply moved up to (a fast-forward) was merged: it had
+/// commits of its own, also when it was rebased first.
+#[test]
+fn a_fast_forward_merge_is_merged() {
+    let l = small_lineage("main");
+    l.commit("m1", "main.txt");
+    l.git(&["checkout", "-q", "-b", "feat/ff"]);
+    l.commit("f1", "f.txt");
+    l.git(&["checkout", "-q", "-b", "feat/rebased", "main"]);
+    l.commit("r1", "r.txt");
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["merge", "-q", "--ff-only", "feat/ff"]);
+    l.git(&["checkout", "-q", "feat/rebased"]);
+    l.git(&["rebase", "-q", "main"]);
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["merge", "-q", "--ff-only", "feat/rebased"]);
+    l.commit("m2", "main.txt");
+    // Rebased by a pull.
+    l.git(&["checkout", "-q", "-b", "feat/pulled", "main~1"]);
+    l.commit("p1", "p.txt");
+    l.git(&["pull", "-q", "--rebase", ".", "main"]);
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["merge", "-q", "--ff-only", "feat/pulled"]);
+    // Moved up to `main` after its merge: still merged.
+    l.git(&["checkout", "-q", "feat/ff"]);
+    l.git(&["merge", "-q", "--ff-only", "main"]);
+    l.git(&["checkout", "-q", "main"]);
+    l.commit("m3", "main.txt");
+
+    assert_eq!(
+        merged_or_unclear(&l),
+        [
+            ("heads/feat/ff".to_string(), false),
+            ("heads/feat/pulled".to_string(), false),
+            ("heads/feat/rebased".to_string(), false),
+        ]
+    );
+    for rev in [
+        "refs/heads/feat/ff",
+        "refs/heads/feat/pulled",
+        "refs/heads/feat/rebased",
+    ] {
+        assert_eq!(branch_base(&l.repo, rev, None).unwrap(), None, "{rev}");
+    }
+}
+
+/// Where the reflog can't tell a new branch from a fast-forward merge, the
+/// branch is listed as unclear, and gets no base.
+#[test]
+fn unclear_whether_a_branch_was_merged() {
+    let l = small_lineage("main");
+    l.commit("m1", "main.txt");
+    // A copy of `main`, whose reflog holds `main`'s commits.
+    l.git(&["branch", "-c", "main", "copied"]);
+    // A colleague's branch with a commit, checked out here: its reflog says
+    // only where it was created from.
+    l.git(&["checkout", "-q", "-b", "theirs"]);
+    l.commit("t1", "t.txt");
+    l.git(&["update-ref", "refs/remotes/origin/theirs", "HEAD"]);
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["branch", "-q", "-D", "theirs"]);
+    l.git(&["branch", "--no-track", "theirs", "origin/theirs"]);
+    l.git(&["merge", "-q", "--ff-only", "theirs"]);
+    l.git(&["branch", "no-log"]);
+    fs::remove_file(l.repo.join(".git/logs/refs/heads/no-log")).unwrap();
+    // Two commits, one taken back: the last entry is the reset.
+    l.git(&["checkout", "-q", "-b", "reset"]);
+    l.commit("r1", "r.txt");
+    l.commit("r2", "r.txt");
+    l.git(&["reset", "-q", "--hard", "HEAD~1"]);
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["merge", "-q", "--ff-only", "reset"]);
+    // Without a reflog too, a merge commit shows a real merge.
+    l.git(&["checkout", "-q", "-b", "joined"]);
+    l.commit("j1", "j.txt");
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["merge", "-q", "--no-ff", "-m", "merge joined", "joined"]);
+    fs::remove_file(l.repo.join(".git/logs/refs/heads/joined")).unwrap();
+
+    assert_eq!(
+        merged_or_unclear(&l),
+        [
+            ("heads/copied".to_string(), true),
+            ("heads/joined".to_string(), false),
+            ("heads/no-log".to_string(), true),
+            ("heads/reset".to_string(), true),
+            ("heads/theirs".to_string(), true),
+            ("remotes/origin/theirs".to_string(), true),
+        ]
+    );
+    for name in ["joined", "no-log", "reset", "theirs"] {
+        let rev = format!("refs/heads/{name}");
+        assert_eq!(branch_base(&l.repo, &rev, None).unwrap(), None, "{name}");
+    }
 }
 
 #[test]
