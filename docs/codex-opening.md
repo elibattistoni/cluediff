@@ -181,7 +181,13 @@ only the documented default user file and names it in **Details**.
 
 - The plugin installer runs the two commands shown in the panel in an empty
   directory with the user's home and the system path. It reads `installed` from
-  `codex plugin list --json` and checks the full plugin ID and enabled flag.
+  `codex plugin list --marketplace cluediff --json` and checks the full plugin ID
+  and enabled flag. The marketplace filter is needed (CD-472): without it, Codex
+  0.180.0 signed in with ChatGPT first downloads its online plugin catalog, far past
+  the 10 s the panel waits. `plugin add open-in-cluediff@cluediff` names its
+  marketplace, so it doesn't contact the catalog either
+  ([0.180.0 source](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/cli/src/plugin_cmd.rs),
+  25 Dec 2026). `--marketplace` is older than the `--json` the check already needs.
   Codex can print a line of private settings on a parse error, so the panel
   shows a short explanation and leaves detailed diagnostics in Terminal.
 - **Turn on** (the panel's Open with → ClueDiff box) adds `[desktop.custom_file_handlers.cluediff]` in
