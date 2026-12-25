@@ -403,13 +403,14 @@ function RepoView({
   const toCount = useRef<{ path: string; head: string; reload: string } | null>(null);
   if (showsHistory && repoInfo.status === "ok" && !repoInfo.reloading) {
     toCount.current = folder?.head
-      ? { path: folder.path, head: folder.head, reload: `${listsReload} ${historyOpens} ${folder.head}` }
+      ? { path: folder.path, head: folder.head, reload: `${listsReload} ${historyOpens}` }
       : null;
   }
   const count = toCount.current;
   const uncommitted = useAsync(
     count ? () => backend.changeCount(repo, { kind: "rev", rev: count.head }, count.path) : null,
-    [backend, repo, count?.path],
+    // A new last commit: the number for the one before it goes at once.
+    [backend, repo, count?.path, count?.head],
     count?.reload,
     gate,
   );

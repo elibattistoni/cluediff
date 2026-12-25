@@ -417,8 +417,14 @@ try {
   await moved.waitForFunction(() => window.finishList !== undefined);
   await moved.waitForTimeout(100);
   assert.equal(await moved.evaluate(() => window.countedFrom), id("c07e11b"));
-  await moved.evaluate(() => { window.holdList = false; window.finishList(); });
+  await moved.evaluate(() => { window.holdCount = true; window.holdList = false; window.finishList(); });
   await moved.waitForFunction((newer) => window.countedFrom === newer, id("aaaaaaa"));
+  // Its number isn't known yet, and the last one was another commit's.
+  await moved.waitForTimeout(100);
+  const pending = moved.locator(".history .virtual-row").filter({ hasText: "Uncommitted changes" });
+  assert.equal(await pending.count(), 0, "the last commit's count is shown for the new one");
+  await moved.evaluate(() => { window.holdCount = false; window.finishCount(); });
+  await pending.waitFor();
   await moved.close();
 
   // The row appears above the commit the keys are on: they stay on that commit.
