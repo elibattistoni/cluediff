@@ -1,0 +1,47 @@
+/* The privacy page: one column of text, in the site's colours and fonts. */
+@import "../../src/styles/fonts.css";
+@import "../tokens.css";
+
+html {
+  background: var(--bg);
+}
+
+body {
+  max-width: 68ch;
+  margin: 0 auto;
+  padding: 24px 20px 64px;
+  color: var(--text);
+  font: 17px/1.6 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+a {
+  color: var(--site-accent-hover);
+}
+
+h1,
+h2 {
+  line-height: 1.25;
+}
+
+h2 {
+  margin-top: 36px;
+  font-size: 22px;
+}
+
+li {
+  margin-bottom: 8px;
+}
+
+.updated {
+  color: var(--muted);
+  font-size: 15px;
+}

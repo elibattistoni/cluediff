@@ -46,6 +46,17 @@ const POLICIES = {
     "base-uri": ["'none'"],
     "form-action": ["'none'"],
   },
+  // The privacy page (CD-430): the same policy, though it runs no script.
+  "privacy/index.html": {
+    "default-src": ["'none'"],
+    "script-src": ["'self'"],
+    "style-src": ["'self'"],
+    "font-src": ["'self'"],
+    "img-src": ["'self'"],
+    "worker-src": ["'none'"],
+    "base-uri": ["'none'"],
+    "form-action": ["'none'"],
+  },
   "demo/index.html": {
     "default-src": ["'none'"],
     "script-src": ["'self'"],
@@ -180,9 +191,9 @@ function filesUnder(dir) {
     .filter((path) => statSync(join(dist, path)).isFile());
 }
 
-// The product page and the user guide: their policy, and no inline code.
+// The product page, the user guide and the privacy page: their policy, and no inline code.
 const pages = {};
-for (const path of ["index.html", "guide/index.html"]) {
+for (const path of ["index.html", "guide/index.html", "privacy/index.html"]) {
   const html = page(path);
   if (html === null) continue;
   pages[path] = html;
@@ -272,5 +283,5 @@ if (problems.length > 0) {
   process.exit(1);
 }
 console.log(
-  `site/dist: the product page and the guide (${pageScripts.length} scripts), and the demo (${scripts.length} scripts) are ready to publish.`,
+  `site/dist: the product page, the guide and the privacy page (${pageScripts.length} scripts), and the demo (${scripts.length} scripts) are ready to publish.`,
 );
