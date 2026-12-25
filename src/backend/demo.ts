@@ -522,6 +522,14 @@ const BRANCHES: Branch[] = [
     remote: false,
     current: true,
   },
+  // At the same commit as `main`: History shows one name with a cloud.
+  {
+    name: "origin/main",
+    refname: "refs/remotes/origin/main",
+    commit: COMMITS.base.id,
+    remote: true,
+    current: false,
+  },
 ];
 
 /** Branch names other branches are merged into, as in the desktop app. */
@@ -623,7 +631,7 @@ function snapshotOf(side: Side): Snapshot {
   if (rev === "" || rev.startsWith("-")) throw new Error(`invalid revision: ${rev}`);
   const isCommit = (id: string) => rev.length >= MIN_ID_PREFIX && id.startsWith(rev);
   const isBranch = (name: string) => rev === name || rev === `refs/heads/${name}`;
-  if (isBranch("main") || isCommit(COMMITS.base.id)) return MAIN;
+  if (isBranch("main") || rev === "refs/remotes/origin/main" || isCommit(COMMITS.base.id)) return MAIN;
   if (isBranch("agent/fix-login") || isCommit(COMMITS.agent.id)) return AGENT_COMMIT;
   if (isNotes(rev)) return historySnapshot(NOTES_COMMIT);
   const n = historyNumber(rev);
