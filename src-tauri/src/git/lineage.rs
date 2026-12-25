@@ -49,6 +49,7 @@ use super::{Request, check_rev, is_oid, open, output_line, request};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::time::Duration;
 
 /// Most commits [`branch_base`] lists as only on the branch: about 410 KB
 /// of ids. A branch with more gets its marker on the newest ones.
@@ -66,6 +67,11 @@ const TRUNKS: [&str; 2] = ["main", "master"];
 /// with more counts as not merged. Keeps the one `git log` of all of them
 /// small.
 const MAX_OWN_COMMITS: u64 = 1000;
+
+/// Longest wait for the branches' reflogs: git's time grows faster than
+/// their number (1,000 branches 0.3 s, 10,000 over 20 s). Past it, they are
+/// unclear.
+const REFLOG_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Where a branch split off from its base.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -346,6 +352,7 @@ fn reflogs(view: &View, refnames: &[&str]) -> Result<HashMap<String, Vec<Moved>>
             "--",
         ])
         .stdin(revs.into_bytes())
+        .timeout(REFLOG_TIMEOUT)
         .run()?;
     parse_reflogs(&out)
 }
