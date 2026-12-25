@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import type { PullCommits, PullRequest, PullRequests, PullsWhich } from "./backend";
-import { visibleText } from "./compare";
+import { visibleBranch, visibleText } from "./compare";
 import { fullDate, relativeDate } from "./history";
 import { authorName, descriptionText, stateTag } from "./pulls";
 import { CountPill, Segmented, SelectList, Tag, classes } from "./ui";
@@ -210,11 +210,11 @@ function PullBranches({ pull }: { pull: PullRequest }) {
   const author = authorName(pull);
   const head = (
     <>
-      <code>{visibleText(pull.head)}</code>
+      <code>{visibleBranch(pull.head)}</code>
       {pull.fromFork && " (from a fork)"}
     </>
   );
-  const base = <code>{visibleText(pull.base)}</code>;
+  const base = <code>{visibleBranch(pull.base)}</code>;
   switch (pull.state) {
     case "open":
       return <span>{author} wants to merge {head} into {base}</span>;
