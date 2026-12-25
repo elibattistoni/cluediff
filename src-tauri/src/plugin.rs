@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 /// `.claude-plugin/marketplace.json`.
 pub const PLUGIN_ID: &str = "open-in-cluediff@cluediff";
 
+/// The marketplace's name in `.claude-plugin/marketplace.json`.
+const MARKETPLACE: &str = "cluediff";
+
 /// The public repository that is the plugin's marketplace.
 const REPOSITORY: &str = "elibattistoni/cluediff";
 
@@ -76,7 +79,13 @@ pub fn installed(agent: &Agent) -> Result<Listed, String> {
 }
 
 fn installed_within(agent: &Agent, limit: Duration) -> Result<Listed, String> {
-    let out = run(agent, &["plugin", "list", "--json"], limit).map_err(|failed| match failed {
+    // Codex is asked about this marketplace only: without the filter it can
+    // download its online plugin catalog first, past `LIST_LIMIT` (CD-472).
+    let list: &[&str] = match agent.kind {
+        AgentKind::Codex => &["plugin", "list", "--marketplace", MARKETPLACE, "--json"],
+        AgentKind::Claude => &["plugin", "list", "--json"],
+    };
+    let out = run(agent, list, limit).map_err(|failed| match failed {
         Failed::TooLong(_) => format!(
             "{} didn't answer within {} s. ClueDiff checks again when you come back to this panel.",
             agent.kind.name(),
@@ -304,6 +313,7 @@ mod tests {
             ),
             PLUGIN_ID
         );
+        assert_eq!(marketplace["name"], MARKETPLACE);
     }
 
     #[test]
@@ -465,6 +475,18 @@ mod tests {
                 .contains("different cluediff marketplace")
         );
         assert_eq!(seen(dir.path()).lines().count(), 1);
+    }
+
+    /// Without the filter, Codex can download its plugin catalog first
+    /// (CD-472): that call hangs here.
+    #[test]
+    fn codex_is_asked_only_about_this_marketplace() {
+        let (_dir, mut agent) = fake(
+            r#"[ "$*" = "plugin list --marketplace cluediff --json" ] || exec sleep 60
+            echo '{"installed":[{"pluginId":"open-in-cluediff@cluediff","enabled":true}]}'"#,
+        );
+        agent.kind = AgentKind::Codex;
+        assert_eq!(installed(&agent), Ok(Listed::On));
     }
 
     #[test]
