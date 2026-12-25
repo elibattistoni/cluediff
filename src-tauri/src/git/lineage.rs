@@ -385,20 +385,23 @@ fn parse_reflogs(out: &[u8]) -> Result<HashMap<String, Vec<Moved>>, String> {
 /// What a branch's reflog (newest entry first) says of its commit, for a
 /// branch on a trunk's first-parent line:
 ///
-/// - the newest entry made a commit: `Merged`;
+/// - the newest entry made a commit, leaving out the times the branch was
+///   only moved up since, which drops none: `Merged`;
 /// - the oldest one created the branch, and every later one moved it up to
 ///   a trunk: `Placed`;
 /// - anything else (a reset, entries that expired, a branch created from
-///   another one, whose commits it may hold): `Unclear`.
+///   another one, whose commits it may hold, or copied from one with its
+///   entries): `Unclear`.
 fn logged_story(log: &[Moved]) -> Story {
-    // Renaming or copying a branch keeps its entries and adds one.
-    let mut entries = log.iter().filter(|e| {
-        !e.message.starts_with("Branch: renamed ") && !e.message.starts_with("Branch: copied ")
-    });
-    let Some(newest) = entries.clone().next() else {
-        return Story::Unclear;
-    };
-    if made_commit(newest) {
+    // Renaming a branch keeps its entries and adds one.
+    let mut entries = log
+        .iter()
+        .filter(|e| !e.message.starts_with("Branch: renamed "));
+    if entries
+        .clone()
+        .find(|e| fast_forward(e).is_none())
+        .is_some_and(made_commit)
+    {
         return Story::Merged;
     }
     let created = entries.next_back().is_some_and(|oldest| {
@@ -407,19 +410,24 @@ fn logged_story(log: &[Moved]) -> Story {
             .strip_prefix("branch: Created from ")
             .is_some_and(|from| from_trunk(from) || starts_anywhere(from))
     });
-    let moved_up = |e: &Moved| {
-        // Not a commit whose message reads like one.
-        (e.message.starts_with("merge ") || e.message.starts_with("pull "))
-            .then_some(e.message.as_str())
-            .and_then(|m| m.strip_suffix(": Fast-forward"))
-            .and_then(|what| what.rsplit(' ').next())
-            .is_some_and(from_trunk)
-    };
-    if created && entries.all(moved_up) {
+    if created && entries.all(|e| fast_forward(e).is_some_and(from_trunk)) {
         Story::Placed
     } else {
         Story::Unclear
     }
+}
+
+/// What a reflog entry that only moved the branch up (a fast-forward) names
+/// last: "main" for "merge main: Fast-forward" and "pull origin main:
+/// Fast-forward". A plain "pull: Fast-forward" doesn't say what was pulled.
+/// `None` for any other entry.
+fn fast_forward(entry: &Moved) -> Option<&str> {
+    let what = entry.message.strip_suffix(": Fast-forward")?;
+    // Not a commit whose message reads like one.
+    let command = what.split(' ').next()?;
+    ["merge", "pull"]
+        .contains(&command)
+        .then(|| what.rsplit(' ').next().unwrap_or_default())
 }
 
 /// Whether a reflog entry is of a commit made on the branch.
@@ -442,10 +450,9 @@ fn made_commit(entry: &Moved) -> bool {
 /// before its tip: `main`, `origin/main`, `refs/heads/main`, `main~2`.
 fn from_trunk(rev: &str) -> bool {
     let name = rev.split(['~', '^', '@']).next().unwrap_or_default();
-    let name = name
-        .strip_prefix("refs/heads/")
-        .or_else(|| name.strip_prefix("refs/remotes/"))
-        .unwrap_or(name);
+    if name.starts_with("refs/") {
+        return branch_name(name).is_some_and(|name| TRUNKS.contains(&name));
+    }
     TRUNKS.contains(&name)
         || name
             .split_once('/')
@@ -1190,13 +1197,20 @@ mod tests {
             "main",
             "origin/main",
             "refs/heads/master~2",
+            "refs/remotes/origin/main",
             &a,
         ] {
             let created = format!("branch: Created from {from}");
             assert_eq!(story(&[&created]), Story::Placed, "{from}");
         }
         // Another branch may bring its own commits along.
-        for from in ["origin/theirs", "refs/remotes/origin/theirs", "FETCH_HEAD"] {
+        for from in [
+            "origin/theirs",
+            "refs/remotes/origin/theirs",
+            "refs/heads/team/main",
+            "refs/remotes/main",
+            "FETCH_HEAD",
+        ] {
             let created = format!("branch: Created from {from}");
             assert_eq!(story(&[&created]), Story::Unclear, "{from}");
         }
@@ -1231,11 +1245,30 @@ mod tests {
         // The entry that created it expired, or there is no entry at all.
         assert_eq!(story(&["merge main: Fast-forward"]), Story::Unclear);
         assert_eq!(story(&[]), Story::Unclear);
-        // A commit before the branch moved up to `main`, whatever it says.
+        // Merged, then moved up to `main` again: its commit is still there,
+        // whatever its message says.
         for commit in ["commit: x", "commit: merge main: Fast-forward"] {
             let log = ["merge main: Fast-forward", commit, created];
-            assert_eq!(story(&log), Story::Unclear, "{commit}");
+            assert_eq!(story(&log), Story::Merged, "{commit}");
         }
+        // A reset may have dropped it.
+        assert_eq!(
+            story(&[
+                "merge main: Fast-forward",
+                "reset: moving to main",
+                "commit: x",
+                created
+            ]),
+            Story::Unclear
+        );
+        // A copy brings the other branch's entries along: not its own.
+        assert_eq!(
+            story(&[
+                "Branch: copied refs/heads/main to refs/heads/x",
+                "commit: m"
+            ]),
+            Story::Unclear
+        );
     }
 
     #[test]

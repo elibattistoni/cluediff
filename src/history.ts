@@ -179,12 +179,13 @@ export function isBranchRev(rev: HistoryRev): boolean {
  * What the History tab says instead of where the branch split off, when it
  * is merged into a trunk: all its commits there, or all its changes for a
  * squash merge. When it may never have had a commit of its own (CD-476),
- * words that are true either way. `null` otherwise.
+ * words that are true either way, unless its base is known (`based`: chosen
+ * by hand, or found). `null` otherwise.
  */
-export function mergedNote(rev: HistoryRev, merged: MergedMap): string | null {
+export function mergedNote(rev: HistoryRev, merged: MergedMap, based = false): string | null {
   const found = merged.get(rev.key);
   if (!found) return null;
-  if (found.unclear) return `No commits that ${branchLabel(found.into)} doesn't have.`;
+  if (found.unclear) return based ? null : `No commits that ${branchLabel(found.into)} doesn't have.`;
   return found.squashed
     ? `Squash-merged into ${branchLabel(found.into)}: all its changes are there.`
     : `Merged into ${branchLabel(found.into)}: all its commits are there.`;

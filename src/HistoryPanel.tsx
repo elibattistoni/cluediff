@@ -124,7 +124,6 @@ export function HistoryPanel({
 }) {
   const rev = shownRev(revs, chosenRev);
   const revKey = rev?.key;
-  const note = rev ? mergedNote(rev, merged) : null;
 
   // Where the branch split off: from the base chosen by hand (kept across
   // restarts, Elisa's choice), while that branch is still there, else the
@@ -146,6 +145,8 @@ export function HistoryPanel({
     refresh,
     gate,
   );
+  const based = chosenBase !== undefined || (lineage.status === "ok" && lineage.data !== null);
+  const note = rev ? mergedNote(rev, merged, based) : null;
   // At a trunk's tip, with no commits of its own yet: it starts there.
   const even = useMemo(
     () => (rev && note === null && chosenBase === undefined ? evenBase(rev, revs) : null),

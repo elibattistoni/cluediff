@@ -211,6 +211,9 @@ describe("branch names and notes", () => {
       ["refs/heads/new", { refname: "refs/heads/new", into: "refs/heads/main", squashed: false, unclear: true }],
     ]);
     expect(mergedNote(rev("refs/heads/new", "b"), merged)).toBe("No commits that main doesn't have.");
+    // A base chosen by hand or found says more; a merged branch keeps its note.
+    expect(mergedNote(rev("refs/heads/new", "b"), merged, true)).toBeNull();
+    expect(mergedNote(revs[2], merged, true)).toBe("Merged into origin/main: all its commits are there.");
     expect(mergedNote(revs[2], merged)).toBe("Merged into origin/main: all its commits are there.");
     expect(mergedNote(revs[0], merged)).toBe("Squash-merged into main: all its changes are there.");
     expect(mergedNote(revs[1], merged)).toBeNull();

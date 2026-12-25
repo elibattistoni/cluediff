@@ -187,7 +187,8 @@ The History tab guesses what git doesn't record:
   `main` moves on: both sit on `main`'s first-parent line. Only the branch's reflog, git's
   local log of where it has been, tells them apart (CD-476, `logged_story` in
   `src-tauri/src/git/lineage.rs`). It can't when it is missing or expired, for remote
-  branches, and for a branch that was reset or created from another branch. History then says
+  branches, and for a branch that was reset, copied, created from another branch or moved up
+  with a plain `git pull` (the log doesn't say what was pulled). History then says
   "No commits that main doesn't have.", and A's label names the branch's last commit. A branch
   joined by a merge commit is always recognised. A new branch looks merged only when `main`'s
   line itself changed sides: `git pull` on `main` with local commits makes a merge that has

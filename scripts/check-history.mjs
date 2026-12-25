@@ -116,6 +116,14 @@ const CASES = {
     line: "No commits that main doesn't have.",
     rows: [`${MAIN[1][1]} A B | [${FIX}*] ${MAIN[1][0]} · 1 day ago`],
   },
+  "4d maybe merged, base known": {
+    branch: FIX, commits: commits(...MAIN.slice(1)), branches: [local(FIX, MAIN[1][0]), ...mains], count: 0,
+    merged: [{ refname: `refs/heads/${FIX}`, into: "refs/heads/main", squashed: false, unclear: true }],
+    base: base("main", MAIN[1][0]),
+    a: `main · start of this branch · ${MAIN[1][0]}`,
+    line: "Branched from main · no commits yet",
+    rows: [`${MAIN[1][1]} A B | [${FIX}*] ${MAIN[1][0]} · 1 day ago`],
+  },
   "5 main itself": {
     branch: "main", commits: commits(...MAIN), branches: mains, count: 2,
     a: "main · last commit · 4c1d9e2",

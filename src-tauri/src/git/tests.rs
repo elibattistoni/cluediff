@@ -11750,6 +11750,11 @@ fn a_fast_forward_merge_is_merged() {
     l.git(&["checkout", "-q", "main"]);
     l.git(&["merge", "-q", "--ff-only", "feat/rebased"]);
     l.commit("m2", "main.txt");
+    // Moved up to `main` after its merge: still merged.
+    l.git(&["checkout", "-q", "feat/ff"]);
+    l.git(&["merge", "-q", "--ff-only", "main"]);
+    l.git(&["checkout", "-q", "main"]);
+    l.commit("m3", "main.txt");
 
     assert_eq!(
         merged_or_unclear(&l),
@@ -11769,6 +11774,8 @@ fn a_fast_forward_merge_is_merged() {
 fn unclear_whether_a_branch_was_merged() {
     let l = small_lineage("main");
     l.commit("m1", "main.txt");
+    // A copy of `main`, whose reflog holds `main`'s commits.
+    l.git(&["branch", "-c", "main", "copied"]);
     // A colleague's branch with a commit, checked out here: its reflog says
     // only where it was created from.
     l.git(&["checkout", "-q", "-b", "theirs"]);
@@ -11797,6 +11804,7 @@ fn unclear_whether_a_branch_was_merged() {
     assert_eq!(
         merged_or_unclear(&l),
         [
+            ("heads/copied".to_string(), true),
             ("heads/joined".to_string(), false),
             ("heads/no-log".to_string(), true),
             ("heads/reset".to_string(), true),

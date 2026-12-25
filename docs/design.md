@@ -782,7 +782,8 @@ CD-474: see "A's label and History's rows" below.
   tip is not "merged"). Nothing for `main` or `master` themselves. A branch that never had a
   commit isn't merged when `main` moves on: it keeps "Branched from main · no commits yet".
   When git doesn't record which of the two it is: "No commits that main doesn't have.",
-  without the "merged" tag (CD-476, Elisa's choice of 25 Dec 2026).
+  without the "merged" tag (CD-476, Elisa's choice of 25 Dec 2026). A base picked by hand
+  takes the place of that note.
 - **Rows** keep their 48 px. A commit only on the branch has a 3 px accent bar on its
   left edge (12 px from the top and bottom); the commit where it split off has a 1 px
   dashed accent line along its top (the divider) and "branched from main" (or "synced
