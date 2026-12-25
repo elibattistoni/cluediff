@@ -843,8 +843,10 @@ Elisa's design of CD-473 (24 Dec 2026):
 - **Uncommitted changes:** the first row when the shown branch is checked out in a folder with
   changes: "3 files · not committed yet", the accent bar, a dashed ring (4.5 px), and a dashed
   line down to the last commit. The number is a comparison of the branch with the folder
-  (`changeCount`, as in the worktree picker), so it is what a click lists. It is read only
-  while History is on screen and never holds back the commit list. Never "0 files": no row
+  (`changeCount`, as in the worktree picker), from the same last commit as a click, so it is
+  what a click lists. It is read only while History is on screen and never holds back the
+  commit list. The folder is watched too, unless A and B are already two other folders (two is
+  the most that is watched): then the row follows a Refresh, or a change in those. Never "0 files": no row
   then, and none until the number is known. When git fails: "Couldn't check for changes" in
   the error colour.
 - **A click on that row:** A = the branch's last commit, B = the folder, with "Back to …" as
@@ -858,7 +860,7 @@ Elisa's design of CD-473 (24 Dec 2026):
 - **Speed:** on `rust-lang/rust` (65,737 files, `--depth 100`, Apple M3, 25 Dec 2026, 6 runs
   each) History's first page took 556 to 657 ms without the count and 627 to 641 ms with it
   running next to it; the count came after 2.6 to 2.7 s.
-- **Checked** by `scripts/check-history.mjs` (docs/testing.md): 14 cases, headless.
+- **Checked** by `scripts/check-history.mjs` (docs/testing.md): 15 cases, headless.
 
 ## In code (T330, Ask why)
 

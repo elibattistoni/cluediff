@@ -392,31 +392,35 @@ function RepoView({
   );
   // The folder of the branch History shows, and how many of its files aren't
   // in a commit yet: a comparison of its own (as in the worktree picker), so
-  // the number is what a click on its row lists. Only while History is on
-  // screen: read again each time it is opened, since the folder may not have
-  // been watched meanwhile.
+  // the number is what a click on its row lists.
   const showsHistory = view === "history";
   const historyShownRev = shownRev(revs, historyRev);
   const folder = repoInfo.status === "ok" ? folderOf(historyShownRev, repoInfo.data[0]) : null;
   const [historyOpens, setHistoryOpens] = useState(0);
-  const folderReload = useRef("");
-  if (showsHistory) folderReload.current = `${listsReload} ${historyOpens}`;
+  // What to count: only while History is on screen, and again each time it is
+  // opened, since the folder may not have been watched meanwhile. Once the
+  // worktrees are listed, so it starts from the same last commit as a click.
+  const toCount = useRef<{ path: string; head: string; reload: string } | null>(null);
+  if (showsHistory && repoInfo.status === "ok" && !repoInfo.reloading) {
+    toCount.current = folder?.head
+      ? { path: folder.path, head: folder.head, reload: `${listsReload} ${historyOpens} ${folder.head}` }
+      : null;
+  }
+  const count = toCount.current;
   const uncommitted = useAsync(
-    // Against the branch, not its commit as listed: a commit made meanwhile
-    // would leave its files in the count.
-    historyShown && folder && historyShownRev
-      ? () => backend.changeCount(repo, { kind: "rev", rev: historyShownRev.key }, folder.path)
-      : null,
-    [backend, repo, historyShown, folder?.path, historyShownRev?.key],
-    folderReload.current,
+    count ? () => backend.changeCount(repo, { kind: "rev", rev: count.head }, count.path) : null,
+    [backend, repo, count?.path],
+    count?.reload,
     gate,
   );
   const folderChanges = useMemo<FolderChanges>(() => {
     if (!folder) return { kind: "none" };
+    // Another branch was picked while the worktrees are listed again.
+    if (count?.path !== folder.path) return { kind: "unknown" };
     if (uncommitted.status === "error") return { kind: "error", error: uncommitted.error };
     if (uncommitted.status !== "ok") return { kind: "unknown" };
     return uncommitted.data > 0 ? { kind: "some", count: uncommitted.data } : { kind: "none" };
-  }, [folder === null, uncommitted]);
+  }, [folder?.path, count?.path, uncommitted]);
   // The bases chosen by hand in History belong to the repository, whichever
   // of its worktrees is opened.
   const repoKey =

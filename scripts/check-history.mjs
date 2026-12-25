@@ -152,6 +152,15 @@ const CASES = {
     line: `Branched from ${RELEASE}`,
     rows: [`${TWO[0][1]} B | [${LONG}*]`, `${MAIN[0][1]} A | [${RELEASE}]`],
   },
+  // 47 characters, the longest label that has no copy of itself in the tooltip: it isn't cut.
+  "9b longer name": {
+    branch: FIX, commits: commits(TWO[0], ...MAIN),
+    branches: [local(FIX, "c07e11b"), remote("origin/release", "4c1d9e2")], count: 0,
+    base: base("origin/release", "4c1d9e2", ["c07e11b"]),
+    a: "origin/release · start of this branch · 4c1d9e2",
+    line: "Branched from origin/release",
+    rows: [`${TWO[0][1]} B | [${FIX}*] c07e11b · 2 h ago`],
+  },
   "base moved on": {
     branch: FIX, commits: commits(TWO[0], ...MAIN), branches: [local(FIX, "c07e11b"), local("main", "fffffff")], count: 0,
     base: base("main", "4c1d9e2", ["c07e11b"]),
@@ -177,6 +186,8 @@ const CASES = {
 
 const server = await createServer({
   configFile: false,
+  // Its own, so it can run next to check-worktree-picker.mjs.
+  cacheDir: "node_modules/.vite-check-history",
   server: { host: "127.0.0.1", port: 0 },
   plugins: [{
     name: "history-test",
@@ -202,6 +213,7 @@ const server = await createServer({
             },
             async listBranches() { return now().branches; },
             async listWorktrees() {
+              if (window.holdList) await new Promise((go) => { window.finishList = go; });
               return [{ path: AGENT_WORKTREE, head: now().commits[0].id, branch: now().branch, main: false, opened: true }];
             },
             async listCommits(repo, rev, page) { return now().commits.slice(page?.skip ?? 0); },
@@ -210,8 +222,10 @@ const server = await createServer({
               return now().base ?? null;
             },
             async mergedBranches() { return now().merged ?? []; },
-            async changeCount() {
+            async changeCount(repo, a) {
               window.counted++;
+              window.countedFrom = a.rev;
+              if (window.holdCount) await new Promise((go) => { window.finishCount = go; });
               if (now().count === null) throw new Error("git stopped");
               return now().count;
             },
@@ -290,6 +304,8 @@ try {
     const page = await open(example);
     assert.equal(await sideA(page).innerText(), example.a, name);
     if (example.tooltip) assert.equal(await sideA(page).getAttribute("title"), example.tooltip, name);
+    const cut = await sideA(page).locator(".dropdown-value").evaluate((el) => el.scrollWidth > el.clientWidth);
+    if (cut) assert.ok((await sideA(page).getAttribute("title")).startsWith(`${example.a}\n`), `${name}: cut, not in the tooltip`);
     assert.equal(await lineOf(page), example.line, name);
     const rows = await rowsOf(page);
     assert.deepEqual(rows.slice(0, example.rows.length), example.rows, name);
@@ -374,6 +390,52 @@ try {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(100);
   assert.ok(await page.evaluate(() => document.activeElement.closest(".history-base") !== null), "focus left the base");
+
+  // Files is showing: a checkout there doesn't start a count.
+  await page.getByRole("tab", { name: "Files" }).click();
+  const before = await page.evaluate(() => {
+    window.example.branch = "fix/other";
+    window.example.branches = [
+      { ...window.example.branches[0], name: "fix/other", refname: "refs/heads/fix/other" },
+      ...window.example.branches,
+    ];
+    return window.counted;
+  });
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.counted), before, "counted while Files is showing");
+  await page.close();
+
+  // A commit made meanwhile: the count is of the last commit listed, which a click compares.
+  const moved = await open(CASES["2 two commits"]);
+  await moved.evaluate((newer) => {
+    window.example.commits = [{ ...window.example.commits[0], id: newer, shortId: newer.slice(0, 7) }, ...window.example.commits];
+    window.example.branches[0].commit = newer;
+    window.holdList = true;
+    window.signal();
+  }, id("aaaaaaa"));
+  await moved.waitForFunction(() => window.finishList !== undefined);
+  await moved.waitForTimeout(100);
+  assert.equal(await moved.evaluate(() => window.countedFrom), id("c07e11b"));
+  await moved.evaluate(() => { window.holdList = false; window.finishList(); });
+  await moved.waitForFunction((newer) => window.countedFrom === newer, id("aaaaaaa"));
+  await moved.close();
+
+  // The row appears above the commit the keys are on: they stay on that commit.
+  const late = await context.newPage();
+  await late.addInitScript((value) => { window.example = value; window.holdCount = true; }, CASES["2 two commits"]);
+  await late.goto(server.resolvedUrls.local[0]);
+  await late.waitForFunction(() => window.outside !== undefined);
+  await late.evaluate(() => window.outside());
+  await late.getByRole("tab", { name: "History" }).click();
+  await late.locator(".history .virtual-row[role=option]").first().waitFor();
+  await late.getByRole("combobox", { name: /^Base branch/ }).focus();
+  await late.keyboard.press("Tab");
+  const activeRow = () => late.locator(".history .virtual-row.active .commit-summary").innerText();
+  assert.equal(await activeRow(), TWO[0][1]);
+  await late.evaluate(() => { window.holdCount = false; window.finishCount(); });
+  await late.locator(".history .virtual-row").filter({ hasText: "Uncommitted changes" }).waitFor();
+  assert.equal(await activeRow(), TWO[0][1], "the active row moved");
 
   assert.deepEqual(errors, []);
   console.log(`Passed ${Object.keys(CASES).length} cases of A's label and History, the uncommitted row, its count, and the base menu.`);
