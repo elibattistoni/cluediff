@@ -119,7 +119,7 @@ export interface HistoryRev {
   commit: string;
 }
 
-/** The branches merged into a trunk, by full ref (see `Backend.mergedBranches`). */
+/** The branches merged into a trunk, or maybe merged (`unclear`), by full ref (see `Backend.mergedBranches`). */
 export type MergedMap = ReadonlyMap<string, MergedBranch>;
 
 /** No branch merged, or not known yet. */
@@ -133,13 +133,13 @@ export const MERGED_TAG = "merged";
  * Elisa's choice), then local and remote branches. A worktree's HEAD is
  * listed by its branch's ref when it has one, else by its commit; a
  * repository with no commits has nothing to list. A branch in `merged` is
- * tagged "merged".
+ * tagged "merged", unless that is unclear.
  */
 export function historyRevs(worktrees: Worktree[], branches: Branch[], merged: MergedMap = NO_MERGED): HistoryRev[] {
   const opened = worktrees.find((w) => w.opened) ?? worktrees.find((w) => w.main);
   const revs: HistoryRev[] = [];
   const branchRef = (name: string) => branches.find((b) => !b.remote && b.name === name)?.refname;
-  const mergedTag = (key: string) => (merged.has(key) ? [MERGED_TAG] : []);
+  const mergedTag = (key: string) => (merged.get(key)?.unclear === false ? [MERGED_TAG] : []);
   if (opened?.head) {
     const ref = opened.branch === null ? undefined : branchRef(opened.branch);
     const key = ref ?? opened.head;
@@ -178,11 +178,13 @@ export function isBranchRev(rev: HistoryRev): boolean {
 /**
  * What the History tab says instead of where the branch split off, when it
  * is merged into a trunk: all its commits there, or all its changes for a
- * squash merge. `null` otherwise.
+ * squash merge. When it may never have had a commit of its own (CD-476),
+ * words that are true either way. `null` otherwise.
  */
 export function mergedNote(rev: HistoryRev, merged: MergedMap): string | null {
   const found = merged.get(rev.key);
   if (!found) return null;
+  if (found.unclear) return `No commits that ${branchLabel(found.into)} doesn't have.`;
   return found.squashed
     ? `Squash-merged into ${branchLabel(found.into)}: all its changes are there.`
     : `Merged into ${branchLabel(found.into)}: all its commits are there.`;
@@ -190,7 +192,8 @@ export function mergedNote(rev: HistoryRev, merged: MergedMap): string | null {
 
 /**
  * Where a branch with no commits of its own yet starts: at the tip of a
- * trunk, which the backend gives no base for. `null` when it isn't at one,
+ * trunk, which the backend gives no base for (once the trunk moves on, it
+ * does). `null` when it isn't at one,
  * and for a trunk itself.
  */
 export function evenBase(rev: HistoryRev, revs: readonly HistoryRev[]): BranchBase | null {

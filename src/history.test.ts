@@ -156,7 +156,7 @@ describe("historyRevs", () => {
 
   it("tags merged branches, the opened worktree's too", () => {
     const merged = new Map<string, MergedBranch>([
-      ["refs/heads/feat", { refname: "refs/heads/feat", into: "refs/heads/main", squashed: true }],
+      ["refs/heads/feat", { refname: "refs/heads/feat", into: "refs/heads/main", squashed: true, unclear: false }],
     ]);
     const revs = historyRevs([worktree({ branch: "feat", opened: true })], branches, merged);
     expect(revs.map((r) => [r.key, r.tags])).toEqual([
@@ -164,6 +164,14 @@ describe("historyRevs", () => {
       ["refs/heads/main", ["current"]],
       ["refs/remotes/origin/main", []],
     ]);
+  });
+
+  it("doesn't tag a branch that may never have been merged", () => {
+    const unclear = new Map<string, MergedBranch>([
+      ["refs/heads/feat", { refname: "refs/heads/feat", into: "refs/heads/main", squashed: false, unclear: true }],
+    ]);
+    const revs = historyRevs([worktree({ branch: "feat", opened: true })], branches, unclear);
+    expect(revs[0]).toMatchObject({ key: "refs/heads/feat", tags: ["opened"] });
   });
 });
 
@@ -198,9 +206,11 @@ describe("branch names and notes", () => {
 
   it("notes a merged branch", () => {
     const merged = new Map<string, MergedBranch>([
-      ["refs/heads/old", { refname: "refs/heads/old", into: "refs/remotes/origin/main", squashed: false }],
-      ["refs/heads/feat", { refname: "refs/heads/feat", into: "refs/heads/main", squashed: true }],
+      ["refs/heads/old", { refname: "refs/heads/old", into: "refs/remotes/origin/main", squashed: false, unclear: false }],
+      ["refs/heads/feat", { refname: "refs/heads/feat", into: "refs/heads/main", squashed: true, unclear: false }],
+      ["refs/heads/new", { refname: "refs/heads/new", into: "refs/heads/main", squashed: false, unclear: true }],
     ]);
+    expect(mergedNote(rev("refs/heads/new", "b"), merged)).toBe("No commits that main doesn't have.");
     expect(mergedNote(revs[2], merged)).toBe("Merged into origin/main: all its commits are there.");
     expect(mergedNote(revs[0], merged)).toBe("Squash-merged into main: all its changes are there.");
     expect(mergedNote(revs[1], merged)).toBeNull();

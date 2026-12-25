@@ -84,7 +84,7 @@ describe("demo backend", () => {
 
   it("lists the merged branches", async () => {
     expect(await backend.mergedBranches(DEMO_REPO_ID)).toEqual([
-      { refname: "refs/heads/docs/notes", into: "refs/heads/main", squashed: false },
+      { refname: "refs/heads/docs/notes", into: "refs/heads/main", squashed: false, unclear: false },
     ]);
   });
 

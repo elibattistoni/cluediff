@@ -279,7 +279,7 @@ export function HistoryPanel({
           note={note}
           lineage={lineage}
           base={base}
-          noCommits={even !== null}
+          noCommits={chosenBase === undefined && base?.only.length === 0}
           changes={changes}
           chosenBase={chosenBase}
           trunk={isTrunk(rev.key)}
@@ -511,7 +511,7 @@ function BranchLine({
   note: string | null;
   lineage: AsyncState<BranchBase | null>;
   base: BranchBase | null;
-  /** The branch has no commits of its own yet: `base` is the trunk it sits on. */
+  /** The branch has no commits of its own yet: `base` is the trunk it started from. */
   noCommits: boolean;
   /** The uncommitted changes of the branch's folder: their row already says there are some. */
   changes: FolderChanges;
