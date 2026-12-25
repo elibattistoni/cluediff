@@ -277,6 +277,12 @@ describe("the overview's facts and commits", () => {
     );
   });
 
+  it("names the branches as the bar does, special spaces shown", () => {
+    expect(text(overview({ head: "fix\u00A0login", base: "main\u2003x" }))).toContain(
+      "octo wants to merge fix⟨U+00A0⟩login into main⟨U+2003⟩x",
+    );
+  });
+
   it("lists the commits once they are there, with the one picked", () => {
     const html = overview({}, ok(three), commit(2).id);
     expect(html.match(/class="pull-aside-commit[ "]/g)).toHaveLength(3);

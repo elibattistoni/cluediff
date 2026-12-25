@@ -12,8 +12,12 @@ export interface SideOption {
   /** Unique key, used as the `<option>` value. */
   key: string;
   label: string;
-  /** Explain a fixed commit when the toolbar only shows its ID and branch. */
+  /** The sentence that explains a fixed commit; without one, the tooltip is the label. */
   tooltip?: string;
+  /** A fixed commit in words (CD-474): what `label` says, in parts. */
+  words?: CommitWords;
+  /** The full ref of the branch those words name, if any: History shows it before others. */
+  names?: string;
   /** "Commits": a commit clicked in the History tab, or its parent. */
   group: "Commits" | "Worktrees" | "Local branches" | "Remote branches";
   side: Side;
@@ -23,6 +27,66 @@ export interface SideOption {
    * out there), "merged" (merged into `main` or `master`).
    */
   tags: string[];
+}
+
+/**
+ * A fixed commit in words: "main · start of this branch · 4c1d9e2". The name
+ * comes first, so it stays when the label is cut at its end.
+ */
+export interface CommitWords {
+  /** The branch the commit is on, or the short id itself (a detached commit). */
+  name: string;
+  /** What the commit is to the folder reviewed, e.g. "start of this branch". */
+  role: string;
+  /** The short id; `null` when `name` is it. */
+  id: string | null;
+}
+
+/** An option's label without the commit id, for above the diff and "Back to …". */
+export function shortLabel(option: SideOption): string {
+  return option.words ? `${option.words.name} · ${option.words.role}` : option.label;
+}
+
+/** The most characters of a label the comparison bar shows (`.side-picker`, 48ch). */
+const BAR_CHARS = 48;
+
+/** The tooltip of a side in the bar: a label too long for it is given in full first. */
+export function sideTitle(option: SideOption): string {
+  if (option.tooltip === undefined) return option.label;
+  return option.label.length > BAR_CHARS ? `${option.label}\n${option.tooltip}` : option.tooltip;
+}
+
+/** Branch names other branches are merged into, as the backend's. */
+const TRUNKS = ["main", "master"];
+
+/** A branch's name for display, from its full ref: "main", "origin/main". */
+export function branchLabel(refname: string): string {
+  return visibleBranch(refname.replace(/^refs\/(heads|remotes)\//, ""));
+}
+
+/** Whether `refname` is `main` or `master`, local or of a remote. */
+export function isTrunk(refname: string): boolean {
+  const local = refname.match(/^refs\/heads\/(.*)$/);
+  const remote = refname.match(/^refs\/remotes\/[^/]+\/(.*)$/);
+  const name = local?.[1] ?? remote?.[1];
+  return name !== undefined && TRUNKS.includes(name);
+}
+
+/**
+ * The trunk whose newest commit is `commit`, local before remote: where a
+ * branch with no commits of its own starts. `undefined` when none is there,
+ * and for a trunk itself (`own`, a full ref), which starts from nothing.
+ */
+export function trunkAt(commit: string, own: string | null, refs: readonly BranchTip[]): string | undefined {
+  if (own !== null && isTrunk(own)) return undefined;
+  const trunks = refs.filter((r) => r.commit === commit && isTrunk(r.refname));
+  return (trunks.find((r) => r.refname.startsWith("refs/heads/")) ?? trunks[0])?.refname;
+}
+
+/** A branch, by its full ref, and its newest commit. */
+export interface BranchTip {
+  refname: string;
+  commit: string;
 }
 
 /**
@@ -43,10 +107,22 @@ const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}�
  * in a name still looks different from a real zero-width space. For display only: git calls keep the original value.
  */
 export function visibleText(text: string): string {
-  return text.replace(HIDDEN_CHARS, (c) => {
-    const code = c.codePointAt(0) ?? 0;
-    return `⟨U+${code.toString(16).toUpperCase().padStart(4, "0")}⟩`;
-  });
+  return text.replace(HIDDEN_CHARS, marker);
+}
+
+/**
+ * A branch's name made safe to display: `visibleText`, and every other space
+ * as a marker too. Git refuses only the plain one, so a branch could
+ * else be named like one of A's labels ("main · start of this branch").
+ */
+export function visibleBranch(name: string): string {
+  return visibleText(name).replace(/(?! )\p{Zs}/gu, marker);
+}
+
+/** `⟨U+202E⟩` */
+function marker(c: string): string {
+  const code = c.codePointAt(0) ?? 0;
+  return `⟨U+${code.toString(16).toUpperCase().padStart(4, "0")}⟩`;
 }
 
 /** Key of a side: `wt:<path>`, `rev:<rev>` or `empty`. */
@@ -75,7 +151,7 @@ export function sideOptions(
   const fromWorktree = (w: Worktree): SideOption => {
     const side: Side = { kind: "worktree", path: w.path };
     const what = w.branch ?? (w.head ? `detached at ${w.head.slice(0, 7)}` : "no commits");
-    const label = visibleText(`${what} · ${splitPath(w.path).name}`);
+    const label = `${visibleBranch(what)} · ${visibleText(splitPath(w.path).name)}`;
     const tags = [w.opened && "opened", w.main && "main worktree"].filter((t) => t !== false);
     if (w.branch !== null) tags.push(...mergedTag(`refs/heads/${w.branch}`));
     return { key: sideKey(side), label, group: "Worktrees", side, tags };
@@ -84,7 +160,7 @@ export function sideOptions(
     const side: Side = { kind: "rev", rev: b.refname };
     return {
       key: sideKey(side),
-      label: visibleText(b.name),
+      label: visibleBranch(b.name),
       group: b.remote ? "Remote branches" : "Local branches",
       side,
       tags: [...(b.current && !b.remote ? ["current"] : []), ...mergedTag(b.refname)],
@@ -156,67 +232,87 @@ export function defaultSides(
  * one the worktree was created from, and what others merged in between would
  * look like the worktree's changes. An option for A's "Commits" group:
  *
- * - The branch split off from a base: that commit.
- * - No base (see `Backend.branchBase`: `main` itself, or everything
- *   committed is in it already): the worktree's last commit, so only
- *   uncommitted changes are left. The commit, not the branch: once an agent
- *   commits those changes, they must not leave the comparison.
+ * - The branch split off from a base: that commit, "main · start of this
+ *   branch". Once the base was merged in: "main · last synced".
+ * - No commits of its own yet, at the tip of a trunk (`branches`): that
+ *   commit too, named after the trunk. The branch's own name would be on
+ *   both sides (CD-473).
+ * - No base otherwise (see `Backend.branchBase`: `main` itself, or
+ *   everything committed is in it already): the worktree's last commit, so
+ *   only uncommitted changes are left.
  * - The worktree has no commits: nothing (`NO_COMMITS`).
  *
- * `null` for the default, when the worktree isn't known.
+ * Always the commit, never the branch: once an agent commits its changes,
+ * they must not leave the comparison. `null` for the default, when the
+ * worktree isn't known.
  */
 export function startOf(
   worktree: Worktree | undefined,
   base: BranchBase | null,
-  context: "preview" | "review" = "review",
+  branches: readonly BranchTip[] = [],
 ): SideOption | null {
   if (!worktree) return null;
   if (worktree.head === null) return NO_COMMITS;
-  if (base === null) {
-    if (worktree.branch === null) return commitOf(worktree.head, "Detached commit");
-    const branch = visibleText(worktree.branch);
-    if (context === "preview") return commitOf(worktree.head, `Latest commit on ${branch}`);
-    return {
-      ...commitOf(worktree.head, branch),
-      tooltip: `Latest commit on ${branch} when you started this review. Stays fixed as you make new commits.`,
-    };
+  const branch = worktree.branch === null ? null : visibleBranch(worktree.branch);
+  const trunk = base ? undefined : trunkAt(worktree.head, worktreeRev(worktree), branches);
+  const from = base?.base ?? trunk;
+  if (from === undefined) return lastCommitOf(worktree);
+  const name = branchLabel(from);
+  const [role, reason] = base?.synced
+    ? ["last synced", `The newest commit of ${name} that was merged into ${branch ?? "these commits"}.`]
+    : branch === null
+      ? ["start of these commits", `Where these commits start: the newest commit of ${name} they have.`]
+      : ["start of this branch", `Where ${branch} starts: the newest commit of ${name} it has.`];
+  return fixedCommit(base?.fork ?? worktree.head, name, role, reason, from);
+}
+
+/**
+ * A worktree's last commit, as an option for A: only its uncommitted
+ * changes are left to compare. `NO_COMMITS` when it has none.
+ */
+export function lastCommitOf(worktree: Worktree): SideOption {
+  const { head, branch } = worktree;
+  if (head === null) return NO_COMMITS;
+  if (branch === null) {
+    const reason = "The commit checked out in this folder when this review started.";
+    return fixedCommit(head, null, "detached commit", reason);
   }
-  const name = visibleText(base.base.replace(/^refs\/(heads|remotes)\//, ""));
-  if (context === "preview") {
-    const reason = base.synced ? "Last synced with" : "Branching point from";
-    return commitOf(base.fork, `${reason} ${name}`);
-  }
-  const reason = base.synced
-    ? `This is the latest commit from ${name} that was merged into this branch.`
-    : `This is where the branch split from ${name}.`;
+  const name = visibleBranch(branch);
+  const reason = `The last commit of ${name} when this review started.`;
+  return fixedCommit(head, name, "last commit", reason, `refs/heads/${branch}`);
+}
+
+/** The option for one commit in words; `name` is `null` for a commit named by its id. */
+function fixedCommit(id: string, name: string | null, role: string, reason: string, names?: string): SideOption {
+  const side: Side = { kind: "rev", rev: id };
+  const short = id.slice(0, 7);
+  const words: CommitWords = name === null ? { name: short, role, id: null } : { name, role, id: short };
   return {
-    ...commitOf(base.fork, name),
-    tooltip: `${reason} A stays fixed as you make new commits.`,
+    key: sideKey(side),
+    label: [words.name, words.role, words.id].filter((part) => part !== null).join(" · "),
+    tooltip: `${reason} A stays at this commit as new commits are made.`,
+    words,
+    ...(names === undefined ? {} : { names }),
+    group: "Commits",
+    side,
+    tags: [],
   };
 }
 
 /** The same starting point for the picker preview and an actual open.
  * Resolve it again on open: the branch may have moved in the meantime. */
-export async function reviewStart(
-  backend: Backend,
-  repo: RepoId,
-  worktree: Worktree | undefined,
-  context: "preview" | "review" = "review",
-) {
+export async function reviewStart(backend: Backend, repo: RepoId, worktree: Worktree | undefined) {
   const rev = worktree && worktreeRev(worktree);
-  return startOf(worktree, rev ? await backend.branchBase(repo, rev) : null, context);
+  if (!rev) return startOf(worktree, null);
+  const base = await backend.branchBase(repo, rev);
+  // Only a branch without a base can sit at a trunk's tip.
+  return startOf(worktree, base, base ? [] : await backend.listBranches(repo));
 }
 
 /** What a worktree has checked out: its branch's full ref, or its commit; `null` with no commits. */
 export function worktreeRev(worktree: Worktree): string | null {
   if (worktree.head === null) return null;
   return worktree.branch === null ? worktree.head : `refs/heads/${worktree.branch}`;
-}
-
-/** The option for one commit, in a dropdown's "Commits" group. */
-function commitOf(id: string, note: string): SideOption {
-  const side: Side = { kind: "rev", rev: id };
-  return { key: sideKey(side), label: `${id.slice(0, 7)} · ${note}`, group: "Commits", side, tags: [] };
 }
 
 /**

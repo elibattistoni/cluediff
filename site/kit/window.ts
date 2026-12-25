@@ -35,7 +35,7 @@ export interface WindowState {
   view: View;
   /** The open file in Files and History. */
   file: string;
-  /** The commit picked in History, by its short id. */
+  /** The commit picked in History, by its short id, or `UNCOMMITTED`. */
   commit: string | null;
   /** A is where the branch split off, as when an agent opened the folder; otherwise A is the branch. */
   split: boolean;
@@ -177,6 +177,9 @@ export const kindBadge = (kind: Kind) =>
 export const counts = (file: SampleFile) =>
   `<span class="kit-counts"><span class="kit-plus">+${file.added}</span> <span class="kit-minus">−${file.removed}</span></span>`;
 
+/** The value of History's first row, in place of a commit's id. */
+const UNCOMMITTED = "uncommitted";
+
 /**
  * What an ask sends, as the app's card says it (`sentNote` in src/ask.ts,
  * with the question and the path as CD-420 words it): never less than that.
@@ -270,13 +273,18 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     state.view === "pulls" ? PULLS.find((p) => p.number === state.pull) : undefined;
   const pullCommit = () => pull()?.commits.find((c) => c.id === state.pullCommit);
   const commit = () => (state.view === "history" ? HISTORY.find((c) => c.id === state.commit) : undefined);
+  /** The files of the worktree that aren't in a commit yet: History's first row. */
+  const uncommitted = () =>
+    (saved ? FILES_SAVED_AGAIN : FILES).filter((f) => !HISTORY.some((c) => c.own && c.files.includes(f)));
+  const onUncommitted = () => state.view === "history" && state.commit === UNCOMMITTED;
   /** The agent's worktree is on screen, not a commit or a pull request. */
-  const onWorktree = () => state.view !== "pulls" && !commit();
+  const onWorktree = () => state.view !== "pulls" && !commit() && !onUncommitted();
 
   function files(): readonly SampleFile[] {
     if (state.view === "pulls") return pullCommit()?.files ?? pull()?.files ?? [];
     const picked = commit();
     if (picked) return picked.files;
+    if (onUncommitted()) return uncommitted();
     if (!saved) return FILES;
     // The list is up to date; the open file waits for Reload.
     return FILES_SAVED_AGAIN.map((f) => (held && f.path === state.file ? (FILES.find((o) => o.path === f.path) ?? f) : f));
@@ -289,7 +297,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
   }
 
   /** The two sides as the bar names them, or `null` when no pull request is open. */
-  function sides(): { icon: IconName; name: string; id?: string; tooltip?: string }[] | null {
+  function sides(): { icon: IconName; name: string; role?: string; id?: string; tooltip?: string }[] | null {
     const p = pull();
     if (state.view === "pulls") {
       if (!p) return null;
@@ -312,15 +320,24 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
         { icon: "commit", name: picked.id },
       ];
     }
+    // Named as in the app (`startOf` and `lastCommitOf` in src/compare.ts).
+    const stays = "A stays at this commit as new commits are made.";
     return [
-      // Named as in the app (src/compare.ts).
-      state.split
+      onUncommitted()
         ? {
             icon: "commit",
-            name: `${BASE.id} · ${BASE.branch}`,
-            tooltip: `This is where the branch split from ${BASE.branch}. A stays fixed as you make new commits.`,
+            name: WORKTREE.branch,
+            role: `last commit · ${HISTORY[0].id}`,
+            tooltip: `The last commit of ${WORKTREE.branch} when this review started. ${stays}`,
           }
-        : { icon: "branch", name: BASE.branch },
+        : state.split
+          ? {
+              icon: "commit",
+              name: BASE.branch,
+              role: `start of this branch · ${BASE.id}`,
+              tooltip: `Where ${WORKTREE.branch} starts: the newest commit of ${BASE.branch} it has. ${stays}`,
+            }
+          : { icon: "branch", name: BASE.branch },
       { icon: "worktree", name: `${WORKTREE.branch} · ${WORKTREE.folder}` },
     ];
   }
@@ -338,7 +355,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
 
   function drawBar() {
     const pair = sides();
-    area("bar").classList.toggle("is-split", state.split && state.view !== "pulls" && !commit());
+    area("bar").classList.toggle("is-split", state.split && onWorktree());
     if (!pair) {
       area("bar").innerHTML = '<span class="kit-muted">Pick a pull request to see what it changes.</span>';
       return;
@@ -347,7 +364,7 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     const label = state.view === "pulls";
     const [a, b] = pair.map(
       (side, i) =>
-        `<span class="kit-side${label ? " is-label" : ""}"${side.tooltip ? ` title="${escape(side.tooltip)}"` : ""}>${badge(i === 0 ? "A" : "B")}${icon(side.icon, 14)}<span class="kit-cut">${escape(side.name)}</span>${side.id ? `<span class="kit-id">${side.id}</span>` : ""}${label ? "" : icon("chevron", 14)}</span>`,
+        `<span class="kit-side${label ? " is-label" : ""}"${side.tooltip ? ` title="${escape(side.tooltip)}"` : ""}>${badge(i === 0 ? "A" : "B")}${icon(side.icon, 14)}<span class="kit-cut">${escape(side.name)}${side.role ? `<span class="kit-muted"> · ${escape(side.role)}</span>` : ""}</span>${side.id ? `<span class="kit-id">${side.id}</span>` : ""}${label ? "" : icon("chevron", 14)}</span>`,
     );
     area("bar").innerHTML =
       `${a}${icon("arrow", 14)}${b}<span class="kit-space"></span>` +
@@ -402,16 +419,31 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
 
   function historyPanel(): string {
     const own = HISTORY.filter((c) => c.own).length;
+    const left = uncommitted().length;
+    // The rows A and B are on, as in the app.
+    const picked = commit();
+    const a = onUncommitted() ? HISTORY[0].id : (picked?.parent ?? BASE.id);
+    const b = picked?.id ?? UNCOMMITTED;
+    const badges = (id: string) => `${id === a ? badge("A") : ""}${id === b ? badge("B") : ""}`;
+    const on = (id: string) => (state.commit === id ? ' aria-current="true"' : "");
+    const names: Record<string, string> = {
+      [HISTORY[0].id]: `<span class="kit-branch is-shown">${WORKTREE.branch}</span>`,
+      [BASE.id]: `<span class="kit-branch">${BASE.branch}</span>`,
+    };
+    const pending =
+      `<button type="button" class="kit-commit is-own${state.commit === UNCOMMITTED ? " is-on" : ""}" data-row data-do="commit" data-value="${UNCOMMITTED}"${on(UNCOMMITTED)}>` +
+      '<svg class="kit-graph" width="34" height="48" aria-hidden="true"><path class="kit-dashed" d="M17 30V48"/><circle class="kit-ring" cx="17" cy="24" r="4.5"/></svg>' +
+      `<span class="kit-two"><span class="kit-commit-title"><span class="kit-cut">Uncommitted changes</span>${badges(UNCOMMITTED)}</span><small class="kit-cut">${left} files · not committed yet</small></span></button>`;
     const rows = HISTORY.map((c, i) => {
       const graph =
-        `<svg class="kit-graph" width="34" height="48" aria-hidden="true"><path class="kit-lane" d="M17 ${i === 0 ? 24 : 0}V48"/>` +
+        `<svg class="kit-graph" width="34" height="48" aria-hidden="true">${i === 0 ? '<path class="kit-dashed" d="M17 0V19"/>' : ""}<path class="kit-lane" d="M17 ${i === 0 ? 24 : 0}V48"/>` +
         `${c.merge ? '<path class="kit-lane-2" d="M17 24C28 26 28 36 28 48"/>' : ""}<circle class="kit-node" cx="17" cy="24" r="5"/></svg>`;
-      return `<button type="button" class="kit-commit${c.own ? " is-own" : ""}${c.merge ? " is-merge" : ""}${c.split ? " is-split" : ""}${state.commit === c.id ? " is-on" : ""}" data-row data-do="commit" data-value="${c.id}"${c.split ? ' data-part="split"' : ""}${state.commit === c.id ? ' aria-current="true"' : ""}>${graph}<span class="kit-two"><span class="kit-cut">${escape(c.title)}</span><small class="kit-cut">${c.id} · ${escape(c.author)} · ${c.age}${c.split ? ` · branched from ${BASE.branch}` : ""}</small></span></button>`;
+      return `<button type="button" class="kit-commit${c.own ? " is-own" : ""}${c.merge ? " is-merge" : ""}${c.split ? " is-split" : ""}${state.commit === c.id ? " is-on" : ""}" data-row data-do="commit" data-value="${c.id}"${c.split ? ' data-part="split"' : ""}${on(c.id)}>${graph}<span class="kit-two"><span class="kit-commit-title"><span class="kit-cut">${escape(c.title)}</span>${badges(c.id)}</span><small class="kit-cut">${names[c.id] ? `${names[c.id]} ${c.id} · ${c.age}` : `${c.id} · ${escape(c.author)} · ${c.age}`}</small></span></button>`;
     });
     const back = state.commit
-      ? `<div class="kit-back"><button type="button" class="kit-button" data-do="back" data-part="back">${icon("back", 14)}Back to ${state.split ? BASE.id : BASE.branch} → ${WORKTREE.branch}</button></div>${head("Files", files().length)}${tree()}`
+      ? `<div class="kit-back"><button type="button" class="kit-button" data-do="back" data-part="back">${icon("back", 14)}Back to ${BASE.branch}${state.split ? " · start of this branch" : ""} → ${WORKTREE.branch}</button></div>${head("Files", files().length)}${tree()}`
       : "";
-    return `${head("History")}<p class="kit-info">Branched from ${BASE.branch} · ${own} only here</p><div data-part="history">${rows.join("")}</div>${back}`;
+    return `${head("History")}<p class="kit-info">Branched from ${BASE.branch} · ${own} only here</p><div data-part="history">${pending}${rows.join("")}</div>${back}`;
   }
 
   const stateTag = (p: SamplePull) => (p.state === "open" ? "" : `<span class="kit-tag">${p.state}</span>`);
@@ -540,9 +572,12 @@ export function mountWindow(host: HTMLElement, options: WindowOptions = {}): App
     }
     const pair = sides();
     if (!file || !pair) return;
+    // As in the app: without the commit's id.
+    const heading = (s: { name: string; role?: string }) =>
+      s.role ? `${s.name} · ${s.role.split(" · ")[0]}` : s.name;
     const name = (side: "A" | "B") => {
       const none = (side === "A" && file.kind === "added") || (side === "B" && file.kind === "deleted");
-      return `<div>${badge(side)}<span class="kit-muted kit-cut">${escape(pair[side === "A" ? 0 : 1].name)}</span><span class="kit-cut">${none ? "no file" : file.path}</span></div>`;
+      return `<div>${badge(side)}<span class="kit-muted kit-cut">${escape(heading(pair[side === "A" ? 0 : 1]))}</span><span class="kit-cut">${none ? "no file" : file.path}</span></div>`;
     };
     const rows = blocks(file)
       .map((block) =>

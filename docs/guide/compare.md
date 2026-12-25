@@ -36,30 +36,12 @@ When another program opens a repository's main folder (the
 `cluediff` command, an agent, or a Codex action) and the repository has other
 worktrees, a line above the file list says so, for example "2 other worktrees ·
 **Review a worktree…** (⌘⇧O)". Click it to open the same list. It goes away when you
-click **Dismiss**, choose a different A or B, or click a commit in History. It doesn't
+click **Dismiss**, choose a different A or B, or click a row in History. It doesn't
 change the comparison.
 
 Each row starts with the branch name or detached commit. Below it, **A** shows
-the starting commit and **B** shows the working folder. The changed file count
-appears below both sides. You can choose a row while the previews load.
-
-The label on A explains how ClueDiff chose the starting commit.
-
-- **Latest commit on** names the folder’s own branch. For example, **Latest
-  commit on main** shows your local edits since the latest commit on `main`.
-  On a new branch with only local edits, you’ll see that branch’s name instead.
-- **Branching point from main** starts where the branch diverged from `main`.
-  You see the branch’s own commits and local edits together.
-- **Last synced with main** starts at the commit from `main` most recently
-  merged into the branch.
-- **Detached commit** means the folder has a commit checked out directly and
-  ClueDiff found no base branch. A is that commit.
-
-When the picker names a branch, the comparison bar shows just the commit ID
-and branch, for example `24e4c49 · main`.
-Hover over **A** to see why ClueDiff chose that commit. It stays fixed as
-you make new commits.
-Choosing the branch `main` directly for A follows its latest commit instead.
+the [starting commit](#what-as-label-says) and **B** shows the working folder. The changed
+file count appears below both sides. You can choose a row while the previews load.
 
 The border and **Current folder** label mark the folder you opened. Press Enter
 to review it or Esc to keep your comparison, even if it’s the only worktree.
@@ -78,6 +60,26 @@ get a second tab.
 the [same commit as when an agent opens the folder](#opened-from-a-terminal-or-an-agent).
 To keep your choice of **A** in the current tab, open **B** and pick a folder
 under **Worktrees (change B only)**.
+
+## What A's label says
+
+After **Review a worktree…**, or when an agent opens the folder, A is one commit. Its label
+says which branch the commit is from, what it is to your branch, and its short id, such as
+`main` **· start of this branch ·** `24e4c49`:
+
+- **start of this branch:** the newest commit of `main` that your branch has. You see
+  the branch's own commits and its uncommitted changes together. A branch without commits of
+  its own yet starts there too, so you see only its uncommitted changes.
+- **last synced:** the newest commit of `main` that was merged into your branch.
+- **last commit:** the last commit of the folder's own branch, so you see only the uncommitted
+  changes. You get this on `main` itself, on a branch already merged into `main`, and when
+  ClueDiff finds no base.
+- **detached commit:** the folder has a commit checked out directly and ClueDiff found no
+  base branch. A is that commit. When there is a base, the label says **start of these
+  commits** instead.
+
+Hover over **A** to read it in a full sentence. A stays at that commit as new commits are
+made. If you pick the branch `main` for A yourself, A follows its latest commit instead.
 
 ## What you can pick
 
@@ -109,6 +111,8 @@ it **last synced** with it, if the base was merged in since), not your local `ma
 Your `main` is often behind the one the agent started from, and what others merged in
 between would look like the agent's changes.
 
+- The [label on A](#what-as-label-says) says which of these it is.
+- A branch without commits of its own yet starts at the commit of `main` it is on.
 - If ClueDiff finds no base (for example, the branch is already merged into `main`), A
   is the branch's last commit: you see only the uncommitted changes.
 - If a branch was started from another one, and that one then got new commits, ClueDiff

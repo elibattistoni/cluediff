@@ -21,6 +21,12 @@ highlights and keyboard focus. It also checks outside opens while choosing a
 folder and while the choice is saving.
 It uses only sample data. The check is separate from `npm test`.
 
+`node scripts/check-history.mjs` runs the same way. It opens 15 cases of A's label and the
+History view (CD-474) on made-up commits: no commits yet, last synced, merged, detached, long
+names, git errors. It checks the texts, badges and row heights, a click on **Uncommitted
+changes**, and when its files are counted. Add a folder's path to save a picture of each case
+there, dark and light.
+
 CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the
 Rust tests (not the advisory scans), then checks that a build with the unfinished features
 off grants none of their commands (see "Unfinished features" in [build.md](build.md)), on macOS and Linux with each runner's own

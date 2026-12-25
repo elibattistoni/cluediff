@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Backend, RepoId, Worktree } from "./backend";
-import { errorMessage, reviewStart, visibleText } from "./compare";
+import { errorMessage, reviewStart, visibleBranch, visibleText } from "./compare";
 import { Button, SideBadge, Tag } from "./ui";
 import { nextIndex } from "./ui/keyboard";
 
@@ -34,7 +34,7 @@ export async function reviewDetails(
     if (stopped()) return;
     let base = "";
     try {
-      const start = await reviewStart(backend, repo, w, "preview");
+      const start = await reviewStart(backend, repo, w);
       if (stopped() || !start) return;
       base = start.label;
       report(w.path, { base, count: "Counting…" });
@@ -158,7 +158,7 @@ export function WorktreePicker({ backend, repo, onChoose, onCancel }: Props) {
               setHighlight(rows[to].path);
             }}
           >
-            <strong>{visibleText(w.branch ?? (w.head ? "Detached at " + w.head.slice(0, 7) : "No commits"))}</strong>
+            <strong>{visibleBranch(w.branch ?? (w.head ? "Detached at " + w.head.slice(0, 7) : "No commits"))}</strong>
             {w.opened && <Tag>Current folder</Tag>}
             <SideBadge side="A" />
             <span className="review-detail">{details.get(w.path)?.base ?? "Finding starting commit…"}</span>

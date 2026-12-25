@@ -93,6 +93,7 @@ describe("demo backend", () => {
       "agent/fix-login",
       "docs/notes",
       "main",
+      "origin/main",
     ]);
     const commits = await backend.listCommits(DEMO_REPO_ID, "agent/fix-login");
     expect(commits).toHaveLength(100);

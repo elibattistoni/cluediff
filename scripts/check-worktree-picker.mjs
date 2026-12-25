@@ -69,13 +69,12 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   await page.locator(".demo-start").click();
   const side = (name) => page.getByRole("combobox", { name: "Side " + name });
-  // Both starts can have the same ID and label. Wait for the reason, too.
-  const splitTooltip = "This is where the branch split from main. A stays fixed as you make new commits.";
-  const latestTooltip = "Latest commit on main when you started this review. Stays fixed as you make new commits.";
+  const splitTooltip = "Where agent/fix-login starts: the newest commit of main it has. A stays at this commit as new commits are made.";
+  const latestTooltip = "The last commit of main when this review started. A stays at this commit as new commits are made.";
   const waitForStart = async (tooltip) => {
     const start = side("A").and(page.getByTitle(tooltip, { exact: true }));
     await start.waitFor();
-    assert.match(await start.innerText(), /^[0-9a-f]{7} · main$/);
+    assert.match(await start.innerText(), /^main · (start of this branch|last synced|last commit) · [0-9a-f]{7}$/);
   };
   // A text match alone passes when the bar hides the end of the label.
   const checkBar = async (tooltipA) => {
@@ -119,9 +118,9 @@ try {
   const current = dialog.locator("button[aria-current=true]");
   assert.match(await page.locator(".review-list button:focus").innerText(), /agent\/fix-login/);
   assert.equal(await rows.count(), 2);
-  await rows.last().locator(".review-detail").filter({ hasText: "Branching point" }).waitFor();
-  assert.match(await rows.first().locator(".review-detail").innerText(), /^[0-9a-f]{7} · Latest commit on main$/);
-  assert.match(await rows.last().locator(".review-detail").innerText(), /^[0-9a-f]{7} · Branching point from main$/);
+  await rows.last().locator(".review-detail").filter({ hasText: "start of this branch" }).waitFor();
+  assert.match(await rows.first().locator(".review-detail").innerText(), /^main · last commit · [0-9a-f]{7}$/);
+  assert.match(await rows.last().locator(".review-detail").innerText(), /^main · start of this branch · [0-9a-f]{7}$/);
   for (const row of await rows.all()) {
     assert.deepEqual(await row.locator(".side-badge").allTextContents(), ["A", "B"]);
     const order = await row.evaluate(el =>
@@ -180,9 +179,9 @@ try {
   // A merge can change the reason without changing the displayed commit.
   await page.evaluate(() => window.synced = true);
   await pick();
-  await current.locator(".review-detail").filter({ hasText: /^[0-9a-f]{7} · Last synced with main$/ }).waitFor();
+  await current.locator(".review-detail").filter({ hasText: /^main · last synced · [0-9a-f]{7}$/ }).waitFor();
   await page.keyboard.press("Enter");
-  await waitForStart("This is the latest commit from main that was merged into this branch. A stays fixed as you make new commits.");
+  await waitForStart("The newest commit of main that was merged into agent/fix-login. A stays at this commit as new commits are made.");
   await page.evaluate(() => window.synced = false);
 
   await side("A").click();

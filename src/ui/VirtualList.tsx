@@ -96,10 +96,12 @@ export function VirtualList<T>({
   /**
    * The row the keyboard is on while nothing is selected (Tab into the
    * list): announced and ringed, not selected, so A/B stay until a key
-   * moves or Enter picks it (Codex review of PR #50, round 2).
+   * moves or Enter picks it (Codex review of PR #50, round 2). By its key: a
+   * row added above it (History's "Uncommitted changes") doesn't move it.
    */
-  const [pointed, setPointed] = useState(-1);
-  const active = selected >= 0 ? selected : pointed < count ? pointed : -1;
+  const [pointed, setPointed] = useState<string | null>(null);
+  const active =
+    selected >= 0 ? selected : pointed === null ? -1 : items.findIndex((item) => itemKey(item) === pointed);
   const rowId = (index: number) => `${id}-row-${index}`;
 
   useEffect(() => {
@@ -145,12 +147,13 @@ export function VirtualList<T>({
         const element = event.currentTarget;
         if (event.target !== element || !element.matches(":focus-visible")) return;
         if (selected < 0) {
-          setPointed(firstRowInView(element.scrollTop, rowHeight, count));
+          const first = items[firstRowInView(element.scrollTop, rowHeight, count)];
+          setPointed(first === undefined ? null : itemKey(first));
           return;
         }
         element.scrollTop = scrollToRow(selected, element.scrollTop, element.clientHeight, rowHeight);
       }}
-      onBlur={() => setPointed(-1)}
+      onBlur={() => setPointed(null)}
       onScroll={(event) => {
         const top = event.currentTarget.scrollTop;
         // Hidden, a list reads 0: keep the position it had.
