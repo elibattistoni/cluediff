@@ -40,7 +40,7 @@ with** instead.
   `main` gets new commits.
 - Sometimes git doesn't record whether a branch was merged or never had a commit, for example
   for a branch you got from a remote. Then the note says **No commits that main doesn't
-  have.**
+  have.** If you picked a base for that branch before, its base line shows instead.
 
 ## The commit list
 
