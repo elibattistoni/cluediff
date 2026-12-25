@@ -32,13 +32,15 @@
       <ul>
         <li>
           <strong>Ask why</strong> sends your question, the lines you select, their file (or the part around them), its
-          path and diff, and the commit message or the pull request's title and description, through your own Claude Code
-          (to Anthropic) or Codex (to OpenAI), with your own sign-in. Their terms for your plan apply.
+          path (and the old one, if it was renamed or copied), its diff when there is one, and, depending on what you
+          compare, a commit message or a pull request's title and description, through your own Claude Code (to
+          Anthropic) or Codex (to OpenAI), with your own sign-in. Their terms for your plan apply.
           <a href="/guide/#what-ask-why-sends">The full list</a>.
         </li>
         <li>
-          <strong>Pull requests</strong> asks GitHub through your own GitHub CLI and git. GitHub is told which
-          repository, and which commits your repository already has from its remotes, never your files.
+          <strong>Pull requests</strong> asks GitHub for a repository's list through your own GitHub CLI. When the one
+          you open has commits you don't have, git downloads them, and GitHub is told which commits you want and which
+          your repository already has from its remotes, never your files.
         </li>
         <li><strong>Installing or updating the plugins</strong> for Claude Code or Codex downloads them from GitHub.</li>
         <li><strong>The guide</strong> opens in your browser, from this website.</li>
@@ -48,8 +50,8 @@
       <p>
         It is hosted on GitHub Pages. GitHub logs visitors' IP addresses for security, as its
         <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>
-        describes. The site sets no cookies and loads nothing from other sites. The guide remembers what you've read in
-        your own browser only.
+        describes. The site sets no cookies and loads nothing from other sites. The guide and the demo keep
+        your reading progress and preferences in your own browser only.
       </p>
 
       <h2>Questions</h2>
