@@ -11750,6 +11750,12 @@ fn a_fast_forward_merge_is_merged() {
     l.git(&["checkout", "-q", "main"]);
     l.git(&["merge", "-q", "--ff-only", "feat/rebased"]);
     l.commit("m2", "main.txt");
+    // Rebased by a pull.
+    l.git(&["checkout", "-q", "-b", "feat/pulled", "main~1"]);
+    l.commit("p1", "p.txt");
+    l.git(&["pull", "-q", "--rebase", ".", "main"]);
+    l.git(&["checkout", "-q", "main"]);
+    l.git(&["merge", "-q", "--ff-only", "feat/pulled"]);
     // Moved up to `main` after its merge: still merged.
     l.git(&["checkout", "-q", "feat/ff"]);
     l.git(&["merge", "-q", "--ff-only", "main"]);
@@ -11760,10 +11766,15 @@ fn a_fast_forward_merge_is_merged() {
         merged_or_unclear(&l),
         [
             ("heads/feat/ff".to_string(), false),
+            ("heads/feat/pulled".to_string(), false),
             ("heads/feat/rebased".to_string(), false),
         ]
     );
-    for rev in ["refs/heads/feat/ff", "refs/heads/feat/rebased"] {
+    for rev in [
+        "refs/heads/feat/ff",
+        "refs/heads/feat/pulled",
+        "refs/heads/feat/rebased",
+    ] {
         assert_eq!(branch_base(&l.repo, rev, None).unwrap(), None, "{rev}");
     }
 }

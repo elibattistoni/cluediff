@@ -433,9 +433,11 @@ fn fast_forward(entry: &Moved) -> Option<&str> {
 /// Whether a reflog entry is of a commit made on the branch.
 fn made_commit(entry: &Moved) -> bool {
     let message = entry.message.as_str();
-    // "rebase (finish): <ref> onto <id>": at another commit than <id>, the
-    // branch's own commits are on top of it.
-    if let Some(rebased) = message.strip_prefix("rebase (finish): ") {
+    // "rebase (finish): <ref> onto <id>", or "pull --rebase (finish): …": at
+    // another commit than <id>, the branch's own commits are on top of it.
+    if (message.starts_with("rebase ") || message.starts_with("pull "))
+        && let Some((_, rebased)) = message.split_once(" (finish): ")
+    {
         return rebased
             .rsplit_once(" onto ")
             .is_some_and(|(_, onto)| is_oid(onto) && onto != entry.commit);
@@ -1230,6 +1232,7 @@ mod tests {
             "cherry-pick: x",
             "merge main: Merge made by the 'ort' strategy.",
             &format!("rebase (finish): refs/heads/x onto {b}"),
+            &format!("pull --rebase (finish): refs/heads/x onto {b}"),
         ] {
             assert_eq!(story(&[made, created]), Story::Merged, "{made}");
         }
@@ -1238,6 +1241,7 @@ mod tests {
             "merge feat/a: Fast-forward",
             "reset: moving to HEAD~1",
             &format!("rebase (finish): refs/heads/x onto {a}"),
+            &format!("pull --rebase (finish): refs/heads/x onto {a}"),
             "",
         ] {
             assert_eq!(story(&[other, created]), Story::Unclear, "{other}");
