@@ -686,6 +686,11 @@
 }
 
 /* Install plugin, disabled until the command is installed, with why before it. */
+/* Room below it when scrolled to: the button it pushed down stays in view. */
+.use-with-agents-problem {
+  scroll-margin-bottom: 3rem;
+}
+
 .use-with-agents-action {
   display: flex;
   align-items: center;

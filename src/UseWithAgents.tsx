@@ -29,6 +29,14 @@ type Busy = null | "installCommand" | "removeCommand" | AgentKind | "handler";
 
 type Statuses = Record<AgentKind, PluginStatus | null>;
 
+/**
+ * Where what failed is: the message shows there (CD-471). A step's own buttons,
+ * or the "Learn more" link in it (`-guide`), which an open Details box keeps
+ * far from them.
+ */
+export type ErrorPlace = "command" | AgentKind | `${"command" | AgentKind}-guide` | "handler" | "environment";
+export type ActionError = { at: ErrorPlace; text: string } | null;
+
 /** How long a Copy button reads "Copied". */
 const COPIED_MS = 2500;
 
@@ -50,8 +58,8 @@ export function UseWithAgents({ backend, onClose }: Props) {
   const [statuses, setStatuses] = useState<Statuses>({ claude: null, codex: null });
   /** Why reading what's installed failed, the last time it was read. */
   const [loadError, setLoadError] = useState<string | null>(null);
-  /** Why the last install, removal or copy failed. */
-  const [error, setError] = useState<string | null>(null);
+  /** Why the last action failed, and where its button is. */
+  const [error, setError] = useState<ActionError>(null);
   const [busy, setBusy] = useState<Busy>(null);
   /** The Terminal line copied last, while its button reads "Copied". */
   const [copied, setCopied] = useState<string | null>(null);
@@ -59,9 +67,9 @@ export function UseWithAgents({ backend, onClose }: Props) {
   const [turnedOn, setTurnedOn] = useState(false);
 
   /** "Learn more": the guide in the browser; the panel says if it can't be opened. */
-  const openGuide = (section: GuideSection) => {
+  const openGuide = (section: GuideSection, at: ErrorPlace) => {
     setError(null);
-    void backend.openGuide(section).catch((e: unknown) => setError(errorMessage(e)));
+    void backend.openGuide(section).catch((e: unknown) => setError({ at, text: errorMessage(e) }));
   };
 
   // Reads overlap (on focus, after an action): only the latest one counts.
@@ -117,6 +125,7 @@ export function UseWithAgents({ backend, onClose }: Props) {
 
   // Each step's own line says what changed: no message on success.
   const run = (what: Exclude<Busy, null>, action: () => Promise<void>) => {
+    const at = what === "installCommand" || what === "removeCommand" ? "command" : what;
     setBusy(what);
     setError(null);
     // What was read before it is out of date once it starts.
@@ -127,7 +136,7 @@ export function UseWithAgents({ backend, onClose }: Props) {
       .then(() => {
         if (what === "handler") setTurnedOn(true);
       })
-      .catch((e: unknown) => setError(errorMessage(e)))
+      .catch((e: unknown) => setError({ at, text: errorMessage(e) }))
       .then(() => {
         // Not waited for: an agent that hangs must not keep the panel locked.
         // "Checking…" until it answers, so Install isn't offered again.
@@ -140,11 +149,11 @@ export function UseWithAgents({ backend, onClose }: Props) {
       .finally(() => setBusy(null));
   };
 
-  const copy = (line: string) => {
+  const copy = (line: string, at: ErrorPlace) => {
     setError(null);
     copyText(line).then(
       () => setCopied(line),
-      (e: unknown) => setError(`Couldn't copy: ${errorMessage(e)}`),
+      (e: unknown) => setError({ at, text: `Couldn't copy: ${errorMessage(e)}` }),
     );
   };
 
@@ -192,11 +201,15 @@ export function UseWithAgents({ backend, onClose }: Props) {
               facts={facts}
               busy={busy}
               copied={copied}
+              error={error}
               install={() => run("installCommand", backend.installCommand)}
               remove={() => run("removeCommand", backend.removeCommand)}
-              checkAgain={load}
-              copy={copy}
-              learnMore={() => openGuide("terminal-command")}
+              checkAgain={() => {
+                setError(null);
+                load();
+              }}
+              copy={(line) => copy(line, "command")}
+              learnMore={() => openGuide("terminal-command", "command-guide")}
             />
 
             {(["claude", "codex"] as const).map((agent, index) => (
@@ -209,14 +222,14 @@ export function UseWithAgents({ backend, onClose }: Props) {
                 busy={busy}
                 copied={copied}
                 turnedOn={turnedOn}
+                error={error}
                 install={() => run(agent, () => backend.installPlugin(agent))}
                 enable={() => run("handler", backend.enableCodexHandler)}
-                copy={copy}
-                learnMore={() => openGuide(agent === "codex" ? "codex" : "claude-code")}
+                copy={(line) => copy(line, "environment")}
+                learnMore={() => openGuide(agent === "codex" ? "codex" : "claude-code", `${agent}-guide`)}
               />
             ))}
             {loadError !== null && <p className="ask-card-problem">{loadError}</p>}
-            {error !== null && <p role="alert" className="ask-card-problem">{error}</p>}
           </>
         )}
       </div>
@@ -229,6 +242,7 @@ interface CommandProps {
   busy: Busy;
   /** The line copied last, while it reads "Copied". */
   copied: string | null;
+  error: ActionError;
   install: () => void;
   remove: () => void;
   checkAgain: () => void;
@@ -242,6 +256,7 @@ export function CommandStep({
   facts,
   busy,
   copied,
+  error,
   install,
   remove,
   checkAgain,
@@ -290,6 +305,8 @@ export function CommandStep({
           ))}
         </>
       ) : null}
+      {/* Above the buttons: below the row, an open Details box would part them (CD-471). */}
+      <ActionProblem error={error} at="command" />
       <div className="use-with-agents-row">
         <details>
           <summary>Details</summary>
@@ -305,6 +322,7 @@ export function CommandStep({
             <p>
               <LearnMore topic="the cluediff command" onOpen={learnMore} />
             </p>
+            <ActionProblem error={error} at="command-guide" />
           </div>
         </details>
         {!(facts.command.problem !== null && commandActions(facts.command.state).install) &&
@@ -331,6 +349,19 @@ export function CommandStep({
           )}
       </div>
     </section>
+  );
+}
+
+/** Brings a new message into view; a stable function, so only when it appears. */
+const reveal = (message: HTMLElement | null) => message?.scrollIntoView({ block: "nearest" });
+
+/** Why the last action failed, if its button is here (CD-471). */
+function ActionProblem({ error, at }: { error: ActionError; at: ErrorPlace }) {
+  if (error?.at !== at) return null;
+  return (
+    <p ref={reveal} role="alert" className="ask-card-problem use-with-agents-problem">
+      {error.text}
+    </p>
   );
 }
 
@@ -361,6 +392,7 @@ interface AgentProps {
   copied: string | null;
   /** Open with was just turned on from this panel. */
   turnedOn: boolean;
+  error: ActionError;
   install: () => void;
   enable: () => void;
   copy: (line: string) => void;
@@ -377,6 +409,7 @@ export function AgentSection({
   busy,
   copied,
   turnedOn,
+  error,
   install,
   enable,
   copy,
@@ -409,6 +442,9 @@ export function AgentSection({
             {codex && "Only the plugin needs Codex CLI. "}{status.error}
             {codex && <> <LearnMore topic="using ClueDiff with Codex" onOpen={learnMore} /></>}
           </p>
+          {/* Also a failed install's, if its agent is gone when asked again. */}
+          <ActionProblem error={error} at={agent} />
+          <ActionProblem error={error} at={`${agent}-guide`} />
         </>
       ) : (
         <>
@@ -456,6 +492,7 @@ export function AgentSection({
           ) : blocked !== null && "error" in blocked ? (
             <p className="ask-card-problem">{blocked.error}</p>
           ) : null}
+          <ActionProblem error={error} at={agent} />
           <div className="use-with-agents-row">
             <details>
               <summary>What it installs</summary>
@@ -476,6 +513,7 @@ export function AgentSection({
                 <p>
                   <LearnMore topic={`using ClueDiff with ${name}`} onOpen={learnMore} />
                 </p>
+                <ActionProblem error={error} at={`${agent}-guide`} />
               </div>
             </details>
             {status?.kind === "missing" && (blocked === null || hint !== null) && (
@@ -512,6 +550,7 @@ export function AgentSection({
           mustMove={facts.command.mustMove}
           busy={busy}
           turnedOn={turnedOn}
+          error={error}
           enable={enable}
         />
       )}
@@ -532,6 +571,7 @@ export function AgentSection({
             <pre className="use-with-agents-code use-with-agents-line">{ENVIRONMENT_ACTION}</pre>
             <Button onClick={() => copy(ENVIRONMENT_ACTION)}>Copy</Button>
           </div>
+          <ActionProblem error={error} at="environment" />
           <span className="ask-card-note muted" role="status">
             {copied === ENVIRONMENT_ACTION ? "Copied: paste it as the action's command." : ""}
           </span>
@@ -561,6 +601,7 @@ function OpenWith({
   mustMove,
   busy,
   turnedOn,
+  error,
   enable,
 }: {
   handler: NonNullable<Facts["handler"]>;
@@ -568,6 +609,7 @@ function OpenWith({
   mustMove: boolean;
   busy: Busy;
   turnedOn: boolean;
+  error: ActionError;
   enable: () => void;
 }) {
   const on = handler.kind === "enabled";
@@ -594,6 +636,7 @@ function OpenWith({
         // Blocked because the app must be moved: an instruction, as in step 1.
         <p className={mustMove ? undefined : "ask-card-problem"}>{handler.error}</p>
       ) : null}
+      <ActionProblem error={error} at="handler" />
       <div className="use-with-agents-row">
         <details>
           <summary>Details</summary>

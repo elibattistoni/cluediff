@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AgentSection, CommandStep } from "./UseWithAgents";
+import { type ActionError, AgentSection, CommandStep, type ErrorPlace } from "./UseWithAgents";
 import type { AgentKind, PluginStatus, UseWithAgents } from "./backend";
 import { createDemoBackend } from "./backend/demo";
 
@@ -25,7 +25,13 @@ function setup(claude: boolean, codex: boolean): Shown {
   };
 }
 
-function show(facts: Shown, agent: AgentKind, turnedOn = false, busy: AgentKind | null = null) {
+function show(
+  facts: Shown,
+  agent: AgentKind,
+  turnedOn = false,
+  busy: AgentKind | null = null,
+  error: ActionError = null,
+) {
   return renderToStaticMarkup(
     <AgentSection
       facts={facts}
@@ -35,6 +41,7 @@ function show(facts: Shown, agent: AgentKind, turnedOn = false, busy: AgentKind 
       busy={busy}
       copied={null}
       turnedOn={turnedOn}
+      error={error}
       install={() => {}}
       enable={() => {}}
       copy={() => {}}
@@ -43,12 +50,13 @@ function show(facts: Shown, agent: AgentKind, turnedOn = false, busy: AgentKind 
   );
 }
 
-function showCommand(facts: Shown) {
+function showCommand(facts: Shown, error: ActionError = null) {
   return renderToStaticMarkup(
     <CommandStep
       facts={facts}
       busy={null}
       copied={null}
+      error={error}
       install={() => {}}
       remove={() => {}}
       checkAgain={() => {}}
@@ -105,6 +113,7 @@ describe("setup panel", () => {
           busy={null}
           copied={null}
           turnedOn={false}
+          error={null}
           install={() => {}}
           enable={() => {}}
           copy={() => {}}
@@ -240,6 +249,46 @@ describe("setup panel", () => {
     facts.handler = { kind: "available", launcher: "/Applications/ClueDiff.app/Contents/Resources/cluediff" };
     expect(show(facts, "codex", true)).toContain("Open with → ClueDiff is on.");
   });
+
+  // Where each message must be: after the first text, before the next second one (CD-471).
+  // A button's is above its row, so an open Details box can't part them.
+  const learnMore = (topic: string) => `aria-label="Learn more about ${topic}, in the guide"`;
+  it.each<[ErrorPlace, string, string]>([
+    ["command", 'id="use-with-agents-command"', "<summary>Details"],
+    ["claude", 'id="use-with-agents-claude"', "<summary>What it installs"],
+    ["codex", 'id="use-with-agents-codex"', "<summary>What it installs"],
+    ["handler", 'id="use-with-agents-open-with"', "<summary>Details"],
+    ["command-guide", learnMore("the cluediff command"), "Install command</button>"],
+    ["claude-guide", learnMore("using ClueDiff with Claude Code"), "for Claude Code</span></button>"],
+    ["codex-guide", learnMore("using ClueDiff with Codex"), "for Codex</span></button>"],
+    ["environment", "Copy</button>", "Check the <strong>Environment</strong>"],
+  ])("shows a failed action's message by what was pressed, and nowhere else (%s)", (at, after, before) => {
+    const facts = setup(true, true);
+    facts.command.state = { kind: "missing" };
+    facts.statuses.claude = { kind: "missing" };
+    const error = { at, text: "It failed." };
+    const html =
+      showCommand(facts, error) +
+      show(facts, "claude", false, null, error) +
+      show(facts, "codex", false, null, error);
+    expect(html.match(/role="alert"/g)).toHaveLength(1);
+    const start = html.indexOf(after);
+    expect(start).toBeGreaterThan(-1);
+    const end = html.indexOf(before, start);
+    expect(end).toBeGreaterThan(-1);
+    expect(html.indexOf("It failed.")).toBeGreaterThan(start);
+    expect(html.indexOf("It failed.")).toBeLessThan(end);
+  });
+
+  it.each<ErrorPlace>(["codex", "codex-guide"])(
+    "keeps the message where the Codex plugin isn't available (%s)",
+    (at) => {
+      const facts = setup(false, false);
+      const html = show(facts, "codex", false, null, { at, text: "It failed." });
+      expect(html.indexOf("It failed.")).toBeGreaterThan(html.indexOf("Only the plugin needs Codex CLI"));
+      expect(html.indexOf("It failed.")).toBeLessThan(html.indexOf('id="use-with-agents-environment"'));
+    },
+  );
 
   it("keeps all setup actions desktop-only", async () => {
     const demo = createDemoBackend();
