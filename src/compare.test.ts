@@ -1,7 +1,7 @@
 import { Chunk } from "@codemirror/merge";
 import { Text } from "@codemirror/state";
-import { describe, expect, it } from "vitest";
-import type { Branch, BranchBase, ChangedFile, Commit, FileId, Worktree } from "./backend";
+import { describe, expect, it, vi } from "vitest";
+import type { Backend, Branch, BranchBase, ChangedFile, Commit, FileId, RepoId, Worktree } from "./backend";
 import {
   changedWordRanges,
   defaultSides,
@@ -11,12 +11,16 @@ import {
   ignoredCutShortNote,
   ignoredOnlyIn,
   ignoredTooltip,
+  lastCommitOf,
   lineEndingNote,
   lineEndings,
   NO_COMMITS,
   notShownReason,
   openedFile,
+  reviewStart,
+  shortLabel,
   sideOptions,
+  sideTitle,
   splitPath,
   startOf,
   startShare,
@@ -86,38 +90,69 @@ describe("startOf", () => {
     more: false,
   };
 
-  it("is the commit the branch split off from, as an option for A", () => {
-    expect(startOf(agent, base, "preview")?.label).toBe("0123456 · Branching point from origin/main");
-    const start = startOf(agent, base);
-    expect(start).toEqual({
+  const at = "A stays at this commit as new commits are made.";
+
+  it("is the commit the branch split off from, named after its base", () => {
+    expect(startOf(agent, base)).toEqual({
       key: "rev:0123456789abcdef",
-      label: "0123456 · origin/main",
-      tooltip: "This is where the branch split from origin/main. A stays fixed as you make new commits.",
+      label: "origin/main · start of this branch · 0123456",
+      words: { name: "origin/main", role: "start of this branch", id: "0123456" },
+      names: "refs/remotes/origin/main",
+      tooltip: `Where agent/x starts: the newest commit of origin/main it has. ${at}`,
       group: "Commits",
       side: { kind: "rev", rev: "0123456789abcdef" },
       tags: [],
     });
   });
 
-  it("explains the last sync in the preview and tooltip while keeping A on the merged commit", () => {
-    const synced = { ...base, synced: true };
-    expect(startOf(agent, synced, "preview")?.label).toBe("0123456 · Last synced with origin/main");
-    expect(startOf(agent, synced)).toMatchObject({
+  it("is the base's commit merged in last, once it was", () => {
+    expect(startOf(agent, { ...base, synced: true })).toMatchObject({
       key: "rev:0123456789abcdef",
-      label: "0123456 · origin/main",
-      tooltip: "This is the latest commit from origin/main that was merged into this branch. A stays fixed as you make new commits.",
-      side: { kind: "rev", rev: base.fork },
+      label: "origin/main · last synced · 0123456",
+      tooltip: `The newest commit of origin/main that was merged into agent/x. ${at}`,
     });
   });
 
-  it("is the commit checked out when nothing is committed on the branch, so only uncommitted changes show", () => {
+  it("is named after the trunk it sits on when the branch has no commits of its own, never after itself", () => {
+    const tip = (refname: string, commit = "bbbbbbbb") => ({ refname, commit });
+    const own = tip("refs/heads/agent/x");
+    const remote = tip("refs/remotes/origin/main");
+    expect(startOf(agent, null, [own, remote, tip("refs/heads/main", "older")])).toMatchObject({
+      key: "rev:bbbbbbbb",
+      label: "origin/main · start of this branch · bbbbbbb",
+      names: "refs/remotes/origin/main",
+    });
+    // Local before remote when both are there, whatever their order.
+    expect(startOf(agent, null, [remote, own, tip("refs/heads/main")])?.label).toBe(
+      "main · start of this branch · bbbbbbb",
+    );
+    // `main` itself starts from nothing, not from its copy on the remote.
+    expect(startOf(onMain, null, [tip("refs/remotes/origin/main", "aaaaaaaa")])?.label).toBe(
+      "main · last commit · aaaaaaa",
+    );
+  });
+
+  it("is the last commit when the branch has no base, so only uncommitted changes show", () => {
     expect(startOf(agent, null)).toMatchObject({
       key: "rev:bbbbbbbb",
-      label: "bbbbbbb · agent/x",
-      tooltip: "Latest commit on agent/x when you started this review. Stays fixed as you make new commits.",
+      label: "agent/x · last commit · bbbbbbb",
+      names: "refs/heads/agent/x",
+      tooltip: `The last commit of agent/x when this review started. ${at}`,
     });
-    expect(startOf(onMain, null)?.key).toBe("rev:aaaaaaaa");
-    expect(startOf(detached, null)).toMatchObject({ key: "rev:cccccccc", label: "ccccccc · Detached commit" });
+    expect(startOf(agent, null)).toEqual(lastCommitOf(agent));
+  });
+
+  it("names a detached commit by its id, and by its base when it has one", () => {
+    expect(startOf(detached, null)).toMatchObject({
+      key: "rev:cccccccc",
+      label: "ccccccc · detached commit",
+      tooltip: `The commit checked out in this folder when this review started. ${at}`,
+    });
+    expect(startOf(detached, null)?.names).toBeUndefined();
+    expect(startOf(detached, base)?.label).toBe("origin/main · start of these commits · 0123456");
+    expect(startOf(detached, null, [{ refname: "refs/heads/main", commit: "cccccccc" }])?.label).toBe(
+      "main · start of these commits · ccccccc",
+    );
   });
 
   it("stays that commit once the changes are committed, so they stay in the comparison", () => {
@@ -127,7 +162,7 @@ describe("startOf", () => {
     const options = sideOptions(moved, [branch("agent/x"), branch("main")]);
     const shown = shownOption(start?.key ?? null, start, options, "rev:refs/heads/main");
     expect(shown?.side).toEqual({ kind: "rev", rev: "bbbbbbbb" });
-    expect(shown?.label).toBe("bbbbbbb · agent/x");
+    expect(shown?.label).toBe("agent/x · last commit · bbbbbbb");
     expect(shown?.tooltip).toBe(start?.tooltip);
   });
 
@@ -139,18 +174,33 @@ describe("startOf", () => {
     expect(startOf(undefined, null)).toBeNull();
   });
 
-  it("makes hidden characters in the worktree branch visible in the preview", () => {
-    const row = { ...onMain, branch: "a\u202Eb" };
-    expect(startOf(row, null, "preview")?.label).toBe("aaaaaaa · Latest commit on a⟨U+202E⟩b");
-    expect(startOf(row, null)?.label).toBe("aaaaaaa · a⟨U+202E⟩b");
-    expect(startOf(row, null)?.tooltip).toContain("a⟨U+202E⟩b");
+  it("shows no hidden characters of the branch's or the base's name", () => {
+    const own = startOf({ ...onMain, branch: "a\u202Eb" }, null);
+    expect(own?.label).toBe("a⟨U+202E⟩b · last commit · aaaaaaa");
+    expect(own?.tooltip).toContain("a⟨U+202E⟩b");
+    const based = startOf(agent, { ...base, base: "refs/heads/a\u202Eb" });
+    expect(based?.label).toBe("a⟨U+202E⟩b · start of this branch · 0123456");
+    expect(based?.tooltip).toContain("a⟨U+202E⟩b");
   });
 
-  it("shows no hidden characters of the base's name", () => {
-    const hidden = { ...base, base: "refs/heads/a\u202Eb" };
-    expect(startOf(agent, hidden, "preview")?.label).toBe("0123456 · Branching point from a⟨U+202E⟩b");
-    expect(startOf(agent, hidden)?.label).toBe("0123456 · a⟨U+202E⟩b");
-    expect(startOf(agent, hidden)?.tooltip).toContain("a⟨U+202E⟩b");
+  it("asks for the branches only when there is no base", async () => {
+    const listBranches = vi.fn(async () => [branch("main")].map((b) => ({ ...b, commit: "bbbbbbbb" })));
+    const backend = (found: BranchBase | null) =>
+      ({ branchBase: async () => found, listBranches }) as unknown as Backend;
+    const repo = "repo-1" as RepoId;
+    expect((await reviewStart(backend(base), repo, agent))?.label).toBe("origin/main · start of this branch · 0123456");
+    expect(listBranches).not.toHaveBeenCalled();
+    expect((await reviewStart(backend(null), repo, agent))?.label).toBe("main · start of this branch · bbbbbbb");
+  });
+
+  it("leaves the id out above the diff, and gives a label the bar cuts in full in the tooltip", () => {
+    const start = startOf(agent, base)!;
+    expect(shortLabel(start)).toBe("origin/main · start of this branch");
+    expect(sideTitle(start)).toBe(start.tooltip);
+    const long = startOf(agent, { ...base, base: "refs/remotes/origin/release/2026-12-winter-cleanup" })!;
+    expect(sideTitle(long)).toBe(`${long.label}\n${long.tooltip}`);
+    const plain = sideOptions([], [branch("main")])[0];
+    expect([shortLabel(plain), sideTitle(plain)]).toEqual(["main", "main"]);
   });
 });
 

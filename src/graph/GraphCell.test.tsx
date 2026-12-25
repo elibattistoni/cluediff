@@ -4,7 +4,7 @@
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { GraphCell, LANE_WIDTH } from "./GraphCell";
+import { GraphCell, LANE_WIDTH, UncommittedCell } from "./GraphCell";
 import { LaneLayout } from "./lanes";
 
 /** `"M: A S"` reads: commit M with the parents A and S. */
@@ -78,6 +78,16 @@ describe("GraphCell", () => {
     expect(html).toContain('class="graph-line graph-line-3" d="M18 0V24"');
     const xs = [...html.matchAll(/[ML](\d+(?:\.\d+)?) /g)].map((m) => Number(m[1]));
     expect(Math.max(...xs)).toBeLessThanOrEqual(2 * LANE_WIDTH);
+  });
+
+  it("joins the uncommitted changes' ring to the last commit with a dashed line", () => {
+    const ring = renderToStaticMarkup(<UncommittedCell lane={0} lanes={2} height={48} />);
+    expect(ring).toContain('class="graph-line graph-line-0 graph-pending" d="M6 30V48"');
+    expect(ring).toContain('class="graph-uncommitted" cx="6" cy="24" r="4.5"');
+    const last = renderToStaticMarkup(<GraphCell row={merge} lanes={2} height={48} pending />);
+    expect(last).toContain('graph-pending" d="M6 0V19"');
+    expect(draw(merge)).not.toContain("graph-pending");
+    expect(ring + last).not.toContain("style");
   });
 
   it("uses no inline style, which the content security policy would block", () => {

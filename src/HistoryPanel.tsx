@@ -1,34 +1,41 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Backend, BranchBase, Commit, RepoId } from "./backend";
-import { errorMessage, visibleText } from "./compare";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Backend, BranchBase, Commit, RepoId, Worktree } from "./backend";
+import { branchLabel, errorMessage, isTrunk, visibleText } from "./compare";
 import type { Gate } from "./gate";
-import { GraphCell } from "./graph/GraphCell";
+import { GraphCell, UncommittedCell } from "./graph/GraphCell";
 import { type GraphRow, type LaneLayout, layoutOf } from "./graph/lanes";
 import {
   BASES_KEY,
   COMMIT_ROW_HEIGHT,
   type ChosenBases,
   type CommitPages,
+  type FolderChanges,
   GRAPH_OPTIONS,
   HISTORY_PAGE,
   type HistoryRev,
   type MergedMap,
+  type RowNames,
+  UNCOMMITTED_KEY,
   addPage,
-  branchLabel,
-  branchNote,
+  badgeText,
+  evenBase,
+  folderChangesText,
+  folderChangesTitle,
   forkWords,
   fullDate,
   graphLanes,
+  hasFolderRow,
   isBranchRev,
-  isTrunk,
   nextPage,
   keepsLaterPages,
   mergeText,
-  noteText,
+  mergedNote,
+  namesByCommit,
   onlyCount,
   onlyText,
   readBases,
   relativeDate,
+  shownRev,
   tailMatches,
   tailRequest,
   withBase,
@@ -36,8 +43,10 @@ import {
 import {
   BranchIcon,
   Button,
+  CloudIcon,
   Dropdown,
   type DropdownOption,
+  SideBadge,
   Tag,
   classes,
   VirtualList,
@@ -71,11 +80,16 @@ export function HistoryPanel({
   chosenRev,
   onChooseRev,
   refresh,
-  selectedId,
+  selectedKey,
   onPick,
   merged,
   repoKey,
   gate,
+  folder,
+  changes,
+  onPickFolder,
+  sideRows,
+  namedByA,
 }: {
   backend: Backend;
   repo: RepoId;
@@ -88,8 +102,8 @@ export function HistoryPanel({
   onChooseRev: (rev: string) => void;
   /** Bumped by Refresh: the first page loads again. */
   refresh: number;
-  /** The commit B shows, if it came from this list. */
-  selectedId: string | undefined;
+  /** The row picked, while B still shows it: a commit's id or `UNCOMMITTED_KEY`. */
+  selectedKey: string | undefined;
   /** A commit is clicked or reached with the keys; `parent` is its first parent, when listed. */
   onPick: (commit: Commit, parent: Commit | undefined) => void;
   /** The branches merged into a trunk (see `Backend.mergedBranches`). */
@@ -98,10 +112,19 @@ export function HistoryPanel({
   repoKey: string;
   /** Closed while the tab is hidden: no more commits are asked for. */
   gate: Gate;
+  /** The folder the shown branch is checked out in, and its uncommitted changes. */
+  folder: Worktree | null;
+  changes: FolderChanges;
+  /** The "Uncommitted changes" row is picked. */
+  onPickFolder: (folder: Worktree) => void;
+  /** The rows A and B are on (see `sideRow`). */
+  sideRows: { a: string | null; b: string | null };
+  /** The full ref of the branch A names: its name comes before others on a row. */
+  namedByA: string | undefined;
 }) {
-  const rev = revs.find((r) => r.key === chosenRev) ?? revs[0];
+  const rev = shownRev(revs, chosenRev);
   const revKey = rev?.key;
-  const note = rev ? branchNote(rev, revs, merged) : null;
+  const note = rev ? mergedNote(rev, merged) : null;
 
   // Where the branch split off: from the base chosen by hand (kept across
   // restarts, Elisa's choice), while that branch is still there, else the
@@ -123,8 +146,13 @@ export function HistoryPanel({
     refresh,
     gate,
   );
+  // At a trunk's tip, with no commits of its own yet: it starts there.
+  const even = useMemo(
+    () => (rev && note === null && chosenBase === undefined ? evenBase(rev, revs) : null),
+    [rev, revs, note, chosenBase],
+  );
   // Markers only next to a fork point: a merged branch gets its note instead.
-  const base = note === null && lineage.status === "ok" ? lineage.data : null;
+  const base = note !== null ? null : (even ?? (lineage.status === "ok" ? lineage.data : null));
   const only = useMemo(() => new Set(base?.only), [base]);
   const first = useAsync(
     revKey ? () => backend.listCommits(repo, revKey, { limit: HISTORY_PAGE }) : null,
@@ -169,6 +197,12 @@ export function HistoryPanel({
   const layout = useMemo(() => (graph.current = layoutOf(graph.current, commits, GRAPH_OPTIONS)), [commits]);
   const lanes = graphLanes(layout.maxWidth);
 
+  // The branch names on the rows, from the branches the app has already listed.
+  const names = useMemo(() => namesByCommit(revs, revKey, namedByA), [revs, revKey, namedByA]);
+  // "Uncommitted changes" comes first, a row like a commit's for the keys and the scroll.
+  const folderRow = folder !== null && hasFolderRow(changes);
+  const rows = useMemo<Row[]>(() => (folderRow ? [UNCOMMITTED, ...commits] : commits), [folderRow, commits]);
+
   /** Asks for the next page; after an error, only when `retry` (the "Try again" button). */
   const loadMore = (retry = false) => {
     if (!pages || !firstPage || !revKey || !pages.more || current?.loading) return;
@@ -197,7 +231,7 @@ export function HistoryPanel({
   const lastEnd = useRef(0);
   const blocked = Boolean(current?.loading || current?.error);
   const latest = useRef({ loadMore, count: 0, more: false, blocked });
-  latest.current = { loadMore, count: commits.length, more: pages?.more ?? false, blocked };
+  latest.current = { loadMore, count: rows.length, more: pages?.more ?? false, blocked };
   const onRangeEnd = useCallback((end: number) => {
     lastEnd.current = end;
     const { loadMore, count, more, blocked } = latest.current;
@@ -208,8 +242,11 @@ export function HistoryPanel({
   }, [pages, onRangeEnd]);
 
   const pick = useCallback(
-    (commit: Commit) => onPick(commit, commit.parents[0] === undefined ? undefined : byId.get(commit.parents[0])),
-    [onPick, byId],
+    (row: Row) => {
+      if (isCommit(row)) onPick(row, row.parents[0] === undefined ? undefined : byId.get(row.parents[0]));
+      else if (folder) onPickFolder(folder);
+    },
+    [onPick, onPickFolder, folder, byId],
   );
 
   const options: DropdownOption[] = revs.map((r) => ({
@@ -237,9 +274,13 @@ export function HistoryPanel({
       </div>
       {rev && (
         <BranchLine
+          // Another branch: a line of its own (see `kept` there).
+          key={revKey}
           note={note}
           lineage={lineage}
           base={base}
+          noCommits={even !== null}
+          changes={changes}
           chosenBase={chosenBase}
           trunk={isTrunk(rev.key)}
           bases={revs.filter((r) => isBranchRev(r) && r.key !== revKey)}
@@ -260,36 +301,65 @@ export function HistoryPanel({
             // Another branch starts at the top.
             key={revKey}
             label={`Commits of ${rev?.label ?? ""}`}
-            items={commits}
+            items={rows}
             rowHeight={COMMIT_ROW_HEIGHT}
-            itemKey={commitKey}
-            selectedKey={selectedId}
+            itemKey={rowKey}
+            selectedKey={selectedKey}
             onSelect={pick}
             more={pages?.more}
             busy={Boolean(current?.loading) || (first.status === "ok" && first.reloading)}
             footer={current?.loading ? "Loading…" : undefined}
             onRangeEnd={onRangeEnd}
-            rowTitle={(c) =>
-              [
-                visibleText(c.summary),
-                `${c.shortId} · ${visibleText(c.author)} · ${fullDate(c.date)}`,
-                mergeText(c),
-                only.has(c.id) && "Only on this branch",
-                base?.fork === c.id && `${forkWords(base)} ${branchLabel(base.base)} here`,
-              ]
-                .filter(Boolean)
-                .join("\n")
+            rowTitle={(c) => {
+              const badges = badgeText(sideRows.a === c.id, sideRows.b === c.id, isCommit(c));
+              const lines = !isCommit(c)
+                ? [folder && folderChangesTitle(folder, changes), badges]
+                : [
+                    visibleText(c.summary),
+                    `${c.shortId} · ${visibleText(c.author)} · ${fullDate(c.date)}`,
+                    mergeText(c),
+                    only.has(c.id) && "Only on this branch",
+                    base?.fork === c.id && `${forkWords(base)} ${branchLabel(base.base)} here`,
+                    names.has(c.id) && `Branches here: ${names.get(c.id)?.all}`,
+                    badges,
+                  ];
+              return lines.filter(Boolean).join("\n");
+            }}
+            rowClass={(c) =>
+              classes((!isCommit(c) || only.has(c.id)) && "commit-own", base?.fork === c.id && "commit-fork")
             }
-            rowClass={(c) => classes(only.has(c.id) && "commit-own", base?.fork === c.id && "commit-fork")}
-            renderRow={(c) => (
-              <CommitRow
-                commit={c}
-                now={now}
-                fork={base?.fork === c.id ? base : undefined}
-                graph={layout.rowOf(c.id)}
-                lanes={lanes}
-              />
-            )}
+            renderRow={(c) => {
+              const badges = <RowBadges a={sideRows.a === c.id} b={sideRows.b === c.id} isCommit={isCommit(c)} />;
+              return isCommit(c) ? (
+                <CommitRow
+                  commit={c}
+                  now={now}
+                  fork={base?.fork === c.id ? base : undefined}
+                  graph={layout.rowOf(c.id)}
+                  lanes={lanes}
+                  names={names.get(c.id)}
+                  badges={badges}
+                  pending={folderRow && c === commits[0]}
+                />
+              ) : (
+                <>
+                  <UncommittedCell
+                    lane={layout.rowOf(commits[0].id)?.lane ?? 0}
+                    lanes={lanes}
+                    height={COMMIT_ROW_HEIGHT}
+                  />
+                  <span className="commit-row">
+                    <span className="commit-title">
+                      <span className="commit-summary">Uncommitted changes</span>
+                      {badges}
+                    </span>
+                    <span className={classes("commit-meta", changes.kind === "error" && "commit-failed")}>
+                      {folderChangesText(changes)}
+                    </span>
+                  </span>
+                </>
+              );
+            }}
           />
           {current?.error && (
             <p className="error history-more-error">
@@ -303,16 +373,26 @@ export function HistoryPanel({
   );
 }
 
-const commitKey = (c: Commit) => c.id;
+/** The row above the commits: the shown branch's folder has changes that aren't in one yet. */
+const UNCOMMITTED = { id: UNCOMMITTED_KEY } as const;
+
+type Row = Commit | typeof UNCOMMITTED;
+
+const isCommit = (row: Row): row is Commit => row !== UNCOMMITTED;
+
+const rowKey = (row: Row) => row.id;
 
 /** No commits listed; keeps its identity, so the list isn't rebuilt for nothing. */
 const NO_COMMITS: Commit[] = [];
 
 /**
  * One commit, two lines (Elisa's choice): the summary; then the short id,
- * the author and how long ago, the full date in the row's tooltip. The
- * commit where the branch split off (`fork`) names its base after them.
- * Left of them, the commit's row of the git graph, `lanes` wide.
+ * the author and how long ago, the full date in the row's tooltip. On a
+ * commit branches point to, their names come first on the second line, and
+ * what doesn't fit goes: the author, the date, then the id (`.commit-named`
+ * wraps, and only its first line shows). The commit where the branch split
+ * off (`fork`) names its base after the date, unless a name says it. Left of
+ * them, the commit's row of the git graph, `lanes` wide.
  */
 function CommitRow({
   commit,
@@ -320,28 +400,87 @@ function CommitRow({
   fork,
   graph,
   lanes,
+  names,
+  badges,
+  pending,
 }: {
   commit: Commit;
   now: number;
   fork?: BranchBase;
   graph: GraphRow | undefined;
   lanes: number;
+  names: RowNames | undefined;
+  badges: ReactNode;
+  /** "Uncommitted changes" is the row above. */
+  pending: boolean;
 }) {
+  const id = <span className="commit-id">{commit.shortId}</span>;
+  const author = visibleText(commit.author);
+  const date = <time dateTime={commit.date}>{relativeDate(commit.date, now)}</time>;
+  const baseShown = names?.names.some(
+    (n) => n.refname === fork?.base || (fork !== undefined && n.twins.includes(branchLabel(fork.base))),
+  );
+  const forkLabel = fork && !baseShown && (
+    <span className="commit-fork-label">
+      · {fork.synced ? "synced with" : "branched from"} {branchLabel(fork.base)}
+    </span>
+  );
   return (
     <>
-      {graph && <GraphCell row={graph} lanes={lanes} height={COMMIT_ROW_HEIGHT} />}
+      {graph && <GraphCell row={graph} lanes={lanes} height={COMMIT_ROW_HEIGHT} pending={pending} />}
       <span className="commit-row">
-        <span className="commit-summary">{visibleText(commit.summary)}</span>
-        <span className="commit-meta">
-          <span className="commit-id">{commit.shortId}</span> · {visibleText(commit.author)} ·{" "}
-          <time dateTime={commit.date}>{relativeDate(commit.date, now)}</time>
-          {fork && (
-            <span className="commit-fork-label">
-              {" "}
-              · {fork.synced ? "synced with" : "branched from"} {branchLabel(fork.base)}
-            </span>
-          )}
+        <span className="commit-title">
+          <span className="commit-summary">{visibleText(commit.summary)}</span>
+          {badges}
         </span>
+        {names ? (
+          <span className="commit-meta commit-named">
+            <Names names={names} />
+            {id}
+            <span>· {date}</span>
+            {forkLabel}
+            <span>· {author}</span>
+          </span>
+        ) : (
+          <span className="commit-meta">
+            {id} · {author} · {date} {forkLabel}
+          </span>
+        )}
+      </span>
+    </>
+  );
+}
+
+/** The branch names on a row, for the eye; screen readers hear the whole list, cut or not. */
+function Names({ names }: { names: RowNames }) {
+  return (
+    <span className="commit-names">
+      <span className="visually-hidden">Branches here: {names.all}. </span>
+      {names.names.map((n) => (
+        <span key={n.refname} aria-hidden="true" className={classes("branch-name", n.shown && "shown")}>
+          <span className="branch-name-text">{n.label}</span>
+          {n.twins.length > 0 && <CloudIcon size={11} />}
+        </span>
+      ))}
+      {names.more.length > 0 && (
+        <span aria-hidden="true" className="branch-name more" title={`Also here: ${names.more.join(", ")}`}>
+          +{names.more.length}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The A and B badges of a row, at the end of its first line. */
+function RowBadges({ a, b, isCommit }: { a: boolean; b: boolean; isCommit: boolean }) {
+  const text = badgeText(a, b, isCommit);
+  if (text === null) return null;
+  return (
+    <>
+      <span className="visually-hidden">, {text}. </span>
+      <span className="commit-badges" aria-hidden="true">
+        {a && <SideBadge side="A" />}
+        {b && <SideBadge side="B" />}
       </span>
     </>
   );
@@ -352,24 +491,30 @@ const AUTO_BASE = "auto:";
 
 /**
  * The line under the History header: where the shown branch split off
- * ("Branched from main · 3 commits only on this branch", the base in a
- * dropdown to change it by hand), or why there is no such point (merged,
- * no commits of its own yet). The dropdown stays while the base loads,
- * when none is found and on an error: it's the way to another base or back
- * to "Automatic". Nothing for `main` itself, unless a base was chosen.
+ * ("Branched from main · 3 only here"), its base a quiet button that opens
+ * the menu to change it by hand; or that the branch is merged. The menu
+ * also stays when no base is found and on an error: it's the way to another
+ * base or back to "Automatic". Nothing for `main` itself, unless a base was
+ * chosen.
  */
 function BranchLine({
   note,
   lineage,
   base,
+  noCommits,
+  changes,
   chosenBase,
   trunk,
   bases,
   onChooseBase,
 }: {
-  note: ReturnType<typeof branchNote>;
+  note: string | null;
   lineage: AsyncState<BranchBase | null>;
   base: BranchBase | null;
+  /** The branch has no commits of its own yet: `base` is the trunk it sits on. */
+  noCommits: boolean;
+  /** The uncommitted changes of the branch's folder: their row already says there are some. */
+  changes: FolderChanges;
   chosenBase: string | undefined;
   /** The shown branch is `main` or `master`: no base of its own. */
   trunk: boolean;
@@ -377,10 +522,14 @@ function BranchLine({
   bases: HistoryRev[];
   onChooseBase: (key: string) => void;
 }) {
-  if (note) return <p className="history-line muted">{noteText(note)}</p>;
+  // Once used, the menu stays while the new base loads: it holds the focus.
+  const kept = useRef(false);
+  if (note !== null) return <p className="history-line">{note}</p>;
   if (trunk && chosenBase === undefined && base === null) return null;
-  // The dropdown shows the base's name; "Automatic" goes back to the one the
-  // backend picks.
+  const failed = base === null && lineage.status === "error";
+  // "None found" is said only of a finished answer: during a Refresh the
+  // last one may be of a branch that had no commits of its own.
+  const finding = base === null && !failed && (lineage.status !== "ok" || lineage.reloading === true);
   const options: DropdownOption[] = [
     { key: AUTO_BASE, label: "Automatic" },
     ...bases.map((r) => ({
@@ -390,34 +539,47 @@ function BranchLine({
       icon: <BranchIcon size={14} />,
     })),
   ];
-  const words =
-    lineage.status === "error"
-      ? "Base"
-      : base
-        ? forkWords(base)
-        : lineage.status !== "ok"
-          ? "Finding the base…"
-          : chosenBase === undefined
-            ? "No base found"
-            : "Shares no commit with";
+  const words = failed
+    ? "Base ·"
+    : base
+      ? forkWords(base)
+      : finding
+        ? "Finding the base…"
+        : chosenBase === undefined
+          ? "No base found ·"
+          : "Shares no commit with";
+  const value = chosenBase ?? base?.base;
+  const end = !base
+    ? null
+    : base.only.length > 0 || !noCommits
+      ? `· ${onlyCount(base)} only here`
+      : changes.kind === "none"
+        ? "· no commits yet"
+        : null;
   return (
     <div className="history-line">
-      <span>{words}</span>
-      <Dropdown
-        className="history-base"
-        label="Base branch"
-        options={options}
-        value={chosenBase ?? base?.base ?? AUTO_BASE}
-        onChange={onChooseBase}
-      />
-      {lineage.status === "error" ? (
-        <span className="muted history-only" title={lineage.error}>
-          · Couldn't find where this branch split off: {lineage.error}
+      <span className="muted">{words}</span>
+      {(!finding || kept.current) && (
+        <Dropdown
+          className="history-base"
+          label={value === undefined ? "Choose a base branch" : `Base branch: ${branchLabel(value)}. Change`}
+          options={options}
+          value={value}
+          placeholder="Choose"
+          onChange={(key) => {
+            kept.current = true;
+            onChooseBase(key);
+          }}
+        />
+      )}
+      {failed ? (
+        <span className="history-failed" title={lineage.error}>
+          · Couldn't find where this branch split off
         </span>
       ) : (
-        base && (
-          <span className="muted history-only" title={onlyText(base)}>
-            · {onlyCount(base)} only here
+        end !== null && (
+          <span className="history-end muted" title={noCommits ? undefined : base ? onlyText(base) : undefined}>
+            <span>{end}</span>
           </span>
         )
       )}

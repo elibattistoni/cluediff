@@ -24,9 +24,20 @@ const BEND = LANE_WIDTH / 2;
  * security policy (`default-src 'self'`) allows it.
  *
  * `lanes` is the width of the graph column, in lanes; a row that uses more
- * is cut at the edge.
+ * is cut at the edge. `pending`: the row above is "Uncommitted changes", so
+ * a dashed line comes down to the dot from its ring.
  */
-export function GraphCell({ row, lanes, height }: { row: GraphRow; lanes: number; height: number }) {
+export function GraphCell({
+  row,
+  lanes,
+  height,
+  pending = false,
+}: {
+  row: GraphRow;
+  lanes: number;
+  height: number;
+  pending?: boolean;
+}) {
   const mid = height / 2;
   const x = (lane: number) => lane * LANE_WIDTH + LANE_WIDTH / 2;
   const dot = x(row.lane);
@@ -79,6 +90,7 @@ export function GraphCell({ row, lanes, height }: { row: GraphRow; lanes: number
   const dotColor = tone(row.color);
   return (
     <svg className="graph-cell" width={lanes * LANE_WIDTH} height={height} aria-hidden="true">
+      {pending && <path className="graph-line graph-line-0 graph-pending" d={`M${dot} 0V${mid - 5}`} />}
       {paths.map((d, color) => (d ? <path key={color} className={`graph-line graph-line-${color}`} d={d} /> : null))}
       <circle
         className={`graph-dot graph-dot-${dotColor}${merge ? " merge" : ""}${row.parentAbove ? " odd" : ""}`}
@@ -86,6 +98,21 @@ export function GraphCell({ row, lanes, height }: { row: GraphRow; lanes: number
         cy={mid}
         r={merge ? 3.5 : 4}
       />
+    </svg>
+  );
+}
+
+/**
+ * The mark of the "Uncommitted changes" row: a dashed ring, and a dashed
+ * line down to the last commit, in lane `lane` of the next row.
+ */
+export function UncommittedCell({ lane, lanes, height }: { lane: number; lanes: number; height: number }) {
+  const x = lane * LANE_WIDTH + LANE_WIDTH / 2;
+  const mid = height / 2;
+  return (
+    <svg className="graph-cell" width={lanes * LANE_WIDTH} height={height} aria-hidden="true">
+      <path className="graph-line graph-line-0 graph-pending" d={`M${x} ${mid + 6}V${height}`} />
+      <circle className="graph-uncommitted" cx={x} cy={mid} r={4.5} />
     </svg>
   );
 }

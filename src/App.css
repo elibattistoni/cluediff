@@ -1399,6 +1399,7 @@
  */
 .commit-row {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
   gap: 2px;
@@ -1420,8 +1421,101 @@
   font-weight: 400;
 }
 
-.commit-id {
+.commit-id,
+.side-id {
   font-family: var(--mono);
+}
+
+/* A fixed commit's role and id, after its name (CD-474): "main · start of this branch · 4c1d9e2". */
+.side-role {
+  color: var(--muted);
+}
+
+/* A row's first line: its text, then the A and B badges when a side is here. */
+.commit-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.commit-title .commit-summary {
+  flex: 1;
+  min-width: 0;
+}
+
+.commit-badges {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-4);
+}
+
+.commit-failed {
+  color: var(--error);
+}
+
+/*
+ * The second line of a commit that branches point to (CD-474): the names,
+ * then the id, the date and the author. One line high and wrapping, so what
+ * doesn't fit goes whole, from the end; only then are the names cut, the
+ * shown branch's first.
+ */
+.commit-meta.commit-named {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-6);
+  height: 18px;
+  line-height: 18px;
+}
+
+.commit-names {
+  position: relative;
+  display: flex;
+  gap: var(--space-6);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.branch-name {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 32px;
+  height: 18px;
+  padding: 0 var(--space-6);
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  font: 400 11px / 16px var(--font);
+  color: var(--text);
+}
+
+.branch-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.branch-name .icon {
+  flex-shrink: 0;
+}
+
+.branch-name.shown {
+  flex-shrink: 1000;
+  border-color: transparent;
+  background: var(--selected);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.list-row.selected .branch-name.shown {
+  border-color: var(--accent);
+}
+
+.branch-name.more {
+  flex-shrink: 0;
+  min-width: 0;
 }
 
 .history-more-error {
@@ -1881,6 +1975,19 @@
   stroke-linejoin: round;
 }
 
+/* "Uncommitted changes": a dashed ring, and a dashed line down to the last commit. */
+.graph-pending {
+  stroke-dasharray: 3 3;
+  stroke-linecap: butt;
+}
+
+.graph-uncommitted {
+  fill: var(--panel);
+  stroke: var(--graph-0);
+  stroke-width: 1.5;
+  stroke-dasharray: 2.5 2;
+}
+
 /* The dot: filled, with a ring in the panel's colour so lines don't touch it. */
 .graph-dot {
   stroke: var(--panel);
@@ -1960,9 +2067,9 @@
 }
 
 /*
- * Under the History header (T191): where the branch split off, its base in
- * a small dropdown to change it by hand, and how many commits are only on
- * it; or a merged branch's note. One line.
+ * Under the History header (T191, CD-474): where the branch split off, its
+ * base a quiet button that opens the menu to change it by hand, and how many
+ * commits are only on it; or a merged branch's note. One line.
  */
 .history-line {
   display: flex;
@@ -1983,22 +2090,81 @@ p.history-line {
   text-overflow: ellipsis;
 }
 
+/* The base, as plain text with a small chevron; its menu is the usual one. */
 .history-base {
   flex: 0 1 auto;
-  min-width: 80px;
+  min-width: 0;
+  margin: 0 calc(-1 * var(--space-4));
 }
 
-.history-only {
+.history-base .dropdown-button {
+  height: 18px;
+  padding: 0 18px 0 var(--space-4);
+  border-color: transparent;
+  border-radius: var(--radius-small);
+  background: none;
+  font: var(--text-label);
+}
+
+.history-base .dropdown-button:hover:not([aria-disabled]) {
+  border-color: transparent;
+  background: var(--selected);
+}
+
+/* Easier to hit than its 18 px. */
+.history-base .dropdown-button::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.history-base .dropdown-button > .icon {
+  display: none;
+}
+
+.history-base .dropdown-value.placeholder {
+  color: var(--text);
+}
+
+.history-base .dropdown-chevron {
+  right: var(--space-4);
+}
+
+.history-base .dropdown-chevron .icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* What the line ends with: whole, or not at all when it doesn't fit (it wraps out of sight). */
+.history-end {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 16px;
+  overflow: hidden;
+}
+
+.history-end::before {
+  content: "";
+  width: 0;
+  height: 16px;
+}
+
+/* Cut before "Choose" is, the way to another base. */
+.history-failed {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--error);
 }
 
 /*
  * A commit only on the shown branch: a short accent bar on the row's left
  * edge. The commit where it split off: a dashed accent line along the
  * row's top (the divider between the branch's commits and its base's), and
- * "branched from main" after its date. Pseudo-elements, so the row keeps
+ * "branched from main" after its date when no name on the row says it. Pseudo-elements, so the row keeps
  * its 48 px and its hover and selected backgrounds.
  */
 .commit-own::after {

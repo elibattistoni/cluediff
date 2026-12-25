@@ -23,6 +23,7 @@ import type {
   PullRequest,
   RepoId,
   Side,
+  Worktree,
 } from "./backend";
 import {
   type SideOption,
@@ -33,7 +34,11 @@ import {
   openedFile,
   sideOptions,
   splitPath,
+  lastCommitOf,
   reviewStart,
+  shortLabel,
+  sideKey,
+  sideTitle,
   visibleText,
 } from "./compare";
 import type { Asker } from "./AskWhy";
@@ -45,7 +50,18 @@ import { PullOverview, PullsPanel } from "./PullsPanel";
 import { type PickedPull, newerPull, promptSide, pullSides, shownPull, sideText } from "./pulls";
 import { usePullLists } from "./usePullLists";
 import { type PullReview, usePullReview } from "./usePullReview";
-import { NO_MERGED, backLabel, commitOptions, historyRevs, shownOption } from "./history";
+import {
+  type FolderChanges,
+  NO_MERGED,
+  UNCOMMITTED_KEY,
+  backLabel,
+  commitOptions,
+  folderOf,
+  historyRevs,
+  shownOption,
+  shownRev,
+  sideRow,
+} from "./history";
 import { Gate } from "./gate";
 import { HistoryPanel } from "./HistoryPanel";
 import {
@@ -275,6 +291,8 @@ function RepoView({
   const [commitA, setCommitA] = useState<SideOption | null>(null);
   const [commitB, setCommitB] = useState<SideOption | null>(null);
   const [pickedCommit, setPickedCommit] = useState<Commit | null>(null);
+  /** The folder whose "Uncommitted changes" row was picked there instead, by path. */
+  const [pickedFolder, setPickedFolder] = useState<string | null>(null);
   /**
    * The A/B pair the first History click replaced, for the "Back to …"
    * button (Elisa's choice): kept through more clicks, forgotten when a
@@ -309,6 +327,7 @@ function RepoView({
       setCommitB(null);
       setChosenB(null);
       setPickedCommit(null);
+      setPickedFolder(null);
       setBack(null);
       setHeld(null);
       setView("files");
@@ -371,6 +390,33 @@ function RepoView({
     () => (repoInfo.status === "ok" ? historyRevs(...repoInfo.data, merged) : []),
     [repoInfo, merged],
   );
+  // The folder of the branch History shows, and how many of its files aren't
+  // in a commit yet: a comparison of its own (as in the worktree picker), so
+  // the number is what a click on its row lists. Only while History is on
+  // screen: read again each time it is opened, since the folder may not have
+  // been watched meanwhile.
+  const showsHistory = view === "history";
+  const historyShownRev = shownRev(revs, historyRev);
+  const folder = repoInfo.status === "ok" ? folderOf(historyShownRev, repoInfo.data[0]) : null;
+  const [historyOpens, setHistoryOpens] = useState(0);
+  const folderReload = useRef("");
+  if (showsHistory) folderReload.current = `${listsReload} ${historyOpens}`;
+  const uncommitted = useAsync(
+    // Against the branch, not its commit as listed: a commit made meanwhile
+    // would leave its files in the count.
+    historyShown && folder && historyShownRev
+      ? () => backend.changeCount(repo, { kind: "rev", rev: historyShownRev.key }, folder.path)
+      : null,
+    [backend, repo, historyShown, folder?.path, historyShownRev?.key],
+    folderReload.current,
+    gate,
+  );
+  const folderChanges = useMemo<FolderChanges>(() => {
+    if (!folder) return { kind: "none" };
+    if (uncommitted.status === "error") return { kind: "error", error: uncommitted.error };
+    if (uncommitted.status !== "ok") return { kind: "unknown" };
+    return uncommitted.data > 0 ? { kind: "some", count: uncommitted.data } : { kind: "none" };
+  }, [folder === null, uncommitted]);
   // The bases chosen by hand in History belong to the repository, whichever
   // of its worktrees is opened.
   const repoKey =
@@ -391,6 +437,8 @@ function RepoView({
   const optionB = shownOption(chosenB, commitB, options, defaults.b);
   const a = optionA?.side;
   const b = optionB?.side;
+  /** What the headers above the diff call the sides. */
+  const sideNames = { a: optionA && shortLabel(optionA), b: optionB && shortLabel(optionB) };
 
   // Ignored names come only from a worktree side: without one, the toggle is off.
   const hasWorktree = a?.kind === "worktree" || b?.kind === "worktree";
@@ -504,6 +552,7 @@ function RepoView({
     commitA,
     commitB,
     pickedCommit,
+    pickedFolder,
   };
   const currentRef = useRef(current);
   currentRef.current = current;
@@ -516,6 +565,19 @@ function RepoView({
     setChosenA(a.key);
     setChosenB(b.key);
     setPickedCommit(commit);
+    setPickedFolder(null);
+  }, []);
+  // The "Uncommitted changes" row: the branch's last commit against its folder.
+  const pickFolder = useCallback((folder: Worktree) => {
+    const a = lastCommitOf(folder);
+    setBack((before) => before ?? currentRef.current);
+    setHintOn(false);
+    setCommitA(a);
+    setCommitB(null);
+    setChosenA(a.key);
+    setChosenB(sideKey({ kind: "worktree", path: folder.path }));
+    setPickedCommit(null);
+    setPickedFolder(folder.path);
   }, []);
   const chooseA = (key: string) => {
     setHintOn(false);
@@ -543,17 +605,24 @@ function RepoView({
     setCommitA(back.commitA);
     setCommitB(back.commitB);
     setPickedCommit(back.pickedCommit);
+    setPickedFolder(back.pickedFolder);
     setBack(null);
   };
   // The list shows the commit B is, while B is still the clicked one.
   const commitShown = pickedCommit && commitB && optionB?.key === commitB.key ? pickedCommit : null;
+  const folderPicked = folder !== null && pickedFolder === folder.path && b?.kind === "worktree" && b.path === folder.path;
+  const worktrees = repoInfo.status === "ok" ? repoInfo.data[0] : NO_WORKTREES;
+  const rowOf = (side: Side | undefined) => sideRow(side, revs, worktrees, folder, folderChanges);
   // A shallow clone may not have the parent: say so, above git's error.
   const parentMissing =
     files.status === "error" && commitShown?.shallow === true && optionA?.key === commitA?.key;
   const chooseView = (id: string) => {
     if (id !== "files" && id !== "history" && id !== "prs") return;
     setView(id);
-    if (id === "history") setHistoryShown(true);
+    if (id === "history") {
+      setHistoryShown(true);
+      if (view !== "history") setHistoryOpens((n) => n + 1);
+    }
     if (id === "prs" && view !== "prs") askPulls();
   };
   const pulls = pullLists.list;
@@ -751,7 +820,7 @@ function RepoView({
   }, []);
   // An automatic refresh is done once the lists have loaded (at once when
   // there is nothing to load). History's first page is a quick `git log`.
-  const listsBusy = [repoInfo, mergedInfo, files].some(
+  const listsBusy = [repoInfo, mergedInfo, files, uncommitted].some(
     (s) => s.status === "loading" || (s.status === "ok" && s.reloading),
   );
   useEffect(() => {
@@ -773,9 +842,10 @@ function RepoView({
   // The worktree sides, as one key: only they add folders to watch (the
   // git folder, watched even without sides, covers branches), and a
   // refresh builds new side objects, which mustn't start another watch.
-  const watchKey = JSON.stringify(
-    [...new Set([a, b].flatMap((side) => (side?.kind === "worktree" ? [side.path] : [])))].sort(),
-  );
+  const compared = new Set([a, b].flatMap((side) => (side?.kind === "worktree" ? [side.path] : [])));
+  // History counts its folder's changes: watched too, when there is room for it.
+  if (showsHistory && folder && compared.size < 2) compared.add(folder.path);
+  const watchKey = JSON.stringify([...compared].sort());
   useEffect(() => {
     // Back from gone, this runs again and watches the folder anew.
     if (!active || gone) return;
@@ -977,8 +1047,13 @@ function RepoView({
                     chosenRev={historyRev}
                     onChooseRev={setHistoryRev}
                     refresh={listsReload}
-                    selectedId={commitShown?.id}
+                    selectedKey={folderPicked ? UNCOMMITTED_KEY : commitShown?.id}
                     onPick={pickCommit}
+                    folder={folder}
+                    changes={folderChanges}
+                    onPickFolder={pickFolder}
+                    sideRows={{ a: rowOf(a), b: rowOf(b) }}
+                    namedByA={optionA?.names ?? (a?.kind === "rev" ? a.rev : undefined)}
                     merged={merged}
                     repoKey={repoKey}
                   />
@@ -1137,7 +1212,7 @@ function RepoView({
                 <DiffView
                   file={heldNow.viewed.file}
                   contents={heldNow.viewed.contents}
-                  sideNames={{ a: optionA?.label, b: optionB?.label }}
+                  sideNames={sideNames}
                   wrap={wrap}
                   asker={asker}
                 />
@@ -1153,7 +1228,7 @@ function RepoView({
                 <DiffView
                   file={selected}
                   contents={contents.data.read}
-                  sideNames={{ a: optionA?.label, b: optionB?.label }}
+                  sideNames={sideNames}
                   wrap={wrap}
                   asker={asker}
                 />
@@ -1206,6 +1281,21 @@ function SidePicker({
   const items: DropdownOption[] = options.map((o) => ({
     key: o.key,
     label: o.label,
+    rich: o.words && (
+      <>
+        {o.words.name}
+        <span className="side-role">
+          {" "}
+          · {o.words.role}
+          {o.words.id !== null && (
+            <>
+              {" "}
+              · <span className="side-id">{o.words.id}</span>
+            </>
+          )}
+        </span>
+      </>
+    ),
     group: onReview && o.group === "Worktrees" ? "Worktrees (change B only)" : o.group,
     icon:
       o.group === "Commits" ? (
@@ -1246,7 +1336,7 @@ function SidePicker({
   return (
     <Dropdown
       className="side-picker"
-      title={value?.tooltip ?? value?.label}
+      title={value && sideTitle(value)}
       label={`Side ${label}`}
       leading={<SideBadge side={label} />}
       options={items}
@@ -1342,6 +1432,8 @@ function UnchangedViewer({
 
 /** An empty list that keeps its identity, so the tree isn't built again for nothing. */
 const NO_FILES: ChangedFile[] = [];
+/** The worktrees aren't listed yet. */
+const NO_WORKTREES: Worktree[] = [];
 /** No folder listed yet (a new comparison under "All"); keeps its identity, like `NO_FILES`. */
 const NO_LISTINGS: ReadonlyMap<FolderId, FolderState> = new Map();
 
@@ -1354,6 +1446,7 @@ interface BackTo {
   commitA: SideOption | null;
   commitB: SideOption | null;
   pickedCommit: Commit | null;
+  pickedFolder: string | null;
 }
 
 /** The left panel's views (Elisa's choice: icons only, the name in a tooltip). */

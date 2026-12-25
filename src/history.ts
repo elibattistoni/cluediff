@@ -1,5 +1,5 @@
 import type { Branch, BranchBase, Commit, MergedBranch, Side, Worktree } from "./backend";
-import { type SideOption, sideKey, visibleText } from "./compare";
+import { type SideOption, branchLabel, shortLabel, sideKey, splitPath, trunkAt, visibleText } from "./compare";
 import type { LaneOptions } from "./graph/lanes";
 
 /**
@@ -105,7 +105,7 @@ export function shownOption(
  * yet reads "—".
  */
 export function backLabel(a: SideOption | undefined, b: SideOption | undefined): string {
-  return `Back to ${a?.label ?? "—"} → ${b?.label ?? "—"}`;
+  return `Back to ${a ? shortLabel(a) : "—"} → ${b ? shortLabel(b) : "—"}`;
 }
 
 /** One entry of the History tab's branch picker. */
@@ -166,22 +166,6 @@ export function historyRevs(worktrees: Worktree[], branches: Branch[], merged: M
   return revs;
 }
 
-/** Branch names other branches are merged into, as the backend's. */
-const TRUNKS = ["main", "master"];
-
-/** A branch's name for display, from its full ref: "main", "origin/main". */
-export function branchLabel(refname: string): string {
-  return visibleText(refname.replace(/^refs\/(heads|remotes)\//, ""));
-}
-
-/** Whether `refname` is `main` or `master`, local or of a remote. */
-export function isTrunk(refname: string): boolean {
-  const local = refname.match(/^refs\/heads\/(.*)$/);
-  const remote = refname.match(/^refs\/remotes\/[^/]+\/(.*)$/);
-  const name = local?.[1] ?? remote?.[1];
-  return name !== undefined && TRUNKS.includes(name);
-}
-
 /**
  * Whether a History entry is a branch: its key is a full branch ref. The
  * opened worktree's branch is one too, though the picker lists it under
@@ -192,34 +176,27 @@ export function isBranchRev(rev: HistoryRev): boolean {
 }
 
 /**
- * What the History tab says instead of where the branch split off: it is
- * merged into a trunk (all its commits there, or all its changes for a
- * squash merge), or it sits at a trunk's tip with no commits of its own yet
- * (Elisa's choice, 6 Dec 2026). `null` otherwise.
+ * What the History tab says instead of where the branch split off, when it
+ * is merged into a trunk: all its commits there, or all its changes for a
+ * squash merge. `null` otherwise.
  */
-export type BranchNote =
-  | { kind: "merged"; into: string; squashed: boolean }
-  | { kind: "even"; trunk: string };
-
-export function branchNote(rev: HistoryRev, revs: readonly HistoryRev[], merged: MergedMap): BranchNote | null {
+export function mergedNote(rev: HistoryRev, merged: MergedMap): string | null {
   const found = merged.get(rev.key);
-  if (found) return { kind: "merged", into: found.into, squashed: found.squashed };
-  if (isTrunk(rev.key)) return null;
-  // The opened worktree's branch sits under "Worktrees" but is a trunk too.
-  const trunk = revs.find((r) => isTrunk(r.key) && r.commit === rev.commit);
-  return trunk ? { kind: "even", trunk: trunk.key } : null;
+  if (!found) return null;
+  return found.squashed
+    ? `Squash-merged into ${branchLabel(found.into)}: all its changes are there.`
+    : `Merged into ${branchLabel(found.into)}: all its commits are there.`;
 }
 
-/** The sentence of a `BranchNote`, e.g. "Merged into main: all its commits are there." */
-export function noteText(note: BranchNote): string {
-  switch (note.kind) {
-    case "merged":
-      return note.squashed
-        ? `Squash-merged into ${branchLabel(note.into)}: all its changes are there.`
-        : `Merged into ${branchLabel(note.into)}: all its commits are there.`;
-    case "even":
-      return `No commits of its own yet: at the tip of ${branchLabel(note.trunk)}.`;
-  }
+/**
+ * Where a branch with no commits of its own yet starts: at the tip of a
+ * trunk, which the backend gives no base for. `null` when it isn't at one,
+ * and for a trunk itself.
+ */
+export function evenBase(rev: HistoryRev, revs: readonly HistoryRev[]): BranchBase | null {
+  const tips = revs.map((r) => ({ refname: r.key, commit: r.commit }));
+  const trunk = trunkAt(rev.commit, rev.key, tips);
+  return trunk === undefined ? null : { base: trunk, fork: rev.commit, synced: false, only: [], more: false };
 }
 
 /** "Branched from" or, after the base was merged in, "Last synced with". */
@@ -235,6 +212,168 @@ export function onlyCount(base: BranchBase): string {
 /** "3 commits only on this branch", "10,000+ commits …" when cut. */
 export function onlyText(base: BranchBase): string {
   return `${onlyCount(base)} ${base.only.length === 1 && !base.more ? "commit" : "commits"} only on this branch`;
+}
+
+/** The branch names on one commit's row (CD-474). */
+export interface RowNames {
+  /** At most two, in order: the shown branch, the one A names, other local ones, remote ones. */
+  names: RowName[];
+  /** The labels of the others, behind "+N". */
+  more: string[];
+  /** Every label, for the row's tooltip and screen readers: "main (shown), origin/main". */
+  all: string;
+}
+
+/** One name on a row: a branch, with its copies on remotes when they are at the same commit. */
+export interface RowName {
+  refname: string;
+  label: string;
+  /** The branch the list shows. */
+  shown: boolean;
+  /** The labels of its copies on remotes ("origin/main"): one name with a cloud stands for all. */
+  twins: string[];
+}
+
+/** The most names a row shows; the others are behind "+N". */
+const ROW_NAMES = 2;
+
+/**
+ * The branch names on each commit that has some, by commit id: from the
+ * branches already listed, no git call. `shown` is the branch the list
+ * shows, `named` the one A names (full refs).
+ *
+ * A local branch and its copy on a remote (`main`, `origin/main`) at the
+ * same commit are one name; not when the copy is the branch shown, which
+ * keeps its own.
+ */
+export function namesByCommit(
+  revs: readonly HistoryRev[],
+  shown: string | undefined,
+  named: string | undefined,
+): ReadonlyMap<string, RowNames> {
+  const byCommit = new Map<string, HistoryRev[]>();
+  for (const rev of revs) {
+    if (!isBranchRev(rev)) continue;
+    const at = byCommit.get(rev.commit);
+    if (at) at.push(rev);
+    else byCommit.set(rev.commit, [rev]);
+  }
+  const rows = new Map<string, RowNames>();
+  for (const [commit, here] of byCommit) {
+    const local = (r: HistoryRev) => r.key.startsWith("refs/heads/");
+    const copyOf = (r: HistoryRev) => `refs/heads/${r.key.replace(/^refs\/remotes\/[^/]+\//, "")}`;
+    const locals = new Set(here.filter(local).map((r) => r.key));
+    const copies = new Map<string, HistoryRev[]>();
+    const alone: HistoryRev[] = [];
+    for (const r of here) {
+      const of = local(r) ? undefined : copyOf(r);
+      if (of === undefined || r.key === shown || !locals.has(of)) alone.push(r);
+      else copies.set(of, [...(copies.get(of) ?? []), r]);
+    }
+    const names = alone
+      .map((r) => {
+        const twins = copies.get(r.key) ?? [];
+        const isNamed = named !== undefined && (r.key === named || twins.some((t) => t.key === named));
+        return {
+          rank: r.key === shown ? 0 : isNamed ? 1 : local(r) ? 2 : 3,
+          name: {
+            refname: r.key,
+            label: branchLabel(r.key),
+            shown: r.key === shown,
+            twins: twins.map((t) => branchLabel(t.key)),
+          },
+        };
+      })
+      // Stable: the branches' own order within a rank.
+      .sort((x, y) => x.rank - y.rank)
+      .map((x) => x.name);
+    const labels = (list: RowName[]) => list.flatMap((n) => [n.shown ? `${n.label} (shown)` : n.label, ...n.twins]);
+    rows.set(commit, {
+      names: names.slice(0, ROW_NAMES),
+      more: labels(names.slice(ROW_NAMES)),
+      all: labels(names).join(", "),
+    });
+  }
+  return rows;
+}
+
+/** The entry the list shows: the one picked, else (none, or no longer offered) the first. */
+export function shownRev(revs: readonly HistoryRev[], chosen: string | null): HistoryRev | undefined {
+  return revs.find((r) => r.key === chosen) ?? revs[0];
+}
+
+/** The folder a History entry is checked out in, if any: the one with its uncommitted changes. */
+export function folderOf(rev: HistoryRev | undefined, worktrees: readonly Worktree[]): Worktree | null {
+  if (!rev) return null;
+  const at = worktrees.find((w) =>
+    w.branch === null ? w.opened && w.head === rev.key : w.head !== null && `refs/heads/${w.branch}` === rev.key,
+  );
+  return at ?? null;
+}
+
+/**
+ * What is known of a folder's uncommitted changes: `none` also for a branch
+ * without a folder; `unknown` until git answers.
+ */
+export type FolderChanges =
+  | { kind: "none" }
+  | { kind: "unknown" }
+  | { kind: "some"; count: number }
+  | { kind: "error"; error: string };
+
+/** The key of the "Uncommitted changes" row; no commit id looks like it. */
+export const UNCOMMITTED_KEY = "uncommitted";
+
+/** Whether the list starts with an "Uncommitted changes" row: never for 0 files, but kept when git fails. */
+export function hasFolderRow(changes: FolderChanges): boolean {
+  return changes.kind === "some" || changes.kind === "error";
+}
+
+/** The second line of that row. */
+export function folderChangesText(changes: FolderChanges): string {
+  if (changes.kind !== "some") return "Couldn't check for changes";
+  return `${changes.count.toLocaleString("en-US")} ${changes.count === 1 ? "file" : "files"} · not committed yet`;
+}
+
+/** Its tooltip, with git's message when it failed. */
+export function folderChangesTitle(folder: Worktree, changes: FolderChanges): string {
+  const name = visibleText(splitPath(folder.path).name);
+  const what = `Changes in ${name} that aren't in a commit yet. Click to compare them with the last commit.`;
+  return changes.kind === "error" ? `${what}\nCouldn't check for changes: ${changes.error}` : what;
+}
+
+/**
+ * The row a side of the comparison is on: a commit's id, or
+ * `UNCOMMITTED_KEY` for the shown branch's `folder` when that row is there
+ * (else the folder's last commit). `null` when it is nowhere, or not known
+ * yet. The id may be of a commit the list doesn't hold.
+ */
+export function sideRow(
+  side: Side | undefined,
+  revs: readonly HistoryRev[],
+  worktrees: readonly Worktree[],
+  folder: Worktree | null,
+  changes: FolderChanges,
+): string | null {
+  switch (side?.kind) {
+    case "rev":
+      return revs.find((r) => r.key === side.rev)?.commit ?? side.rev;
+    case "worktree":
+      if (side.path === folder?.path) {
+        if (changes.kind === "unknown") return null;
+        if (hasFolderRow(changes)) return UNCOMMITTED_KEY;
+      }
+      return worktrees.find((w) => w.path === side.path)?.head ?? null;
+    default:
+      return null;
+  }
+}
+
+/** What a row's badges say, for screen readers and its tooltip; `null` without one. */
+export function badgeText(a: boolean, b: boolean, isCommit: boolean): string | null {
+  if (a && b) return isCommit ? "A and B are both this commit" : "A and B are both here";
+  if (a) return isCommit ? "A is this commit" : "A is here";
+  return b ? "B is here" : null;
 }
 
 /** Where the bases chosen by hand are kept (Elisa's choice: across restarts). */
