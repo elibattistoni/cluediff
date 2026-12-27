@@ -50,6 +50,24 @@ describe("the product page", () => {
     expect(note).toContain("No Codex CLI needed");
   });
 
+  it("offers one release's disk image, with its version and size under each button", () => {
+    const blocks = [...html.matchAll(/<div class="download">\s*<a class="button" href="([^"]+)">Get it for macOS<\/a>\s*<p class="fine">(ClueDiff [^<]+<br \/>macOS, Apple Silicon)<\/p>\s*<\/div>/g)];
+    expect(blocks).toHaveLength(2);
+    const [[, link, line]] = blocks;
+    const version = /^ClueDiff (\d+\.\d+\.\d+) · \d+\.\d MB<br \/>/.exec(line)?.[1];
+    const file = `/releases/download/v${version}/ClueDiff_${version}_aarch64.dmg`;
+    expect(link).toBe(`https://github.com/elibattistoni/cluediff${file}`);
+    expect(blocks[1].slice(1)).toEqual([link, line]);
+  });
+
+  // The demo's page is the app's own index.html, with what vite.demo.config.ts adds to it.
+  it.each(["./index.html", "./guide/index.html", "./privacy/index.html", "../index.html", "../vite.demo.config.ts"])(
+    "lets search engines list %s",
+    (path) => {
+      expect(read(path)).not.toMatch(/noindex/i);
+    },
+  );
+
   it("never says that Linux has something already", () => {
     const linux = rows("by-system").map((row) => row[2]);
     expect(linux.length).toBeGreaterThan(3);
