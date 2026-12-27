@@ -492,9 +492,13 @@ h3,
   gap: 12px;
 }
 
-/* The download button and its version and size, which never wrap apart. */
+/* The download button and its version and size, which never wrap apart. The text
+   takes the button's width, so it can't push the next button away. */
 .download .fine {
+  width: 0;
+  min-width: 100%;
   margin-top: 10px;
+  text-align: center;
 }
 
 .message {

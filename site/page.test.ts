@@ -51,10 +51,10 @@ describe("the product page", () => {
   });
 
   it("offers one release's disk image, with its version and size under each button", () => {
-    const blocks = [...html.matchAll(/<div class="download">\s*<a class="button" href="([^"]+)">Get it for macOS<\/a>\s*<p class="fine">([^<]+)<\/p>\s*<\/div>/g)];
+    const blocks = [...html.matchAll(/<div class="download">\s*<a class="button" href="([^"]+)">Get it for macOS<\/a>\s*<p class="fine">(ClueDiff [^<]+<br \/>macOS, Apple Silicon)<\/p>\s*<\/div>/g)];
     expect(blocks).toHaveLength(2);
     const [[, link, line]] = blocks;
-    const version = /^ClueDiff (\d+\.\d+\.\d+) · macOS, Apple Silicon · \d+\.\d MB$/.exec(line)?.[1];
+    const version = /^ClueDiff (\d+\.\d+\.\d+) · \d+\.\d MB<br \/>/.exec(line)?.[1];
     const file = `/releases/download/v${version}/ClueDiff_${version}_aarch64.dmg`;
     expect(link).toBe(`https://github.com/elibattistoni/cluediff${file}`);
     expect(blocks[1].slice(1)).toEqual([link, line]);

@@ -458,7 +458,8 @@ screen reader.
 ## Download button
 
 "Get it for macOS", in the hero and in the last section, downloads the published release's
-disk image directly, with `ClueDiff <version> · macOS, Apple Silicon · <size>` under it.
+disk image directly, with two short lines under it, `ClueDiff <version> · <size>` and
+`macOS, Apple Silicon`, no wider than the button.
 "Try the demo" is next to it. The top bar's small button stays "Try the demo".
 
 **After each release is published** (never before: the link would lead nowhere), change in
