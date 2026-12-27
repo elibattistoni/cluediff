@@ -56,8 +56,8 @@ session started in.
   - Inside a sandbox, macOS error `-10827` (`kLSNoExecutableErr`, "The executable is
     missing") is the sandbox's block, not a broken app. For it, or when the host reports
     a sandbox restriction, retry the same command once with permission to run outside
-    the sandbox, unless it already ran outside. Another macOS launch error alone isn't
-    enough. Never retry a denial.
+    the sandbox, only if permission hasn't been requested yet. Another macOS launch
+    error alone isn't enough. Never retry a denial.
   - For a missing file, offer its worktree only if the session or Git confirms the
     deletion. Ask before switching targets. Never guess from a missing path alone.
 - **Exit 2:** wrong use. Show its message and stop.
