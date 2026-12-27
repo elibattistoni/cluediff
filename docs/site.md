@@ -437,7 +437,8 @@ How it works:
 
 - **Free and open source**, with no hint at a paid version or a price (Elisa, 15 Dec 2026;
   tested).
-- **"Offline" never says less than what goes online:** Ask why, and GitHub for pull requests.
+- **"Offline" never says less than what goes online:** Ask why, GitHub for pull
+  requests, installing the plugins, and the guide in the browser.
 - **Ask why is a preview**, said in words (Elisa, 14 Dec 2026). It asks "your own Claude Code
   or Codex", never "the agent that changed it": a fresh agent answers.
 - **Linux is "planned", never "available".** Windows has no date and no list.
@@ -472,9 +473,10 @@ compare them with `package.json`, whose version is raised before the release exi
 
 ## Facts to check before a release
 
-- "Works offline, and your code stays on your Mac…": the app makes no other network request
-  than the page names (Ask why's goes through the user's own Claude Code or Codex, Pull
-  requests' through their own GitHub CLI and git, the plugins' installation through GitHub).
+- "Comparing and History work offline, and your code stays on your Mac…": nothing else goes
+  online than the page names (Ask why through the user's own Claude Code or Codex, Pull
+  requests through their own GitHub CLI and git, the plugins' installation from GitHub, the
+  guide in their browser).
 - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
 - The working copy of the app still looks like the app.
 - No lowest macOS version is on the page: not tested on an older one.

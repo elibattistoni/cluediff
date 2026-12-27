@@ -60,6 +60,7 @@ you start them:
   commits of the one you open
   ([when ClueDiff asks GitHub](https://cluediff.com/guide/#pull-requests-when-cluediff-asks-github)).
 - Installing or updating the Claude Code and Codex plugins downloads them.
+- The guide, from **Help** or a **Learn more** link, opens in your browser.
 
 ## Documentation
 
