@@ -10873,11 +10873,11 @@ fn an_ask_keeps_the_hunk_at_the_selection_in_a_file_with_lone_carriage_returns()
         }
         text
     };
-    write(&s.repo.join("mixed.txt"), &text('a', 'c'));
+    write(&s.repo.join("mixed.txt"), text('a', 'c'));
     setup_git(&s.repo, &["add", "mixed.txt"]);
     setup_git(&s.repo, &["commit", "-q", "-m", "mixed"]);
     let before = setup_git(&s.repo, &["rev-parse", "HEAD"]);
-    write(&s.repo.join("mixed.txt"), &text('b', 'd'));
+    write(&s.repo.join("mixed.txt"), text('b', 'd'));
     setup_git(&s.repo, &["commit", "-q", "-a", "-m", "mixed changed"]);
     let after = setup_git(&s.repo, &["rev-parse", "HEAD"]);
     let c = compare(&s.repo, &rev(&before), &rev(&after)).unwrap();
