@@ -605,7 +605,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
   /** Set when the card goes back by its lines, which may be out of view by now. */
   const movedBack = useRef(false);
   const moveCardBack = () => {
-    if (!isMoved) return;
+    // Also when it isn't drawn as moved yet: a drag's first position may be waiting.
     movedBack.current = true;
     setCard((current) => current && { ...current, moved: undefined });
   };

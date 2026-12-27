@@ -175,7 +175,7 @@ export function AskCard({
   drag.current ??= createDrag<Point>(animationFrames, (to) => moveTo.current(to));
   useEffect(() => () => void drag.current?.cancel(), []);
   /** Where the press started, and the card's top left then; `moving` once it is a drag. */
-  const press = useRef({ from: { x: 0, y: 0 }, corner: { x: 0, y: 0 }, moving: false });
+  const press = useRef({ pointer: -1, from: { x: 0, y: 0 }, corner: { x: 0, y: 0 }, moving: false });
   const [dragging, setDragging] = useState(false);
 
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
@@ -188,14 +188,16 @@ export function AskCard({
     event.currentTarget.setPointerCapture(event.pointerId);
     const box = card.current.getBoundingClientRect();
     press.current = {
+      pointer: event.pointerId,
       from: { x: event.clientX, y: event.clientY },
       corner: { x: box.left, y: box.top },
       moving: false,
     };
   };
-  /** The card's top left for the pointer, or `undefined` while the press isn't a drag. */
+  /** The card's top left for the pointer, or `undefined` while the press isn't a drag (or another pointer's). */
   const dragged = (event: PointerEvent<HTMLElement>): Point | undefined => {
-    const { from, corner } = press.current;
+    const { pointer, from, corner } = press.current;
+    if (event.pointerId !== pointer) return undefined;
     const by = { x: event.clientX - from.x, y: event.clientY - from.y };
     if (isDrag(by)) press.current.moving = true;
     return press.current.moving ? { x: corner.x + by.x, y: corner.y + by.y } : undefined;
