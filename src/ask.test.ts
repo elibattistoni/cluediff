@@ -8,6 +8,9 @@ import {
   buttonLines,
   cannotAsk,
   cardTop,
+  isDrag,
+  keepInView,
+  moveKey,
   cardTakesFocus,
   clearSelection,
   closesOnOutsideClick,
@@ -219,6 +222,50 @@ describe("placeLeft", () => {
 
   it("never starts before the left edge", () => {
     expect(placeLeft(60, 520, 400, 8)).toBe(8);
+  });
+});
+
+describe("moving the card (CD-477)", () => {
+  const view = { width: 900, height: 600 };
+  const card = { width: 520, height: 200 };
+  const at = (x: number, y: number, size = card, area = view) => keepInView({ x, y }, size, area, 8);
+
+  it("puts it where it was dropped", () => {
+    expect(at(100, 50)).toEqual({ x: 100, y: 50 });
+  });
+
+  it("keeps all of it in view, past each edge", () => {
+    expect(at(-300, -40)).toEqual({ x: 8, y: 8 });
+    expect(at(2000, 2000)).toEqual({ x: 372, y: 392 });
+  });
+
+  it("moves it up when an answer makes it taller, only as far as needed", () => {
+    expect(at(100, 300, { width: 520, height: 250 })).toEqual({ x: 100, y: 300 });
+    expect(at(100, 300, { width: 520, height: 400 })).toEqual({ x: 100, y: 192 });
+  });
+
+  it("brings it back in when the view gets smaller", () => {
+    expect(at(372, 392, card, { width: 700, height: 300 })).toEqual({ x: 172, y: 92 });
+  });
+
+  it("keeps the header in view when the card is larger than the view", () => {
+    expect(at(100, 100, card, { width: 400, height: 150 })).toEqual({ x: 8, y: 8 });
+  });
+
+  it("moves by the arrow keys, further with Shift", () => {
+    const key = (name: string, held = {}) =>
+      moveKey({ key: name, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...held });
+    expect(key("ArrowLeft")).toEqual({ x: -16, y: 0 });
+    expect(key("ArrowDown")).toEqual({ x: 0, y: 16 });
+    expect(key("ArrowRight", { shiftKey: true })).toEqual({ x: 64, y: 0 });
+    expect(key("ArrowUp", { shiftKey: true })).toEqual({ x: 0, y: -64 });
+    expect(key("ArrowUp", { metaKey: true })).toBeNull();
+    expect(key("Enter")).toBeNull();
+  });
+
+  it("takes a press as a drag only once the pointer has gone some way", () => {
+    expect(isDrag({ x: 2, y: 2 })).toBe(false);
+    expect(isDrag({ x: 0, y: -4 })).toBe(true);
   });
 });
 

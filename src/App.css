@@ -1123,6 +1123,8 @@
   box-sizing: border-box;
   /* Room under a card at the end of the file, so it never ends at the edge. */
   margin-bottom: var(--space-16);
+  /* Put back by its lines out of view (CD-477), it is scrolled to with room around it. */
+  scroll-margin: var(--space-8);
   background: var(--raised);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1145,6 +1147,35 @@
   gap: var(--space-8);
   padding: var(--space-6) var(--space-6) var(--space-6) var(--space-16);
   border-bottom: 1px solid var(--border);
+}
+
+/* The card is dragged by its header (CD-477), which stays when a moved card
+   taller than the diff scrolls inside. */
+.ask-card-drag {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-left: var(--space-6);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--raised);
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.ask-card-dragging,
+.ask-card-dragging .ask-card-grip {
+  cursor: grabbing;
+}
+
+.ask-card-grip {
+  height: 24px;
+  width: 24px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
 }
 
 .ask-card-title {

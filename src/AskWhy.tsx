@@ -15,9 +15,11 @@ import {
   closesOnOutsideClick,
   DEFAULT_QUESTION,
   findLines,
+  keepInView,
   linesLabel,
   nextPick,
   nextTicket,
+  type Point,
   placeLeft,
   saveChoice,
   scrollToShow,
@@ -248,8 +250,8 @@ function isOutsideClick(event: PointerEvent, target: Element, host: HTMLElement)
   return !onVertical && !onHorizontal;
 }
 
-/** The card's width: `CARD_WIDTH`, or less when the scrolling area is narrower. */
-function cardWidth({ room }: Place): number {
+/** The card's width: `CARD_WIDTH`, or less when the scrolling area (`room` px) is narrower. */
+function cardWidth(room: number): number {
   return Math.max(0, Math.min(CARD_WIDTH, room - 2 * GAP));
 }
 
@@ -258,6 +260,38 @@ function styleOf({ place, height }: Placed, width: number): CSSProperties {
   return {
     top: cardTop(place.top, place.over, height, place.end, place.visibleTop),
     left: placeLeft(place.start, width, place.room, GAP),
+  };
+}
+
+/** The visible part of the diff: where it is in the window, and its size without scrollbars. */
+interface View {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function viewOf(scroller: HTMLElement): View {
+  const { left, top } = scroller.getBoundingClientRect();
+  return { left, top, width: scroller.clientWidth, height: scroller.clientHeight };
+}
+
+/**
+ * Where a card the user moved to `at` goes (CD-477): fixed in the window, so
+ * the lines scroll behind it, and always all in `view` (see `keepInView`).
+ * Taller than the view, it scrolls inside: scrolling the diff can't show
+ * the rest of it.
+ */
+function movedStyle(at: Point, height: number, view: View): CSSProperties {
+  const width = cardWidth(view.width);
+  const { x, y } = keepInView(at, { width, height }, view, GAP);
+  return {
+    position: "fixed",
+    left: view.left + x,
+    top: view.top + y,
+    width,
+    maxHeight: Math.max(0, view.height - 2 * GAP),
+    overflowY: "auto",
   };
 }
 
@@ -284,6 +318,12 @@ interface Card {
    * changed since.
    */
   place?: AskPlace;
+  /**
+   * Where the user moved it (CD-477), from the top left of the visible part
+   * of the diff: it stays there while the diff scrolls. Without it, the card
+   * is by its lines and scrolls with them, as each new card is.
+   */
+  moved?: Point;
 }
 
 /**
@@ -533,6 +573,50 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     }
   }, [merge, scroller, asked, cardFocus, forButton, cardPlaced, buttonPlaced]);
 
+  // A card that was moved is placed in the visible part of the diff, measured
+  // again when that changes: the window or a panel resized.
+  const moved = card?.moved;
+  const isMoved = moved !== undefined;
+  const [view, setView] = useState<View | null>(null);
+  useLayoutEffect(() => {
+    if (!isMoved) {
+      setView(null);
+      return;
+    }
+    const measure = () => setView(viewOf(scroller));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [scroller, isMoved]);
+
+  /** Moves the card's top left to `to`, in the window, as far as it stays in view. */
+  const moveCard = (to: Point) => {
+    const element = cardPlaced?.element;
+    if (!element) return;
+    const now = viewOf(scroller);
+    const size = { width: cardWidth(now.width), height: element.offsetHeight };
+    const at = keepInView({ x: to.x - now.left, y: to.y - now.top }, size, now, GAP);
+    setCard((current) => current && { ...current, moved: at });
+  };
+  /** Set when the card goes back by its lines, which may be out of view by now. */
+  const movedBack = useRef(false);
+  const moveCardBack = () => {
+    if (!isMoved) return;
+    movedBack.current = true;
+    setCard((current) => current && { ...current, moved: undefined });
+  };
+  const cardElement = cardPlaced?.element;
+  useLayoutEffect(() => {
+    if (isMoved || !movedBack.current) return;
+    movedBack.current = false;
+    cardElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [isMoved, cardElement]);
+
   // A click outside the card closes it, only when nothing would be lost
   // (CD-381, see `closesOnOutsideClick`). Anywhere in the window: in the
   // diff, its other side, or elsewhere in the app. The focus stays where
@@ -646,10 +730,16 @@ export function AskWhy({ merge, scroller, asker }: Props) {
           reason={asker.reason}
           agents={agents}
           onAgent={chooseAgent}
-          style={{
-            ...styleOf(cardPlaced, cardWidth(cardPlaced.place)),
-            width: cardWidth(cardPlaced.place),
-          }}
+          style={
+            moved && view
+              ? movedStyle(moved, cardPlaced.height, view)
+              : {
+                  ...styleOf(cardPlaced, cardWidth(cardPlaced.place.room)),
+                  width: cardWidth(cardPlaced.place.room),
+                }
+          }
+          onMove={moveCard}
+          onMoveBack={moveCardBack}
           onQuestion={(question) => setCard({ ...card, question })}
           onAsk={ask}
           onStop={() => {

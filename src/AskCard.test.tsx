@@ -36,15 +36,17 @@ function card(
       onStop={nothing}
       onAgain={nothing}
       onClose={nothing}
+      onMove={nothing}
+      onMoveBack={nothing}
     />,
   );
 }
 
-/** The text of each button, in order. */
+/** The text of each button, in order; not the grip, which is in every card. */
 function buttons(markup: string): string[] {
-  return [...markup.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) =>
-    m[1].replace(/<svg.*?<\/svg>/g, "").trim(),
-  );
+  return [...markup.matchAll(/<button[^>]*>(.*?)<\/button>/g)]
+    .filter((m) => !m[0].includes("ask-card-grip"))
+    .map((m) => m[1].replace(/<svg.*?<\/svg>/g, "").trim());
 }
 
 describe("AskCard", () => {
@@ -62,12 +64,20 @@ describe("AskCard", () => {
         onStop={nothing}
         onAgain={nothing}
         onClose={nothing}
+        onMove={nothing}
+        onMoveBack={nothing}
         onLearnMore={nothing}
       />,
     );
     expect(withLink).toContain('aria-label="Learn more about what Ask why sends, in the guide"');
     expect(withLink).toContain("the pull request&#x27;s title and description");
     expect(card({ kind: "compose" })).not.toContain("Learn more");
+  });
+
+  it("has a named grip in its header, to move it with the keyboard (CD-477)", () => {
+    for (const markup of [card({ kind: "compose" }), card({ kind: "asking", ticket: 1, agent: "claude" })]) {
+      expect(markup).toContain('aria-label="Move the card with the arrow keys, or put it back with Enter"');
+    }
   });
 
   it("is a dialog named after the lines, with a named close button", () => {
@@ -255,6 +265,8 @@ describe("AskCard, when the diff's comparison was dropped", () => {
         onStop={nothing}
         onAgain={nothing}
         onClose={nothing}
+        onMove={nothing}
+        onMoveBack={nothing}
         onReload={nothing}
       />,
     );

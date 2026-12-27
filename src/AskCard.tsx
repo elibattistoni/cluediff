@@ -1,9 +1,11 @@
 import {
   type CSSProperties,
   type KeyboardEvent,
+  type PointerEvent,
   type ReactNode,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -16,9 +18,12 @@ import {
   cardTakesFocus,
   DROPPED_NOTE,
   EXAMPLE_NOTE,
+  isDrag,
   linesLabel,
   MAX_QUESTION_CHARS,
+  moveKey,
   NO_AGENT,
+  type Point,
   PREVIEW_NOTE,
   sentNote,
 } from "./ask";
@@ -27,7 +32,8 @@ import { LearnMore } from "./LearnMore";
 import type { AgentKind, AskAgents, AskLines } from "./backend";
 import { copyText } from "./clipboard";
 import { errorMessage } from "./compare";
-import { Button, CloseIcon, IconButton, Segmented } from "./ui";
+import { Button, classes, CloseIcon, GripIcon, IconButton, Segmented } from "./ui";
+import { animationFrames, createDrag, type Drag } from "./ui/splitterState";
 
 interface Props {
   /** The lines the question is about. */
@@ -45,6 +51,14 @@ interface Props {
   onAgent: (agent: AgentKind) => void;
   /** Where the card goes (see `AskWhy`). */
   style?: CSSProperties;
+  /**
+   * The user moved the card (CD-477): where its top left should go, in the
+   * window. Called while the card is dragged by its header, and for each
+   * arrow key on its grip.
+   */
+  onMove: (to: Point) => void;
+  /** Back to its place by the lines: a double-click on the header, or Enter on the grip. */
+  onMoveBack: () => void;
   onQuestion: (question: string) => void;
   onAsk: () => void;
   onStop: () => void;
@@ -88,6 +102,8 @@ export function AskCard({
   agents,
   onAgent,
   style,
+  onMove,
+  onMoveBack,
   onQuestion,
   onAsk,
   onStop,
@@ -141,6 +157,63 @@ export function AskCard({
     }
   }, [phase.kind, focusKey, reload !== undefined]);
 
+  // Dragged by the header (CD-477). The handler is read when a position is
+  // applied, a frame later: that of the latest render.
+  const moveTo = useRef(onMove);
+  useLayoutEffect(() => {
+    moveTo.current = onMove;
+  });
+  const drag = useRef<Drag<Point> | null>(null);
+  drag.current ??= createDrag<Point>(animationFrames, (to) => moveTo.current(to));
+  useEffect(() => () => void drag.current?.cancel(), []);
+  /** Where the press started, and the card's top left then; `moving` once it is a drag. */
+  const press = useRef({ from: { x: 0, y: 0 }, corner: { x: 0, y: 0 }, moving: false });
+  const [dragging, setDragging] = useState(false);
+
+  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || !card.current) return;
+    // Close stays a button; the grip is a part of the header to drag by.
+    if (event.target instanceof Element && event.target.closest(".ask-card-close")) return;
+    if (!drag.current?.start(event.pointerId)) return;
+    // No text selection, and the focus stays where it is (in the question, say).
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const box = card.current.getBoundingClientRect();
+    press.current = {
+      from: { x: event.clientX, y: event.clientY },
+      corner: { x: box.left, y: box.top },
+      moving: false,
+    };
+  };
+  /** The card's top left for the pointer, or `undefined` while the press isn't a drag. */
+  const dragged = (event: PointerEvent<HTMLElement>): Point | undefined => {
+    const { from, corner } = press.current;
+    const by = { x: event.clientX - from.x, y: event.clientY - from.y };
+    if (isDrag(by)) press.current.moving = true;
+    return press.current.moving ? { x: corner.x + by.x, y: corner.y + by.y } : undefined;
+  };
+  const onPointerMove = (event: PointerEvent<HTMLElement>) => {
+    if (!drag.current?.active) return;
+    const to = dragged(event);
+    if (!to) return;
+    setDragging(true);
+    drag.current.move(event.pointerId, to);
+  };
+  const onPointerUp = (event: PointerEvent<HTMLElement>) => {
+    if (drag.current?.active && drag.current.end(event.pointerId, dragged(event))) setDragging(false);
+  };
+  const onPointerStop = (event: PointerEvent<HTMLElement>) => {
+    if (drag.current?.cancel(event.pointerId)) setDragging(false);
+  };
+  const onGripKey = (event: KeyboardEvent<HTMLElement>) => {
+    const by = moveKey(event);
+    if (!by || !card.current) return;
+    // The arrows would scroll the diff too.
+    event.preventDefault();
+    const box = card.current.getBoundingClientRect();
+    onMove({ x: box.left + by.x, y: box.top + by.y });
+  };
+
   // Enter asks; Shift+Enter starts a new line.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -158,7 +231,28 @@ export function AskCard({
       tabIndex={-1}
       style={style}
     >
-      <header className="ask-card-header">
+      <header
+        className={classes("ask-card-header", "ask-card-drag", dragging && "ask-card-dragging")}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerStop}
+        onLostPointerCapture={onPointerStop}
+        onDoubleClick={(event) => {
+          if (!(event.target as Element).closest(".ask-card-close")) onMoveBack();
+        }}
+      >
+        <IconButton
+          className="ask-card-grip"
+          icon={<GripIcon />}
+          label="Move the card with the arrow keys, or put it back with Enter"
+          title="Drag to move the card. Double-click to put it back by its lines."
+          onKeyDown={onGripKey}
+          onClick={(event) => {
+            // From the keyboard (or a screen reader) only: a mouse's click does nothing alone.
+            if (event.detail === 0) onMoveBack();
+          }}
+        />
         <span className="ask-card-title">Ask why</span>
         <span className="ask-card-tag" title={PREVIEW_NOTE}>
           Preview
