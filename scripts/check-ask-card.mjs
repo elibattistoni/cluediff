@@ -13,6 +13,8 @@ const pictures = process.argv[2];
 process.env.VITE_BACKEND = "demo";
 const server = await createServer({ configFile: false, server: { host: "127.0.0.1", port: 0 } });
 const GAP = 8;
+/** With `CHECK_ALL=1`, goes on after a failed check of `soft`, to list them all. */
+const failed = [];
 
 async function check(name) {
   const browser = await playwright[name].launch();
@@ -46,6 +48,21 @@ async function check(name) {
         now.y + now.height <= area.y + area.height - GAP + 1,
         `${name}: ${what}: ${JSON.stringify(now)} isn't inside ${JSON.stringify(area)}`,
       );
+    };
+    const soft = async (what, run) => {
+      try {
+        await run();
+      } catch (error) {
+        if (!process.env.CHECK_ALL) throw error;
+        failed.push(`${name}: ${what}: ${error.message.split("\n")[0]}`);
+      }
+    };
+    const headerInView = async (what) => {
+      await box();
+      const now = await title.boundingBox();
+      const area = await scroller.boundingBox();
+      assert.ok(now.y >= area.y && now.y + now.height <= area.y + area.height,
+        `${what}: the header at ${JSON.stringify(now)} isn't inside ${JSON.stringify(area)}`);
     };
     const drag = async (from, dx, dy) => {
       const at = await from.boundingBox();
@@ -86,6 +103,13 @@ async function check(name) {
       await scroller.evaluate((element) => { element.scrollTop += 40; });
       near(await box(), { x: start.x, y: start.y - 40 }, "a card that wasn't moved scrolls with the lines");
       await scroller.evaluate((element) => { element.scrollTop -= 40; });
+      await soft("the header of a card that wasn't moved leaves the view with it", async () => {
+        const header = await title.boundingBox();
+        await scroller.evaluate((element) => { element.scrollTop += 200; });
+        await box();
+        near(await title.boundingBox(), { x: header.x, y: header.y - 200 }, "the header, scrolled past the top");
+      });
+      await scroller.evaluate((element) => { element.scrollTop = 0; });
 
       // Dragged by the header: it goes with the pointer, stays open and keeps the focus.
       await card.locator("textarea").focus();
@@ -123,10 +147,28 @@ async function check(name) {
       near(await box(), start, "after Enter on the grip");
       assert.ok(await grip.evaluate((element) => element === document.activeElement), "the grip lost the focus");
 
+      // Enter during a drag puts the card back, and the drag ends there.
+      await soft("Enter during a drag", async () => {
+        const at = await title.boundingBox();
+        await page.mouse.move(at.x + 5, at.y + 5);
+        await page.mouse.down();
+        await page.mouse.move(at.x + 60, at.y + 60, { steps: 4 });
+        await page.keyboard.press("Enter");
+        await page.mouse.move(at.x + 90, at.y + 90, { steps: 4 });
+        await page.mouse.up();
+        near(await box(), start, "after Enter during a drag");
+      });
+
       // At the bottom edge, a taller card moves up; a smaller window brings it back in.
       await drag(title, 0, 3000);
       await card.getByRole("button", { name: /^Ask (Claude Code|Codex)$/ }).click();
+      await grip.focus();
+      assert.equal(await card.locator(".ask-card-wait").count(), 1, "the answer came before the grip had the focus");
       await card.locator(".ask-card-answer").waitFor();
+      await soft("the grip keeps the focus when the answer arrives", async () => {
+        await box();
+        assert.ok(await grip.evaluate((element) => element === document.activeElement), "the grip lost the focus");
+      });
       await inView("with the answer");
       await page.setViewportSize({ width: 900, height: 520 });
       await inView("in a smaller window");
@@ -154,6 +196,22 @@ async function check(name) {
       await page.keyboard.press("Escape");
       await card.waitFor({ state: "detached" });
     }
+
+    // Put back near the end of the diff, where a card that grows to its full
+    // height goes above its lines: scrolled to where it ends up.
+    await soft("a tall card put back near the end of the diff", async () => {
+      await scroller.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+      await page.waitForTimeout(500);
+      const lines = await page.locator(".cm-merge-b .cm-line").count();
+      await open("b", lines - 12);
+      await card.getByRole("button", { name: /^Ask (Claude Code|Codex)$/ }).click();
+      await card.locator(".ask-card-answer").waitFor();
+      await page.setViewportSize({ width: 1280, height: 330 });
+      await drag(title, 0, 40);
+      await headerInView("moved");
+      await title.dblclick();
+      await headerInView("put back");
+    });
     assert.deepEqual(errors, []);
     console.log(`${name}: passed on side A and side B.`);
   } finally {
@@ -163,7 +221,8 @@ async function check(name) {
 
 try {
   await server.listen();
-  for (const name of ["chromium", "webkit"]) await check(name);
+  await Promise.all(["chromium", "webkit"].map(check));
+  assert.deepEqual(failed, []);
 } finally {
   await server.close();
 }
