@@ -25,6 +25,10 @@ async function check(name) {
     page.setDefaultTimeout(5000);
     await page.goto(server.resolvedUrls.local[0]);
     await page.locator(".demo-start").click();
+    // The mouse's pointer id, for the events the script makes itself.
+    await page.evaluate(() => {
+      window.addEventListener("pointerdown", (event) => { window.pressed = event.pointerId; }, true);
+    });
 
     const card = page.locator(".ask-card");
     const title = card.locator(".ask-card-title");
@@ -158,6 +162,41 @@ async function check(name) {
         await page.mouse.up();
         near(await box(), start, "after Enter during a drag");
       });
+
+      // Also in the drag's first frame, before the card is drawn as moved.
+      await soft("Enter in the first frame of a drag", async () => {
+        const at = await title.boundingBox();
+        await page.mouse.move(at.x + 5, at.y + 5);
+        await page.mouse.down();
+        await card.evaluate((element, [x, y]) => new Promise((done) => {
+          const init = { bubbles: true, pointerId: window.pressed, clientX: x + 65, clientY: y + 65 };
+          element.querySelector(".ask-card-title").dispatchEvent(new PointerEvent("pointermove", init));
+          // After the drag's own callback in that frame. A click without a pointer is the keyboard's.
+          requestAnimationFrame(() => {
+            element.querySelector(".ask-card-grip").click();
+            done();
+          });
+        }), [at.x, at.y]);
+        await page.mouse.up();
+        near(await box(), start, "after Enter in the first frame");
+      });
+
+      // A second finger's move or release doesn't make the first one's press a drag.
+      await soft("a second pointer during a click", async () => {
+        const at = await title.boundingBox();
+        await page.mouse.move(at.x + 5, at.y + 5);
+        await page.mouse.down();
+        await title.evaluate((element, [x, y]) => {
+          const init = { bubbles: true, pointerId: window.pressed + 50, clientX: x + 65, clientY: y + 65 };
+          element.dispatchEvent(new PointerEvent("pointermove", init));
+          element.dispatchEvent(new PointerEvent("pointerup", init));
+        }, [at.x, at.y]);
+        await page.mouse.move(at.x + 6, at.y + 5);
+        await page.mouse.up();
+        near(await box(), start, "after a click with a second pointer");
+        assert.equal(await card.evaluate((element) => element.classList.contains("ask-card-moved")), false);
+      });
+      await grip.press("Enter");
 
       // At the bottom edge, a taller card moves up; a smaller window brings it back in.
       await drag(title, 0, 3000);
