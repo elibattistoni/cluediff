@@ -167,18 +167,19 @@ then choose **Install plugin** in the Codex section. This adds the skill to your
 `~/.codex` profile. The button above the prompt belongs to Claude Code only.
 
 For a custom `CODEX_HOME`, run the commands in Terminal with that variable set.
-Replace `v0.1.0` with your installed ClueDiff release tag.
+Replace `v0.1.1` with your installed ClueDiff release tag.
 
 ```sh
-codex plugin marketplace add https://github.com/elibattistoni/cluediff.git --ref v0.1.0
+codex plugin marketplace add https://github.com/elibattistoni/cluediff.git --ref v0.1.1
 codex plugin add open-in-cluediff@cluediff
 ```
 
 In a new Codex session, ask "open this in ClueDiff" or "show me the diff of
 `path/to/file` in ClueDiff". The skill finds the worktree the session is working on
 and passes the absolute worktree or file path to `cluediff`. Codex's sandbox blocks
-opening apps, so it asks for permission to run that command outside it
-([why](codex-opening.md#the-sandbox-blocks-the-launch-cd-481)).
+opening apps, so it asks for permission to run that command outside it, when your approval
+settings let it ask ([why](codex-opening.md#the-sandbox-blocks-the-launch-cd-481)). If they
+don't, [run the command yourself](guide/codex.md#run-the-command-yourself-in-codex-cli).
 
 **Update after a ClueDiff release.** The panel leaves existing marketplaces alone.
 Check the source with `codex plugin marketplace list --json`. If `cluediff` points

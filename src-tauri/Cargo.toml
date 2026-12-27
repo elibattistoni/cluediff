@@ -1,6 +1,6 @@
 [package]
 name = "cluediff"
-version = "0.1.0"
+version = "0.1.1"
 description = "Read-only desktop app to review what coding agents change in git repos"
 authors = ["Elisa Battistoni"]
 license = "GPL-3.0-or-later"
