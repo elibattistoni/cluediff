@@ -96,10 +96,11 @@ claude plugin install open-in-cluediff@cluediff --scope user
   themselves.
 - **No statistics about Claude Code** (CD-483): its commands, the lookup too, also get
   `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1`, as for Ask why, so an opt-out set
-  only in the shell's startup file isn't lost. Without them, each command contacted
-  `api.anthropic.com` (tried on 27 Dec 2026 with Claude Code 2.1.358, signed out). Codex
-  needs nothing: its commands contacted only `github.com`, and codex-cli 0.180.0 sets up no
-  statistics for installing from a marketplace like ours.
+  only in the shell's startup file isn't lost. Tried on 27 Dec 2026 with Claude Code 2.1.358
+  and codex-cli 0.180.0. Signed out, the install: without the variables each Claude Code
+  command contacted `api.anthropic.com`, with them only `github.com`; Codex contacted only
+  `github.com`. Signed in, the lookup alone: no connection, with either. Codex needs
+  nothing: its source sets up no statistics for installing from a marketplace like ours.
 - "Installed" means listed by `claude plugin list --json` at user scope and turned on; a
   turned-off one gets the command that turns it on, a project's own install doesn't count.
 - **Each agent is asked on its own** (`plugin_status`), so one that hangs doesn't hold up
