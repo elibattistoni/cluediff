@@ -23,10 +23,11 @@ Single-quote the path, escaping each apostrophe as `'\''`.
 cluediff '<absolute path>'
 ```
 
-Follow the host's approval rules and the user's instructions. In Codex, if launching
-an app requires running outside the sandbox, request that permission on the launch
-command itself, naming ClueDiff and the target. Avoid a separate chat confirmation
-unless required. If permission is denied, stop. Never change approval settings.
+Follow the host's approval rules and the user's instructions. Codex's sandbox blocks
+opening apps: in Codex, when commands run in a sandbox, request permission to run
+outside it on the first launch, on the launch command itself, naming ClueDiff and the
+target. Avoid a separate chat confirmation unless required. If permission is denied,
+stop. Never change approval settings.
 
 ## Resolve an unclear target
 
@@ -52,9 +53,11 @@ session started in.
 - **Command not found:** point to **ClueDiff → Use with Claude Code / Codex… → Install command**
   or the Terminal line in that panel. Never install it yourself.
 - **Exit 1:** show the error and stop, with two exceptions. Never build or install the app.
-  - Retry once with permission for the same command only if the host explicitly reports
-    a sandbox restriction and permission hasn't been requested. A macOS launch error
-    alone isn't enough. Never retry a denial.
+  - Inside a sandbox, macOS error `-10827` (`kLSNoExecutableErr`, "The executable is
+    missing") is the sandbox's block, not a broken app. For it, or when the host reports
+    a sandbox restriction, retry the same command once with permission to run outside
+    the sandbox, unless it already ran outside. Another macOS launch error alone isn't
+    enough. Never retry a denial.
   - For a missing file, offer its worktree only if the session or Git confirms the
     deletion. Ask before switching targets. Never guess from a missing path alone.
 - **Exit 2:** wrong use. Show its message and stop.
