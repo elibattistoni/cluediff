@@ -442,6 +442,10 @@ export function AgentSection({
         title={`${step} · ${name}`}
         pill={codex && status?.kind === "unavailable" ? { label: "Plugin not available", on: false } : pluginPill(status)}
       />
+      {/* There before the install starts, so screen readers hear it start (CD-482). */}
+      <span className="visually-hidden" role="status">
+        {busy === agent ? `Installing the plugin for ${name}…` : ""}
+      </span>
       {status?.kind === "unavailable" ? (
         <>
           {codex && handler === null && (

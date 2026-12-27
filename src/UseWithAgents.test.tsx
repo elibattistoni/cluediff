@@ -216,6 +216,7 @@ describe("setup panel", () => {
       expect(working).toContain('aria-busy="true"');
       expect(working).toContain("use-with-agents-spinner");
       expect(working).toContain("button-primary");
+      expect(working).toContain(`role="status">Installing the plugin for ${name}…</span>`);
       const waiting = show(facts, other, false, busy);
       expect(waiting).toContain(`After the ${name} install`);
       expect(waiting).not.toContain("aria-busy");
