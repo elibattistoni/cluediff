@@ -60,10 +60,11 @@ describe("the product page", () => {
     expect(blocks[1].slice(1)).toEqual([link, line]);
   });
 
-  it.each(["./index.html", "./guide/index.html", "./privacy/index.html", "../vite.demo.config.ts"])(
+  // The demo's page is the app's own index.html, with what vite.demo.config.ts adds to it.
+  it.each(["./index.html", "./guide/index.html", "./privacy/index.html", "../index.html", "../vite.demo.config.ts"])(
     "lets search engines list %s",
     (path) => {
-      expect(read(path)).not.toContain("noindex");
+      expect(read(path)).not.toMatch(/noindex/i);
     },
   );
 
