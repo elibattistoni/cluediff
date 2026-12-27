@@ -4,7 +4,7 @@
 //! Each marketplace is pinned to the running app's release tag.
 
 use crate::ask::AgentKind;
-use crate::ask::agent::Agent;
+use crate::ask::agent::{Agent, NO_STATISTICS};
 use crate::git::{ASK_PREFIX, TempDir, private_dir};
 use crate::process::{has_exited, kill, kill_group, read_capped_in_thread, spawn};
 use serde::Deserialize;
@@ -201,6 +201,9 @@ fn run(agent: &Agent, args: &[&str], limit: Duration) -> Result<String, Failed> 
         .stderr(Stdio::piped());
     if agent.kind == AgentKind::Claude {
         cmd.env("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1");
+        // As for Ask why: an opt-out in the user's shell startup file
+        // doesn't reach the emptied environment (CD-483).
+        cmd.envs(NO_STATISTICS);
     }
     for name in ["USER", "LOGNAME"] {
         if let Some(value) = std::env::var_os(name) {
@@ -382,6 +385,18 @@ mod tests {
         // Not in the app's folder: an empty one of its own.
         let folder = lines[0].rsplit('|').next().unwrap();
         assert_ne!(Path::new(folder), std::env::current_dir().unwrap());
+    }
+
+    /// Also when the user opted out only in their shell's startup file,
+    /// which these commands never see (CD-483).
+    #[test]
+    fn claude_code_sends_no_statistics_about_itself() {
+        let (dir, agent) = fake(
+            r#"printf '%s|%s\n' "$DISABLE_TELEMETRY" "$DISABLE_ERROR_REPORTING" >> "$HOME/seen""#,
+        );
+        install(&agent, "1.0.0").unwrap();
+        installed(&agent).unwrap();
+        assert_eq!(seen(dir.path()), "1|1\n1|1\n1|1\n");
     }
 
     #[test]

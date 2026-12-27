@@ -103,8 +103,9 @@ pub(crate) const OPTIONS: &[&str] = &[
 ];
 
 /// The variables that turn off Claude Code's usage statistics and its error
-/// reports, for every run. Codex's are turned off in `codex::SETTINGS`.
-const NO_STATISTICS: [(&str, &str); 2] =
+/// reports, for every run, here and in `crate::plugin`. Codex's are turned
+/// off in `codex::SETTINGS`.
+pub(crate) const NO_STATISTICS: [(&str, &str); 2] =
     [("DISABLE_TELEMETRY", "1"), ("DISABLE_ERROR_REPORTING", "1")];
 
 /// What to do when Claude Code isn't signed in. Its own message ("Not logged
