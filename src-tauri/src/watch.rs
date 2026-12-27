@@ -1027,7 +1027,8 @@ mod tests {
         let start = Instant::now();
         let mut written = 0;
         // Pauses a busy machine makes between writes: each can end a burst
-        // early and add a tell.
+        // early and add a tell. That changes that never pause are still told
+        // (the max wait) is checked by the debounce tests, not here.
         let mut pauses = 0;
         let mut last = start;
         // At least 200 files, however slow the machine writes them.
@@ -1042,14 +1043,15 @@ mod tests {
             }
             std::thread::sleep(10 * MS);
         }
-        // About one tell per second of writing (the max wait), plus the end.
+        // At most about one tell per second of writing, plus the end. Only
+        // one is sure: a busy machine may hand the writer all its turn at once.
         let writing = start.elapsed().as_secs();
         let told = wait_for(&changed, 2, Duration::from_secs(10));
         std::thread::sleep(1000 * MS);
         let told = told.max(changed.load(Ordering::SeqCst));
         let most = writing as usize + 2 + pauses;
         assert!(
-            (told >= 2 || pauses > 0) && (1..=most).contains(&told),
+            (1..=most).contains(&told),
             "{told} tells for {written} files, {pauses} pauses, at most {most}"
         );
         let _ = std::fs::remove_dir_all(&dir);
