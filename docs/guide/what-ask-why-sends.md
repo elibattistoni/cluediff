@@ -68,6 +68,10 @@ own sign-in:
 There is no ClueDiff server or account in between, and no key of ClueDiff's own. What
 the provider does with it follows your own plan's terms with them.
 
+Claude Code and Codex may also send their own usage statistics to Anthropic and OpenAI,
+even if you turned them off in their settings: ClueDiff starts them without your
+settings.
+
 ## What the agent can do with it
 
 ClueDiff starts the agent in an empty folder of its own, and limits what it can do:
