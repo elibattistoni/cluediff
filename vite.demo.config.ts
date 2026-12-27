@@ -24,17 +24,12 @@ export const DEMO_CSP = [
   "form-action 'none'",
 ].join("; ");
 
-/**
- * The demo page's own tags: its policy, and, like the product page until
- * R1.0, a request to search engines not to index it (docs/site.md, "Before
- * launch").
- */
+/** The demo page's own tag: its policy. */
 const demoPage: Plugin = {
   name: "cluediff-demo-page",
   apply: "build",
   transformIndexHtml: () => [
     { tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: DEMO_CSP }, injectTo: "head-prepend" },
-    { tag: "meta", attrs: { name: "robots", content: "noindex, nofollow" }, injectTo: "head" },
   ],
 };
 
