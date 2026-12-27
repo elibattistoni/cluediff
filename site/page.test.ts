@@ -60,6 +60,19 @@ describe("the product page", () => {
     expect(blocks[1].slice(1)).toEqual([link, line]);
   });
 
+  it("names a link-preview image that is published, with its real size", () => {
+    const tag = (name: string) => new RegExp(`<meta\\s+(?:property|name)="${name}"\\s+content="([^"]*)"`).exec(html)?.[1];
+    expect(tag("og:image")).toBe("https://cluediff.com/og.png");
+    // Vite copies site/public/ to the site's root, names unchanged.
+    const png = readFileSync(new URL("./public/og.png", import.meta.url));
+    expect(png.toString("latin1", 1, 4)).toBe("PNG");
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+    expect([tag("og:image:width"), tag("og:image:height")]).toEqual(["1200", "630"]);
+    expect(tag("og:image:type")).toBe("image/png");
+    expect(tag("og:image:alt")?.length).toBeGreaterThan(40);
+    expect(tag("twitter:card")).toBe("summary_large_image");
+  });
+
   // The demo's page is the app's own index.html, with what vite.demo.config.ts adds to it.
   it.each(["./index.html", "./guide/index.html", "./privacy/index.html", "../index.html", "../vite.demo.config.ts"])(
     "lets search engines list %s",
