@@ -50,6 +50,24 @@ describe("the product page", () => {
     expect(note).toContain("No Codex CLI needed");
   });
 
+  it("offers one release's disk image, with its version and size under each button", () => {
+    const links = [...html.matchAll(/href="([^"]+\.dmg)">Get it for macOS</g)].map(([, href]) => href);
+    const lines = [...html.matchAll(/ClueDiff (\d+\.\d+\.\d+) · macOS, Apple Silicon · (\d+\.\d) MB/g)];
+    expect(links).toHaveLength(2);
+    expect(lines).toHaveLength(2);
+    const [[line, version]] = lines;
+    expect(lines[1][0]).toBe(line);
+    const file = `/releases/download/v${version}/ClueDiff_${version}_aarch64.dmg`;
+    for (const link of links) expect(link).toBe(`https://github.com/elibattistoni/cluediff${file}`);
+  });
+
+  it.each(["./index.html", "./guide/index.html", "./privacy/index.html", "../vite.demo.config.ts"])(
+    "lets search engines list %s",
+    (path) => {
+      expect(read(path)).not.toContain("noindex");
+    },
+  );
+
   it("never says that Linux has something already", () => {
     const linux = rows("by-system").map((row) => row[2]);
     expect(linux.length).toBeGreaterThan(3);

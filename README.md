@@ -42,8 +42,8 @@
 
 ClueDiff runs on macOS with Apple Silicon. Linux is next.
 
-- **Download:** the signed app opens for download on [cluediff.com](https://cluediff.com) with
-  version 0.1.1, the first release.
+- **Download:** the signed app, from [cluediff.com](https://cluediff.com) or the
+  [latest release](https://github.com/elibattistoni/cluediff/releases/latest).
 - **Try it now:** the [online demo](https://cluediff.com/demo/) runs in a browser, with a
   sample repository.
 - **Build from source:** see [docs/development.md](docs/development.md) and

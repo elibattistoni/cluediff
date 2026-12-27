@@ -4,9 +4,9 @@ A one-page site that explains ClueDiff and offers the download. Its code is in `
 Next to it, the user guide at cluediff.com/guide/ (see "The guide page"), and at
 cluediff.com/demo/ the online demo: the app itself, built for a browser with
 fake data (see "The online demo", T220).
-It is published on GitHub Pages at https://cluediff.com since 5 Dec 2026 (T282), still as a
-preview: it says the app isn't released yet and asks search engines not to index it until
-R1.0, when the signed build exists (T270). Notion task: T280.
+It is published on GitHub Pages at https://cluediff.com since 5 Dec 2026 (T282). It offers
+the signed app for download and lets search engines list it since the first release, v0.1.1
+(27 Dec 2026). Notion task: T280.
 
 ## Run, build, deploy
 
@@ -129,7 +129,6 @@ Rust and git, so people can try ClueDiff in a browser before downloading it (T22
   `src/backend/demo.ts` in the same pull request; `AGENTS.md` tells agents to say so before
   the PR, and to ask after the merge whether to deploy. Between releases the
   demo can show features the downloadable app doesn't have yet.
-- **Not indexed** until R1.0, like the page (see "Before launch").
 - **Checked** on 8 Dec 2026 in Chromium and WebKit (Playwright), at 1440 and 375 px: no
   console errors, no policy violations, no request outside the site. Not yet on a real phone.
   The Ask why examples and the page's buttons were checked the same way, in both engines.
@@ -457,27 +456,30 @@ screen reader.
 
 ## Download button
 
-"Try the demo" is the main button until R1.0 (decided 7 Dec 2026, T220): until the signed
-build exists (T270), the demo is what a visitor can use. "Get it for macOS" in the hero leads
-to the last section, which says that the download opens with version 1.0 (to become 0.1.1,
-the first published version: T290's decision of 27 Dec 2026). At launch (T280), the
-download becomes the main button in both places, with the line
-`ClueDiff 0.1.1 · macOS, Apple Silicon · <size>` under it.
+"Get it for macOS", in the hero and in the last section, downloads the published release's
+disk image directly, with `ClueDiff <version> · macOS, Apple Silicon · <size>` under it.
+"Try the demo" is next to it. The top bar's small button stays "Try the demo".
 
-## Before launch (R1.0)
+**After each release is published** (never before: the link would lead nowhere), change in
+`site/index.html`, in one pull request, then deploy:
 
-- **Remove** `<meta name="robots" content="noindex, nofollow">` from `site/index.html`,
-  `site/guide/index.html` and `site/privacy/index.html`, and the same tag from the demo's
-  (`vite.demo.config.ts`). The domain is already set up (see
-  "Domain").
-- **Download target and size line**, see "Download button".
-- **Facts to verify:**
-  - "Works offline, and your code stays on your Mac. Two things go online…": check that the
-    R1.0 app makes no other network request, an update check included (Ask why's goes through
-    the user's own Claude Code or Codex, Pull requests' through their own GitHub CLI and git).
-  - The build's size (2.1 MB was measured on the R0.1 build).
-  - The lowest macOS version, and whether it belongs in "requires".
-  - git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
-- **The working copy of the app:** check that it still looks like the app.
-- **A screen reader**, see "Checked" above.
-- **Not designed yet:** a link-preview image (`og:image`).
+- both links: `releases/download/v<version>/ClueDiff_<version>_aarch64.dmg`;
+- both lines under them: the version, and the size in MB (1 MB = 1,000,000 bytes) from
+  `gh release view v<version> --json assets`.
+
+`site/page.test.ts` checks that the links and the lines name one version and size. It doesn't
+compare them with `package.json`, whose version is raised before the release exists.
+
+## Facts to check before a release
+
+- "Works offline, and your code stays on your Mac…": the app makes no other network request
+  than the page names (Ask why's goes through the user's own Claude Code or Codex, Pull
+  requests' through their own GitHub CLI and git, the plugins' installation through GitHub).
+- git 2.45 or newer (`MIN_GIT_VERSION` in `src-tauri/src/git/runner.rs`).
+- The working copy of the app still looks like the app.
+- No lowest macOS version is on the page: not tested on an older one.
+
+## Still open
+
+- A screen reader and a real phone, see "Checked" above.
+- A link-preview image (`og:image`) isn't designed yet.
