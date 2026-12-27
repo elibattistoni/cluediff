@@ -20,7 +20,9 @@ feature that sends some of it out, and only when you start it.
    > preview. If your organization manages your Claude Code, its hooks can still run.
 
 5. **Know who gets it.** Claude Code sends it to Anthropic, Codex to OpenAI, with your own sign-in.
-   There is no ClueDiff server in between.
+   There is no ClueDiff server in between. Claude Code and Codex may also send their own usage
+   statistics to Anthropic and OpenAI, even if you turned them off in their settings: ClueDiff starts
+   them without your settings.
 
 ## When
 
