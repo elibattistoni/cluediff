@@ -52,8 +52,8 @@ answer within 10 seconds, the label says **Unknown** and the step says so: ClueD
 again when you come back to the panel. The rest of the panel works meanwhile.
 
 Codex's sandbox (the restricted area its commands run in) blocks opening apps, so Codex
-asks to run the `cluediff` command outside it. Check the path before
-allowing that launch. If the plugin is **Turned off**, turn on
+asks to run the `cluediff` command outside it, when your approval settings let it ask.
+Check the path before allowing that launch. If the plugin is **Turned off**, turn on
 Open in ClueDiff in Codex's plugin settings.
 
 When the target is clear, Codex runs the command directly. Your approval settings

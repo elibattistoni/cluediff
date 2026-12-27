@@ -162,7 +162,9 @@ Codex may say that ClueDiff.app is missing its executable. When a program in a s
 (a restricted area) tries to open an app, macOS reports the block with this error, so the
 app itself is usually fine. Codex runs commands in such a sandbox.
 
-- In Codex, ask it to run the same command outside the sandbox, and allow that launch.
+- If the command ran inside Codex's sandbox, ask Codex to run it outside, and allow that
+  launch. If your approval settings don't let it ask, type [`!cluediff
+  .`](codex.md#run-the-command-yourself-in-codex-cli) in Codex CLI yourself.
 - If the same command fails this way in Terminal too, download ClueDiff again and replace
   the app.
 

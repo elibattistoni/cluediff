@@ -171,8 +171,9 @@ codex sandbox -- /bin/sh "$PWD/scripts/cluediff" "$PWD/README.md"
 
 Opening TextEdit from the sandbox fails the same way. So the skill asks to run outside the
 sandbox on the first launch, and takes this error as the sandbox's block (one retry with
-permission, never after a denial). The launcher adds a line that says so, going by the error
-rather than by Codex's `CODEX_SANDBOX` variable, to cover other sandboxes too.
+permission, never after a denial). The launcher adds a line naming the sandbox as a possible
+cause, going by the error rather than by Codex's `CODEX_SANDBOX` variable, to cover other
+sandboxes too.
 
 ## Open with
 
