@@ -90,5 +90,12 @@ fi
 [ -n "$app" ] || fail "ClueDiff isn't in your Applications folder"
 [ -d "$app" ] || fail "no app at $app"
 
-open -a "$app" "$path" || fail "couldn't open $app"
+if ! error=$(open -a "$app" "$path" 2>&1); then
+  printf '%s\n' "$error" >&2
+  # A sandbox that blocks opening apps shows as a missing executable (-10827).
+  case "$error" in
+    *-10827*) fail "couldn't open $app. A sandbox that blocks opening apps, such as Codex's, gives this error: run the command outside it" ;;
+  esac
+  fail "couldn't open $app"
+fi
 printf 'Sent to ClueDiff: %s\n' "$path"
