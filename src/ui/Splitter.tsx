@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import {
+  animationFrames,
   createDrag,
   type Drag,
   grabArea,
@@ -44,11 +45,6 @@ interface Props {
    */
   orientation?: SplitOrientation;
 }
-
-const animationFrames = {
-  request: (run: () => void) => requestAnimationFrame(run),
-  cancel: (id: number) => cancelAnimationFrame(id),
-};
 
 /**
  * A line between two panes that a person drags, or moves with the keyboard
