@@ -12,6 +12,12 @@
 | `cargo audit --file src-tauri/Cargo.lock` | Rust advisory scan (`brew install cargo-audit`). |
 | `npm audit` | npm advisory scan. |
 
+Tests must give the same result on a busy computer (CD-373). A test that checks
+speed measures processor time with `cpuMs` (`src/testing/cpuMs.ts`), not the clock.
+One that checks a deadline makes the time run out at a chosen step (see the hooks
+in `src-tauri/src/git/tests.rs`) or uses limits far longer than the work needs. To
+check, run `npm test` and `npm run test:rust` at the same time, several times.
+
 For the optional browser check, run `node scripts/check-worktree-picker.mjs`
 from this folder with Playwright and its Chromium already available. If Playwright
 is installed separately, set `NODE_PATH` to the directory containing the

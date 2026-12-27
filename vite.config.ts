@@ -25,7 +25,10 @@ export default defineConfig(({ command }) => ({
   define: { "import.meta.env.VITE_UNFINISHED": JSON.stringify(unfinished(command)) },
 
   // The Claude Code plugin's tests run with `claude plugin test` (docs/testing.md).
-  test: { exclude: [...configDefaults.exclude, "claude-code-plugin/**"] },
+  // The time limit per test only ends a test that hangs: some take seconds on
+  // a busy computer. A test that checks speed measures processor time
+  // (src/testing/cpuMs.ts).
+  test: { exclude: [...configDefaults.exclude, "claude-code-plugin/**"], testTimeout: 30_000 },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

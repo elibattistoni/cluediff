@@ -553,13 +553,14 @@ mod tests {
     }
 
     /// The real probe, with a whole search's time.
+    /// [`probe`] with time enough for a fake git on a busy machine.
     fn probe_now(program: &Path) -> Result<String, String> {
-        probe(program, later(), PROBE_TIME)
+        probe(program, later(), Duration::from_secs(60))
     }
 
-    /// When a search that starts now ends.
+    /// When a search that starts now ends: not before its probes are done.
     fn later() -> Instant {
-        Instant::now() + SEARCH_TIME
+        Instant::now() + Duration::from_secs(60)
     }
 
     fn real(path: &Path) -> PathBuf {
@@ -838,14 +839,14 @@ mod tests {
         let slow = hanging_git(&dir, "slow");
         let fine = fake_git(&dir, "fine", "git version 2.54.0");
         let start = Instant::now();
-        // Each probe gets 2 s: enough for the fine one even while many
-        // tests run at once (300 ms wasn't), and the search 10 s.
-        let until = start + SEARCH_TIME;
-        let each = |program: &Path| probe(program, until, Duration::from_secs(2));
+        // Each probe gets 10 s: enough for the fine one even on a busy
+        // machine, and the hanging one (30 s) is given up first.
+        let until = start + Duration::from_secs(60);
+        let each = |program: &Path| probe(program, until, Duration::from_secs(10));
         let found = search(&[slow, fine.clone()], &each, until).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(found.place, fine);
         assert!(
-            start.elapsed() < Duration::from_secs(8),
+            start.elapsed() < Duration::from_secs(25),
             "{:?}",
             start.elapsed()
         );
@@ -888,8 +889,8 @@ mod tests {
         let slower = hanging_git(&dir, "slower");
         let fine = fake_git(&dir, "fine", "git version 2.54.0");
         let start = Instant::now();
-        let until = start + Duration::from_millis(500);
-        let quick = |program: &Path| probe(program, until, Duration::from_millis(300));
+        let until = start + Duration::from_secs(3);
+        let quick = |program: &Path| probe(program, until, Duration::from_secs(2));
         let err = search(&[slow, slower.clone(), fine], &quick, until).unwrap_err();
         assert!(err.contains("timed out"), "{err}");
         assert!(
@@ -897,7 +898,7 @@ mod tests {
             "{err}"
         );
         assert!(
-            start.elapsed() < Duration::from_secs(3),
+            start.elapsed() < Duration::from_secs(10),
             "{:?}",
             start.elapsed()
         );

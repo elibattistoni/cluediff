@@ -29,6 +29,7 @@ import {
   toggleOpened,
   visibleRows,
 } from "./fileTree";
+import { cpuMs } from "./testing/cpuMs";
 
 function file(path: string, kind: ChangeKind = "modified", oldPath: string | null = null): ChangedFile {
   return { kind, id: (oldPath ? `${oldPath}\0${path}` : path) as FileId, path, oldPath };
@@ -142,10 +143,8 @@ describe("buildTree", () => {
     for (let i = 0; i < 50_000; i++) {
       files.push(file(`src/module${i % 50}/sub${i % 7}/file${i}.ts`));
     }
-    const start = performance.now();
-    const tree = buildTree(files);
-    const rows = visibleRows(tree, new Set());
-    const ms = performance.now() - start;
+    let rows: ReturnType<typeof visibleRows> = [];
+    const ms = cpuMs(() => (rows = visibleRows(buildTree(files), new Set())));
     console.log(`buildTree + visibleRows, 50,000 files: ${ms.toFixed(0)} ms`);
     expect(rows.length).toBe(50_000 + 1 + 50 + 50 * 7);
     // Generous, so a slow CI machine doesn't fail it; the log has the number.
@@ -225,9 +224,8 @@ describe("buildTree with ignored names", () => {
     }
     const b: string[] = [];
     for (let i = 0; i < 10_000; i++) b.push(`src/module${i % 50}/build${i}.o`);
-    const start = performance.now();
-    const rows = visibleRows(buildTree(files, { a: [], b }), new Set());
-    const ms = performance.now() - start;
+    let rows: ReturnType<typeof visibleRows> = [];
+    const ms = cpuMs(() => (rows = visibleRows(buildTree(files, { a: [], b }), new Set())));
     console.log(`buildTree + visibleRows, 50,000 files + 10,000 ignored: ${ms.toFixed(0)} ms`);
     expect(rows.length).toBe(60_000 + 1 + 50 + 50 * 7);
     expect(ms).toBeLessThan(2000);

@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { lineMapper, mapLine, restoreSide } from "./scrollAnchor";
+import { cpuMs } from "./testing/cpuMs";
 
 const lines = (...items: string[]) => items.join("\n") + "\n";
 const file = lines("one", "two", "three", "four", "five", "six", "seven", "eight");
@@ -83,13 +84,18 @@ describe("mapLine in a large repetitive file", () => {
   const after = ["new start", "one more", ...repeated, "new end"].join("\n");
 
   it("maps a line inside the repeated block, quickly", () => {
-    const started = performance.now();
-    const map = lineMapper(before, after);
-    // Any line of the block looks the same: one near its old place.
-    const mapped = map(60_000);
+    // The diff's time limit on the clock stopped (see lineDiff.test.ts).
+    vi.spyOn(Date, "now").mockReturnValue(0);
+    let mapped = { line: 0, same: false };
+    const ms = cpuMs(() => {
+      const map = lineMapper(before, after);
+      // Any line of the block looks the same: one near its old place.
+      mapped = map(60_000);
+    });
+    vi.restoreAllMocks();
     expect(mapped.same).toBe(true);
     expect(Math.abs(mapped.line - 60_001)).toBeLessThanOrEqual(1);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(ms).toBeLessThan(500);
   });
 });
 

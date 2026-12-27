@@ -1,7 +1,14 @@
 import { type Change, Chunk, presentableDiff } from "@codemirror/merge";
 import { Text } from "@codemirror/state";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lineFirstDiff, myers } from "./lineDiff";
+import { cpuMs } from "./testing/cpuMs";
+
+// The diff's own time limits are a backstop on the clock: on a busy computer
+// they would give a rougher result. With the clock stopped, only the step
+// limits decide, the same on every run.
+beforeEach(() => void vi.spyOn(Date, "now").mockReturnValue(0));
+afterEach(() => void vi.restoreAllMocks());
 
 const LINE_FIRST = { override: lineFirstDiff };
 /** The config `DiffView.tsx` had before: CodeMirror's character diff alone. */
@@ -51,13 +58,6 @@ function letters(length: number, seed: number): string {
     out += String.fromCharCode(97 + (state % 26));
   }
   return out;
-}
-
-/** Ms taken by `run`. */
-function timed(run: () => void): number {
-  const start = performance.now();
-  run();
-  return performance.now() - start;
 }
 
 /**
@@ -146,7 +146,7 @@ describe("lineFirstDiff", () => {
     let found: readonly Chunk[] = [];
     // About 30 ms on a laptop; the bound only catches a return of a diff
     // that takes half a second or more.
-    expect(timed(() => (found = chunks(a, b)))).toBeLessThan(1000);
+    expect(cpuMs(() => (found = chunks(a, b)))).toBeLessThan(1000);
     expect(found).toHaveLength(1515);
     expect(chunkLines(a, b).slice(0, 2)).toEqual([
       [17, 17, 17, 17],
@@ -172,7 +172,7 @@ describe("lineFirstDiff", () => {
     const [a, b] = [chain.join("\n"), edited.join("\n")];
     let changes: readonly Change[] = [];
     // About 2.6 s before the share and budget limits.
-    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expect(cpuMs(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expectValid(a, b, changes);
   });
 
@@ -241,7 +241,7 @@ describe("lineFirstDiff", () => {
     const a = Array.from({ length: 30 }, (_, i) => `${big}X${i}\nkeep ${i}`).join("\n");
     const b = Array.from({ length: 30 }, (_, i) => `Q${big}${i}\nkeep ${i}`).join("\n");
     let changes: readonly Change[] = [];
-    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expect(cpuMs(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expectValid(a, b, changes);
   });
 
@@ -252,7 +252,7 @@ describe("lineFirstDiff", () => {
     const edited = lines.map((line, i) => (i % 53 === 7 ? `${line} edited` : line));
     const [a, b] = [lines.join("\n"), edited.join("\n")];
     let changes: readonly Change[] = [];
-    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expect(cpuMs(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expectValid(a, b, changes);
     expect(chunks(a, b)).toHaveLength(Math.ceil((100_000 - 7) / 53));
   });
@@ -262,7 +262,7 @@ describe("lineFirstDiff", () => {
     const [a, b] = [`${"D".repeat(rows * 3)}\n${"x\n".repeat(rows)}fa\n`, `${"x\n".repeat(rows)}fb\n`];
     let changes: readonly Change[] = [];
     // About 3 s when CodeMirror's diff ran on the numbered lines.
-    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expect(cpuMs(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expectValid(a, b, changes);
   });
 
@@ -270,7 +270,7 @@ describe("lineFirstDiff", () => {
     const [a, b] = [letters(1_000_000, 1), letters(1_000_000, 2)];
     let found: readonly Chunk[] = [];
     // About 15 ms on a laptop; without a limit this took seconds.
-    expect(timed(() => (found = chunks(a, b)))).toBeLessThan(1000);
+    expect(cpuMs(() => (found = chunks(a, b)))).toBeLessThan(1000);
     expect(found).toHaveLength(1);
   });
 
@@ -278,7 +278,7 @@ describe("lineFirstDiff", () => {
     const lines = Array.from({ length: 30_000 }, () => "x");
     const [a, b] = [lines.join("\n"), lines.map((l, i) => (i % 50 === 0 ? "y" : l)).join("\n")];
     let changes: readonly Change[] = [];
-    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expect(cpuMs(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expectValid(a, b, changes);
   });
 
@@ -303,7 +303,7 @@ describe("lineFirstDiff", () => {
     [edited[69_000], edited[69_001]] = [lines[69_001], lines[69_000]];
     const [a, b] = [lines.join("\n"), edited.join("\n")];
     let changes: readonly Change[] = [];
-    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expect(cpuMs(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expectValid(a, b, changes);
     expect(chunkLines(a, b)).toEqual([
       [1, 1, 1, 1],
@@ -318,7 +318,7 @@ describe("lineFirstDiff", () => {
     const blank = "\n".repeat(5 * 1024 * 1024);
     const [a, b] = [`a${blank}`, `b${blank}`];
     let changes: readonly Change[] = [];
-    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expect(cpuMs(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expect(changes).toEqual([{ fromA: 0, toA: 1, fromB: 0, toB: 1 }]);
   });
 
@@ -326,7 +326,7 @@ describe("lineFirstDiff", () => {
     const blank = "\n".repeat(5 * 1024 * 1024);
     const [a, b] = [`a${blank}a`, `b${blank}b`];
     let changes: readonly Change[] = [];
-    expect(timed(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
+    expect(cpuMs(() => (changes = lineFirstDiff(a, b)))).toBeLessThan(1000);
     expect(changes).toEqual([{ fromA: 0, toA: a.length, fromB: 0, toB: b.length }]);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { answerBlocks, type Block, type Inline } from "./askAnswer";
+import { cpuMs } from "./testing/cpuMs";
 
 /** The blocks written back with tags, to read a test at a glance. */
 function tagged(answer: string): string {
@@ -94,10 +95,10 @@ describe("answerBlocks", () => {
   });
 
   it("reads a long answer of opening marks in little time", () => {
-    const start = performance.now();
     const text = "*a ".repeat(21_000) + "`b";
-    expect(tagged(text)).toBe(text);
-    expect(performance.now() - start).toBeLessThan(1500);
+    let read = "";
+    expect(cpuMs(() => (read = tagged(text)))).toBeLessThan(1500);
+    expect(read).toBe(text);
   });
 
   it("has nothing to show for an empty answer", () => {
