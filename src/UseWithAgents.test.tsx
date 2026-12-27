@@ -206,6 +206,19 @@ describe("setup panel", () => {
     expect(buttons(show(facts, "codex", false, "codex"))[0]).toBe("Installing plugin for Codex… (disabled)");
   });
 
+  it("marks only the plugin being installed as busy (CD-482)", () => {
+    const facts = setup(true, true);
+    for (const [busy, other] of [["claude", "codex"], ["codex", "claude"]] as const) {
+      const working = show(facts, busy, false, busy);
+      expect(working.match(/aria-busy="true"/g)).toHaveLength(1);
+      expect(working).toContain("use-with-agents-spinner");
+      const waiting = show(facts, other, false, busy);
+      expect(waiting).not.toContain("aria-busy");
+      expect(waiting).not.toContain("use-with-agents-spinner");
+      expect(buttons(waiting)[0]).toMatch(/^Install plugin for .* \(disabled\)$/);
+    }
+  });
+
   it("lets a user enable Open with independently of the command or plugin", () => {
     const facts = setup(false, true);
     facts.command.state = { kind: "missing" };

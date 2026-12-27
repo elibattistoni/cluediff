@@ -526,12 +526,17 @@ export function AgentSection({
                 <Button
                   variant="primary"
                   disabled={busy !== null || hint !== null}
+                  aria-busy={busy === agent || undefined}
                   aria-describedby={hint !== null ? `${id}-hint` : undefined}
                   onClick={install}
                 >
                   {busy === agent ? (
                     <>
-                      Installing<span className="visually-hidden"> plugin for {name}</span>…
+                      <span className="use-with-agents-spinner" aria-hidden="true" />
+                      {/* One item of the button's flex row: no gap before the "…". */}
+                      <span>
+                        Installing<span className="visually-hidden"> plugin for {name}</span>…
+                      </span>
                     </>
                   ) : (
                     <>

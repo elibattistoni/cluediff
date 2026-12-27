@@ -697,6 +697,28 @@
   gap: var(--space-8);
 }
 
+/* The plugin being installed: its button isn't dimmed like the other disabled ones (CD-482). */
+.use-with-agents .button[aria-busy="true"]:disabled {
+  opacity: 1;
+}
+
+.use-with-agents-spinner {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: refreshing 900ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .use-with-agents-spinner {
+    animation: none;
+  }
+}
+
 /* Open with and the Environment action: Codex's parts in the ChatGPT app. */
 .use-with-agents-box {
   display: flex;
