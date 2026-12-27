@@ -54,9 +54,10 @@ describe("cluediff", () => {
   });
 
   it("doesn't blame a sandbox for another error", () => {
-    const run = launch("Unable to find application");
+    // A file name that holds the number isn't the error code.
+    const run = launch("The file /repo/Notes-10827.txt does not exist.");
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("Unable to find application");
+    expect(run.stderr).toContain("Notes-10827.txt");
     expect(run.stderr).not.toContain("sandbox");
   });
 });

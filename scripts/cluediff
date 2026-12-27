@@ -94,7 +94,7 @@ if ! error=$(open -a "$app" "$path" 2>&1); then
   printf '%s\n' "$error" >&2
   # A sandbox that blocks opening apps shows as a missing executable (-10827).
   case "$error" in
-    *-10827*) fail "couldn't open $app. A sandbox that blocks opening apps, such as Codex's, gives this error: run the command outside it" ;;
+    *Code=-10827*) fail "couldn't open $app. If this ran in a sandbox, such as Codex's, that may be the cause: run the command outside it" ;;
   esac
   fail "couldn't open $app"
 fi
