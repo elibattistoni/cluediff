@@ -51,8 +51,9 @@ The label next to the step says **Checking…** until Codex answers. If Codex do
 answer within 10 seconds, the label says **Unknown** and the step says so: ClueDiff checks
 again when you come back to the panel. The rest of the panel works meanwhile.
 
-Codex may ask to run the `cluediff` command outside its sandbox. Check the path before
-allowing that launch. If the plugin is **Turned off**, turn on
+Codex's sandbox (the restricted area its commands run in) blocks opening apps, so Codex
+asks to run the `cluediff` command outside it, when your approval settings let it ask.
+Check the path before allowing that launch. If the plugin is **Turned off**, turn on
 Open in ClueDiff in Codex's plugin settings.
 
 When the target is clear, Codex runs the command directly. Your approval settings
