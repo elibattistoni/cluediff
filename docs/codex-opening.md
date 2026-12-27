@@ -159,6 +159,21 @@ is project-local. Codex’s [integrated terminal](https://learn.chatgpt.com/docs
 is scoped to the chat’s project or worktree. The launcher currently runs on macOS.
 Codex supports platform-specific action commands for future Linux and Windows launchers.
 
+## The sandbox blocks the launch (CD-481)
+
+Codex's macOS sandbox doesn't let a command open an app, and macOS doesn't say so: `open`
+fails with `kLSNoExecutableErr: The executable is missing` (-10827), although the app is
+fine. Reproduced on 27 Dec 2026 with codex-cli 0.180.0, in an empty `CODEX_HOME`:
+
+```sh
+codex sandbox -- /bin/sh "$PWD/scripts/cluediff" "$PWD/README.md"
+```
+
+Opening TextEdit from the sandbox fails the same way. So the skill asks to run outside the
+sandbox on the first launch, and takes this error as the sandbox's block (one retry with
+permission, never after a denial). The launcher adds a line that says so, going by the error
+rather than by Codex's `CODEX_SANDBOX` variable, to cover other sandboxes too.
+
 ## Open with
 
 The desktop [custom file handler](https://learn.chatgpt.com/docs/config-file/config-advanced#add-custom-file-handlers)

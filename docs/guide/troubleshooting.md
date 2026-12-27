@@ -156,6 +156,16 @@ To open the chat’s folder directly, set up the [Environment action and keyboar
 shortcut](codex.md#open-the-whole-worktree-from-a-chat-in-the-chatgpt-app).
 You can keep your existing approval settings.
 
+### "The executable is missing" (`kLSNoExecutableErr`, -10827)
+
+Codex may say that ClueDiff.app is missing its executable. When a program in a sandbox
+(a restricted area) tries to open an app, macOS reports the block with this error, so the
+app itself is usually fine. Codex runs commands in such a sandbox.
+
+- In Codex, ask it to run the same command outside the sandbox, and allow that launch.
+- If the same command fails this way in Terminal too, download ClueDiff again and replace
+  the app.
+
 ### The ChatGPT shortcut for Open in ClueDiff does nothing
 
 Check the **Environment** menu in the chat’s project. If **Open in ClueDiff**
