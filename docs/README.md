@@ -41,7 +41,7 @@ into a private folder. For that download GitHub hears which commits of the repos
 are already there, never a file or an unpublished commit (see "GitHub through the user's own
 `gh`" in [architecture.md](architecture.md)).
 
-Status: the first public release, 0.1.0, is for macOS (Apple Silicon): a signed and
+Status: the first public release, 0.1.1, is for macOS (Apple Silicon): a signed and
 notarized build made on GitHub Actions (see "Signed build" in [build.md](build.md)). It
 can also run from source or as a local, unsigned build (see [build.md](build.md)). Linux is next; Windows is paused (see
 [platforms.md](platforms.md)).

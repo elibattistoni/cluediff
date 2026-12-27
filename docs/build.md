@@ -176,13 +176,14 @@ deploy"): a merge doesn't deploy it, and the app's "Learn more" links point at s
 the guide that must be online.
 
 **Every release pushes the tag `v<version>`** (the `version` in
-`src-tauri/tauri.conf.json`, e.g. `v0.1.0`) **before the build is published**. The app's
+`src-tauri/tauri.conf.json`, e.g. `v0.1.1`) **before the build is published**. The app's
 "Use with Claude Code / Codex" panel installs both plugins from that tag of the
 public repository (see `src-tauri/src/plugin.rs`). Both installs require the tag to exist.
 
-1. Check that `version` in `src-tauri/tauri.conf.json` and `package.json` is the
-   release's: the first release, `v0.1.0`, uses the 0.1.0 already there; bump it for
-   every release after that. The plugin has
+1. Bump `version` to the release's in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and
+   `package.json`, and in the two lock files (`src-tauri/Cargo.lock`, `package-lock.json`). The
+   first published release is `v0.1.1`: `v0.1.0` was tagged and built but never published,
+   because Elisa's check of that build found CD-481 (27 Dec 2026). The plugin has
    one version of its own, shared by its two manifests:
    `claude-code-plugin/.claude-plugin/plugin.json` (Claude Code) and
    `claude-code-plugin/plugin.json` (Codex). When anything in `claude-code-plugin/`
