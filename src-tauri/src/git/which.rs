@@ -898,7 +898,7 @@ mod tests {
             "{err}"
         );
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < Duration::from_secs(10),
             "{:?}",
             start.elapsed()
         );

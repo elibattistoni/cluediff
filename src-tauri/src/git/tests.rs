@@ -8126,15 +8126,15 @@ fn a_git_call_ends_at_its_requests_deadline() {
     let (err, expected) = with_limit(Duration::from_millis(300), || {
         let err = request::scoped(Request::Comparison, || {
             no_repo_git(tmp.path())
-                .args(["-c", "alias.slow=!sleep 60", "slow"])
-                .timeout(Duration::from_secs(90))
+                .args(["-c", "alias.slow=!sleep 5", "slow"])
+                .timeout(Duration::from_secs(30))
                 .run()
         });
         (err, Request::Comparison.too_long())
     });
     assert_eq!(err.unwrap_err(), expected);
     assert!(
-        start.elapsed() < Duration::from_secs(30),
+        start.elapsed() < Duration::from_secs(3),
         "{:?}",
         start.elapsed()
     );

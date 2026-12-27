@@ -2,13 +2,15 @@
 import process from "node:process";
 
 /**
- * The processor time `run` took on this thread, in ms. Unlike the time on
- * the clock, it hardly grows when other programs keep the computer busy, so
+ * The processor time `run` took, in ms: this thread's, or before Node 23.9
+ * the whole test process's. Unlike the time on the clock, it hardly grows when other programs keep the computer busy, so
  * a time bound in a test fails for slow code only.
  */
 export function cpuMs(run: () => void): number {
-  const before = process.threadCpuUsage();
+  const usage: (before?: object) => { user: number; system: number } =
+    process.threadCpuUsage?.bind(process) ?? process.cpuUsage.bind(process);
+  const before = usage();
   run();
-  const { user, system } = process.threadCpuUsage(before);
+  const { user, system } = usage(before);
   return (user + system) / 1000;
 }
