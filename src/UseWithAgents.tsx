@@ -331,10 +331,8 @@ export function CommandStep({
               {commandActions(facts.command.state).remove && (
                 <Button
                   disabled={busy !== null}
-                  aria-busy={busy === "removeCommand" || undefined}
                   onClick={remove}
                 >
-                  {busy === "removeCommand" && <Spinner />}
                   {busy === "removeCommand" ? "Removing…" : "Remove command"}
                 </Button>
               )}
@@ -342,10 +340,8 @@ export function CommandStep({
                 <Button
                   variant="primary"
                   disabled={busy !== null}
-                  aria-busy={busy === "installCommand" || undefined}
                   onClick={install}
                 >
-                  {busy === "installCommand" && <Spinner />}
                   {busy === "installCommand" ? "Installing…" : "Install command"}
                 </Button>
               )}
@@ -404,9 +400,6 @@ interface AgentProps {
   learnMore: () => void;
 }
 
-/** Turns in the button that is working, so it can't be mistaken for a disabled one (CD-482). */
-const Spinner = () => <span className="use-with-agents-spinner" aria-hidden="true" />;
-
 /** Missing agents get setup guidance, never an install button. */
 export function AgentSection({
   facts,
@@ -429,11 +422,6 @@ export function AgentSection({
   const blocked = pluginBlocked(facts.command.state, status);
   const hint = blocked !== null && "hint" in blocked ? blocked.hint : null;
   const handler = codex ? facts.handler : null;
-  // One install at a time: while something else runs, this button is grey
-  // and, if it's the other plugin, says what it waits for (CD-482).
-  const otherPlugin = codex ? "claude" : "codex";
-  const waiting = hint === null && busy === otherPlugin ? `After the ${codex ? "Claude Code" : "Codex"} install` : null;
-  const note = hint ?? waiting;
   return (
     <section className="use-with-agents-step" aria-labelledby={id}>
       <Heading
@@ -442,10 +430,6 @@ export function AgentSection({
         title={`${step} · ${name}`}
         pill={codex && status?.kind === "unavailable" ? { label: "Plugin not available", on: false } : pluginPill(status)}
       />
-      {/* There before the install starts, so screen readers hear it start (CD-482). */}
-      <span className="visually-hidden" role="status">
-        {busy === agent ? `Installing the plugin for ${name}…` : ""}
-      </span>
       {status?.kind === "unavailable" ? (
         <>
           {codex && handler === null && (
@@ -534,22 +518,25 @@ export function AgentSection({
             </details>
             {status?.kind === "missing" && (blocked === null || hint !== null) && (
               <div className="use-with-agents-action">
-                {note !== null && (
+                {hint !== null && (
                   <span id={`${id}-hint`} className="ask-card-note muted">
-                    {note}
+                    {hint}
                   </span>
                 )}
                 <Button
-                  variant={busy === null || busy === agent ? "primary" : "default"}
+                  variant="primary"
                   disabled={busy !== null || hint !== null}
                   aria-busy={busy === agent || undefined}
-                  aria-describedby={note !== null ? `${id}-hint` : undefined}
+                  aria-describedby={hint !== null ? `${id}-hint` : undefined}
                   onClick={install}
                 >
                   {busy === agent ? (
                     <>
-                      <Spinner />
-                      Installing<span className="visually-hidden"> plugin for {name}</span>…
+                      <span className="use-with-agents-spinner" aria-hidden="true" />
+                      {/* One item of the button's flex row: no gap before the "…". */}
+                      <span>
+                        Installing<span className="visually-hidden"> plugin for {name}</span>…
+                      </span>
                     </>
                   ) : (
                     <>
@@ -673,8 +660,7 @@ function OpenWith({
         </details>
         {handler.kind === "available" && (
           <div className="ask-card-actions">
-            <Button disabled={busy !== null} aria-busy={busy === "handler" || undefined} onClick={enable}>
-              {busy === "handler" && <Spinner />}
+            <Button disabled={busy !== null} onClick={enable}>
               {busy === "handler" ? "Turning on…" : "Turn on"}
             </Button>
           </div>

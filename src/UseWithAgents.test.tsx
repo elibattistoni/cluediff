@@ -206,24 +206,17 @@ describe("setup panel", () => {
     expect(buttons(show(facts, "codex", false, "codex"))[0]).toBe("Installing plugin for Codex… (disabled)");
   });
 
-  it("shows which plugin is installing, and what the other one waits for", () => {
+  it("marks only the plugin being installed as busy (CD-482)", () => {
     const facts = setup(true, true);
-    for (const [busy, other, name] of [
-      ["claude", "codex", "Claude Code"],
-      ["codex", "claude", "Codex"],
-    ] as const) {
+    for (const [busy, other] of [["claude", "codex"], ["codex", "claude"]] as const) {
       const working = show(facts, busy, false, busy);
-      expect(working).toContain('aria-busy="true"');
+      expect(working.match(/aria-busy="true"/g)).toHaveLength(1);
       expect(working).toContain("use-with-agents-spinner");
-      expect(working).toContain("button-primary");
-      expect(working).toContain(`role="status">Installing the plugin for ${name}…</span>`);
       const waiting = show(facts, other, false, busy);
-      expect(waiting).toContain(`After the ${name} install`);
       expect(waiting).not.toContain("aria-busy");
       expect(waiting).not.toContain("use-with-agents-spinner");
-      expect(waiting).not.toContain("button-primary");
+      expect(buttons(waiting)[0]).toMatch(/^Install plugin for .* \(disabled\)$/);
     }
-    expect(show(facts, "claude")).not.toContain("After the");
   });
 
   it("lets a user enable Open with independently of the command or plugin", () => {

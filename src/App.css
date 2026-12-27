@@ -697,12 +697,13 @@
   gap: var(--space-8);
 }
 
-/* The working button keeps its full colour; the others are dimmed (CD-482). */
+/* The plugin being installed: its button isn't dimmed like the other disabled ones (CD-482). */
 .use-with-agents .button[aria-busy="true"]:disabled {
   opacity: 1;
 }
 
 .use-with-agents-spinner {
+  box-sizing: border-box;
   width: 12px;
   height: 12px;
   flex: none;
