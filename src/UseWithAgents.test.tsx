@@ -206,6 +206,25 @@ describe("setup panel", () => {
     expect(buttons(show(facts, "codex", false, "codex"))[0]).toBe("Installing plugin for Codex… (disabled)");
   });
 
+  it("shows which plugin is installing, and what the other one waits for", () => {
+    const facts = setup(true, true);
+    for (const [busy, other, name] of [
+      ["claude", "codex", "Claude Code"],
+      ["codex", "claude", "Codex"],
+    ] as const) {
+      const working = show(facts, busy, false, busy);
+      expect(working).toContain('aria-busy="true"');
+      expect(working).toContain("use-with-agents-spinner");
+      expect(working).toContain("button-primary");
+      const waiting = show(facts, other, false, busy);
+      expect(waiting).toContain(`After the ${name} install`);
+      expect(waiting).not.toContain("aria-busy");
+      expect(waiting).not.toContain("use-with-agents-spinner");
+      expect(waiting).not.toContain("button-primary");
+    }
+    expect(show(facts, "claude")).not.toContain("After the");
+  });
+
   it("lets a user enable Open with independently of the command or plugin", () => {
     const facts = setup(false, true);
     facts.command.state = { kind: "missing" };

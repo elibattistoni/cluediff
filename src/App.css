@@ -697,6 +697,27 @@
   gap: var(--space-8);
 }
 
+/* The working button keeps its full colour; the others are dimmed (CD-482). */
+.use-with-agents .button[aria-busy="true"]:disabled {
+  opacity: 1;
+}
+
+.use-with-agents-spinner {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: refreshing 900ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .use-with-agents-spinner {
+    animation: none;
+  }
+}
+
 /* Open with and the Environment action: Codex's parts in the ChatGPT app. */
 .use-with-agents-box {
   display: flex;

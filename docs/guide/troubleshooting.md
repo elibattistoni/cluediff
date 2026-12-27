@@ -127,6 +127,9 @@ Another ClueDiff app, or something else, already uses the name `cluediff`. See
 The step says **Needs the terminal command**: install the command first, in step 1 of the
 same panel.
 
+**Coming next:** While the other agent's plugin installs, the button is grey and says
+**After the Claude Code install** or **After the Codex install**: wait for it to finish.
+
 ### "Unknown" next to an agent's step
 
 ClueDiff couldn't read the agent's list of plugins: the step says why. If the agent didn't
