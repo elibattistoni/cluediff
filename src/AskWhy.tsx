@@ -291,7 +291,6 @@ function movedStyle(at: Point, height: number, view: View): CSSProperties {
     top: view.top + y,
     width,
     maxHeight: Math.max(0, view.height - 2 * GAP),
-    overflowY: "auto",
   };
 }
 
@@ -610,12 +609,26 @@ export function AskWhy({ merge, scroller, asker }: Props) {
     movedBack.current = true;
     setCard((current) => current && { ...current, moved: undefined });
   };
-  const cardElement = cardPlaced?.element;
   useLayoutEffect(() => {
-    if (isMoved || !movedBack.current) return;
+    if (!cardPlaced) movedBack.current = false;
+    if (isMoved || !movedBack.current || !cardPlaced?.element) return;
+    const { place, height, element } = cardPlaced;
+    // Wait for its full height, no longer limited to the view's: it decides where it goes.
+    if (element.offsetHeight !== height) return;
     movedBack.current = false;
-    cardElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [isMoved, cardElement]);
+    // Up or down, with room around it; a card taller than the view shows its header.
+    const top = cardTop(place.top, place.over, height, place.end, place.visibleTop) - GAP;
+    if (top < scroller.scrollTop) scroller.scrollTop = top;
+    else {
+      scroller.scrollTop += scrollToShow(
+        top,
+        height + 2 * GAP,
+        scroller.scrollTop,
+        scroller.clientHeight,
+        Number.POSITIVE_INFINITY,
+      );
+    }
+  }, [scroller, isMoved, cardPlaced]);
 
   // A click outside the card closes it, only when nothing would be lost
   // (CD-381, see `closesOnOutsideClick`). Anywhere in the window: in the
@@ -738,6 +751,7 @@ export function AskWhy({ merge, scroller, asker }: Props) {
                   width: cardWidth(cardPlaced.place.room),
                 }
           }
+          moved={isMoved}
           onMove={moveCard}
           onMoveBack={moveCardBack}
           onQuestion={(question) => setCard({ ...card, question })}

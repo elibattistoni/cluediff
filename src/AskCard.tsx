@@ -51,6 +51,8 @@ interface Props {
   onAgent: (agent: AgentKind) => void;
   /** Where the card goes (see `AskWhy`). */
   style?: CSSProperties;
+  /** The user moved it: it no longer scrolls with the lines, but inside when it is too tall. */
+  moved?: boolean;
   /**
    * The user moved the card (CD-477): where its top left should go, in the
    * window. Called while the card is dragged by its header, and for each
@@ -102,6 +104,7 @@ export function AskCard({
   agents,
   onAgent,
   style,
+  moved = false,
   onMove,
   onMoveBack,
   onQuestion,
@@ -145,14 +148,19 @@ export function AskCard({
   // itself when the control that had the focus is gone. Not when the answer
   // arrives while the user is elsewhere: the live region announces it.
   // An example's dot moves the focus into the card each time it is clicked,
-  // so its answer is read out.
+  // so its answer is read out. The grip keeps it: it is there in every state,
+  // and the user may be moving the card while the agent works.
   useEffect(() => {
     const clicked = focusKey !== undefined && focusKey !== focusedFor.current;
     focusedFor.current = focusKey;
     if (phase.kind === "compose" && !reload) {
       field.current?.focus();
       field.current?.select();
-    } else if (clicked || cardTakesFocus(document.activeElement, document.body, card.current)) {
+    } else if (
+      clicked ||
+      (!document.activeElement?.classList.contains("ask-card-grip") &&
+        cardTakesFocus(document.activeElement, document.body, card.current))
+    ) {
       card.current?.focus();
     }
   }, [phase.kind, focusKey, reload !== undefined]);
@@ -205,6 +213,11 @@ export function AskCard({
   const onPointerStop = (event: PointerEvent<HTMLElement>) => {
     if (drag.current?.cancel(event.pointerId)) setDragging(false);
   };
+  /** Also ends a drag still going on, so it can't move the card again. */
+  const moveBack = () => {
+    if (drag.current?.cancel()) setDragging(false);
+    onMoveBack();
+  };
   const onGripKey = (event: KeyboardEvent<HTMLElement>) => {
     const by = moveKey(event);
     if (!by || !card.current) return;
@@ -224,7 +237,7 @@ export function AskCard({
   return (
     <section
       ref={card}
-      className="ask-card"
+      className={classes("ask-card", moved && "ask-card-moved")}
       role="dialog"
       aria-label={`Ask why${example ? ", an example" : ""}: ${linesLabel(lines)}`}
       aria-describedby={phase.kind === "answer" ? answerId : undefined}
@@ -239,7 +252,7 @@ export function AskCard({
         onPointerCancel={onPointerStop}
         onLostPointerCapture={onPointerStop}
         onDoubleClick={(event) => {
-          if (!(event.target as Element).closest(".ask-card-close")) onMoveBack();
+          if (!(event.target as Element).closest(".ask-card-close")) moveBack();
         }}
       >
         <IconButton
@@ -250,7 +263,7 @@ export function AskCard({
           onKeyDown={onGripKey}
           onClick={(event) => {
             // From the keyboard (or a screen reader) only: a mouse's click does nothing alone.
-            if (event.detail === 0) onMoveBack();
+            if (event.detail === 0) moveBack();
           }}
         />
         <span className="ask-card-title">Ask why</span>
