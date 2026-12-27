@@ -906,7 +906,10 @@ Decisions:
     --restricted --disable-slash-commands --no-session-persistence --permission-prompts
     none --output-format json --model sonnet --system-prompt <ClueDiff's fixed text>`, the prompt on
     standard input, in a new empty folder (`ask-…`) of ClueDiff's private folder, with
-    only `HOME`, `USER`, `LOGNAME` and the system `PATH` in its environment. So: no
+    only `HOME`, `USER`, `LOGNAME`, the system `PATH`, `DISABLE_TELEMETRY=1` and
+    `DISABLE_ERROR_REPORTING=1` in its environment. The last two turn off Claude Code's own
+    statistics for every ask: a user's opt-out is in the settings left out, so it would be
+    ignored (CD-479; tried with Claude Code 2.1.358 and codex-cli 0.180.0). So: no
     shell, file, web or MCP tool; no hooks, plugins, skills, `CLAUDE.md` or settings of
     the user or of a folder; no file name or content on the command line; no API key
     from the environment (the user's Claude Code sign-in is used; `--bare` would be
@@ -930,7 +933,8 @@ Decisions:
        features (`DISABLED_FEATURES`: the shell, unified exec, code mode, apps, plugins,
        hooks, sub-agents, image tools, browser and computer use, …), `-c
        model="gpt-6.2-sol"`, `-c web_search="disabled"`, `-c
-       model_reasoning_effort="low"`, ClueDiff's fixed text as
+       model_reasoning_effort="low"`, `-c analytics.enabled=false` (Codex's own statistics,
+       as above), ClueDiff's fixed text as
        `-c developer_instructions=<TOML string>`, and `-` (the prompt on standard input).
        With these, every attempt to read a file, write one or list MCP resources failed
        ("code-mode host is disabled"), also from a sub-agent it could still start. A
