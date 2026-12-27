@@ -33,10 +33,9 @@ it.
 
 ### "This folder now leads somewhere else"
 
-**Coming next:** the folder, or one above it, was replaced by a link to another place since
-you opened it, so ClueDiff doesn't read it. To see what's there now, press **Open
-repository…** and pick the folder again. If you didn't expect this, check what replaced it
-first.
+The folder, or one above it, was replaced by a link to another place since you opened it,
+so ClueDiff doesn't read it. If you didn't expect this, check what replaced it first. To
+see what's there now, press **Open repository…** and pick the folder again.
 
 ### "This repository holds other content under the id of…"
 
@@ -72,12 +71,11 @@ Run `claude` once in a terminal and sign in, then ask again.
 
 Run `codex login` in a terminal, then ask again.
 
-### "This comparison is out of date; press Refresh"
+### "Ask why isn't available for this diff"
 
-The diff on screen is from an older comparison. Press **Refresh** and ask again.
-
-**Coming next:** the Ask why card says that Ask why isn't available for this diff and
-offers **Reload**: press it, then ask.
+The diff on screen is from an older comparison than the ones ClueDiff keeps. Press
+**Reload** in the card, then ask. If a message says "this comparison is out of date; press
+Refresh" instead, press **Refresh** and ask again.
 
 ### "Someone else on this computer could replace it"
 
@@ -116,8 +114,8 @@ shows the limit as the agent reports it.
 ClueDiff must be in your Applications folder. If the folder the command goes in needs a
 password, paste the line the panel shows into Terminal.
 
-**Coming next:** if the panel says ClueDiff's command is missing from the app, download
-ClueDiff again and replace the app.
+If the panel says ClueDiff's command is missing from this app, download ClueDiff again and
+replace the app.
 
 ### "Another copy" or "Name taken" next to the command
 
