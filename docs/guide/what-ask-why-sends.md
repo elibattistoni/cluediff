@@ -68,8 +68,10 @@ own sign-in:
 There is no ClueDiff server or account in between, and no key of ClueDiff's own. What
 the provider does with it follows your own plan's terms with them.
 
-ClueDiff turns off the usage statistics Claude Code and Codex send about themselves, for
-every ask, whatever your own settings say.
+ClueDiff turns off the usage statistics Claude Code and Codex send to Anthropic and
+OpenAI about themselves, for every ask, whatever your own settings say. If your
+organization manages your Claude Code, it can still have it send usage data to a place it
+chooses.
 
 ## What the agent can do with it
 

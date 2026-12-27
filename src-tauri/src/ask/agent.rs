@@ -30,8 +30,8 @@
 //!   the newest Sonnet without an app update), whatever model the user's
 //!   Claude Code uses by default: fast enough for a short answer, and
 //!   lighter on the user's quota than Opus (T292);
-//! - **sends no statistics about itself** ([`NO_STATISTICS`]): a user's
-//!   opt-out is in the settings left out above, so a run would ignore it.
+//! - **sends Anthropic no statistics about itself** ([`NO_STATISTICS`]): a
+//!   user's opt-out is in the settings left out above, so a run would ignore it.
 //!   Off for everyone, rather than looking for each user's choice (Elisa's
 //!   decision, 27 Dec 2026, CD-479);
 //! - has **one deadline**, [`ASK_LIMIT`], and can be stopped: then the
@@ -41,15 +41,18 @@
 //!   open;
 //! - has its output capped.
 //!
-//! A run of Codex gets the same folder, environment, standard input, time
-//! limit, stop and output cap, with its own options (see `codex.rs`).
+//! A run of Codex gets the same folder, standard input, time limit, stop and
+//! output cap, with its own options (see `codex.rs`; its statistics are
+//! turned off there), and the same environment but for [`NO_STATISTICS`],
+//! plus a `TMPDIR` (the ask's folder).
 //!
 //! The program itself is the user's: [`Agent::find`] takes only a `claude`
 //! or `codex` that nobody else on the computer could replace, and starts it
 //! by its real path (see [`crate::program::look`]).
 //!
-//! Policy settings and hooks an organization manages still apply: they are
-//! the administrator's, not the repository's.
+//! Policy settings and hooks an organization manages still apply, such as
+//! usage data (OpenTelemetry) sent to its own collector: they are the
+//! administrator's, not the repository's.
 
 use super::codex;
 use crate::git::{ASK_PREFIX, TempDir, private_dir};
