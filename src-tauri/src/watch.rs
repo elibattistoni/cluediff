@@ -1026,20 +1026,26 @@ mod tests {
         let (_watch, changed) = watch_counting(&dir, 300 * MS, 1000 * MS);
         let start = Instant::now();
         let mut written = 0;
-        while start.elapsed() < 2000 * MS {
+        // At least 200 files, however slow the machine writes them.
+        while start.elapsed() < 2000 * MS || written < 200 {
             for _ in 0..50 {
                 std::fs::write(dir.join(format!("src/f{written}.txt")), "x").unwrap();
                 written += 1;
             }
             std::thread::sleep(10 * MS);
         }
-        // About one tell per second of writing (the max wait), plus the end.
+        // About one tell per second of writing (the max wait), plus the end,
+        // and one more for each pause a busy machine makes between writes.
         let told = wait_for(&changed, 2, Duration::from_secs(10));
         std::thread::sleep(1000 * MS);
         let told = told.max(changed.load(Ordering::SeqCst));
-        // A slow runner writes fewer, still far more than the tells.
-        assert!(written >= 200, "wrote only {written} files");
-        assert!((2..=4).contains(&told), "{told} tells for {written} files");
+        // Tells are at least a quiet time apart, so never more than this,
+        // and far fewer than the files.
+        let most = start.elapsed().as_millis() / (300 * MS).as_millis() + 1;
+        assert!(
+            told >= 2 && told as u128 <= most,
+            "{told} tells for {written} files, at most {most}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

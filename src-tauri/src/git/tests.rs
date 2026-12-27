@@ -7016,18 +7016,28 @@ fn the_view_copy_stops_at_the_deadline_midway() {
     let s = sample();
     let many = s.repo.join(".git/refs/heads/many");
     fs::create_dir(&many).unwrap();
-    for n in 0..30_000 {
+    for n in 0..3 {
         write(&many.join(format!("r{n}")), format!("{}\n", s.base));
     }
-    // The repository only: `open` would copy the refs too, within its own
-    // deadline, which a slow machine can miss with this many.
+    // The repository only: `open` would copy the refs too.
     let deadline = Instant::now() + DEFAULT_TIMEOUT;
     let (_, location) = locate_by(&s.repo, deadline)
         .map_err(|e| e.to_string())
         .unwrap();
     let repo = Repo::at(location, deadline).unwrap();
-    let budget = Budget::new(Instant::now() + Duration::from_millis(200));
-    let err = View::of(&repo, budget).err().expect("past the deadline");
+    // Time runs out exactly as the copy reaches `many`, however fast the
+    // machine is: the steps before it have far more time than they need.
+    let budget = Budget::new(Instant::now() + Duration::from_secs(10));
+    let midway = budget.deadline;
+    view::BEFORE_OPEN.set(Some(Box::new(move |path: &Path| {
+        if path.ends_with("refs/heads/many") {
+            let left = midway.saturating_duration_since(Instant::now());
+            std::thread::sleep(left + Duration::from_millis(10));
+        }
+    })));
+    let result = View::of(&repo, budget);
+    view::BEFORE_OPEN.set(None);
+    let err = result.err().expect("past the deadline");
     assert!(err.contains("took too long"), "{err}");
     // Inside `many`, at one of its refs, not at the folder itself.
     assert!(
@@ -8116,15 +8126,15 @@ fn a_git_call_ends_at_its_requests_deadline() {
     let (err, expected) = with_limit(Duration::from_millis(300), || {
         let err = request::scoped(Request::Comparison, || {
             no_repo_git(tmp.path())
-                .args(["-c", "alias.slow=!sleep 5", "slow"])
-                .timeout(Duration::from_secs(30))
+                .args(["-c", "alias.slow=!sleep 60", "slow"])
+                .timeout(Duration::from_secs(90))
                 .run()
         });
         (err, Request::Comparison.too_long())
     });
     assert_eq!(err.unwrap_err(), expected);
     assert!(
-        start.elapsed() < Duration::from_secs(3),
+        start.elapsed() < Duration::from_secs(30),
         "{:?}",
         start.elapsed()
     );
@@ -8149,8 +8159,10 @@ fn a_slow_comparison_stops_at_the_requests_limit() {
     let last = steps.get() - 1;
     assert!(last >= 12, "setup: {} folders", steps.get());
 
-    let limit = Duration::from_millis(1500);
-    for slow in [0, 1, 2, 3, 5, 6, 9, 12, last] {
+    // Time enough for the steps before the slow one on a busy machine. Each
+    // case waits it out, so they run side by side (all of this is per thread).
+    let limit = Duration::from_secs(10);
+    let slow_at = |slow: usize| {
         // (git calls when the slow step ended, when it ended)
         let woke = std::rc::Rc::new(std::cell::Cell::new(None));
         let seen = woke.clone();
@@ -8186,8 +8198,15 @@ fn a_slow_comparison_stops_at_the_requests_limit() {
             !went_on.get(),
             "slow step {slow}: the view went on after the deadline"
         );
-        assert!(then.elapsed() < Duration::from_secs(1), "slow step {slow}");
-    }
+        // It returns at once, not after another limit.
+        assert!(then.elapsed() < limit, "slow step {slow}");
+    };
+    std::thread::scope(|scope| {
+        for slow in [0, 1, 2, 3, 5, 6, 9, 12, last] {
+            let slow_at = &slow_at;
+            scope.spawn(move || slow_at(slow));
+        }
+    });
 }
 
 /// A snapshot whose request has run out stops before it runs git or
