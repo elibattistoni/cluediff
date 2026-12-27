@@ -9,7 +9,7 @@
  * another Chrome or Chromium.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,9 @@ const source = new URL("og/image.html", import.meta.url).href;
 const out = join(root, "site", "public", "og.png");
 
 const profile = mkdtempSync(join(tmpdir(), "cluediff-og-"));
+// Drawn here first: if Chrome writes nothing, the copy fails, and the old
+// picture isn't reported as new.
+const shot = join(profile, "og.png");
 try {
   execFileSync(
     chrome,
@@ -33,11 +36,12 @@ try {
       "--force-device-scale-factor=1",
       "--window-size=1200,630",
       "--virtual-time-budget=5000",
-      `--screenshot=${out}`,
+      `--screenshot=${shot}`,
       source,
     ],
     { stdio: "ignore", timeout: 60_000 },
   );
+  copyFileSync(shot, out);
 } finally {
   rmSync(profile, { recursive: true, force: true });
 }
