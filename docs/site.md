@@ -19,6 +19,7 @@ the signed app for download and lets search engines list it since the first rele
 | `npm run pages:build` | Both, then `site/check-pages.mjs` checks what will be published. What the deploy runs. |
 | `npx vitest run site` | The site's tests (also part of `npm test`). |
 | `npm run site:favicon` | Remakes `site/public/favicon.ico` from the icon's small drawings. |
+| `npm run site:og` | Remakes `site/public/og.png`, the link-preview image (see "Link preview"). |
 
 The page's dev server can run next to the app's (`npm run dev`, `npm run dev:demo` or
 `npm run tauri dev`): it keeps its own Vite cache in `node_modules/.vite-site`. With one
@@ -364,6 +365,23 @@ down to 16–32 px the full icon's lines blur. See `docs/design.md`, "App icon".
   1× and 2× screens (Elisa's choice, 5 Dec 2026, from a side-by-side comparison with the
   full icon at 28 px, which smudged on 1× screens, and the 32 px drawing shrunk to 28 px).
 
+## Link preview
+
+The picture a chat or social site shows for a link to cluediff.com (CD-484): the product
+page's `og:image`, 1200 × 630 px, in `site/public/og.png`. Only the product page names one,
+not the guide or the privacy page.
+
+- **Source:** `site/og/image.html`, with the site's colours, the app's fonts and the full app
+  icon, and one change from the made-up project of `site/kit/`. It isn't published.
+- **After changing it**, run `npm run site:og` and commit the new `og.png`. An installed
+  Google Chrome draws it, headless with a temporary profile. The script looks for it in
+  `/Applications`; `CHROME=<path>` names another place or a Chromium.
+  `site/page.test.ts` checks the tags and the picture's size; it can't tell whether the
+  picture is up to date with its source.
+- **The address is absolute** (`https://cluediff.com/og.png`): the sites that show it don't
+  resolve a relative one. The file keeps its name, so a site that already saved the old
+  picture may show it for a while after a change.
+
 ## Colours
 
 The site is dark only. `src/styles/tokens.css` switches to dark only when the system is
@@ -486,4 +504,3 @@ compare them with `package.json`, whose version is raised before the release exi
 ## Still open
 
 - A screen reader and a real phone, see "Checked" above.
-- A link-preview image (`og:image`) isn't designed yet.

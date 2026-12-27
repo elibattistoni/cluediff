@@ -1,0 +1,60 @@
+<!doctype html>
+<!--
+  The picture a chat or social site shows for a link to cluediff.com
+  (og:image): 1200 × 630 px. `npm run site:og` turns it into
+  site/public/og.png (docs/site.md, "Link preview"). Never published itself.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Only this page's styles, icon and fonts: the script lets Chrome read local files to draw it. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src file: 'unsafe-inline'; img-src file:; font-src file:" />
+    <title>ClueDiff link preview</title>
+    <link rel="stylesheet" href="../../src/styles/fonts.css" />
+    <link rel="stylesheet" href="../tokens.css" />
+    <style>
+      body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font); }
+      main { box-sizing: border-box; height: 100%; padding: 56px 64px; display: flex; flex-direction: column; justify-content: space-between; }
+      .brand { display: flex; align-items: center; gap: 20px; font-size: 40px; font-weight: 600; }
+      .brand img { width: 72px; height: 72px; }
+      h1 { margin: 0; font-size: 68px; line-height: 1.12; letter-spacing: -0.02em; font-weight: 700; }
+      h1 span { display: block; }
+      h1 span + span { color: var(--accent); }
+      p { margin: 16px 0 0; font-size: 30px; color: var(--site-text-soft); }
+      .diff { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: var(--radius-large); overflow: hidden; background: var(--panel); font: 19px/1 var(--mono); }
+      .side + .side { border-left: 1px solid var(--border); }
+      .side > div { height: 42px; padding: 0 18px; line-height: 42px; white-space: pre; }
+      .side > .head { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--border); color: var(--muted); font-family: var(--font); }
+      .badge { width: 26px; height: 26px; border-radius: var(--radius-small); display: grid; place-items: center; font-size: 16px; line-height: 1; font-weight: 700; }
+      .a .badge { background: var(--side-a-bg); color: var(--side-a-text); }
+      .b .badge { background: var(--side-b-bg); color: var(--side-b-text); }
+      .a .changed { background: var(--diff-deleted-line); }
+      .b .changed { background: var(--diff-added-line); }
+      mark { color: inherit; border-radius: var(--radius-mark); padding: 4px 0; }
+      .a mark { background: var(--diff-deleted-word); }
+      .b mark { background: var(--diff-added-word); }
+      .keyword { color: var(--syntax-keyword); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="brand"><img src="../../src-tauri/icons/app-icon.svg" alt="" />ClueDiff</div>
+      <div>
+        <h1><span>Agents write the code.</span><span>You read it.</span></h1>
+        <p>See what your coding agents changed, side by side. Free and open source.</p>
+      </div>
+      <div class="diff">
+        <div class="side a">
+          <div class="head"><span class="badge">A</span>main</div>
+          <div class="changed"><span class="keyword">const</span> res = <span class="keyword">await</span></div>
+          <div class="changed">  <mark>client.post(url, note)</mark>;</div>
+        </div>
+        <div class="side b">
+          <div class="head"><span class="badge">B</span>agent/retry</div>
+          <div class="changed"><span class="keyword">const</span> res = <span class="keyword">await</span> <mark>retry(() =&gt;</mark></div>
+          <div class="changed">  client.post(url, note)<mark>)</mark>;</div>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>
