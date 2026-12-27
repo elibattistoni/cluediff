@@ -22,14 +22,18 @@
 //! - **keeps no session** (`--no-session-persistence`) and can ask for no
 //!   permission (`--permission-prompts none`);
 //! - **uses the user's Claude Code sign-in, never an API key**: the
-//!   environment is only `HOME`, `USER`, `LOGNAME` and the system's `PATH`,
-//!   so `ANTHROPIC_API_KEY` and the like are not passed on. (`--bare` would
-//!   be simpler, but it accepts only an API key.) A proxy set in the
-//!   environment isn't passed on either;
+//!   environment is only `HOME`, `USER`, `LOGNAME`, the system's `PATH` and
+//!   [`NO_STATISTICS`], so `ANTHROPIC_API_KEY` and the like are not passed
+//!   on. (`--bare` would be simpler, but it accepts only an API key.) A
+//!   proxy set in the environment isn't passed on either;
 //! - **always asks Sonnet** (`--model sonnet`, the alias, so it follows
 //!   the newest Sonnet without an app update), whatever model the user's
 //!   Claude Code uses by default: fast enough for a short answer, and
 //!   lighter on the user's quota than Opus (T292);
+//! - **sends no statistics about itself** ([`NO_STATISTICS`]): a user's
+//!   opt-out is in the settings left out above, so a run would ignore it.
+//!   Off for everyone, rather than looking for each user's choice (Elisa's
+//!   decision, 27 Dec 2026, CD-479);
 //! - has **one deadline**, [`ASK_LIMIT`], and can be stopped: then the
 //!   process and every process in its group are killed (its process group
 //!   on Unix, its job object on Windows; see `crate::process` for what each
@@ -94,6 +98,11 @@ pub(crate) const OPTIONS: &[&str] = &[
     "--model",
     "sonnet",
 ];
+
+/// The variables that turn off Claude Code's usage statistics and its error
+/// reports, for every run. Codex's are turned off in `codex::SETTINGS`.
+const NO_STATISTICS: [(&str, &str); 2] =
+    [("DISABLE_TELEMETRY", "1"), ("DISABLE_ERROR_REPORTING", "1")];
 
 /// What to do when Claude Code isn't signed in. Its own message ("Not logged
 /// in · Please run /login") names a command of its own interactive mode.
@@ -496,6 +505,9 @@ pub(crate) fn run(
             cmd.env(name, value);
         }
     }
+    if agent.kind == AgentKind::Claude {
+        cmd.envs(NO_STATISTICS);
+    }
     // After `env_clear`, which also clears what was set before it (review of
     // PR #88).
     if let Some(temp) = temp {
@@ -862,10 +874,35 @@ mod tests {
                 let name = line.split('=').next().unwrap();
                 assert!(
                     [
-                        "HOME", "PATH", "USER", "LOGNAME", "PWD", "OLDPWD", "SHLVL", "_"
+                        "HOME",
+                        "PATH",
+                        "USER",
+                        "LOGNAME",
+                        "DISABLE_TELEMETRY",
+                        "DISABLE_ERROR_REPORTING",
+                        "PWD",
+                        "OLDPWD",
+                        "SHLVL",
+                        "_"
                     ]
                     .contains(&name),
                     "unexpected variable {name}"
+                );
+            }
+        }
+
+        /// The user's settings, and an opt-out in them, are left out of a
+        /// run (CD-479).
+        #[test]
+        fn claude_code_sends_no_statistics_about_itself() {
+            let fake = fake(ANSWER);
+            fake.run("why?", Duration::from_secs(30), &AtomicBool::new(false))
+                .unwrap();
+            let env = fake.seen("env");
+            for variable in ["DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1"] {
+                assert!(
+                    env.lines().any(|line| line == variable),
+                    "{variable}: {env}"
                 );
             }
         }

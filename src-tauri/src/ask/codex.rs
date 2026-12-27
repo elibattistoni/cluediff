@@ -103,11 +103,14 @@ pub(crate) const MODEL: &str = "gpt-6.2-sol";
 
 /// The configuration of every run (`-c <key=value>`), after the features:
 /// [`MODEL`], no web search, and little reasoning: enough for an answer of
-/// about 80 words, faster and lighter on the user's quota.
+/// about 80 words, faster and lighter on the user's quota. And no usage
+/// statistics about Codex itself: a user's opt-out is in the configuration
+/// left out (CD-479, see `agent.rs`).
 pub(crate) const SETTINGS: &[&str] = &[
     "model=\"gpt-6.2-sol\"",
     "web_search=\"disabled\"",
     "model_reasoning_effort=\"low\"",
+    "analytics.enabled=false",
 ];
 
 /// What to do when Codex isn't signed in. Its own message names
@@ -509,6 +512,11 @@ mod tests {
         assert!(
             args.windows(2)
                 .any(|p| p == ["-c", "web_search=\"disabled\""])
+        );
+        // No statistics: the user's opt-out is in the settings left out (CD-479).
+        assert!(
+            args.windows(2)
+                .any(|p| p == ["-c", "analytics.enabled=false"])
         );
         let model = format!("model=\"{MODEL}\"");
         assert!(args.windows(2).any(|p| p == ["-c", model.as_str()]));
