@@ -374,7 +374,8 @@ not the guide or the privacy page.
 - **Source:** `site/og/image.html`, with the site's colours, the app's fonts and the full app
   icon, and one change from the made-up project of `site/kit/`. It isn't published.
 - **After changing it**, run `npm run site:og` and commit the new `og.png`. An installed
-  Google Chrome draws it, headless with a temporary profile (`CHROME=<path>` for another).
+  Google Chrome draws it, headless with a temporary profile. The script looks for it in
+  `/Applications`; `CHROME=<path>` names another place or a Chromium.
   `site/page.test.ts` checks the tags and the picture's size; it can't tell whether the
   picture is up to date with its source.
 - **The address is absolute** (`https://cluediff.com/og.png`): the sites that show it don't

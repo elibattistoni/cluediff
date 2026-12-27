@@ -235,6 +235,10 @@ if (guide !== undefined) {
 
 // The link-preview image the product page names (docs/site.md, "Link preview").
 if (!existsSync(join(dist, "og.png"))) problems.push("og.png, the link-preview image, is missing");
+const home = join(dist, "index.html");
+if (existsSync(home) && !/<meta\s+property="og:image"\s+content="https:\/\/cluediff\.com\/og\.png"/.test(readFileSync(home, "utf8"))) {
+  problems.push("index.html doesn't name https://cluediff.com/og.png as its og:image");
+}
 
 // The notices of the fonts and packages the site and the demo ship (docs/site.md, "Icons").
 const notices = join(dist, "third-party-notices.txt");
