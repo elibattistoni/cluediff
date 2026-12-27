@@ -4282,6 +4282,10 @@ fn hash_entries(
     Ok(oids)
 }
 
+/// What one thread of [`hash_files`] hashed: the ids of its runs, by run;
+/// or its first failure, with its run.
+type HashedRuns = Result<Vec<(usize, Vec<String>)>, (usize, String)>;
+
 /// The blob ids of the worktree files `files` (path as git stores it, and
 /// as found on disk), in order. Hashing is most of a snapshot's time on a
 /// large worktree (SHA-1 with collision detection: about 1.9 s for the
@@ -4327,41 +4331,37 @@ fn hash_files(
     let copies = (0..share.threads)
         .map(|_| disk.try_clone())
         .collect::<Result<Vec<_>, _>>()?;
-    // Each thread: the ids of the runs it hashed, by run; or the first
-    // failure, with its run. The request's own thread hashes too, so a
-    // thread the system can't start (an error, never a panic, which would
-    // end the app) leaves its share to the others.
-    let done: Vec<Result<Vec<(usize, Vec<String>)>, (usize, String)>> =
-        std::thread::scope(|scope| {
-            let (runs, next, failed) = (&runs, &next, &failed);
-            let mut workers = Vec::new();
-            for mut copy in copies {
-                if threads_refused() {
-                    break;
-                }
-                let started = std::thread::Builder::new()
-                    .name("cluediff-hash".to_owned())
-                    .spawn_scoped(scope, move || {
-                        request::within(carried, || {
-                            hash_runs(&mut copy, format, runs, next, failed)
-                        })
-                    });
-                match started {
-                    Ok(worker) => workers.push(worker),
-                    Err(_) => break,
-                }
+    // The request's own thread hashes too, so a thread the system can't
+    // start (an error, never a panic, which would end the app) leaves its
+    // share to the others.
+    let done: Vec<HashedRuns> = std::thread::scope(|scope| {
+        let (runs, next, failed) = (&runs, &next, &failed);
+        let mut workers = Vec::new();
+        for mut copy in copies {
+            if threads_refused() {
+                break;
             }
-            let mut done = vec![hash_runs(disk, format, runs, next, failed)];
-            for worker in workers {
-                // Only where a panic unwinds (tests): the app ends on one.
-                done.push(
-                    worker
-                        .join()
-                        .unwrap_or_else(|_| Err((0, "hashing stopped unexpectedly".to_owned()))),
-                );
+            let started = std::thread::Builder::new()
+                .name("cluediff-hash".to_owned())
+                .spawn_scoped(scope, move || {
+                    request::within(carried, || hash_runs(&mut copy, format, runs, next, failed))
+                });
+            match started {
+                Ok(worker) => workers.push(worker),
+                Err(_) => break,
             }
-            done
-        });
+        }
+        let mut done = vec![hash_runs(disk, format, runs, next, failed)];
+        for worker in workers {
+            // Only where a panic unwinds (tests): the app ends on one.
+            done.push(
+                worker
+                    .join()
+                    .unwrap_or_else(|_| Err((0, "hashing stopped unexpectedly".to_owned()))),
+            );
+        }
+        done
+    });
     let mut by_run: Vec<Option<Vec<String>>> = vec![None; runs.len()];
     let mut first_error: Option<(usize, String)> = None;
     for result in done {
@@ -4399,7 +4399,7 @@ fn hash_runs(
     runs: &[&[(&Vec<u8>, &OnDisk)]],
     next: &AtomicUsize,
     failed: &AtomicBool,
-) -> Result<Vec<(usize, Vec<String>)>, (usize, String)> {
+) -> HashedRuns {
     let mut hashed = Vec::new();
     loop {
         let at = next.fetch_add(1, Ordering::Relaxed);
