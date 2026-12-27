@@ -51,14 +51,13 @@ describe("the product page", () => {
   });
 
   it("offers one release's disk image, with its version and size under each button", () => {
-    const links = [...html.matchAll(/href="([^"]+\.dmg)">Get it for macOS</g)].map(([, href]) => href);
-    const lines = [...html.matchAll(/ClueDiff (\d+\.\d+\.\d+) · macOS, Apple Silicon · (\d+\.\d) MB/g)];
-    expect(links).toHaveLength(2);
-    expect(lines).toHaveLength(2);
-    const [[line, version]] = lines;
-    expect(lines[1][0]).toBe(line);
+    const blocks = [...html.matchAll(/<div class="download">\s*<a class="button" href="([^"]+)">Get it for macOS<\/a>\s*<p class="fine">([^<]+)<\/p>\s*<\/div>/g)];
+    expect(blocks).toHaveLength(2);
+    const [[, link, line]] = blocks;
+    const version = /^ClueDiff (\d+\.\d+\.\d+) · macOS, Apple Silicon · \d+\.\d MB$/.exec(line)?.[1];
     const file = `/releases/download/v${version}/ClueDiff_${version}_aarch64.dmg`;
-    for (const link of links) expect(link).toBe(`https://github.com/elibattistoni/cluediff${file}`);
+    expect(link).toBe(`https://github.com/elibattistoni/cluediff${file}`);
+    expect(blocks[1].slice(1)).toEqual([link, line]);
   });
 
   it.each(["./index.html", "./guide/index.html", "./privacy/index.html", "../vite.demo.config.ts"])(

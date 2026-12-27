@@ -468,7 +468,8 @@ disk image directly, with `ClueDiff <version> · macOS, Apple Silicon · <size>`
 - both lines under them: the version, and the size in MB (1 MB = 1,000,000 bytes) from
   `gh release view v<version> --json assets`.
 
-`site/page.test.ts` checks that the links and the lines name one version and size. It doesn't
+`site/page.test.ts` checks that each link has its line with it, and that both name one version
+and size. It doesn't
 compare them with `package.json`, whose version is raised before the release exists.
 
 ## Facts to check before a release

@@ -488,7 +488,13 @@ h3,
 .actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 12px;
+}
+
+/* The download button and its version and size, which never wrap apart. */
+.download .fine {
+  margin-top: 10px;
 }
 
 .message {
