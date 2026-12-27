@@ -175,10 +175,10 @@ then choose **Install plugin** in the Codex section. This adds the skill to your
 `~/.codex` profile. The button above the prompt belongs to Claude Code only.
 
 For a custom `CODEX_HOME`, run the commands in Terminal with that variable set.
-Replace `v0.1.1` with your installed ClueDiff release tag.
+Replace `v0.1.2` with your installed ClueDiff release tag.
 
 ```sh
-codex plugin marketplace add https://github.com/elibattistoni/cluediff.git --ref v0.1.1
+codex plugin marketplace add https://github.com/elibattistoni/cluediff.git --ref v0.1.2
 codex plugin add open-in-cluediff@cluediff
 ```
 
