@@ -1403,6 +1403,9 @@ mod tests {
             .current_dir(folder)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .args(["-c", "user.name=t", "-c", "user.email=t@t.test"])
+            // No detached repack while the repository is in use (see
+            // `plain_git` in `git/tests.rs`).
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
             .args(args)
             .output()
             .unwrap();
