@@ -50,12 +50,21 @@ fn setup_git_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
 }
 
 /// An unhardened git command, isolated from the user's config.
+///
+/// Background maintenance is off: after a commit, git may repack in a
+/// detached process that removes object folders while the test still writes
+/// to them.
 fn plain_git(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", "maintenance.auto")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_CONFIG_KEY_1", "gc.auto")
+        .env("GIT_CONFIG_VALUE_1", "0")
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "Test")
