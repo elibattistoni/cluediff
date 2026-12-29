@@ -293,9 +293,11 @@ part needs after an app update:
   not installed again there. The updated one is the user's, so it works in that project too.
 - **Install plugin does the same** with an older source left behind, e.g. when the plugin was
   removed with the panel's command, which keeps the source.
+- **If the download fails after the removal,** ClueDiff doesn't put the old release back: that would
+  be the same download again. The button tries again.
 - **At start** (`src/pluginUpdates.ts`): when the app ships another plugin version than the one the
-  user last heard about, it asks both agents once, in the background, and says under the tabs which
-  plugins have an update. The lookup was seen to make no connection (see "No statistics about
+  user last heard about for an agent, it asks that agent in the background, and says under the tabs
+  which plugins have an update. One that doesn't answer is asked again at the next start. The lookup was seen to make no connection (see "No statistics about
   Claude Code"); the list of sources, asked only when a plugin is older, wasn't checked for that.
 
 To check the built app's Content Security Policy without bundling, run

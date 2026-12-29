@@ -33,7 +33,8 @@ from, remove it and its source, then install it again from the new ClueDiff.
 under the tabs says so. **Show update…** opens **Use with Claude Code / Codex…**, where the step
 says **Update available**. Press **Update plugin**, then start a new session. ClueDiff first checks
 that the new release is on GitHub, then replaces the old one. A plugin you installed from somewhere
-else, such as a folder of your own, is left alone: update it there. With a settings folder of your
+else, such as a folder of your own, is left alone: update it there. In Claude Code, a copy you
+installed for one project only is removed too; the updated one works in every project. With a settings folder of your
 own, use the steps below.
 
 Run every command below in the settings folder the plugin was installed in. The panel installs
