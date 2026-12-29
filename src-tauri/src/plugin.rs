@@ -424,12 +424,10 @@ fn run(agent: &Agent, args: &[&str], limit: Duration) -> Result<String, Failed> 
     }
     let done = finish(cmd, &shown, &agent.home, limit)?;
     if !done.success {
-        let message = match (done.err.trim(), done.out.trim()) {
-            // A list holds all the user's sources, maybe with a token in an
-            // address: never in a message.
-            ("", _) if args.contains(&"list") => "Run it in Terminal for details.",
-            ("", out) => out,
-            (err, _) => err,
+        let message = if done.err.trim().is_empty() {
+            done.out.trim()
+        } else {
+            done.err.trim()
         };
         if agent.kind == AgentKind::Codex {
             let reason = if message.contains("already added from a different source") {
@@ -442,6 +440,11 @@ fn run(agent: &Agent, args: &[&str], limit: Duration) -> Result<String, Failed> 
                 "Check your Codex version and run the command in Terminal for details."
             };
             return Err(format!("{shown} failed. {reason}").into());
+        }
+        // About a list, either output can name the user's own sources, maybe
+        // with a token in an address: never in a message.
+        if args.contains(&"list") {
+            return Err(format!("{shown} failed. Run it in Terminal for details.").into());
         }
         return Err(format!("{shown} failed: {}", shortened(message)).into());
     }
@@ -795,9 +798,10 @@ mod tests {
 
     #[test]
     fn a_failed_list_never_shows_the_users_sources() {
-        for kind in BOTH {
-            let (_dir, mut agent) =
-                fake(r#"echo '[{"name":"x","url":"https://token@example.com/x.git"}]'; exit 1"#);
+        for (kind, to) in BOTH.into_iter().flat_map(|kind| [(kind, 1), (kind, 2)]) {
+            let (_dir, mut agent) = fake(&format!(
+                r#"echo '[{{"name":"x","url":"https://token@example.com/x.git"}}]' >&{to}; exit 1"#
+            ));
             agent.kind = kind;
             for error in [
                 source(&agent).unwrap_err(),
