@@ -510,6 +510,12 @@ export function AgentSection({
                   checked that this release is on GitHub:
                 </p>
                 <pre className="use-with-agents-code use-with-agents-line">{removeSource}</pre>
+                {!codex && (
+                  <p>
+                    That also removes a copy installed for one project only. The new one works in
+                    every project.
+                  </p>
+                )}
                 <p>
                   Using <code>{codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"}</code>? Run the two install
                   commands yourself, with it set. To update there, follow <strong>Updating</strong> in

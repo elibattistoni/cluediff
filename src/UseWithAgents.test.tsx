@@ -210,6 +210,8 @@ describe("setup panel", () => {
       expect(html).toContain("Update available");
       expect(html).toContain("version 0.3.0 of the plugin; you have 0.2.2");
       expect(html).toContain(`${agent} plugin marketplace remove cluediff`);
+      // Removing the source from Codex uninstalls nothing.
+      expect(html.includes("a copy installed for one project only")).toBe(agent === "claude");
       expect(html).not.toContain("ask-card-problem");
       expect(buttons(html)[0]).toBe(`Update plugin for ${name}`);
       expect(buttons(show(facts, agent, false, agent))[0]).toBe(`Updating plugin for ${name}… (disabled)`);

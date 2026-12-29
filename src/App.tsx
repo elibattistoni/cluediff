@@ -1777,7 +1777,8 @@ function App() {
   }, [backend, mac, ready]);
   const heardOfUpdates = useCallback(() => {
     outdated.forEach(rememberHeard);
-    setOutdated([]);
+    // Only those shown: another agent may answer just now.
+    setOutdated((all) => all.filter((agent) => !outdated.includes(agent)));
   }, [outdated]);
   // The panel, however it was opened, shows the updates itself.
   useEffect(() => {
