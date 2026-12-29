@@ -783,6 +783,11 @@ enum PluginStatus {
         error: String,
     },
     Installed,
+    /// Installed at an older version than the one this app ships.
+    Outdated {
+        installed: String,
+        shipped: String,
+    },
     /// Installed for the user, but turned off.
     TurnedOff,
     Missing,
@@ -813,17 +818,19 @@ fn for_panel(message: String) -> String {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PluginSetup {
     commands: Vec<String>,
+    /// Runs before them when another release's source is there.
+    remove_source: String,
 }
 
 #[cfg(unix)]
 fn setup(kind: AgentKind, version: &str) -> PluginSetup {
+    let line = |words: &Vec<String>| format!("{} {}", kind.program(), words.join(" "));
     PluginSetup {
-        commands: plugin::commands(kind, version)
-            .iter()
-            .map(|words| format!("{} {}", kind.program(), words.join(" ")))
-            .collect(),
+        commands: plugin::commands(kind, version).iter().map(line).collect(),
+        remove_source: line(&plugin::remove_source(kind)),
     }
 }
 
@@ -857,10 +864,14 @@ fn status_of(kind: AgentKind) -> PluginStatus {
         Err(ask::agent::Missing::Refused(error)) => PluginStatus::Unavailable {
             error: for_panel(error),
         },
-        Ok(agent) => match plugin::installed(&agent) {
-            Ok(plugin::Listed::On) => PluginStatus::Installed,
-            Ok(plugin::Listed::Off) => PluginStatus::TurnedOff,
-            Ok(plugin::Listed::Missing) => PluginStatus::Missing,
+        Ok(agent) => match plugin::status(&agent) {
+            Ok(plugin::Status::UpToDate) => PluginStatus::Installed,
+            Ok(plugin::Status::Outdated(installed)) => PluginStatus::Outdated {
+                installed,
+                shipped: plugin::shipped_version(),
+            },
+            Ok(plugin::Status::Off) => PluginStatus::TurnedOff,
+            Ok(plugin::Status::Missing) => PluginStatus::Missing,
             Err(error) => PluginStatus::Unknown { error },
         },
     }
@@ -927,6 +938,7 @@ async fn remove_command(app: tauri::AppHandle) -> Result<(), String> {
     .await
 }
 
+/// Installs an agent's plugin, or updates it to the one this app ships.
 /// Each agent's skill needs the shared command.
 #[cfg(unix)]
 #[tauri::command]

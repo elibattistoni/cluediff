@@ -78,7 +78,10 @@ export interface Backend {
   installCommand(): Promise<void>;
   /** Removes the `cluediff` command, only if it's ClueDiff's. */
   removeCommand(): Promise<void>;
-  /** Installs the selected plugin with the corresponding agent. */
+  /**
+   * Installs the selected plugin with the corresponding agent, or updates it
+   * to the one this app ships.
+   */
   installPlugin(agent: AgentKind): Promise<void>;
   /** Adds the fixed ClueDiff entry to Codex's user-level Open with menu. */
   enableCodexHandler(): Promise<void>;
@@ -304,6 +307,8 @@ export type CommandState =
 /** Whether the agent plugin is installed (Rust `PluginStatus`). */
 export type PluginStatus =
   | { kind: "installed" }
+  /** Installed from ClueDiff's repository, at an older version than this app ships. */
+  | { kind: "outdated"; installed: string; shipped: string }
   /** Installed for the user, but turned off in the agent. */
   | { kind: "turnedOff" }
   | { kind: "missing" }
@@ -345,6 +350,8 @@ export interface UseWithAgents {
 
 interface PluginSetup {
   commands: string[];
+  /** Runs before them when an older release's plugin source is there. */
+  removeSource: string;
 }
 
 /** The top folder's id. */

@@ -11,6 +11,7 @@ import { flushSync } from "react-dom";
 import { createBackend } from "./backend";
 import { DEMO_ASK_EXAMPLES, DEMO_START_FILE } from "./backend/demo";
 import type {
+  AgentKind,
   Backend,
   ChangedFile,
   Commit,
@@ -136,6 +137,8 @@ import { useLineCounts } from "./lineCounts";
 import { GitLine, gitLineStays } from "./GitLine";
 import { WorktreePicker } from "./WorktreePicker";
 import { WorktreeHint, otherWorktrees } from "./WorktreeHint";
+import { PluginNotice } from "./PluginNotice";
+import { findPluginUpdates, rememberHeard } from "./pluginUpdates";
 import { UseWithAgents } from "./UseWithAgents";
 import { type AsyncState, useAsync } from "./useAsync";
 import {
@@ -1653,6 +1656,8 @@ function App() {
   const [review, setReview] = useState<RepoId | null>(null);
   /** The "Use with Claude Code / Codex" panel is open (ClueDiff menu, CD-399). */
   const [useWithAgents, setUseWithAgents] = useState(false);
+  /** The agents whose plugin is older than this app's, until the user has seen it (CD-408). */
+  const [outdated, setOutdated] = useState<readonly AgentKind[]>([]);
   // The folder dialog is open: a second click does nothing. Not a disabled
   // button: that would drop the keyboard focus to the page while the dialog
   // is open, and it wouldn't come back when the dialog closes.
@@ -1759,6 +1764,26 @@ function App() {
       stop.then((off) => off(), () => {});
     };
   }, [backend, openForReview, ready, reviewOrder]);
+  useEffect(() => {
+    // macOS only, like the panel that updates them.
+    if (!ready || !mac || backend.kind === "demo") return;
+    let live = true;
+    void findPluginUpdates(backend, (agent) => {
+      if (live) setOutdated((all) => (all.includes(agent) ? all : [...all, agent].sort()));
+    });
+    return () => {
+      live = false;
+    };
+  }, [backend, mac, ready]);
+  const heardOfUpdates = useCallback(() => {
+    outdated.forEach(rememberHeard);
+    // Only those shown: another agent may answer just now.
+    setOutdated((all) => all.filter((agent) => !outdated.includes(agent)));
+  }, [outdated]);
+  // The panel, however it was opened, shows the updates itself.
+  useEffect(() => {
+    if (useWithAgents && outdated.length > 0) heardOfUpdates();
+  }, [heardOfUpdates, outdated, useWithAgents]);
   const menuRepo = useRef(shown);
   menuRepo.current = shown;
   useEffect(() => {
@@ -1881,6 +1906,11 @@ function App() {
       {pickError && <p className="error">Couldn't open the folder picker: {pickError}</p>}
       {openError && <p className="error">Couldn't open {visibleText(openError)}</p>}
       {saveError && <p className="error">{saveError}</p>}
+      <PluginNotice
+        agents={outdated}
+        onOpen={() => setUseWithAgents(true)}
+        onDismiss={heardOfUpdates}
+      />
 
       {state.tabs.map(
         (tab) =>

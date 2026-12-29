@@ -29,6 +29,8 @@ export function pluginPill(status: PluginStatus | null): Pill {
   switch (status.kind) {
     case "installed":
       return { label: "Installed", on: true };
+    case "outdated":
+      return { label: "Update available", on: false };
     case "turnedOff":
       return { label: "Turned off", on: false };
     case "missing":
@@ -91,7 +93,7 @@ export function terminalLines(
 }
 
 /**
- * What stands in the way of the Install plugin button: an error to show, a
+ * What stands in the way of the Install or Update plugin button: an error to show, a
  * hint under the disabled button (a normal step still to do, not an error:
  * both skills need the shared command), or `null` when it can be pressed.
  */

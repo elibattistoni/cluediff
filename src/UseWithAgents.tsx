@@ -415,13 +415,14 @@ export function AgentSection({
   copy,
   learnMore,
 }: AgentProps) {
-  const { commands } = facts[agent];
+  const { commands, removeSource } = facts[agent];
   const codex = agent === "codex";
   const name = codex ? "Codex" : "Claude Code";
   const id = `use-with-agents-${agent}`;
   const blocked = pluginBlocked(facts.command.state, status);
   const hint = blocked !== null && "hint" in blocked ? blocked.hint : null;
   const handler = codex ? facts.handler : null;
+  const updates = status?.kind === "outdated";
   return (
     <section className="use-with-agents-step" aria-labelledby={id}>
       <Heading
@@ -480,6 +481,11 @@ export function AgentSection({
                 <>Start a new Claude Code session, or run <code>/reload-plugins</code> in an open one.</>
               )}
             </p>
+          ) : status?.kind === "outdated" ? (
+            <p>
+              This ClueDiff comes with version {status.shipped} of the plugin; you have {status.installed}.
+              After the update, start a new {name} session.
+            </p>
           ) : status?.kind === "turnedOff" ? (
             <p>
               Installed but turned off.{" "}
@@ -500,8 +506,20 @@ export function AgentSection({
                 <p>The plugin from this ClueDiff release, on GitHub. ClueDiff runs, with your {name}:</p>
                 <pre className="use-with-agents-code use-with-agents-line">{commands.join("\n")}</pre>
                 <p>
-                  Using <code>{codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"}</code>? Run these commands
-                  yourself, with it set.
+                  An older ClueDiff release's plugin source is removed first, once ClueDiff has
+                  checked that this release is on GitHub:
+                </p>
+                <pre className="use-with-agents-code use-with-agents-line">{removeSource}</pre>
+                {!codex && (
+                  <p>
+                    That also removes a copy installed for one project only. The new one works in
+                    every project.
+                  </p>
+                )}
+                <p>
+                  Using <code>{codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"}</code>? Run the two install
+                  commands yourself, with it set. To update there, follow <strong>Updating</strong> in
+                  the guide: it says what to check before you remove a source.
                 </p>
                 <p>
                   To remove it: <code>{removePlugin(agent, facts.pluginId)}</code>
@@ -516,7 +534,7 @@ export function AgentSection({
                 <ActionProblem error={error} at={`${agent}-guide`} />
               </div>
             </details>
-            {status?.kind === "missing" && (blocked === null || hint !== null) && (
+            {(status?.kind === "missing" || updates) && (blocked === null || hint !== null) && (
               <div className="use-with-agents-action">
                 {hint !== null && (
                   <span id={`${id}-hint`} className="ask-card-note muted">
@@ -535,12 +553,12 @@ export function AgentSection({
                       <span className="use-with-agents-spinner" aria-hidden="true" />
                       {/* One item of the button's flex row: no gap before the "…". */}
                       <span>
-                        Installing<span className="visually-hidden"> plugin for {name}</span>…
+                        {updates ? "Updating" : "Installing"}<span className="visually-hidden"> plugin for {name}</span>…
                       </span>
                     </>
                   ) : (
                     <>
-                      Install plugin<span className="visually-hidden"> for {name}</span>
+                      {updates ? "Update" : "Install"} plugin<span className="visually-hidden"> for {name}</span>
                     </>
                   )}
                 </Button>

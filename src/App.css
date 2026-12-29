@@ -954,6 +954,22 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* Under the tabs, after an app update: a plugin has a newer version (PluginNotice.tsx). */
+.notice.plugin-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.plugin-notice-close {
+  margin-left: auto;
+}
+
 /*
  * The merge view and the divider over it. The divider stays put while the
  * merge view scrolls under it.

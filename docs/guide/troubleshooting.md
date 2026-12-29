@@ -142,6 +142,10 @@ so, check that the agent works in a terminal.
 
 Check your connection, and that the agent works in a terminal.
 
+**Coming next:** when an update can't find the new release on GitHub, nothing is changed: check
+your connection and try again. If it stops after that, the step says the older version's source is
+already removed: press the step's button again.
+
 ### The plugin is installed but nothing happens
 
 Start a new session; in Claude Code you can run `/reload-plugins` instead. If the step says

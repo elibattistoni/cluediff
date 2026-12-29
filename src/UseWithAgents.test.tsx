@@ -12,6 +12,7 @@ function setup(claude: boolean, codex: boolean): Shown {
     found ? { kind: "missing" } : { kind: "unavailable", error: "Get " + name };
   const agent = (name: string) => ({
     commands: [name + " plugin marketplace add", name + " plugin add"],
+    removeSource: name + " plugin marketplace remove cluediff",
   });
   return {
     statuses: { claude: status(claude, "claude"), codex: status(codex, "codex") },
@@ -199,6 +200,27 @@ describe("setup panel", () => {
     expect(html).toContain("Needs the terminal command");
     expect(html).not.toContain("ask-card-problem");
   });
+
+  it.each<[AgentKind, string]>([["claude", "Claude Code"], ["codex", "Codex"]])(
+    "offers to update an older plugin (%s, CD-408)",
+    (agent, name) => {
+      const facts = setup(true, true);
+      facts.statuses[agent] = { kind: "outdated", installed: "0.2.2", shipped: "0.3.0" };
+      const html = show(facts, agent);
+      expect(html).toContain("Update available");
+      expect(html).toContain("version 0.3.0 of the plugin; you have 0.2.2");
+      expect(html).toContain(`${agent} plugin marketplace remove cluediff`);
+      // Removing the source from Codex uninstalls nothing.
+      expect(html.includes("a copy installed for one project only")).toBe(agent === "claude");
+      expect(html).not.toContain("ask-card-problem");
+      expect(buttons(html)[0]).toBe(`Update plugin for ${name}`);
+      expect(buttons(show(facts, agent, false, agent))[0]).toBe(`Updating plugin for ${name}… (disabled)`);
+      // As for an install: the plugin does nothing without the command.
+      facts.command.state = { kind: "missing" };
+      expect(buttons(show(facts, agent))[0]).toBe(`Update plugin for ${name} (disabled)`);
+      expect(show(facts, agent)).toContain("Needs the terminal command");
+    },
+  );
 
   it("keeps the agent's name in the button while its plugin installs", () => {
     const facts = setup(true, true);

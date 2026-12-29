@@ -743,7 +743,8 @@ Decisions:
   shell, filesystem or opener plugin. To add a command: register it in `lib.rs`, list it
   in `build.rs`, and grant `allow-<command-name>` in the capability. Grant only commands
   the UI calls. The setup panel uses `listen_menu`, `use_with_agents` and `plugin_status`
-  to display the options. Its buttons call `install_command`, `remove_command`,
+  to display the options (`plugin_status` also once at start, see `opening.md`, "Updating the
+  plugins"). Its buttons call `install_command`, `remove_command`,
   `install_plugin` and `enable_codex_handler`. Only `plugin_status` and `install_plugin`
   take an argument: which agent.
   Other commands outside read-only git include the following. `ask_why` and `stop_ask` start and
