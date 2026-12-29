@@ -359,7 +359,10 @@ fn install_checked(
         // Claude Code uninstalls the plugin with its marketplace: offline,
         // the user would be left without it.
         published(agent, version)?;
-        step(remove_source(agent.kind))?;
+        // Stopped halfway, it may have uninstalled the plugin already.
+        step(remove_source(agent.kind)).map_err(|error| {
+            format!("{error} The plugin may already be removed: try again here.")
+        })?;
     }
     for command in commands(agent.kind, version) {
         step(command).map_err(|error| {
@@ -421,10 +424,12 @@ fn run(agent: &Agent, args: &[&str], limit: Duration) -> Result<String, Failed> 
     }
     let done = finish(cmd, &shown, &agent.home, limit)?;
     if !done.success {
-        let message = if done.err.trim().is_empty() {
-            done.out.trim()
-        } else {
-            done.err.trim()
+        let message = match (done.err.trim(), done.out.trim()) {
+            // A list holds all the user's sources, maybe with a token in an
+            // address: never in a message.
+            ("", _) if args.contains(&"list") => "Run it in Terminal for details.",
+            ("", out) => out,
+            (err, _) => err,
         };
         if agent.kind == AgentKind::Codex {
             let reason = if message.contains("already added from a different source") {
@@ -789,6 +794,23 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_list_never_shows_the_users_sources() {
+        for kind in BOTH {
+            let (_dir, mut agent) =
+                fake(r#"echo '[{"name":"x","url":"https://token@example.com/x.git"}]'; exit 1"#);
+            agent.kind = kind;
+            for error in [
+                source(&agent).unwrap_err(),
+                installed(&agent).unwrap_err(),
+                install(&agent, "1.2.3").unwrap_err(),
+            ] {
+                assert!(error.contains("list"), "{error}");
+                assert!(!error.contains("token"), "{error}");
+            }
+        }
+    }
+
+    #[test]
     fn compares_versions_as_numbers() {
         assert!(older("0.2.9", "0.2.10"));
         assert!(older("0.9.9", "1.0.0"));
@@ -958,10 +980,14 @@ mod tests {
             assert!(error.contains("plugin marketplace add"), "{error}");
             assert!(error.ends_with("try again here."), "{error}");
             assert_eq!(seen(dir.path()).lines().count(), 2, "removed, then failed");
-            // The removal itself failing leaves everything there.
-            let (_dir, agent) = with_plugin(kind, "0.0.1", REPOSITORY_URL, "remove");
+            // Nothing is added when the removal itself fails.
+            let (dir, agent) = with_plugin(kind, "0.0.1", REPOSITORY_URL, "remove");
             let error = install_checked(&agent, "1.2.3", |_, _| Ok(())).unwrap_err();
-            assert!(!error.contains("already removed"), "{error}");
+            assert!(
+                error.contains("may already be removed: try again here."),
+                "{error}"
+            );
+            assert_eq!(seen(dir.path()).lines().count(), 1);
         }
     }
 

@@ -287,8 +287,10 @@ part needs after an app update:
   Claude Code 2.1.358 and codex-cli 0.180.0: with an older tag configured, both refuse to add
   another, and `claude plugin update` or `codex plugin marketplace upgrade` stay on the old tag.
 - **Why the tag is checked first:** `claude plugin marketplace remove` also uninstalls the plugin,
-  so an update started offline would lose it. If a step after the removal fails, the message says
-  so, and the panel's button installs from the start.
+  so an update started offline would lose it. If the removal or a later step fails, the message
+  says so, and the panel's button installs from the start.
+- **A plugin also installed for one project** (`--scope project`) is uninstalled with the source and
+  not installed again there. The updated one is the user's, so it works in that project too.
 - **Install plugin does the same** with an older source left behind, e.g. when the plugin was
   removed with the panel's command, which keeps the source.
 - **At start** (`src/pluginUpdates.ts`): when the app ships another plugin version than the one the
