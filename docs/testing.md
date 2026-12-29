@@ -33,6 +33,10 @@ names, git errors. It checks the texts, badges and row heights, a click on **Unc
 changes**, and when its files are counted. Add a folder's path to save a picture of each case
 there, dark and light.
 
+`node scripts/check-ask-card.mjs` also runs that way, in Chromium and in WebKit. On the online
+demo, it drags the Ask why card (CD-477) on both sides, scrolls, resizes the window, asks,
+moves the card with the keyboard and puts it back. Add a folder's path to save pictures there.
+
 CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the
 Rust tests (not the advisory scans), then checks that a build with the unfinished features
 off grants none of their commands (see "Unfinished features" in [build.md](build.md)), on macOS and Linux with each runner's own

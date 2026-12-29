@@ -868,7 +868,8 @@ Elisa's design of CD-473 (24 Dec 2026):
 
 ## In code (T330, Ask why)
 
-First slice; the look is deliberately plain until the later slices (drag, resize, pin).
+First slice; the look is deliberately plain until the later slices (resize, pin;
+drag came with CD-477).
 
 - **The button**: selecting text in either side shows a small "Ask why" `Button`
   (26 px high, accent border, the floating shadow) under the last selected line, at the
@@ -901,7 +902,16 @@ First slice; the look is deliberately plain until the later slices (drag, resize
     A press that only resizes or scrolls doesn't count: on a divider, on a scrollbar
     (except one drawn over the content, as macOS does by default), or a touch the
     browser takes over to scroll (`isOutsideClick` in `AskWhy.tsx`).
-  - Header: "Ask why" (600), a "Preview" tag (`text-label`, `muted`, 1 px `border`,
+  - **Moving it (CD-477):** by its header, with the mouse, a pen or a finger (from 4 px on: a
+    click moves nothing). A moved card stays where it was put in the window while the lines
+    scroll behind it, always all inside the visible part of the diff, 8 px from its edges, also
+    after a resize or when an answer makes it taller (`keepInView` in `ask.ts`). Taller than
+    the diff, it scrolls inside, under its header. Double-clicking the header, or Enter on the
+    grip, puts it back by its lines and scrolls there. Each new card opens by its own lines.
+    It is `position: fixed` in the same element (`movedStyle` in `AskWhy.tsx`): moving the card
+    to another parent would lose the focus and the drag. So no parent of the diff may have a
+    `transform`, `filter` or `container-type`: the card would be placed from that parent.
+  - Header: a grip (Lucide "grip-vertical", `muted`), "Ask why" (600), a "Preview" tag (`text-label`, `muted`, 1 px `border`,
     `radius-small`; its title says how it works may change), "Example"
     in the same tag in `accent` for the online demo's answers, the lines in `muted`
     ("lines 12–18 of B"), a close icon button (Lucide "x").
@@ -934,6 +944,8 @@ First slice; the look is deliberately plain until the later slices (drag, resize
   `aria-live` region. An answer that arrives while the focus is elsewhere (back in the
   diff) leaves it there: the live region announces it. Esc closes it from the card or the diff and returns the focus to
   the side it was about.
+  The grip is a button, the first in the card: with the focus on it, the arrow keys move the
+  card by 16 px, with Shift by 64 px, and Enter puts it back.
 
 ## In code (T265, lines first)
 

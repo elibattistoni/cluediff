@@ -50,6 +50,8 @@ and ⌘R for itself.
 | Ask why card | Enter | Ask |
 | Ask why card | Shift+Enter | New line in the question |
 | Ask why card | Esc | Close the card |
+| The dots in the Ask why card's header | Arrow keys | **Coming next:** move the card (with Shift, further) |
+| The dots in the Ask why card's header | Enter | **Coming next:** put the card back by its lines |
 | Claude Code | Ctrl+X, Tab, Enter | Press the [**Open in ClueDiff**](claude-code.md#the-open-in-cluediff-button) button above the prompt |
 | ChatGPT app | Your shortcut for **Environment action 1** | Use it only in projects where **Open in ClueDiff** is the only action in the [Environment menu](codex.md#open-the-whole-worktree-from-a-chat-in-the-chatgpt-app) |
 

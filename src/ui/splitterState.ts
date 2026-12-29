@@ -111,26 +111,35 @@ export function grabArea(
   return { left, line };
 }
 
+/** The browser's frames, for `createDrag`. */
+export const animationFrames: Frames = {
+  request: (run) => requestAnimationFrame(run),
+  cancel: (id) => cancelAnimationFrame(id),
+};
+
 /** How a drag waits for the next frame: `requestAnimationFrame` in the app, a queue in tests. */
 export interface Frames {
   request(run: () => void): number;
   cancel(id: number): void;
 }
 
-/** One drag of the splitter, by one pointer (see `createDrag`). */
-export interface Drag {
+/**
+ * One drag, by one pointer (see `createDrag`): of a splitter, whose position
+ * is a number, or of the Ask why card, whose position (`P`) is a point.
+ */
+export interface Drag<P = number> {
   /** Whether a pointer is dragging. */
   readonly active: boolean;
   /** A pointer goes down on the splitter; `false` when another one already drags it. */
   start(pointer: number): boolean;
   /** A pointer moves to `x` px from the panes' left edge; only the dragging one counts. */
-  move(pointer: number, x: number): void;
+  move(pointer: number, x: P): void;
   /**
    * The dragging pointer goes up at `x`: if it moved during the drag, `x` is
    * applied now (else the last move's position, or nothing); a click without
    * a move leaves the splitter where it is. `false` for another pointer.
    */
-  end(pointer: number, x?: number): boolean;
+  end(pointer: number, x?: P): boolean;
   /**
    * The drag stops without its last position (pointer cancelled, capture
    * lost, unmounted): positions already applied stay. With a pointer, only
@@ -145,9 +154,9 @@ export interface Drag {
  * it is then, not as it was when the pointer moved. Other pointers (a second
  * finger) can't move or end it.
  */
-export function createDrag(frames: Frames, apply: (x: number) => void): Drag {
+export function createDrag<P = number>(frames: Frames, apply: (x: P) => void): Drag<P> {
   let pointer: number | null = null;
-  let pending: number | null = null;
+  let pending: P | null = null;
   let moved = false;
   let frame = 0;
   const flush = () => {

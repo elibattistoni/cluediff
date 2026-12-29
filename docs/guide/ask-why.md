@@ -50,6 +50,12 @@ A question can be about at most 400 lines, and can be up to 2,000 characters lon
   outside closes it too, but only while nothing would be lost: while the question box
   shows **Why was this changed?** unchanged.
 
+**Coming next:** move the card when it covers code you want to read. Drag it by its header.
+It then stays where you put it while the diff scrolls behind it. Double-click the header to
+put it back by its lines. With the keyboard: focus the dots at the left of the header with
+Tab, press the arrow keys (with Shift, it moves further), and Enter to put it back. The next
+card opens by its own lines again.
+
 ClueDiff can ask only about its latest few comparisons. On an older diff, for example a
 pull request left open in another tab for a while, the card says so and offers **Reload**.
 It reads the diff again; then ask.

@@ -1147,6 +1147,43 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* The card is dragged by its header (CD-477). */
+.ask-card-drag {
+  padding-left: var(--space-6);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--raised);
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+/* A moved card taller than the diff scrolls inside, under its header. Only a
+   moved one: by its lines, the header would stick to the top of the diff. */
+.ask-card-moved {
+  overflow-y: auto;
+}
+
+.ask-card-moved > .ask-card-drag {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.ask-card-dragging,
+.ask-card-dragging .ask-card-grip {
+  cursor: grabbing;
+}
+
+.ask-card-grip {
+  height: 24px;
+  width: 24px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+}
+
 .ask-card-title {
   font-weight: 600;
 }

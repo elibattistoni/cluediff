@@ -235,6 +235,18 @@ export const CloudIcon = ({ size }: IconProps) => (
   </Icon>
 );
 
+/** What moves when dragged by it (Lucide "grip-vertical"). */
+export const GripIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <circle cx="9" cy="12" r="1" />
+    <circle cx="9" cy="5" r="1" />
+    <circle cx="9" cy="19" r="1" />
+    <circle cx="15" cy="12" r="1" />
+    <circle cx="15" cy="5" r="1" />
+    <circle cx="15" cy="19" r="1" />
+  </Icon>
+);
+
 /** Close (Lucide "x"). */
 export const CloseIcon = ({ size }: IconProps) => (
   <Icon size={size}>

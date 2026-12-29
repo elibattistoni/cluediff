@@ -297,6 +297,67 @@ export function placeLeft(start: number, width: number, room: number, gap: numbe
   return Math.max(gap, Math.min(start, room - width - gap));
 }
 
+/** A point, or how far something moves, in px. */
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** A width and a height, in px. */
+export interface Size {
+  width: number;
+  height: number;
+}
+
+/**
+ * Where a card the user moved goes (CD-477): at `at`, its top left counted
+ * from the top left of the visible part of the diff (`view`), or as near as
+ * keeps the whole card in view, `gap` px from the edges. A card larger than
+ * the view keeps its top left in it: the header, which moves and closes it.
+ */
+export function keepInView(at: Point, card: Size, view: Size, gap: number): Point {
+  return {
+    x: Math.round(Math.max(gap, Math.min(at.x, view.width - card.width - gap))),
+    y: Math.round(Math.max(gap, Math.min(at.y, view.height - card.height - gap))),
+  };
+}
+
+/** How far an arrow key moves the card, and with Shift, in px. */
+export const MOVE_STEP = 16;
+export const MOVE_BIG_STEP = 64;
+
+/** How far a key moves the card, or `null` when it isn't an arrow key alone or with Shift. */
+export function moveKey(event: {
+  key: string;
+  shiftKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+}): Point | null {
+  if (event.altKey || event.ctrlKey || event.metaKey) return null;
+  const step = event.shiftKey ? MOVE_BIG_STEP : MOVE_STEP;
+  switch (event.key) {
+    case "ArrowLeft":
+      return { x: -step, y: 0 };
+    case "ArrowRight":
+      return { x: step, y: 0 };
+    case "ArrowUp":
+      return { x: 0, y: -step };
+    case "ArrowDown":
+      return { x: 0, y: step };
+    default:
+      return null;
+  }
+}
+
+/** How far the pointer goes before a press on the card's header is a drag, in px. */
+const DRAG_START = 4;
+
+/** Whether a press that went `by` is a drag: a click with a trembling hand moves nothing. */
+export function isDrag(by: Point): boolean {
+  return Math.hypot(by.x, by.y) >= DRAG_START;
+}
+
 /**
  * How far to scroll the scrolling area down so that what is placed at `top`,
  * `height` px tall, ends in view (CD-369): 0 when it already does. Under the
