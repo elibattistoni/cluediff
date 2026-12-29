@@ -766,7 +766,9 @@ mod tests {
     #[cfg(unix)]
     mod with_a_fake_agent {
         use super::super::*;
-        use super::{ONLY_ITS_SHELL, RECORDS};
+        #[cfg(target_os = "macos")]
+        use super::ONLY_ITS_SHELL;
+        use super::RECORDS;
         use std::fs;
 
         /// A stand-in for `claude` (or `codex`, with [`fake_codex`]): a
@@ -992,6 +994,7 @@ mod tests {
         }
 
         /// Codex's events as it writes them (0.177.4), on standard output.
+        #[cfg(target_os = "macos")]
         const CODEX_ANSWER: &str = r#"cat > "$seen/stdin"
 echo '{"type":"thread.started","thread_id":"t"}'
 echo '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Because."}}'
