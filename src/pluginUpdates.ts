@@ -2,40 +2,43 @@ import { version } from "../claude-code-plugin/.claude-plugin/plugin.json";
 import { pluginReadersOf } from "./agentSetup";
 import type { AgentKind, Backend } from "./backend";
 
-/** The plugin version whose updates the user already heard about. */
-const HEARD_KEY = "cluediff.pluginUpdate";
+/** For each agent, the plugin version whose update the user already heard about. */
+const heardKey = (agent: AgentKind) => `cluediff.pluginUpdate.${agent}`;
 
-function heard(): string | null {
+function heard(agent: AgentKind): boolean {
   try {
-    return localStorage.getItem(HEARD_KEY);
+    return localStorage.getItem(heardKey(agent)) === version;
   } catch {
-    return null;
+    return false;
   }
 }
 
 /** Not again for this version of the plugin: the next one has its own notice. */
-export function rememberHeard() {
+export function rememberHeard(agent: AgentKind) {
   try {
-    localStorage.setItem(HEARD_KEY, version);
+    localStorage.setItem(heardKey(agent), version);
   } catch {
     // Not remembered: the notice comes back at the next start.
   }
 }
 
 /**
- * The agents whose plugin is older than the one this app ships (CD-408). The
- * agents are asked only until their answer for this version is known: after
- * an app update with a newer plugin, not at every start.
+ * Calls `onOutdated` for each agent whose plugin is older than the one this
+ * app ships (CD-408). An agent is asked only until its answer for this version
+ * is known: after an app update with a newer plugin, not at every start. Each
+ * is told as soon as it answers, so a slow one can't hold back an answer until
+ * the panel has made it out of date.
  */
-export async function pluginsToUpdate(backend: Backend): Promise<AgentKind[]> {
-  if (heard() === version) return [];
-  const agents = ["claude", "codex"] as const;
+export async function findPluginUpdates(backend: Backend, onOutdated: (agent: AgentKind) => void): Promise<void> {
   const readers = pluginReadersOf(backend);
-  const statuses = await Promise.all(
-    agents.map((agent) => readers[agent].read().catch(() => ({ kind: "unknown" }) as const)),
+  await Promise.all(
+    (["claude", "codex"] as const)
+      .filter((agent) => !heard(agent))
+      .map(async (agent) => {
+        // One that doesn't answer is asked again at the next start.
+        const kind = await readers[agent].read().then((status) => status.kind, () => "unknown" as const);
+        if (kind === "outdated") onOutdated(agent);
+        else if (kind !== "unknown") rememberHeard(agent);
+      }),
   );
-  const outdated = agents.filter((_, i) => statuses[i].kind === "outdated");
-  // One that didn't answer is asked again at the next start.
-  if (outdated.length === 0 && statuses.every(({ kind }) => kind !== "unknown")) rememberHeard();
-  return outdated;
 }

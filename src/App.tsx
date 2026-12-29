@@ -138,7 +138,7 @@ import { GitLine, gitLineStays } from "./GitLine";
 import { WorktreePicker } from "./WorktreePicker";
 import { WorktreeHint, otherWorktrees } from "./WorktreeHint";
 import { PluginNotice } from "./PluginNotice";
-import { pluginsToUpdate, rememberHeard } from "./pluginUpdates";
+import { findPluginUpdates, rememberHeard } from "./pluginUpdates";
 import { UseWithAgents } from "./UseWithAgents";
 import { type AsyncState, useAsync } from "./useAsync";
 import {
@@ -1768,15 +1768,17 @@ function App() {
     // macOS only, like the panel that updates them.
     if (!ready || !mac || backend.kind === "demo") return;
     let live = true;
-    void pluginsToUpdate(backend).then((agents) => live && setOutdated(agents));
+    void findPluginUpdates(backend, (agent) => {
+      if (live) setOutdated((all) => (all.includes(agent) ? all : [...all, agent].sort()));
+    });
     return () => {
       live = false;
     };
   }, [backend, mac, ready]);
   const heardOfUpdates = useCallback(() => {
-    rememberHeard();
+    outdated.forEach(rememberHeard);
     setOutdated([]);
-  }, []);
+  }, [outdated]);
   // The panel, however it was opened, shows the updates itself.
   useEffect(() => {
     if (useWithAgents && outdated.length > 0) heardOfUpdates();

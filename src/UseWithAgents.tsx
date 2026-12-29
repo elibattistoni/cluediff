@@ -511,8 +511,9 @@ export function AgentSection({
                 </p>
                 <pre className="use-with-agents-code use-with-agents-line">{removeSource}</pre>
                 <p>
-                  Using <code>{codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"}</code>? Run these commands
-                  yourself, with it set.
+                  Using <code>{codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"}</code>? Run the two install
+                  commands yourself, with it set. To update there, follow <strong>Updating</strong> in
+                  the guide: it says what to check before you remove a source.
                 </p>
                 <p>
                   To remove it: <code>{removePlugin(agent, facts.pluginId)}</code>
