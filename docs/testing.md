@@ -4,6 +4,7 @@
 | --- | --- |
 | `npm test` | Frontend tests (Vitest). |
 | `npm run test:rust` | Rust tests (`cargo test`). They need `git` installed; they build sample repos in the system temp folder (those that test hard links in ClueDiff's private folder, on its disk), and ClueDiff's private folder in the user's cache folder (see "Temporary folders" in [architecture.md](architecture.md)). |
+| `npm run lint:rust` | Rust layout (`cargo fmt --check`) and `cargo clippy` with warnings as errors. |
 | `npm run build` | Type check and frontend build. |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_agent` | One real "ask why", by hand: the Claude Code installed and signed in on this computer answers about a made-up change (which goes to Anthropic). Not part of `npm run test:rust` or CI. |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture asks_the_real_codex` | The same with the Codex installed and signed in (the sample goes to OpenAI). Its commit message also asks for a command: the ask must answer, not stop or obey. |
@@ -38,7 +39,8 @@ demo, it drags the Ask why card (CD-477) on both sides, scrolls, resizes the win
 moves the card with the keyboard and puts it back. Add a folder's path to save pictures there.
 
 CI (`.github/workflows/ci.yml`) runs the frontend tests, the type check and build, and the
-Rust tests (not the advisory scans), then checks that a build with the unfinished features
+Rust tests (not the advisory scans), `npm run lint:rust` (not in the run with an older git
+below), then checks that a build with the unfinished features
 off grants none of their commands (see "Unfinished features" in [build.md](build.md)), on macOS and Linux with each runner's own
 git, plus once on Ubuntu 24.04 with git 2.45.4, the latest patch of 2.45, the oldest
 series ClueDiff supports, built from kernel.org's source (checked by sha256, then cached). When

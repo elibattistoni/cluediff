@@ -144,7 +144,7 @@ jobs:
       - name: Set up Rust
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
           cargo --version
 
@@ -188,6 +188,13 @@ jobs:
 
       - name: Rust tests
         run: npm run test:rust
+
+      # Layout (rustfmt) and clippy, warnings as errors, on each OS: some code
+      # is compiled on one only. Not in the oldest-git run, which would only
+      # repeat it. A new stable Rust can add warnings with no change here.
+      - name: Rust layout and lint
+        if: ${{ !matrix.git }}
+        run: npm run lint:rust
 
       # The Rust tests above have the unfinished features (docs/build.md,
       # "Unfinished features"). A release build must have none: no command

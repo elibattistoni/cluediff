@@ -7945,10 +7945,11 @@ fn hard_linked_symlinks_are_never_read() {
     // Links the symlink itself (`linkat` without following it). Some file
     // systems (e.g. HFS+) can't: nothing to test there.
     if let Err(e) = fs::hard_link(&outside, s.agent.join("linked-link")) {
-        if matches!(
-            e.raw_os_error(),
-            Some(libc::EPERM | libc::ENOTSUP | libc::EOPNOTSUPP)
-        ) {
+        // A list, not a pattern: on Linux the last two are the same number.
+        let unsupported = [libc::EPERM, libc::ENOTSUP, libc::EOPNOTSUPP];
+        if e.raw_os_error()
+            .is_some_and(|code| unsupported.contains(&code))
+        {
             eprintln!("skipped: this file system can't hard-link a symlink: {e}");
             return;
         }
