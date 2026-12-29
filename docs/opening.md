@@ -108,8 +108,7 @@ claude plugin install open-in-cluediff@cluediff --scope user
   may take 10 s, an install's command 120 s (it clones the repository). The panel asks
   again whenever the window gets the focus, but never runs two lookups of the same agent
   at once, even when it's closed and opened again (`oneAtATime` in `src/agentSetup.ts`).
-- Claude Code doesn't update a third-party plugin on its own: an app update doesn't
-  update the plugin. Not handled yet.
+- An app update doesn't update the plugin: see "Updating the plugins" below.
 - The page selects the agent. Rust chooses the program, arguments and release tag.
 
 To install it from this folder instead (then start a new session):
@@ -189,11 +188,10 @@ opening apps, so it asks for permission to run that command outside it, when you
 settings let it ask ([why](codex-opening.md#the-sandbox-blocks-the-launch-cd-481)). If they
 don't, [run the command yourself](guide/codex.md#run-the-command-yourself-in-codex-cli).
 
-**Update after a ClueDiff release.** The panel leaves existing marketplaces alone.
-Check the source with `codex plugin marketplace list --json`. If `cluediff` points
-to this repository and you want to switch tags, run `codex plugin marketplace remove cluediff`,
-then repeat the two install commands above with the new release tag. Open a new
-Codex session to use the updated skill.
+**Update after a ClueDiff release:** see "Updating the plugins" below. With a custom
+`CODEX_HOME`, check the source with `codex plugin marketplace list --json`. If `cluediff`
+points to this repository, run `codex plugin marketplace remove cluediff`, then repeat the
+two install commands above with the new release tag.
 
 Both marketplaces use the same [skill file](../claude-code-plugin/skills/open-in-cluediff/SKILL.md).
 The Codex catalog is `.agents/plugins/marketplace.json`, and the portable manifest
@@ -265,6 +263,38 @@ If you’ve added **Open in ClueDiff** to this project and it still doesn’t ap
 in **Environment**, or the shortcut does nothing, try updating the ChatGPT app.
 See [OpenAI’s action guide](https://learn.chatgpt.com/docs/environments/local-environment#actions)
 and the [verification notes](codex-opening.md#desktop-action).
+
+## Updating the plugins
+
+Neither agent updates a plugin installed from a release tag on its own (CD-408). What each
+part needs after an app update:
+
+| Part | Update |
+| --- | --- |
+| `cluediff` command | None: a link into the app |
+| Claude Code plugin, Codex plugin (and the skill in both) | **Update plugin** in the panel |
+| **Open with → ClueDiff** | None: it points into the app |
+| **Open in ClueDiff** project action | None: `cluediff "$PWD"` runs the command. So that text must keep working in every later release |
+
+- **When an update is due:** the agent lists the plugin at an older version than
+  `claude-code-plugin/.claude-plugin/plugin.json` has in this app. Versions, not tags:
+  `v0.1.1` and `v0.1.2` ship the same plugin, 0.2.2. A version not written `1.2.3` gets no update.
+- **Only ClueDiff's own source:** `plugin marketplace list --json` must name this repository on
+  GitHub. Any other source (e.g. this folder) counts as installed and is never removed; with one,
+  installing stops with a message.
+- **What the button runs:** `git ls-remote` for the new tag, `plugin marketplace remove cluediff`
+  (with `--scope user` for Claude Code), then the two install commands. Tried on 29 Dec 2026 with
+  Claude Code 2.1.358 and codex-cli 0.180.0: with an older tag configured, both refuse to add
+  another, and `claude plugin update` or `codex plugin marketplace upgrade` stay on the old tag.
+- **Why the tag is checked first:** `claude plugin marketplace remove` also uninstalls the plugin,
+  so an update started offline would lose it. If a step after the removal fails, the message says
+  so, and the panel's button installs from the start.
+- **Install plugin does the same** with an older source left behind, e.g. when the plugin was
+  removed with the panel's command, which keeps the source.
+- **At start** (`src/pluginUpdates.ts`): when the app ships another plugin version than the one the
+  user last heard about, it asks both agents once, in the background, and says under the tabs which
+  plugins have an update. The lookup was seen to make no connection (see "No statistics about
+  Claude Code"); the list of sources, asked only when a plugin is older, wasn't checked for that.
 
 To check the built app's Content Security Policy without bundling, run
 `npm run tauri build -- --debug --no-bundle` and start

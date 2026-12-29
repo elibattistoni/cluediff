@@ -36,6 +36,9 @@ doesn't answer within 10 seconds: ClueDiff checks again when you come back to th
 says **Installed** when it's done. **Turned off** means the plugin is installed but off: turn
 it on in `/plugin`, or with the command the panel shows.
 
+**Coming next:** **Update available** means this ClueDiff comes with a newer plugin: press
+**Update plugin** (see [Updating](updating.md#the-plugins)).
+
 ## The **Open in ClueDiff** button
 
 When there are changes, a button shows above the prompt, for example

@@ -188,8 +188,10 @@ public repository (see `src-tauri/src/plugin.rs`). Both installs require the tag
    `claude-code-plugin/.claude-plugin/plugin.json` (Claude Code) and
    `claude-code-plugin/plugin.json` (Codex). When anything in `claude-code-plugin/`
    changes, bump it in both to the same number: Claude Code and Codex give users a new
-   copy only when that version changes. `npm test` fails while the two differ
-   (`scripts/plugin-version.test.ts`).
+   copy only when that version changes, and the app offers an update only to an older one
+   ([opening.md](opening.md), "Updating the plugins"). `npm test` fails while the two differ
+   (`scripts/plugin-version.test.ts`). To see whether the plugin changed since the last
+   release: `git diff --stat v<last release> -- claude-code-plugin`.
 2. Tag the commit the release is built from: `git tag v<version>`, then
    `git push origin v<version>`.
 3. The tag starts the signed build ("Signed build"), which also checks that no home folder
@@ -202,8 +204,11 @@ public repository (see `src-tauri/src/plugin.rs`). Both installs require the tag
 4. Check both installs from the tag using that app's setup panel. With a clean
    Codex profile, ask Codex to open the task worktree and a changed file's diff.
    Turn on Open with, reopen the ChatGPT app and verify the icon and the selected file's
-   diff in two local projects ([checklist](codex-opening.md#open-with)). Once an earlier
-   tag includes the Codex plugin, also check the update from that tag to the new one.
+   diff in two local projects ([checklist](codex-opening.md#open-with)). When the plugin's
+   version changed, install both from the previous tag first (the two commands under
+   "Open from Claude Code" and "Open from Codex" in [opening.md](opening.md)), and check that
+   the new app says so at start, that **Update plugin** brings both to the new version, and
+   that a new session uses it.
 
 Never move or delete a pushed tag: users who installed from it must keep getting the
 same code.

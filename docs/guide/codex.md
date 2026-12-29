@@ -56,6 +56,9 @@ asks to run the `cluediff` command outside it, when your approval settings let i
 Check the path before allowing that launch. If the plugin is **Turned off**, turn on
 Open in ClueDiff in Codex's plugin settings.
 
+**Coming next:** **Update available** means this ClueDiff comes with a newer plugin: press
+**Update plugin** (see [Updating](updating.md#the-plugins)).
+
 When the target is clear, Codex runs the command directly. Your approval settings
 still apply. If several files or worktrees match, Codex asks which one you mean.
 For a deleted file, Codex offers to open its worktree. A branch opens only through
