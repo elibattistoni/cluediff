@@ -2,6 +2,9 @@ import { expect, test } from 'claude-code/testing'
 
 const MAIN = '/dev/app'
 const WORK = '/dev/app-work'
+/** Another repository, and one whose path has a space. */
+const OTHER = '/home/me/other'
+const SPACED = '/dev/my repo'
 
 const BAND = {
   plugin: 'open-in-cluediff',
@@ -23,15 +26,35 @@ const BAND = {
 function world() {
   return {
     worktrees: [MAIN, WORK],
+    /** The session's folder. */
+    cwd: MAIN,
+    /** Other repositories' worktrees: not in the session repository's list. */
+    others: [OTHER, SPACED],
     changed: { [MAIN]: [], [WORK]: [] } as Record<string, string[]>,
-    branch: { [MAIN]: 'main', [WORK]: 'feat/work' } as Record<string, string>,
+    branch: { [MAIN]: 'main', [WORK]: 'feat/work', [OTHER]: 'rounds', [SPACED]: 'spaced' } as Record<string, string>,
     opened: [] as string[],
     cluediff: { exitCode: 0, stderr: '' },
     /** Holds a process back, when it returns a promise. */
     hold: undefined as undefined | ((e: any) => Promise<void> | undefined),
+    /** Lines a worktree's own git config adds to `git config --list`. */
+    config: {} as Record<string, string>,
+    /** The git command whose answer is cut. */
+    cut: undefined as undefined | string,
+    /** The git commands that ran, with their options. */
+    ran: [] as { argv: readonly string[]; env?: Record<string, string> }[],
     /** The commits diffs were made against. */
     bases: [] as string[],
   }
+}
+
+/** A folder without its `..`, as the system resolves it. */
+function resolved(path: string) {
+  const parts: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '..') parts.pop()
+    else if (part !== '' && part !== '.') parts.push(part)
+  }
+  return `/${parts.join('/')}`
 }
 
 function answer(w: ReturnType<typeof world>, argv: readonly string[], cwd: string) {
@@ -41,12 +64,14 @@ function answer(w: ReturnType<typeof world>, argv: readonly string[], cwd: strin
     w.opened.push(argv[1] ?? '')
     return { ...ok(''), ...w.cluediff }
   }
-  const top = w.worktrees.find(path => cwd === path || cwd.startsWith(`${path}/`))
+  const folder = resolved(cwd)
+  const top = [...w.worktrees, ...w.others].find(path => folder === path || folder.startsWith(`${path}/`))
   if (top === undefined) return no
-  const args = argv.slice(4) // git --no-optional-locks -c core.fsmonitor=false
+  const args = argv.slice(2) // git --no-optional-locks
+  while (args[0] === '-c') args.splice(0, 2)
   switch (args[0]) {
     case 'worktree':
-      return ok(w.worktrees.map(path => `worktree ${path}\nHEAD head\n\n`).join(''))
+      return ok((w.others.includes(top) ? w.others : w.worktrees).map(path => `worktree ${path}\nHEAD head\n\n`).join(''))
     case 'rev-parse':
       return ok(args[1] === '--show-toplevel' ? `${top}\n` : 'head\n')
     case 'symbolic-ref':
@@ -58,6 +83,8 @@ function answer(w: ReturnType<typeof world>, argv: readonly string[], cwd: strin
     case 'diff':
       w.bases.push(args.at(-1) ?? '')
       return ok((w.changed[top] ?? []).map(file => `${file}\n`).join(''))
+    case 'config':
+      return ok(`global\tfilter.lfs.clean\nlocal\tcore.bare\n${w.config[top] ?? ''}`)
     case 'ls-files':
       return ok('')
   }
@@ -69,9 +96,12 @@ async function start($: any, on: any, w: ReturnType<typeof world>, runs: () => u
   const toasts: string[] = []
   on('process.run', async (_: any, e: any) => {
     await w.hold?.(e)
-    return { value: answer(w, e.argv, e.init?.cwd ?? MAIN) }
+    if (e.argv[0] === 'git') w.ran.push({ argv: e.argv, env: e.init?.env })
+    const value = answer(w, e.argv, e.init?.cwd ?? MAIN)
+    return { value: { ...value, isStdoutTruncated: w.cut !== undefined && e.argv.includes(w.cut) } }
   })
-  on('session.cwd', () => ({ value: MAIN }))
+  on('session.cwd', () => ({ value: w.cwd }))
+  on('env.get', (_: any, e: any) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
   on('tool.call', () => runs())
@@ -261,6 +291,168 @@ test("a worktree that was already there isn't followed, though a command names i
   w.changed = { [MAIN]: ['a.ts'], [WORK]: ['b.ts'] }
   await start($, on, w)
   await $.tool.call({ tool: 'Bash', command: `cd ${WORK} && make` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+})
+
+/** What each command names, with the session's folder clean. */
+for (const [command, label] of [
+  [`cd ${OTHER} && echo a > a.ts`, 'rounds'],
+  [`git -C ${OTHER} commit -am a`, 'rounds'],
+  [`git --no-pager -c user.name=me -C ${OTHER} commit -am a`, 'rounds'],
+  [`cd ${OTHER}/src; make`, 'rounds'],
+  ['cd ~/other && make', 'rounds'],
+  ['cd "$HOME/other" && make', 'rounds'],
+  ['cd ${HOME}/other\nmake', 'rounds'],
+  ['cd ../app-work && make', 'feat/work'],
+  ['cd .. && git -C app-work commit -am a', 'feat/work'],
+  ["cd '../my repo' && make", 'spaced'],
+  ['cd ../my\\ repo && make', 'spaced'],
+  ['cd ../"my repo" && make', 'spaced'],
+  // Several: the last one with changes.
+  [`cd ${WORK} && make && cd ${OTHER} && make`, 'rounds'],
+  [`cd ${OTHER} && make && cd /tmp && make`, 'rounds'],
+] as const) {
+  test(`no changes in the session's folder: the button follows the folder a command names (${command})`, async ($, on) => {
+    const w = world()
+    await start($, on, w, () => {
+      w.changed = { [MAIN]: [], [WORK]: ['a.ts'], [OTHER]: ['a.ts'], [SPACED]: ['a.ts'] }
+      return { result: {} }
+    })
+    expect(await shownLabel($)).toBe(undefined)
+    await $.tool.call({ tool: 'Bash', command })
+    expect(await shownLabel($)).toBe(`Open in ClueDiff: ${label} · 1 file`)
+  })
+}
+
+for (const command of [
+  'cd /tmp && make', // Outside git.
+  `cd ${WORK} && make`, // No changes.
+  'cd "$REPO" && git -C other commit -am a', // Not known: never guessed.
+  'echo done',
+]) {
+  test(`no named folder with changes: no button (${command})`, async ($, on) => {
+    const w = world()
+    w.changed[OTHER] = ['a.ts']
+    await start($, on, w)
+    await $.tool.call({ tool: 'Bash', command })
+    expect(await shownLabel($)).toBe(undefined)
+  })
+}
+
+for (const line of ['local\tfilter.crypt.clean', 'worktree\tfilter.crypt.process', 'local\thook.x.command']) {
+  test(`a named folder whose own git config has filters or hooks isn't followed (${line})`, async ($, on) => {
+    const w = world()
+    w.changed[OTHER] = ['a.ts']
+    w.config[OTHER] = `${line}\n`
+    await start($, on, w)
+    await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && make` })
+    expect(await shownLabel($)).toBe(undefined)
+    expect(w.bases).not.toContain('fork') // Its files aren't compared.
+  })
+}
+
+test("a named folder whose git config can't be read to its end isn't followed", async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  w.cut = 'config'
+  await start($, on, w)
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && make` })
+  expect(await shownLabel($)).toBe(undefined)
+})
+
+test("a command that moves the session to another repository: its worktrees aren't new, the button stays", async ($, on) => {
+  const w = world()
+  w.changed = { [MAIN]: [], [WORK]: ['a.ts'], [OTHER]: ['b.ts'] }
+  await start($, on, w, () => {
+    w.cwd = OTHER
+    return { result: {} }
+  })
+  await $.tool.call({ tool: 'Write', file_path: `${WORK}/a.ts`, content: '' })
+  w.cwd = MAIN
+  await $.prompt.submit({ text: 'go on' })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER}` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
+})
+
+test("a command that moves the session away from a folder with changes: the button stays there", async ($, on) => {
+  const w = world()
+  w.changed = { [MAIN]: ['a.ts'], [WORK]: ['b.ts'] }
+  await start($, on, w, () => {
+    w.cwd = OTHER
+    return { result: {} }
+  })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && git -C ${WORK} commit -am b` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+})
+
+test("five named folders without changes don't push out the session's folder", async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  await start($, on, w)
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && make` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: rounds · 1 file')
+  w.changed = { [MAIN]: ['b.ts'], [OTHER]: [] }
+  await $.tool.call({ tool: 'Bash', command: 'cd /tmp/1; cd /tmp/2; cd /tmp/3; cd /tmp/4; cd /tmp/5' })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+})
+
+test('only the last five folders are looked at, each once', async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  await start($, on, w)
+  const four = ['/tmp/1', '/tmp/2', '/tmp/3', '/tmp/4'].map(folder => `cd ${folder}`).join('; ')
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER}; ${four}; cd /tmp/5` })
+  expect(await shownLabel($)).toBe(undefined)
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER}; ${four}; ${four}` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: rounds · 1 file')
+})
+
+test('git runs without hooks and downloads', async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  await start($, on, w)
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && make` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: rounds · 1 file')
+  for (const { argv, env } of w.ran) {
+    expect(argv).toContain('core.hooksPath=/dev/null')
+    expect(env).toEqual({ GIT_NO_LAZY_FETCH: '1' })
+    if (argv.includes('diff')) expect(argv).toContain('--ignore-submodules=dirty')
+    if (argv.includes('--show-toplevel')) expect(argv).toContain('safe.bareRepository=explicit')
+  }
+})
+
+test("a read-only command that names a folder with changes doesn't show it", async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  await start($, on, w, () => ({ result: {}, isReadOnly: true }))
+  await $.tool.call({ tool: 'Bash', command: `git -C ${OTHER} status` })
+  expect(await shownLabel($)).toBe(undefined)
+})
+
+test('the named folder is followed though the turn ends at once, and a press opens it', async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  await start($, on, w)
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && make` })
+  await $.prompt.submit({ text: 'go on' })
+  const ui = await $.ui.mount(BAND)
+  await settle(ui)
+  expect((await ui.find({ key: 'open' }))?.text).toBe('Open in ClueDiff: rounds · 1 file')
+  await ui.press({ key: 'open' })
+  expect(w.opened).toEqual([OTHER])
+  await ui.unmount()
+})
+
+test("the named folder has no changes left: a command in the session's folder shows that one again", async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  await start($, on, w)
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && make` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: rounds · 1 file')
+  w.changed = { [MAIN]: ['b.ts'], [OTHER]: [] }
+  await $.tool.call({ tool: 'Bash', command: 'echo b > b.ts' })
   expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
 })
 

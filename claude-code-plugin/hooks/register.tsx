@@ -12,12 +12,19 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 /**
  * Runs a read-only git command; null when it fails or takes too long (later
  * updates wait for it). Without optional locks, so it never makes one of
- * Claude's own git commands fail on `index.lock`.
+ * Claude's own git commands fail on `index.lock`, and without hooks or the
+ * downloads of a partial clone. With `whole`, an answer that was cut is null too.
  */
-async function git($: EngineInterface, cwd: string, args: string[]) {
+async function git($: EngineInterface, cwd: string, args: string[], { whole = false } = {}) {
   try {
-    const argv = ['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', ...args]
-    const { exitCode, stdout } = await $.process.run(argv, { cwd, timeoutMs: 5000 })
+    const argv = [
+      'git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
+      ...args,
+    ]
+    const env = { GIT_NO_LAZY_FETCH: '1' }
+    const { exitCode, stdout, isStdoutTruncated } =
+      await $.process.run(argv, { cwd, env, timeoutMs: 5000 })
+    if (whole && isStdoutTruncated) return null
     return exitCode === 0 ? stdout.replace(/\n$/, '') : null
   } catch {
     // The folder is gone, git isn't installed, or it took too long.
@@ -27,9 +34,19 @@ async function git($: EngineInterface, cwd: string, args: string[]) {
 
 const lines = (text: string | null) => (text ? text.split('\n') : [])
 
-/** The top folder of the worktree that holds `folder`. */
+/** The top folder of the worktree that holds `folder`; none inside a bare repository. */
 const topOf = ($: EngineInterface, folder: string) =>
-  git($, folder, ['rev-parse', '--show-toplevel'])
+  git($, folder, ['-c', 'safe.bareRepository=explicit', 'rev-parse', '--show-toplevel'])
+
+/**
+ * Whether a repository's own git config sets no filters or hooks. The user's
+ * (e.g. Git LFS) don't count.
+ */
+async function isPlain($: EngineInterface, path: string) {
+  const args = ['config', '--list', '--show-scope', '--includes', '--name-only']
+  const config = await git($, path, args, { whole: true })
+  return config !== null && !/^(local|worktree)\s+(filter|hook)\./m.test(config)
+}
 
 /** The last part of a path. */
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
@@ -53,6 +70,36 @@ function names(command: string, folder: string) {
   return new RegExp(`(^|[\\s/'"=])${name}($|[\\s/'";&|)])`).test(words)
 }
 
+/** A folder after `cd` or `git -C`, with its quotes and escapes. */
+const FOLDER =
+  /(?:^|[\s;&|(])(cd|git(?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+-C)\s+((?:"[^"]*"|'[^']*'|\\.|[^\s;&|()'"\\])+)/g
+
+/**
+ * The last five folders a shell command names, the last one first: `cd <folder>`
+ * and `git -C <folder>`, a relative one from the last `cd` before it, or from `cwd`,
+ * where the command started. Only `~` and `$HOME` are filled in: a folder that
+ * needs the shell to know it (another variable, `$(...)`) is left out. Reads the
+ * text, not the shell's syntax: a `cd` inside a quoted message counts too.
+ */
+function foldersIn(command: string, cwd: string, home: string | undefined) {
+  const found: string[] = []
+  let from: string | null = cwd
+  for (const [, verb, word] of command.matchAll(FOLDER)) {
+    const path = word!
+      .replace(/^~(?=\/|$)/, '$HOME')
+      .replace(/"([^"]*)"|'([^']*)'|\\(.)/g, (_, double, single, escaped) => double ?? single ?? escaped)
+      .replace(/^\$(HOME(?=\/|$)|\{HOME\})/, () => home ?? '$HOME')
+    let folder: string | null = null
+    if (!/[$`]/.test(path)) {
+      if (path.startsWith('/')) folder = path
+      else if (from !== null) folder = `${from}/${path}`
+    }
+    if (folder !== null) found.push(folder)
+    if (verb === 'cd') from = folder
+  }
+  return [...new Set(found.reverse())].slice(0, 5)
+}
+
 /** The worktrees at the last check: what's new after a shell command. */
 let known: string[] | null = null
 let listed: Promise<unknown> = Promise.resolve()
@@ -70,7 +117,10 @@ function newWorktrees($: EngineInterface, since?: string[] | null) {
     const before = since === undefined ? known : since
     const now = await reading
     if (now !== null) known = now
-    return before === null || now === null ? [] : now.filter(path => !before.includes(path))
+    // Another main worktree, git's first: the session moved to another
+    // repository, whose worktrees aren't new.
+    if (before === null || now === null || before[0] !== now[0]) return []
+    return now.filter(path => !before.includes(path))
   })
   listed = found.catch(() => {})
   return found
@@ -78,9 +128,9 @@ function newWorktrees($: EngineInterface, since?: string[] | null) {
 
 /**
  * A worktree's changes since its branch split off from main, with uncommitted
- * and new files.
+ * and new files; null without any.
  */
-async function look($: EngineInterface, path: string) {
+async function look($: EngineInterface, path: string): Promise<Shown | null> {
   const [head, branch, trunks] = await Promise.all([
     git($, path, ['rev-parse', '--verify', '--quiet', 'HEAD']),
     git($, path, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
@@ -97,13 +147,14 @@ async function look($: EngineInterface, path: string) {
     base = (await git($, path, ['merge-base', 'HEAD', ...lines(trunks)])) ?? head
   }
   const [changed, added] = await Promise.all([
-    git($, path, ['diff', '--name-only', '--no-ext-diff', '--no-textconv', base]),
+    // A submodule counts when its commit changed, as in the app.
+    git($, path, [
+      'diff', '--name-only', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty', base,
+    ]),
     git($, path, ['ls-files', '--others', '--exclude-standard']),
   ])
-  return {
-    name: branch ?? nameOf(path),
-    files: lines(changed).length + lines(added).length,
-  }
+  const files = lines(changed).length + lines(added).length
+  return files > 0 ? { path, name: branch ?? nameOf(path), files } : null
 }
 
 /**
@@ -114,30 +165,54 @@ async function toShow($: EngineInterface): Promise<Shown | null> {
   const saved = await read($, followed)
   const path =
     (saved === null ? null : await topOf($, saved)) ?? (await topOf($, await $.session.cwd()))
-  if (path === null) return null
-  const { name, files } = await look($, path)
-  return files > 0 ? { path, name, files } : null
+  return path === null ? null : look($, path)
 }
+
+/**
+ * The first of these folders that is in a worktree with changes. Skips a
+ * repository with filters or hooks of its own.
+ */
+async function firstChanged($: EngineInterface, folders: string[]) {
+  for (const folder of folders) {
+    const path = await topOf($, folder)
+    const found = path !== null && (await isPlain($, path)) ? await look($, path) : null
+    if (found !== null) return found
+  }
+  return null
+}
+
+/** Kept with the conversation, so a resumed session has it. */
+const follow = ($: EngineInterface, path: string) =>
+  update($, followed, () => path, { lasts: 'transcript' })
 
 let asked = 0
 let queue = Promise.resolve()
 
 /**
- * Updates the button, first following the worktree `find` answers. Runs in the
- * background, so no tool waits for git, and one at a time, so an older answer
- * never replaces a newer one.
+ * Updates the button, first following the worktree `find` answers. When there
+ * would be no button, follows the first of the folders `others` answers that has
+ * changes. Runs in the background, so no tool waits for git, and one at a time,
+ * so an older answer never replaces a newer one.
  */
-function refresh($: EngineInterface, find?: () => Promise<string | null>) {
+function refresh(
+  $: EngineInterface,
+  find?: () => Promise<string | null>,
+  others?: () => Promise<string[]>,
+) {
   asked += 1
   const mine = asked
   queue = queue
     .then(async () => {
       const path = find ? await find() : null
-      // Kept with the conversation, so a resumed session has it.
-      if (path !== null) await update($, followed, () => path, { lasts: 'transcript' })
-      // With another one waiting, that one shows the result.
-      if (mine !== asked) return
-      const next = await toShow($)
+      if (path !== null) await follow($, path)
+      // With another one waiting, that one shows the result; it doesn't know
+      // the other folders of this one.
+      if (mine !== asked && !others) return
+      let next = await toShow($)
+      if (next === null && others) {
+        next = await firstChanged($, await others())
+        if (next !== null) await follow($, next.path)
+      }
       if (mine === asked) await update($, shown, () => next)
     })
     .catch(() => {})
@@ -163,15 +238,36 @@ function recount($: EngineInterface) {
  * places), neither does. The match is by folder name alone: another session's
  * new worktree with the name of one this command uses, made in the same
  * seconds, would still take it.
+ *
+ * When there would be no button, follows a folder the command names, in any
+ * repository, or else `cwd`, the folder it started in. A button with changes
+ * never moves for these: the command may only pass through them. One that isn't
+ * read-only, run in another session's worktree (e.g. its tests), can show that.
  */
-function ran($: EngineInterface, command: string, before: string[] | null) {
+function ran(
+  $: EngineInterface,
+  command: string,
+  before: string[] | null,
+  cwd: Promise<string | null>,
+) {
   // Before the first check has answered (a command at once after the session
   // starts), against that check, which still applies first.
   const found = newWorktrees($, before ?? undefined)
-  refresh($, async () => {
-    const made = (await found).filter(path => names(command, nameOf(path)))
-    return made.length === 1 ? made[0]! : null
-  })
+  refresh(
+    $,
+    async () => {
+      const made = (await found).filter(path => names(command, nameOf(path)))
+      return made.length === 1 ? made[0]! : null
+    },
+    async () => {
+      const from = await cwd
+      if (from === null) return []
+      // First the one the button shows: the command may have moved the session.
+      const now = await read($, shown)
+      const named = foldersIn(command, from, await $.env.get('HOME'))
+      return [...(now === null ? [] : [now.path]), ...named, from]
+    },
+  )
 }
 
 /** After an edit: follows the file's worktree. */
@@ -237,12 +333,14 @@ export const register: Register = on => {
   })
 
   // A shell command doesn't say what it changed: it updates the count, and
-  // follows only a worktree it made. One that failed may have changed files
-  // before that.
+  // follows a worktree it made or, without a button, a folder it names. One that
+  // failed may have changed files before that.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const before = known
+    // Asked before the command, which may move the session with a `cd`.
+    const cwd = $.session.cwd().catch(() => null)
     const result = await next(e)
-    if (result.deny === undefined && !result.isReadOnly) ran($, e.command, before)
+    if (result.deny === undefined && !result.isReadOnly) ran($, e.command, before, cwd)
     return result
   })
 

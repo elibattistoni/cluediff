@@ -127,21 +127,36 @@ loads the new version.
   run `cluediff <path>`.
 - **Which worktree:** that of the last file Claude changed with its edit tools, or the
   last worktree a shell command made. A shell command doesn't say what it changed, so
-  otherwise it only updates the number of files. "Made" means: a worktree of the
+  otherwise it only updates the number of files, unless there would be no button (next
+  point). "Made" means: a worktree of the
   session's repository that wasn't there at the last check and whose folder the command
   names (e.g. `git worktree add -b feat/x ../app-x origin/main`); when two new ones match
   (the same folder name in two places), neither. So another session's new
-  worktree doesn't take the button, and neither does an existing worktree changed only
-  through the shell (an edit there does). The match is by folder name alone, so another
+  worktree doesn't take the button. The match is by folder name alone, so another
   session's new worktree with the name of one the command uses, made in the same
   seconds, would still take it. The followed worktree is kept with the
   conversation, so a resumed session still has it. Before the first edit or new
   worktree, or when that worktree is removed, it's the session's folder.
-- **When it hides:** when the followed worktree has no changes (see below), even if
-  another worktree of the session has some: it doesn't switch to that one by itself.
+- **When there would be no button** (CD-490): after a shell command that isn't read-only,
+  it follows a folder the command names with `cd <folder>` or `git -C <folder>`, in any
+  repository, if that has changes: the last such folder, or else the session's own. So work
+  done only through the shell in another repository, or in an existing worktree, shows too.
+  A button that already shows changes never moves for this: the command may only pass
+  through the folder. Relative paths, `~`, `$HOME`, quotes and escaped spaces are
+  understood; a folder that needs the shell to know it (another variable, `$(…)`) is
+  skipped, and so is a repository whose own git config sets filters or hooks (e.g.
+  git-crypt; the user's own, such as Git LFS, are fine): there an edit still moves the
+  button. The last five folders a command names are looked at. The plugin reads the
+  command's text, not the shell's syntax, so a `cd <folder>` inside a quoted message counts
+  too. Known limit: such a command run in another session's worktree (e.g. its tests)
+  can show that one; ruling it out would need a git check before every command, so commands
+  would wait.
+- **When it hides:** when the followed worktree has no changes (see below), and no such
+  command names a folder with some.
 - **How many files:** those changed since the branch split off from `main` or `master`
   (local or `origin`'s), with uncommitted and new ones; on `main` itself, since the last
-  commit. The app also looks at the other branches, so for a branch made from another
+  commit. A submodule counts when its commit changed, not for changes inside it. The app
+  also looks at the other branches, so for a branch made from another
   branch it can show fewer.
 - It only reads, in the background, so Claude doesn't wait for it: git runs without
   optional locks, so it can't make Claude's own git commands fail.
