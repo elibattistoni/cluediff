@@ -29,6 +29,22 @@ file opens with the empty side narrow (see below). Drag the line between them to
 room. Or focus it with Tab and use the arrow keys (Home and End go as far as they can).
 Double-click it, or press Enter, to put it back where it started.
 
+## Read a Markdown file formatted
+
+**Coming next:** a Markdown file (`.md`) has a **Diff | Formatted** switch at the end of B's
+header. **Formatted** shows the whole file as it is in B, as a page: headings, lists, tables and
+code. **Diff** goes back to the changes. Every file opens in **Diff**.
+
+- **It's only for reading:** changes aren't marked, and [Ask why](ask-why.md) works in **Diff**.
+- **Links and pictures:** a link isn't clickable, its address and title are in the
+  tooltip. A picture shows as its description. HTML, comments included, shows as it's written, and
+  so does the label of a code block (e.g. `sh`).
+- **Settings at the top** of a file, between two `---` lines, show as a block of code.
+- **Wrap lines** wraps the long lines of the code blocks.
+- **Unchanged file:** under **All**, the switch is **Text | Formatted**.
+- **No switch** when B doesn't have the file. A file over 262,144 characters says it's too long to
+  show formatted.
+
 ## Special files
 
 - **Added or deleted text file:** the side without the file is narrow and hatched, and

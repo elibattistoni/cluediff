@@ -314,9 +314,29 @@ function historyCommit(n: number, summary: string, newestDate: number, parents: 
   };
 }
 
+/** The end of the README, the same on every branch: a list, tasks and a table to read formatted. */
+const README_END = `
+## Sync
+
+1. Notes are saved on this computer first.
+2. After you sign in, they are sent to the server.
+
+| Setting | Default | What it does |
+|---|---|---|
+| \`syncEvery\` | 30 s | How often notes are sent |
+| \`keepDeleted\` | 7 days | How long a deleted note can come back |
+
+> Notes are never sent before you sign in.
+
+## Planned
+
+- [x] Sign in
+- [ ] Shared notes
+`;
+
 /** notes-app as "Add login" leaves it, without the generated history's files. */
 const APP: Snapshot = {
-  "README.md": "# notes-app\n\nWrite notes, and sign in to sync them.\n",
+  "README.md": `# notes-app\n\nWrite notes, and sign in to sync them.\n${README_END}`,
   "src/login.ts":
     'export function login(user: string) {\n  return fetch("/login", { body: user });\n}\n',
   "src/utils.ts": "export const add = (a: number, b: number) => a + b;\n",
@@ -355,7 +375,8 @@ const AGENT_WORKTREE_FILES: Snapshot = {
     '  await expect(login("ada")).rejects.toThrow("login failed");\n});\n',
   "logo.png": { binary: 3072 },
   "README.md":
-    "# notes-app\n\nWrite notes, and **sign in** to sync them.\n\n## Run\n\nStart it with `npm run dev`, see [the docs](https://example.com/docs).\n",
+    "# notes-app\n\nWrite notes, and **sign in** to sync them.\n\n## Run\n\nStart it with `npm run dev`, see [the docs](https://example.com/docs).\n" +
+    README_END,
   "package.json":
     '{\n  "name": "notes-app",\n  "private": true,\n  "version": "0.2.0",\n  "license": null\n}\n',
   "src/app.css": "/* Layout */\n.app {\n  display: grid;\n  gap: 8px;\n  color: #222;\n}\n",
