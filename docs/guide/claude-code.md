@@ -96,6 +96,9 @@ There is one button per session, not one per worktree. It shows:
   session's repository that a command of Claude Code just made and names (for example
   `git worktree add ../app-fix origin/main`). A command that only changes files in another
   worktree doesn't move it: it only updates the number.
+- **Coming next:** when there would be no button, the folder with changes that a command of
+  Claude Code names, also in another repository (for example `cd ../website && npm run format`
+  or `git -C ../website commit`). A button that already shows changes stays where it is.
 - **If that worktree is removed,** it goes back to the session's folder.
 - **A resumed session** keeps the worktree it was showing.
 
@@ -106,6 +109,9 @@ open the others, [ask Claude Code](#ask-claude-code) or run `cluediff <path>`.
 
 When the worktree it shows has no changes, even if another worktree of the session has
 some.
+
+**Coming next:** it shows again when a command of Claude Code that can change files names a
+folder with changes, or when the session's own folder has some after such a command.
 
 ## The number on the button
 
