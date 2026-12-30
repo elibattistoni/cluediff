@@ -375,6 +375,18 @@ test("a command that moves the session to another repository: its worktrees aren
   expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
 })
 
+test("a command that moves the session away from a folder with changes: the button stays there", async ($, on) => {
+  const w = world()
+  w.changed = { [MAIN]: ['a.ts'], [WORK]: ['b.ts'] }
+  await start($, on, w, () => {
+    w.cwd = OTHER
+    return { result: {} }
+  })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && git -C ${WORK} commit -am b` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+})
+
 test("five named folders without changes don't push out the session's folder", async ($, on) => {
   const w = world()
   w.changed[OTHER] = ['a.ts']

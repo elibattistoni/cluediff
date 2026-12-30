@@ -262,7 +262,10 @@ function ran(
     async () => {
       const from = await cwd
       if (from === null) return []
-      return [...foldersIn(command, from, await $.env.get('HOME')), from]
+      // First the one the button shows: the command may have moved the session.
+      const now = await read($, shown)
+      const named = foldersIn(command, from, await $.env.get('HOME'))
+      return [...(now === null ? [] : [now.path]), ...named, from]
     },
   )
 }
