@@ -34,6 +34,10 @@ function world() {
     cluediff: { exitCode: 0, stderr: '' },
     /** Holds a process back, when it returns a promise. */
     hold: undefined as undefined | ((e: any) => Promise<void> | undefined),
+    /** Lines a worktree's own git config adds to `git config --list`. */
+    config: {} as Record<string, string>,
+    /** The git commands that ran, with their options. */
+    ran: [] as { argv: readonly string[]; env?: Record<string, string> }[],
     /** The commits diffs were made against. */
     bases: [] as string[],
   }
@@ -59,7 +63,8 @@ function answer(w: ReturnType<typeof world>, argv: readonly string[], cwd: strin
   const folder = resolved(cwd)
   const top = [...w.worktrees, ...w.others].find(path => folder === path || folder.startsWith(`${path}/`))
   if (top === undefined) return no
-  const args = argv.slice(4) // git --no-optional-locks -c core.fsmonitor=false
+  const args = argv.slice(2) // git --no-optional-locks
+  while (args[0] === '-c') args.splice(0, 2)
   switch (args[0]) {
     case 'worktree':
       return ok(w.worktrees.map(path => `worktree ${path}\nHEAD head\n\n`).join(''))
@@ -74,6 +79,8 @@ function answer(w: ReturnType<typeof world>, argv: readonly string[], cwd: strin
     case 'diff':
       w.bases.push(args.at(-1) ?? '')
       return ok((w.changed[top] ?? []).map(file => `${file}\n`).join(''))
+    case 'config':
+      return ok(`global\tfilter.lfs.clean\nlocal\tcore.bare\n${w.config[top] ?? ''}`)
     case 'ls-files':
       return ok('')
   }
@@ -85,6 +92,7 @@ async function start($: any, on: any, w: ReturnType<typeof world>, runs: () => u
   const toasts: string[] = []
   on('process.run', async (_: any, e: any) => {
     await w.hold?.(e)
+    if (e.argv[0] === 'git') w.ran.push({ argv: e.argv, env: e.init?.env })
     return { value: answer(w, e.argv, e.init?.cwd ?? MAIN) }
   })
   on('session.cwd', () => ({ value: MAIN }))
@@ -325,6 +333,42 @@ for (const command of [
     expect(await shownLabel($)).toBe(undefined)
   })
 }
+
+for (const line of ['local\tfilter.crypt.clean', 'worktree\tfilter.crypt.process', 'local\thook.x.command']) {
+  test(`a named folder whose own git config has filters or hooks isn't followed (${line})`, async ($, on) => {
+    const w = world()
+    w.changed[OTHER] = ['a.ts']
+    w.config[OTHER] = `${line}\n`
+    await start($, on, w)
+    await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && make` })
+    expect(await shownLabel($)).toBe(undefined)
+    expect(w.bases).not.toContain('fork') // Its files aren't compared.
+  })
+}
+
+test('only the last five folders are looked at, each once', async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  await start($, on, w)
+  const four = ['/tmp/1', '/tmp/2', '/tmp/3', '/tmp/4'].map(folder => `cd ${folder}`).join('; ')
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER}; ${four}; cd /tmp/5` })
+  expect(await shownLabel($)).toBe(undefined)
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER}; ${four}; ${four}` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: rounds · 1 file')
+})
+
+test('git runs without hooks and downloads', async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  await start($, on, w)
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && make` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: rounds · 1 file')
+  for (const { argv, env } of w.ran) {
+    expect(argv).toContain('core.hooksPath=/dev/null')
+    expect(env).toEqual({ GIT_NO_LAZY_FETCH: '1' })
+    if (argv.includes('--show-toplevel')) expect(argv).toContain('safe.bareRepository=explicit')
+  }
+})
 
 test("a read-only command that names a folder with changes doesn't show it", async ($, on) => {
   const w = world()

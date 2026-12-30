@@ -12,12 +12,17 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 /**
  * Runs a read-only git command; null when it fails or takes too long (later
  * updates wait for it). Without optional locks, so it never makes one of
- * Claude's own git commands fail on `index.lock`.
+ * Claude's own git commands fail on `index.lock`, and without hooks or the
+ * downloads of a partial clone.
  */
 async function git($: EngineInterface, cwd: string, args: string[]) {
   try {
-    const argv = ['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', ...args]
-    const { exitCode, stdout } = await $.process.run(argv, { cwd, timeoutMs: 5000 })
+    const argv = [
+      'git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
+      ...args,
+    ]
+    const env = { GIT_NO_LAZY_FETCH: '1' }
+    const { exitCode, stdout } = await $.process.run(argv, { cwd, env, timeoutMs: 5000 })
     return exitCode === 0 ? stdout.replace(/\n$/, '') : null
   } catch {
     // The folder is gone, git isn't installed, or it took too long.
@@ -27,9 +32,18 @@ async function git($: EngineInterface, cwd: string, args: string[]) {
 
 const lines = (text: string | null) => (text ? text.split('\n') : [])
 
-/** The top folder of the worktree that holds `folder`. */
+/** The top folder of the worktree that holds `folder`; none inside a bare repository. */
 const topOf = ($: EngineInterface, folder: string) =>
-  git($, folder, ['rev-parse', '--show-toplevel'])
+  git($, folder, ['-c', 'safe.bareRepository=explicit', 'rev-parse', '--show-toplevel'])
+
+/**
+ * Whether a repository's own git config sets no filters or hooks. The user's
+ * (e.g. Git LFS) don't count.
+ */
+async function isPlain($: EngineInterface, path: string) {
+  const config = await git($, path, ['config', '--list', '--show-scope', '--includes', '--name-only'])
+  return config !== null && !/^(local|worktree)\s+(filter|hook)\./m.test(config)
+}
 
 /** The last part of a path. */
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
@@ -144,11 +158,15 @@ async function toShow($: EngineInterface): Promise<Shown | null> {
   return path === null ? null : look($, path)
 }
 
-/** The last of these folders that is in a worktree with changes. */
+/**
+ * The last of these folders that is in a worktree with changes. Looks at five
+ * at most, and skips a repository with filters or hooks of its own.
+ */
 async function lastChanged($: EngineInterface, folders: string[]) {
-  for (const folder of folders.reverse()) {
+  const last = [...new Set(folders.reverse())].slice(0, 5)
+  for (const folder of last) {
     const path = await topOf($, folder)
-    const found = path === null ? null : await look($, path)
+    const found = path !== null && (await isPlain($, path)) ? await look($, path) : null
     if (found !== null) return found
   }
   return null

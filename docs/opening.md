@@ -144,7 +144,9 @@ loads the new version.
   A button that already shows changes never moves for this: the command may only pass
   through the folder. Relative paths, `~`, `$HOME`, quotes and escaped spaces are
   understood; a folder that needs the shell to know it (another variable, `$(…)`) is
-  skipped. Known limit: such a command run in another session's worktree (e.g. its tests)
+  skipped, and so is a repository whose own git config sets filters or hooks (e.g.
+  git-crypt; the user's own, such as Git LFS, are fine): there an edit still moves the
+  button. At most five folders per command are looked at. Known limit: such a command run in another session's worktree (e.g. its tests)
   can show that one; ruling it out would need a git check before every command, so commands
   would wait.
 - **When it hides:** when the followed worktree has no changes (see below), and no such
