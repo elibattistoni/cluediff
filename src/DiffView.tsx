@@ -288,8 +288,8 @@ export function DiffView({ file, contents, sideNames, wrap, asker }: Props) {
   // one (none yet, or reset), the start is worked out again at every width, so
   // the empty side of an added or deleted file stays at its narrowest.
   const fileKey = [sideNames.a, sideNames.b, oldPath, file.path].join("\0");
-  // B can be read formatted, if there is one.
-  const switchable = textShown && !newMissing && isMarkdown(file.path);
+  // B can be read formatted, if there is one, whatever A is.
+  const switchable = !newReason && !newMissing && isMarkdown(file.path);
   const [formatted, setFormatted] = useFormatted(fileKey, switchable);
   const [split, setSplit] = useState<{ file: string; share: number } | null>(null);
   // The width of the two sides together, without the scrollbar; 0 until measured.
@@ -320,7 +320,7 @@ export function DiffView({ file, contents, sideNames, wrap, asker }: Props) {
         </SideHeader>
       </div>
       {!textShown ? (
-        <p className="notice">
+        <p className="notice" hidden={formatted}>
           Not shown as text. A: {oldReason ?? describe(contents.old.kind)}. B:{" "}
           {newReason ?? describe(contents.new.kind)}.
         </p>

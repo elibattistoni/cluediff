@@ -23,15 +23,25 @@ export function fileText(text: string): string {
     .replace(/[^\n\t\ufe00-\ufe0f\u200c\u200d]+/g, visibleText);
 }
 
+/** A "name:" line of the settings, and the other lines they can have: indented, a list, a comment, a closing bracket. */
+const SETTING = /^[\w"'][^\n:]*:(?:\s|$)/;
+const OTHER_LINE = /^(?:\s|$|#|-(?:\s|$)|[\]}])/;
+
 /**
  * The settings at the top of a file, between two "---" lines (e.g. in
- * SKILL.md), apart from the rest. Only when they start with a "name:" line:
- * a file can also start with a line drawn across the page.
+ * SKILL.md), apart from the rest. Only when every line between them can be
+ * one of the settings' (YAML), without a parser for it: a file can also start
+ * with a line drawn across the page.
  */
 export function splitSettings(text: string): { settings: string | null; body: string } {
-  const open = /^---[ \t]*\n(?=[\w"'][^\n:]*:(?:[ \t\n]))/.exec(text);
-  const close = open && /\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(text.slice(open[0].length));
-  if (!open || !close) return { settings: null, body: text };
-  const rest = text.slice(open[0].length);
-  return { settings: rest.slice(0, close.index), body: rest.slice(close.index + close[0].length) };
+  const open = /^---[ \t]*\n/.exec(text);
+  const rest = open ? text.slice(open[0].length) : "";
+  const close = /\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(rest);
+  if (!close) return { settings: null, body: text };
+  const settings = rest.slice(0, close.index);
+  const lines = settings.split("\n");
+  if (!lines.some((line) => SETTING.test(line)) || !lines.every((line) => SETTING.test(line) || OTHER_LINE.test(line))) {
+    return { settings: null, body: text };
+  }
+  return { settings, body: rest.slice(close.index + close[0].length) };
 }
