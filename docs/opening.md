@@ -146,14 +146,17 @@ loads the new version.
   understood; a folder that needs the shell to know it (another variable, `$(…)`) is
   skipped, and so is a repository whose own git config sets filters or hooks (e.g.
   git-crypt; the user's own, such as Git LFS, are fine): there an edit still moves the
-  button. At most five folders per command are looked at. Known limit: such a command run in another session's worktree (e.g. its tests)
+  button. The last five folders a command names are looked at. The plugin reads the
+  command's text, not the shell's syntax, so a `cd <folder>` inside a quoted message counts
+  too. Known limit: such a command run in another session's worktree (e.g. its tests)
   can show that one; ruling it out would need a git check before every command, so commands
   would wait.
 - **When it hides:** when the followed worktree has no changes (see below), and no such
   command names a folder with some.
 - **How many files:** those changed since the branch split off from `main` or `master`
   (local or `origin`'s), with uncommitted and new ones; on `main` itself, since the last
-  commit. The app also looks at the other branches, so for a branch made from another
+  commit. A submodule counts when its commit changed, not for changes inside it. The app
+  also looks at the other branches, so for a branch made from another
   branch it can show fewer.
 - It only reads, in the background, so Claude doesn't wait for it: git runs without
   optional locks, so it can't make Claude's own git commands fail.

@@ -13,16 +13,18 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
  * Runs a read-only git command; null when it fails or takes too long (later
  * updates wait for it). Without optional locks, so it never makes one of
  * Claude's own git commands fail on `index.lock`, and without hooks or the
- * downloads of a partial clone.
+ * downloads of a partial clone. With `whole`, an answer that was cut is null too.
  */
-async function git($: EngineInterface, cwd: string, args: string[]) {
+async function git($: EngineInterface, cwd: string, args: string[], { whole = false } = {}) {
   try {
     const argv = [
       'git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
       ...args,
     ]
     const env = { GIT_NO_LAZY_FETCH: '1' }
-    const { exitCode, stdout } = await $.process.run(argv, { cwd, env, timeoutMs: 5000 })
+    const { exitCode, stdout, isStdoutTruncated } =
+      await $.process.run(argv, { cwd, env, timeoutMs: 5000 })
+    if (whole && isStdoutTruncated) return null
     return exitCode === 0 ? stdout.replace(/\n$/, '') : null
   } catch {
     // The folder is gone, git isn't installed, or it took too long.
@@ -41,7 +43,8 @@ const topOf = ($: EngineInterface, folder: string) =>
  * (e.g. Git LFS) don't count.
  */
 async function isPlain($: EngineInterface, path: string) {
-  const config = await git($, path, ['config', '--list', '--show-scope', '--includes', '--name-only'])
+  const args = ['config', '--list', '--show-scope', '--includes', '--name-only']
+  const config = await git($, path, args, { whole: true })
   return config !== null && !/^(local|worktree)\s+(filter|hook)\./m.test(config)
 }
 
@@ -72,10 +75,11 @@ const FOLDER =
   /(?:^|[\s;&|(])(cd|git(?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+-C)\s+((?:"[^"]*"|'[^']*'|\\.|[^\s;&|()'"\\])+)/g
 
 /**
- * The folders a shell command names, in its order: `cd <folder>` and
- * `git -C <folder>`, a relative one from the last `cd` before it, or from `cwd`,
+ * The last five folders a shell command names, the last one first: `cd <folder>`
+ * and `git -C <folder>`, a relative one from the last `cd` before it, or from `cwd`,
  * where the command started. Only `~` and `$HOME` are filled in: a folder that
- * needs the shell to know it (another variable, `$(...)`) is left out.
+ * needs the shell to know it (another variable, `$(...)`) is left out. Reads the
+ * text, not the shell's syntax: a `cd` inside a quoted message counts too.
  */
 function foldersIn(command: string, cwd: string, home: string | undefined) {
   const found: string[] = []
@@ -93,7 +97,7 @@ function foldersIn(command: string, cwd: string, home: string | undefined) {
     if (folder !== null) found.push(folder)
     if (verb === 'cd') from = folder
   }
-  return found
+  return [...new Set(found.reverse())].slice(0, 5)
 }
 
 /** The worktrees at the last check: what's new after a shell command. */
@@ -113,7 +117,10 @@ function newWorktrees($: EngineInterface, since?: string[] | null) {
     const before = since === undefined ? known : since
     const now = await reading
     if (now !== null) known = now
-    return before === null || now === null ? [] : now.filter(path => !before.includes(path))
+    // Another main worktree, git's first: the session moved to another
+    // repository, whose worktrees aren't new.
+    if (before === null || now === null || before[0] !== now[0]) return []
+    return now.filter(path => !before.includes(path))
   })
   listed = found.catch(() => {})
   return found
@@ -140,7 +147,10 @@ async function look($: EngineInterface, path: string): Promise<Shown | null> {
     base = (await git($, path, ['merge-base', 'HEAD', ...lines(trunks)])) ?? head
   }
   const [changed, added] = await Promise.all([
-    git($, path, ['diff', '--name-only', '--no-ext-diff', '--no-textconv', base]),
+    // A submodule counts when its commit changed, as in the app.
+    git($, path, [
+      'diff', '--name-only', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty', base,
+    ]),
     git($, path, ['ls-files', '--others', '--exclude-standard']),
   ])
   const files = lines(changed).length + lines(added).length
@@ -159,12 +169,11 @@ async function toShow($: EngineInterface): Promise<Shown | null> {
 }
 
 /**
- * The last of these folders that is in a worktree with changes. Looks at five
- * at most, and skips a repository with filters or hooks of its own.
+ * The first of these folders that is in a worktree with changes. Skips a
+ * repository with filters or hooks of its own.
  */
-async function lastChanged($: EngineInterface, folders: string[]) {
-  const last = [...new Set(folders.reverse())].slice(0, 5)
-  for (const folder of last) {
+async function firstChanged($: EngineInterface, folders: string[]) {
+  for (const folder of folders) {
     const path = await topOf($, folder)
     const found = path !== null && (await isPlain($, path)) ? await look($, path) : null
     if (found !== null) return found
@@ -181,7 +190,7 @@ let queue = Promise.resolve()
 
 /**
  * Updates the button, first following the worktree `find` answers. When there
- * would be no button, follows the last of the folders `others` answers that has
+ * would be no button, follows the first of the folders `others` answers that has
  * changes. Runs in the background, so no tool waits for git, and one at a time,
  * so an older answer never replaces a newer one.
  */
@@ -201,7 +210,7 @@ function refresh(
       if (mine !== asked && !others) return
       let next = await toShow($)
       if (next === null && others) {
-        next = await lastChanged($, await others())
+        next = await firstChanged($, await others())
         if (next !== null) await follow($, next.path)
       }
       if (mine === asked) await update($, shown, () => next)
@@ -253,7 +262,7 @@ function ran(
     async () => {
       const from = await cwd
       if (from === null) return []
-      return [from, ...foldersIn(command, from, await $.env.get('HOME'))]
+      return [...foldersIn(command, from, await $.env.get('HOME')), from]
     },
   )
 }

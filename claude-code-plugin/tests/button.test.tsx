@@ -26,6 +26,8 @@ const BAND = {
 function world() {
   return {
     worktrees: [MAIN, WORK],
+    /** The session's folder. */
+    cwd: MAIN,
     /** Other repositories' worktrees: not in the session repository's list. */
     others: [OTHER, SPACED],
     changed: { [MAIN]: [], [WORK]: [] } as Record<string, string[]>,
@@ -36,6 +38,8 @@ function world() {
     hold: undefined as undefined | ((e: any) => Promise<void> | undefined),
     /** Lines a worktree's own git config adds to `git config --list`. */
     config: {} as Record<string, string>,
+    /** The git command whose answer is cut. */
+    cut: undefined as undefined | string,
     /** The git commands that ran, with their options. */
     ran: [] as { argv: readonly string[]; env?: Record<string, string> }[],
     /** The commits diffs were made against. */
@@ -67,7 +71,7 @@ function answer(w: ReturnType<typeof world>, argv: readonly string[], cwd: strin
   while (args[0] === '-c') args.splice(0, 2)
   switch (args[0]) {
     case 'worktree':
-      return ok(w.worktrees.map(path => `worktree ${path}\nHEAD head\n\n`).join(''))
+      return ok((w.others.includes(top) ? w.others : w.worktrees).map(path => `worktree ${path}\nHEAD head\n\n`).join(''))
     case 'rev-parse':
       return ok(args[1] === '--show-toplevel' ? `${top}\n` : 'head\n')
     case 'symbolic-ref':
@@ -93,9 +97,10 @@ async function start($: any, on: any, w: ReturnType<typeof world>, runs: () => u
   on('process.run', async (_: any, e: any) => {
     await w.hold?.(e)
     if (e.argv[0] === 'git') w.ran.push({ argv: e.argv, env: e.init?.env })
-    return { value: answer(w, e.argv, e.init?.cwd ?? MAIN) }
+    const value = answer(w, e.argv, e.init?.cwd ?? MAIN)
+    return { value: { ...value, isStdoutTruncated: w.cut !== undefined && e.argv.includes(w.cut) } }
   })
-  on('session.cwd', () => ({ value: MAIN }))
+  on('session.cwd', () => ({ value: w.cwd }))
   on('env.get', (_: any, e: any) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
@@ -346,6 +351,41 @@ for (const line of ['local\tfilter.crypt.clean', 'worktree\tfilter.crypt.process
   })
 }
 
+test("a named folder whose git config can't be read to its end isn't followed", async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  w.cut = 'config'
+  await start($, on, w)
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && make` })
+  expect(await shownLabel($)).toBe(undefined)
+})
+
+test("a command that moves the session to another repository: its worktrees aren't new, the button stays", async ($, on) => {
+  const w = world()
+  w.changed = { [MAIN]: [], [WORK]: ['a.ts'], [OTHER]: ['b.ts'] }
+  await start($, on, w, () => {
+    w.cwd = OTHER
+    return { result: {} }
+  })
+  await $.tool.call({ tool: 'Write', file_path: `${WORK}/a.ts`, content: '' })
+  w.cwd = MAIN
+  await $.prompt.submit({ text: 'go on' })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER}` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: feat/work · 1 file')
+})
+
+test("five named folders without changes don't push out the session's folder", async ($, on) => {
+  const w = world()
+  w.changed[OTHER] = ['a.ts']
+  await start($, on, w)
+  await $.tool.call({ tool: 'Bash', command: `cd ${OTHER} && make` })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: rounds · 1 file')
+  w.changed = { [MAIN]: ['b.ts'], [OTHER]: [] }
+  await $.tool.call({ tool: 'Bash', command: 'cd /tmp/1; cd /tmp/2; cd /tmp/3; cd /tmp/4; cd /tmp/5' })
+  expect(await shownLabel($)).toBe('Open in ClueDiff: main · 1 file')
+})
+
 test('only the last five folders are looked at, each once', async ($, on) => {
   const w = world()
   w.changed[OTHER] = ['a.ts']
@@ -366,6 +406,7 @@ test('git runs without hooks and downloads', async ($, on) => {
   for (const { argv, env } of w.ran) {
     expect(argv).toContain('core.hooksPath=/dev/null')
     expect(env).toEqual({ GIT_NO_LAZY_FETCH: '1' })
+    if (argv.includes('diff')) expect(argv).toContain('--ignore-submodules=dirty')
     if (argv.includes('--show-toplevel')) expect(argv).toContain('safe.bareRepository=explicit')
   }
 })
