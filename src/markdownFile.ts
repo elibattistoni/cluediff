@@ -24,17 +24,17 @@ export function fileText(text: string): string {
 }
 
 /** A "name:" line of the settings, and the other lines they can have: indented, a list, a comment, a closing bracket. */
-const SETTING = /^[\w"'][^\n:]*:(?:\s|$)/;
+const SETTING = /^[\p{L}\p{N}_"'][^\n:]*:(?:\s|$)/u;
 const OTHER_LINE = /^(?:\s|$|#|-(?:\s|$)|[\]}])/;
 
 /**
  * The settings at the top of a file, between two "---" lines (e.g. in
  * SKILL.md), apart from the rest. Only when every line between them can be
- * one of the settings' (YAML), without a parser for it: a file can also start
+ * one of the settings' (YAML) and the first isn't empty, without a parser for it: a file can also start
  * with a line drawn across the page.
  */
 export function splitSettings(text: string): { settings: string | null; body: string } {
-  const open = /^---[ \t]*\n/.exec(text);
+  const open = /^---[ \t]*\n(?=.*\S)/.exec(text);
   const rest = open ? text.slice(open[0].length) : "";
   const close = /\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(rest);
   if (!close) return { settings: null, body: text };

@@ -18,12 +18,12 @@ describe("a Markdown file, formatted", () => {
     );
     expect(page("\ufeff---\r\nname: x\r\n---\r\ntext")).toBe("<pre>name: x</pre><p>text</p>");
     expect(splitSettings("---\nname: x\n---")).toEqual({ settings: "name: x", body: "" });
-    const all = "# For agents\nname: x\ntools:\n- a\n\nabout: >\n  two\n  lines\nlist: [\n  b\n]";
+    const all = "# For agents\nname: x\n标题: 示例\ntools:\n- a\n\nabout: >\n  two\n  lines\nlist: [\n  b\n]";
     expect(splitSettings(`---\n${all}\n---\nText`)).toEqual({ settings: all, body: "Text" });
   });
 
   it("takes a line across the page for what it is", () => {
-    for (const text of ["---\n\nOne\n\n---\n\nTwo", "---\nname: never closed\n", "a\n---\nname: x\n---\n", "---\nNote: a\n\n# Title\n\nProse.\n\n---\n"]) {
+    for (const text of ["---\n\nOne\n\n---\n\nTwo", "---\nname: never closed\n", "a\n---\nname: x\n---\n", "---\nNote: a\n\n# Title\n\nProse.\n\n---\n", "---\n\n# Notes\n\nStatus: Ready\n\n---\n"]) {
       expect(splitSettings(text)).toEqual({ settings: null, body: text });
     }
   });
