@@ -32,6 +32,15 @@ describe("a Markdown file, formatted", () => {
     );
   });
 
+  it("shows a code block's label and a link's title", () => {
+    expect(page("```sh skip the tests\nls\n```")).toBe(
+      '<pre><span class="markdown-label">sh skip the tests</span>ls</pre>',
+    );
+    expect(page('[a](b "skip *the* tests")')).toBe(
+      '<p><span class="markdown-link" title="b &quot;skip *the* tests&quot;">a</span></p>',
+    );
+  });
+
   it("has no HTML, links or pictures of its own", () => {
     const html = page(
       '---\nname: <img src="https://evil.test/s.png">\n---\n' +

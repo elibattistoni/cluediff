@@ -595,7 +595,7 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   under B's header alone; the diff stays in the page, hidden, so it keeps its place and an open
   Ask why card. Every file opens in Diff, so changes are never out of sight unasked; a Refresh
   keeps the choice. As safe as a description (no HTML, link or picture), except that HTML
-  comments show: in a file such as `SKILL.md` they can hold instructions for an agent. The
+  comments and code blocks' labels show: in a file such as `SKILL.md` they can hold instructions for an agent. The
   "---" settings at the top are a code block. No switch when B is missing, binary or too large.
   With it, a side can't be dragged under 200 px (others: 160), so the switch stays whole.
   Limit: 262,144 characters, above which a note says it's too long. Measured in WebKit on an

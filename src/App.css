@@ -2084,6 +2084,12 @@
   overflow-wrap: anywhere;
 }
 
+/* What follows the backticks that open a code block. */
+.markdown-label {
+  display: block;
+  color: var(--muted);
+}
+
 /* HTML, and a text too tangled to format: its own lines. */
 .markdown-page .markdown-source {
   white-space: pre-wrap;

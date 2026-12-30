@@ -36,8 +36,9 @@ header. **Formatted** shows the whole file as it is in B, as a page: headings, l
 code. **Diff** goes back to the changes. Every file opens in **Diff**.
 
 - **It's only for reading:** changes aren't marked, and [Ask why](ask-why.md) works in **Diff**.
-- **Links and pictures:** a link isn't clickable, its address is in the tooltip. A picture shows as
-  its description. HTML, comments included, shows as it's written.
+- **Links and pictures:** a link isn't clickable, its address and title are in the
+  tooltip. A picture shows as its description. HTML, comments included, shows as it's written, and
+  so does the label of a code block (e.g. `sh`).
 - **Settings at the top** of a file, between two `---` lines, show as a block of code.
 - **Wrap lines** wraps the long lines of the code blocks.
 - **Unchanged file:** under **All**, the switch is **Text | Formatted**.
