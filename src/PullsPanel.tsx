@@ -189,7 +189,7 @@ export function PullOverview({
               Updated <time dateTime={pull.updated}>{fullDate(pull.updated)}</time>
             </span>
           </p>
-          <div className="pull-description">
+          <div className="pull-description markdown">
             {body ? (
               <Suspense fallback={null}>
                 <MarkdownText text={body} />

@@ -1030,6 +1030,38 @@
   margin-left: auto;
 }
 
+/* The diff or the text under the headers; hidden while the file is read formatted. */
+.diff-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.diff-body[hidden] {
+  display: none;
+}
+
+/* The Diff | Formatted switch, always whole: the names before it give way. */
+.diff-header > .segmented {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+/* The path first, then the side's name. */
+.diff-header-switch .path {
+  flex-shrink: 100;
+}
+
+.diff-header-switch .diff-side-name {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.diff-unchanged + .segmented {
+  margin-left: 0;
+}
+
 .file-view {
   flex: 1;
   min-height: 0;
@@ -1922,7 +1954,7 @@
 
 .pull-facts code,
 .pulls-help code,
-.pull-description code {
+.markdown code {
   font-family: var(--mono);
   font-size: 12.5px;
 }
@@ -1937,61 +1969,62 @@
   overflow-wrap: anywhere;
 }
 
-.pull-description :is(p, ul, ol, blockquote, pre, hr, h3, h4, h5, h6) {
+/* Formatted text (`MarkdownText`): a description, or a whole file (.markdown-page). */
+.markdown :is(p, ul, ol, blockquote, pre, hr, h3, h4, h5, h6) {
   margin: 0;
 }
 
-.pull-description > :not(:first-child),
-.pull-description :is(li, blockquote) > :not(:first-child) {
+.markdown > :not(:first-child),
+.markdown :is(li, blockquote) > :not(:first-child) {
   margin-top: var(--space-12);
 }
 
-.pull-description > :is(h3, h4, h5, h6):not(:first-child) {
+.markdown > :is(h3, h4, h5, h6):not(:first-child) {
   margin-top: var(--space-24);
 }
 
-.pull-description :is(h3, h4, h5, h6) {
+.markdown :is(h3, h4, h5, h6) {
   font-size: 13px;
   font-weight: 600;
 }
 
-.pull-description .markdown-h1 {
+.markdown .markdown-h1 {
   font-size: 17px;
 }
 
-.pull-description .markdown-h2 {
+.markdown .markdown-h2 {
   font-size: 15px;
 }
 
-.pull-description strong {
+.markdown strong {
   font-weight: 600;
 }
 
-.pull-description :is(ul, ol) {
+.markdown :is(ul, ol) {
   padding-left: var(--space-24);
 }
 
-.pull-description li:not(:first-child),
-.pull-description li > :is(ul, ol):not(:first-child) {
+.markdown li:not(:first-child),
+.markdown li > :is(ul, ol):not(:first-child) {
   margin-top: var(--space-4);
 }
 
-.pull-description .markdown-task {
+.markdown .markdown-task {
   list-style: none;
 }
 
-.pull-description .markdown-task input {
+.markdown .markdown-task input {
   margin: 0 var(--space-6) 0 -20px;
   vertical-align: -2px;
 }
 
-.pull-description blockquote {
+.markdown blockquote {
   padding-left: var(--space-12);
   color: var(--muted);
   border-left: 3px solid var(--border);
 }
 
-.pull-description hr {
+.markdown hr {
   border: 0;
   border-top: 1px solid var(--border);
 }
@@ -2002,7 +2035,7 @@
   text-underline-offset: 3px;
 }
 
-.pull-description pre {
+.markdown pre {
   padding: var(--space-8) var(--space-12);
   overflow-x: auto;
   white-space: pre;
@@ -2029,6 +2062,52 @@
 
 .markdown-table th {
   font-weight: 600;
+}
+
+/* A Markdown file read formatted (CD-491): a page of text, larger headings. */
+.markdown-file {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.markdown-file:focus-visible {
+  outline-offset: -2px;
+}
+
+.markdown-page {
+  max-width: 80ch;
+  margin: 0 auto;
+  padding: var(--space-24) var(--space-32) var(--space-48);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* HTML, and a text too tangled to format: its own lines. */
+.markdown-page .markdown-source {
+  white-space: pre-wrap;
+}
+
+.markdown-page :is(h3, h4, h5, h6) {
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.markdown-page .markdown-h1 {
+  font-size: 24px;
+}
+
+.markdown-page .markdown-h2 {
+  font-size: 19px;
+}
+
+.markdown-page .markdown-h3 {
+  font-size: 16px;
+}
+
+.markdown-page.markdown-wrap pre {
+  white-space: pre-wrap;
 }
 
 /*

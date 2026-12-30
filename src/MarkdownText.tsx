@@ -1,6 +1,7 @@
-import { memo, type ReactNode } from "react";
+import { createContext, memo, type ReactNode, useContext } from "react";
 import { GFM, parser } from "@lezer/markdown";
 import { visibleText } from "./compare";
+import { FORMATTED_FILE_LIMIT, fileText, splitSettings } from "./markdownFile";
 import { withoutComments } from "./pulls";
 
 /**
@@ -13,10 +14,55 @@ import { withoutComments } from "./pulls";
  * shows its text with the address in the tooltip, a picture its description,
  * and HTML stays as written, without its comments.
  */
-export const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
-  const top = text.length > FORMATTED_LIMIT ? null : parsed(text);
-  return top ? blocks(top, text, 0) : <p>{text}</p>;
+export const MarkdownText = memo(function MarkdownText({
+  text,
+  limit = FORMATTED_LIMIT,
+}: {
+  text: string;
+  /** The longest text to format, in characters; a longer one shows as typed. */
+  limit?: number;
+}) {
+  const top = text.length > limit ? null : parsed(text);
+  return top ? blocks(top, text, 0) : <p className="markdown-source">{text}</p>;
 });
+
+/** Whether HTML comments show, as typed: in a file, not in a description. */
+const CommentsShown = createContext(false);
+
+/**
+ * A whole Markdown file, formatted (CD-491). As safe as a description, with
+ * three differences: the settings at its top (between "---" lines) are a code
+ * block, a longer text is formatted, and HTML comments show as typed: in a
+ * file such as SKILL.md they can hold instructions for an agent, so who
+ * reviews it must see them.
+ */
+export const MarkdownFile = memo(function MarkdownFile({ text }: { text: string }) {
+  if (text.length > FORMATTED_FILE_LIMIT) {
+    return (
+      <p className="muted">
+        Too long to show formatted: {text.length.toLocaleString("en")} characters, and the limit is{" "}
+        {FORMATTED_FILE_LIMIT.toLocaleString("en")}.
+      </p>
+    );
+  }
+  if (!text.trim()) return <p className="muted">This file is empty.</p>;
+  const { settings, body } = splitSettings(fileText(text));
+  return (
+    <CommentsShown.Provider value={true}>
+      {settings !== null && <pre>{settings}</pre>}
+      {/* The limit is on the file: hidden characters made visible take more room. */}
+      <MarkdownText text={body} limit={Infinity} />
+    </CommentsShown.Provider>
+  );
+});
+
+/** A piece of HTML, as typed. */
+function Html({ written, block = false }: { written: string; block?: boolean }) {
+  const inFile = useContext(CommentsShown);
+  const shown = inFile ? written : withoutComments(written);
+  if (!block) return shown;
+  return shown.trim() ? <p className={inFile ? "markdown-source" : undefined}>{shown}</p> : null;
+}
 
 /** The text's tree; `null` when it is nested so deep that the parser itself overflows the stack. */
 function parsed(text: string): Node | null {
@@ -103,10 +149,8 @@ function Block({ node, text, depth }: { node: Node; text: string; depth: number 
     case "Paragraph":
       return <p>{inline(node, text, depth)}</p>;
     case "CommentBlock":
-    case "HTMLBlock": {
-      const shown = withoutComments(source(node, text));
-      return shown.trim() ? <p>{shown}</p> : null;
-    }
+    case "HTMLBlock":
+      return <Html written={source(node, text)} block />;
     // The addresses of links written elsewhere: as typed.
     default:
       return <p>{source(node, text)}</p>;
@@ -194,9 +238,9 @@ function piece(node: Node, text: string, depth: number): ReactNode {
     case "Autolink":
       return source(node, text).slice(1, -1);
     case "Comment":
-      return withoutComments(source(node, text));
+      return <Html key={key} written={source(node, text)} />;
     case "HardBreak":
-      return "\n";
+      return <br key={key} />;
     case "Escape":
       return source(node, text).slice(1);
     case "Entity":

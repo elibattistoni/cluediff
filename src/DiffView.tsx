@@ -12,7 +12,9 @@ import {
 } from "@codemirror/view";
 import {
   type CSSProperties,
+  lazy,
   type ReactNode,
+  Suspense,
   useEffect,
   useId,
   useLayoutEffect,
@@ -32,6 +34,7 @@ import {
 } from "./compare";
 import { styleNonce } from "./cspNonce";
 import { type GroupMarks, lineFirstDiff } from "./lineDiff";
+import { isMarkdown } from "./markdownFile";
 import { readFocus, readTop, restoreAnchor, type ViewAnchor } from "./scrollAnchor";
 import {
   diffLanguages,
@@ -40,8 +43,11 @@ import {
   switchLanguage,
   syntaxColors,
 } from "./syntax";
-import { SideBadge, Splitter } from "./ui";
+import { Segmented, SideBadge, Splitter } from "./ui";
 import { clampShare } from "./ui/splitterState";
+
+// With the Markdown parser, so loaded only when a file is read formatted.
+const MarkdownFile = /* @__PURE__ */ lazy(async () => ({ default: (await import("./MarkdownText")).MarkdownFile }));
 
 const changedWord = Decoration.mark({ class: "wl-changedWord" });
 
@@ -216,6 +222,58 @@ interface Props {
 /** The narrowest a side can be dragged to, in px: line numbers and some code. */
 const MIN_SIDE = 160;
 
+/** The same for a file with the Diff | Formatted switch: room for it in B's header. */
+const MIN_SIDE_SWITCH = 200;
+
+/**
+ * Whether the file `key` is read formatted (CD-491): every file opens as its
+ * diff, so its changes are never out of sight unasked; a Refresh of the same
+ * file keeps the choice.
+ */
+function useFormatted(key: string, available: boolean): [boolean, (on: boolean) => void] {
+  const [chosen, setChosen] = useState<string | null>(null);
+  // Another file: forgotten, so coming back starts at the diff again.
+  if (chosen !== null && chosen !== key) setChosen(null);
+  return [available && chosen === key, (on) => setChosen(on ? key : null)];
+}
+
+/** The switch at the end of a Markdown file's header. `plain` names the other view. */
+function FormattedSwitch({
+  plain,
+  formatted,
+  onChange,
+}: {
+  plain: "Diff" | "Text";
+  formatted: boolean;
+  onChange: (formatted: boolean) => void;
+}) {
+  return (
+    <Segmented
+      label="Show the file as"
+      options={[
+        { key: "plain", label: plain },
+        { key: "formatted", label: "Formatted", title: plain === "Diff" ? "Read all of B, formatted" : "Read the file formatted" },
+      ]}
+      value={formatted ? "formatted" : "plain"}
+      onChange={(key) => onChange(key === "formatted")}
+    />
+  );
+}
+
+/** A Markdown file as a page to read (`MarkdownFile`); "Wrap lines" wraps its code. */
+function FormattedFile({ text, wrap }: { text: string; wrap: boolean }) {
+  return (
+    // Gets the focus, so the keyboard can scroll it.
+    <div className="markdown-file" tabIndex={0} role="region" aria-label="Formatted file">
+      <div className={`markdown markdown-page${wrap ? " markdown-wrap" : ""}`}>
+        <Suspense fallback={null}>
+          <MarkdownFile text={text} />
+        </Suspense>
+      </div>
+    </div>
+  );
+}
+
 /** Side-by-side diff of one file: A on the left, B on the right. */
 export function DiffView({ file, contents, sideNames, wrap, asker }: Props) {
   const oldReason = notShownReason(contents.old);
@@ -230,15 +288,18 @@ export function DiffView({ file, contents, sideNames, wrap, asker }: Props) {
   // one (none yet, or reset), the start is worked out again at every width, so
   // the empty side of an added or deleted file stays at its narrowest.
   const fileKey = [sideNames.a, sideNames.b, oldPath, file.path].join("\0");
+  // B can be read formatted, if there is one.
+  const switchable = textShown && !newMissing && isMarkdown(file.path);
+  const [formatted, setFormatted] = useFormatted(fileKey, switchable);
   const [split, setSplit] = useState<{ file: string; share: number } | null>(null);
   // The width of the two sides together, without the scrollbar; 0 until measured.
   const [width, setWidth] = useState(0);
-  const limits = { width, minPane: MIN_SIDE };
+  const limits = { width, minPane: switchable ? MIN_SIDE_SWITCH : MIN_SIDE };
   const share = clampShare(
     split?.file === fileKey ? split.share : startShare(oldMissing, newMissing),
     limits,
   );
-  const widthA = textShown && width > 0 ? Math.round(share * width) : null;
+  const widthA = textShown && !formatted && width > 0 ? Math.round(share * width) : null;
   const paneA = useId();
   // The side without the file (an added or deleted one), shown empty.
   const empty = oldMissing && !newMissing ? "a" : newMissing && !oldMissing ? "b" : null;
@@ -247,13 +308,16 @@ export function DiffView({ file, contents, sideNames, wrap, asker }: Props) {
     widthA === null ? undefined : ({ "--diff-a-width": `${widthA}px` } as CSSProperties);
   const classes = ["diff"];
   if (widthA !== null) classes.push("diff-split");
+  if (formatted) classes.push("diff-single");
   if (textShown && empty) classes.push(`diff-empty-${empty}`);
 
   return (
     <div className={classes.join(" ")} style={style}>
       <div className="diff-headers">
-        <SideHeader label="A" name={sideNames.a} path={oldPath} missing={oldMissing} />
-        <SideHeader label="B" name={sideNames.b} path={file.path} missing={newMissing} />
+        {!formatted && <SideHeader label="A" name={sideNames.a} path={oldPath} missing={oldMissing} />}
+        <SideHeader label="B" name={sideNames.b} path={file.path} missing={newMissing}>
+          {switchable && <FormattedSwitch plain="Diff" formatted={formatted} onChange={setFormatted} />}
+        </SideHeader>
       </div>
       {!textShown ? (
         <p className="notice">
@@ -261,29 +325,33 @@ export function DiffView({ file, contents, sideNames, wrap, asker }: Props) {
           {newReason ?? describe(contents.new.kind)}.
         </p>
       ) : (
-        <TextDiffWithNote
-          oldText={textOf(contents.old)}
-          newText={textOf(contents.new)}
-          oldPath={oldPath}
-          newPath={file.path}
-          wrap={wrap}
-          paneA={paneA}
-          onWidth={setWidth}
-          asker={asker}
-        >
-          {width > 0 && (
-            <Splitter
-              share={share}
-              limits={limits}
-              onChange={(next) => setSplit({ file: fileKey, share: next })}
-              onReset={() => setSplit(null)}
-              label="Width of A and B"
-              controls={paneA}
-              valueText={(percent) => `A ${percent}%, B ${100 - percent}%`}
-            />
-          )}
-        </TextDiffWithNote>
+        // Hidden, not removed, under the formatted file: the diff keeps its place.
+        <div className="diff-body" hidden={formatted}>
+          <TextDiffWithNote
+            oldText={textOf(contents.old)}
+            newText={textOf(contents.new)}
+            oldPath={oldPath}
+            newPath={file.path}
+            wrap={wrap}
+            paneA={paneA}
+            onWidth={setWidth}
+            asker={asker}
+          >
+            {width > 0 && (
+              <Splitter
+                share={share}
+                limits={limits}
+                onChange={(next) => setSplit({ file: fileKey, share: next })}
+                onReset={() => setSplit(null)}
+                label="Width of A and B"
+                controls={paneA}
+                valueText={(percent) => `A ${percent}%, B ${100 - percent}%`}
+              />
+            )}
+          </TextDiffWithNote>
+        </div>
       )}
+      {formatted && <FormattedFile key={fileKey} text={textOf(contents.new)} wrap={wrap} />}
     </div>
   );
 }
@@ -304,19 +372,25 @@ export function FileView({
   wrap: boolean;
 }) {
   const reason = notShownReason(content);
+  const switchable = !reason && isMarkdown(path);
+  const [formatted, setFormatted] = useFormatted(path, switchable);
   return (
     <div className="diff diff-single">
       <div className="diff-headers">
         <div className="diff-header" title={`${visibleText(path)}: unchanged, the same in A and B`}>
           <span className="path">{visibleText(path)}</span>
           <span className="diff-unchanged muted">Unchanged: same in A and B</span>
+          {switchable && <FormattedSwitch plain="Text" formatted={formatted} onChange={setFormatted} />}
         </div>
       </div>
       {reason ? (
         <p className="notice">Not shown as text: {reason}.</p>
       ) : (
-        <TextFile text={textOf(content)} path={path} wrap={wrap} />
+        <div className="diff-body" hidden={formatted}>
+          <TextFile text={textOf(content)} path={path} wrap={wrap} />
+        </div>
       )}
+      {formatted && <FormattedFile key={path} text={textOf(content)} wrap={wrap} />}
     </div>
   );
 }
@@ -394,16 +468,19 @@ function SideHeader({
   name,
   path,
   missing,
+  children,
 }: {
   label: "A" | "B";
   /** Already made visible (`SideOption.label`). */
   name: string | undefined;
   path: string;
   missing: boolean;
+  /** At the header's end: the Diff | Formatted switch. */
+  children?: ReactNode;
 }) {
   return (
     <div
-      className={`diff-header diff-header-${label.toLowerCase()}${missing ? " diff-header-missing" : ""}`}
+      className={`diff-header diff-header-${label.toLowerCase()}${missing ? " diff-header-missing" : ""}${children ? " diff-header-switch" : ""}`}
       title={
         missing
           ? `${label}${name ? `: ${name}` : ""}, the file is not in this side`
@@ -419,6 +496,7 @@ function SideHeader({
       ) : (
         <span className="path muted">{visibleText(path)}</span>
       )}
+      {children}
     </div>
   );
 }
