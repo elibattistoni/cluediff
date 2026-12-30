@@ -589,6 +589,18 @@ Elisa's choices of 5 Dec 2026 (Notion T180):
   header with its path and "Unchanged: same in A and B" at the end, then B's content
   with syntax colours and no diff colours (`FileView` in `DiffView.tsx`). Binary or too
   large: a notice, as in the diff.
+- **Markdown files, formatted** (CD-491, Elisa's choices of 30 Dec 2026): a **Diff | Formatted**
+  switch at the end of B's header (**Text | Formatted** for an unchanged file), also in the PR
+  tab. Formatted shows the whole of B as a page (`MarkdownFile`, on the description's formatter),
+  under B's header alone; the diff stays in the page, hidden, so it keeps its place and an open
+  Ask why card. Every file opens in Diff, so changes are never out of sight unasked; a Refresh
+  keeps the choice. As safe as a description (no HTML, link or picture), except that HTML
+  comments show: in a file such as `SKILL.md` they can hold instructions for an agent. The
+  "---" settings at the top are a code block. No switch when B is missing, binary or too large.
+  With it, a side can't be dragged under 200 px (others: 160), so the switch stays whole.
+  Limit: 262,144 characters, above which a note says it's too long. Measured in WebKit on an
+  Apple Silicon Mac, drawing and layout: this folder's `architecture.md`, repeated up to the
+  limit, takes 55 ms; the worst text tried (65,000 one-letter list items) 7 s, once.
 
 ## In code (T190, History tab)
 

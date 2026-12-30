@@ -7,7 +7,7 @@ src/                  React + TypeScript UI (Vite)
   RepoTabRow.tsx      The row of repo tabs (tested as HTML)
   repoTabs.ts         Repo tabs: opening, closing, the tab shown, the keys that switch, ⌘W and ⌘R (no React; tested)
   DemoIntro.tsx       The online demo's welcome screen (its story) and its note on phones
-  DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file
+  DiffView.tsx        Side-by-side diff (CodeMirror merge view); one pane for an unchanged file; a Markdown file formatted
   AskWhy.tsx          "Ask why" on a diff: the button under the selected lines, where the card goes, the ask, the online demo's example dots
   AskCard.tsx         The "ask why" card: the question, the wait, the answer, Copy for agent (tested as HTML)
   agentPrompt.ts      "Copy for agent": the prompt to paste into the user's own agent (tested)
@@ -24,6 +24,8 @@ src/                  React + TypeScript UI (Vite)
   OpenedPull.tsx      PR tab: the pull request opened from the list, with its commits and files (tested as HTML)
   usePullLists.ts     PR tab: the two lists, and when GitHub is asked for each
   usePullReview.ts    PR tab: what is opened and selected there, apart from the Files tab's A, B and file
+  MarkdownText.tsx    Formatted text, for a description or a whole Markdown file (tested as HTML)
+  markdownFile.ts     A Markdown file made ready to show formatted: its limit, hidden characters, the settings at its top (no React; tested)
   pulls.ts            PR tab: a description made ready to show, what A and B are, the commits' order, whether there are new ones (no React; tested)
   FormattedText.tsx   Other people's text with code, bold and italic, never HTML: an agent's answer, a description
   unfinished.ts       Whether this build has the unfinished features (see build.md, "Unfinished features")
